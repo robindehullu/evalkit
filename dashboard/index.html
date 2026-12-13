@@ -33,8 +33,9 @@ const $=s=>document.querySelector(s), api=p=>fetch(p).then(r=>r.json());
 const C=["#5b9cff","#3ecf8e","#f5b44a","#f0616d","#b38cff","#4fd1d9","#ff8fb1","#9bd35a","#e0e0e0","#ff9f5a"];
 const fmt=(x,d=0)=>x==null||isNaN(x)?"–":Number(x).toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:d});
 const pct=x=>x==null?"–":fmt(100*x,0)+"%", ago=t=>{if(!t)return"–";const s=Date.now()/1000-t;return s<90?fmt(s)+"s ago":s<5400?fmt(s/60)+"m ago":s<172800?fmt(s/3600,1)+"h ago":fmt(s/86400)+"d ago"};
-const dt=t=>t?new Date(t*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}):"–";
+const dt=t=>t?new Date(t*1000).toLocaleString("en-GB",{day:"numeric",month:"short",hour:"2-digit",minute:"2-digit",hour12:false}):"–";
 const dur=s=>s==null?"–":s<60?fmt(s)+"s":s<3600?fmt(s/60)+"m":fmt(s/3600,1)+"h";
+const dm=d=>{const[y,m,dd]=d.split("-");return `${dd}/${m}`};  /* 2026-11-06 -> 06/11 */
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 const col=v=>v==null?"#2a303c":v>=.85?"#1f6f4a":v>=.6?"#3f6b2a":v>=.4?"#7a5a1c":v>=.2?"#7a3a1c":"#6b2230";
 
@@ -218,14 +219,14 @@ async function loadUsage(){const u=await api("/api/usage");if(u.error){$("#usage
  ${kpi("Model time",fmt(t.gpu_hours,1)+" h","sum of answer wall time")}${kpi("GPU energy",t.kwh?fmt(t.kwh,2)+" kWh":"–","measured since the new sampler")}
  ${kpi("Grades",fmt(t.grades),u.graders.map(g=>`${g.grader} ${g.n}`).join(" · "))}${kpi("Waiting for the judge",fmt(u.judge_waiting),"grade them in a Claude Code session")}</div>
  <div class="grid g2" style="margin-top:16px">
- ${card("Answers per day",vbars(u.days.map(d=>({k:d.day.slice(5),v:d.answers}))))}
- ${card("Generated tokens per day",vbars(u.days.map(d=>({k:d.day.slice(5),v:d.gen_tokens||0})),{yfmt:x=>fmt(x/1e3)+"k"}))}
- ${card("Model hours per day",line([{name:"hours",pts:u.days.map((d,i)=>[i,d.gpu_hours]),area:true}],{labels:u.days.map(d=>d.day.slice(5)),yfmt:x=>fmt(x,1)}))}
+ ${card("Answers per day",vbars(u.days.map(d=>({k:dm(d.day),v:d.answers}))))}
+ ${card("Generated tokens per day",vbars(u.days.map(d=>({k:dm(d.day),v:d.gen_tokens||0})),{yfmt:x=>fmt(x/1e3)+"k"}))}
+ ${card("Model hours per day",line([{name:"hours",pts:u.days.map((d,i)=>[i,d.gpu_hours]),area:true}],{labels:u.days.map(d=>dm(d.day)),yfmt:x=>fmt(x,1)}))}
  ${card("Model time by config (h)",hbars(u.per_config.map(c=>({k:c.config,v:c.hours}))))}
  ${card("Average speed by config (tok/s)",hbars([...u.per_config].sort((a,b)=>(b.tps||0)-(a.tps||0)).map(c=>({k:c.config,v:c.tps})),{color:i=>C[1]}))}
  ${card("Tokens by config",hbars(u.per_config.map(c=>({k:c.config,v:c.gen_tokens})),{fmtv:x=>fmt(x/1e3)+"k",color:i=>C[2]}))}</div>`;
  $("#usage").innerHTML=h}
 
 const LOAD={live:loadLive,board:loadBoard,runs:loadRuns,usage:loadUsage};
-show();setInterval(()=>{$("#stamp").textContent="updated "+new Date().toLocaleTimeString();if(tab=="live")loadLive();else if(tab=="runs")loadRuns()},5000);
+show();setInterval(()=>{$("#stamp").textContent="updated "+new Date().toLocaleTimeString("en-GB");if(tab=="live")loadLive();else if(tab=="runs")loadRuns()},5000);
 </script></body></html>
