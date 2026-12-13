@@ -1,0 +1,11 @@
+description: core-skills without the 4 vision tasks, for text-only models
+aka: round1-text
+include:
+- core-skills
+exclude:
+  labels_any:
+  - vision
+reps: 2
+params:
+  max_tokens: 32768
+  seed: 1000

@@ -1,0 +1,19 @@
+id: coding.lru_cache_with_ttl
+title: LRU cache with per-entry expiry
+labels:
+- coding
+- core-skills
+- python
+prompt: 'Write a class TTLLRU with constructor TTLLRU(capacity), put(key, value, now, ttl) and get(key, now). Entries
+  expire when now >= (time of the put + ttl). get returns the value, or None if missing or expired, and a successful
+  get makes the entry most recently used without extending its expiry. put on an existing key replaces value and
+  expiry and makes it most recently used. When a put of a new key finds the cache full, first remove all expired
+  entries; only if it is still full, evict the least recently used entry.
+
+
+  Use only the Python 3 standard library. Put the complete solution in one ```python code block. Do not include
+  tests or example calls in that block.'
+grader:
+  type: python_tests
+  tests: tests.py
+aka: r1_c_lru

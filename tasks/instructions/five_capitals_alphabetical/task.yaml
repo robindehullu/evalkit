@@ -1,0 +1,11 @@
+id: instructions.five_capitals_alphabetical
+title: Exactly 5 European capitals, sorted, bare lines
+labels:
+- core-skills
+- instructions
+prompt: List exactly 5 European capital cities in alphabetical order, one per line. No numbering, no bullets, no
+  other text.
+grader:
+  type: check
+  file: check.py
+aka: r1_i_cap

@@ -1,8 +1,0 @@
-id: r_banana
-title: Arrangements without adjacent letters
-labels: [reasoning, combinatorics]
-difficulty: medium
-answer_format: answer_line
-prompt: How many distinct arrangements of the letters of BANANA have no two A's next to each other?
-golden_script: golden.py
-grader: {type: exact}

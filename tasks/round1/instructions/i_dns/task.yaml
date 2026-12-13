@@ -1,9 +1,0 @@
-id: r1_i_dns
-title: h2h round 1 i_dns
-labels:
-- round1
-- instructions
-prompt: Explain what DNS is in fewer than 30 words, using all lowercase letters and no commas. Output only the explanation.
-grader:
-  type: check
-  file: check.py

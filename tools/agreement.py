@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare evalkit's grades with the legacy round-1 grades on the same answers (per task, disagreements listed)."""
+"""Compare evalkit's grades with the original round-1 grades on the same answers (per task, disagreements listed)."""
 import json
 import sys
 from pathlib import Path
@@ -11,7 +11,7 @@ from evalkit import db, report  # noqa: E402
 con = db.connect(ROOT / "data" / "evalkit.sqlite")
 rows = con.execute("""SELECT s.id, tv.task_id, c.name cfg, s.rep, g.passed legacy FROM sample s
     JOIN task_version tv ON tv.id=s.task_version_id JOIN config c ON c.id=s.config_id
-    JOIN grade g ON g.sample_id=s.id AND g.grader='legacy_h2h' WHERE s.status='ok'""").fetchall()
+    JOIN grade g ON g.sample_id=s.id AND g.grader='original_grade' WHERE s.status='ok'""").fetchall()
 prim = report.primary_grades(con, [r["id"] for r in rows])
 agree = dis = missing = 0
 for r in rows:

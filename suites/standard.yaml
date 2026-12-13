@@ -1,6 +1,0 @@
-description: Every quality task, 3 reps (reuses quick)
-include: [quick]
-select: {labels_any: [reasoning, coding, writing, knowledge]}
-reps: 3
-params: {max_tokens: 16384, seed: 42}
-exclude: {labels_any: [round1]}

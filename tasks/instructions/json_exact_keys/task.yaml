@@ -1,0 +1,11 @@
+id: instructions.json_exact_keys
+title: JSON object with exactly the keys name, age, tags
+labels:
+- core-skills
+- instructions
+prompt: Output only a JSON object with exactly the keys name, age and tags. age is an integer and tags is an array
+  of exactly 3 lowercase strings. No code fences and no other text.
+grader:
+  type: check
+  file: check.py
+aka: r1_i_json

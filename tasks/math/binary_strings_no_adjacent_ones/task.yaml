@@ -1,0 +1,16 @@
+id: math.binary_strings_no_adjacent_ones
+title: Length-15 binary strings, five 1s, none adjacent
+labels:
+- core-skills
+- math
+prompt: 'How many binary strings of length 15 contain exactly five 1s and never have two 1s next to each other?
+
+
+  Think it through, then end your reply with a final line in exactly this form:
+
+  ANSWER: <value>'
+golden: 462
+grader:
+  type: exact
+  field: answer
+aka: r1_r_binary

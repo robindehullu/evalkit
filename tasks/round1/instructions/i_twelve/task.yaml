@@ -1,9 +1,0 @@
-id: r1_i_twelve
-title: h2h round 1 i_twelve
-labels:
-- round1
-- instructions
-prompt: Describe coffee in exactly 12 words. Output only those words.
-grader:
-  type: check
-  file: check.py

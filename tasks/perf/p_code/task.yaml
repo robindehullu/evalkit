@@ -1,5 +1,0 @@
-id: p_code
-title: Speed probe - code generation
-labels: [perf]
-prompt: Write a Python function that parses an ISO-8601 duration string like 'P3DT4H5M' into total seconds, with tests.
-grader: {type: none}

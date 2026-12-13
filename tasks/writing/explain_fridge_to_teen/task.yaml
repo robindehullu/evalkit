@@ -1,0 +1,39 @@
+id: writing.explain_fridge_to_teen
+title: Explain how a refrigerator moves heat, for a teenager
+labels:
+- explanation
+- physics
+- quality
+- writing
+difficulty: easy
+prompt: Explain to a curious teenager how a refrigerator moves heat from inside to outside. About 300 words.
+golden: 'A good answer explains the vapour-compression cycle: a refrigerant evaporates in the evaporator inside
+  the fridge
+
+  and absorbs heat (latent heat of evaporation) at low pressure; the compressor raises its pressure and temperature;
+
+  in the condenser (coils at the back) it releases heat to the room and condenses; the expansion valve drops the
+
+  pressure so it cools and the cycle repeats. Heat flows from cold to hot only because work (electricity for the
+
+  compressor) is put in.
+
+  '
+grader:
+  type: judge
+  rubric: '1. Describes the refrigerant cycle with evaporation inside and condensation outside.
+
+    2. Explains that evaporation absorbs heat and condensation releases it.
+
+    3. Mentions the compressor raising pressure/temperature and the expansion step lowering it.
+
+    4. Says that moving heat from cold to hot needs work (energy input).
+
+    5. No physics errors (e.g. "cold is pumped in", fridge creates cold).
+
+    6. Suitable for a teenager and roughly 200-400 words.
+
+    Pass bar: items 1, 2, 4 and 5 met.
+
+    '
+aka: w_fridge

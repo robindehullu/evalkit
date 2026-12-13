@@ -1,0 +1,10 @@
+description: 'Speed and memory probes: 512-token answers, low reasoning effort, not graded'
+aka: perf
+select:
+  labels_any:
+  - speed
+reps: 2
+params:
+  max_tokens: 512
+  seed: 42
+  reasoning_effort: low

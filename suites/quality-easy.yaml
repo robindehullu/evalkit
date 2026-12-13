@@ -1,0 +1,13 @@
+description: pipeline-check + the easy own quality tasks, 2 reps
+aka: quick
+include:
+- pipeline-check
+select:
+  difficulty:
+  - easy
+  labels_any:
+  - quality
+reps: 2
+params:
+  max_tokens: 16384
+  seed: 42

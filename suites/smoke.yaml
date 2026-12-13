@@ -1,4 +1,0 @@
-description: One task per grader type; checks the pipeline end to end
-select: {ids: [r_div, c_iso_duration, w_fridge]}
-reps: 1
-params: {max_tokens: 16384, seed: 42}

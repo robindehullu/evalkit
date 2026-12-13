@@ -1,0 +1,17 @@
+id: math.chinese_remainder
+title: Smallest n for three remainders (CRT)
+labels:
+- core-skills
+- math
+prompt: 'What is the smallest positive integer n such that n leaves remainder 3 when divided by 7, remainder 4 when
+  divided by 11, and remainder 5 when divided by 13?
+
+
+  Think it through, then end your reply with a final line in exactly this form:
+
+  ANSWER: <value>'
+golden: 213
+grader:
+  type: exact
+  field: answer
+aka: r1_r_crt

@@ -1,8 +1,0 @@
-id: r_crt
-title: Chinese remainder
-labels: [reasoning, math]
-difficulty: easy
-answer_format: answer_line
-prompt: Find the smallest positive integer n with n mod 7 = 3, n mod 11 = 4 and n mod 13 = 5.
-golden_script: golden.py
-grader: {type: exact}

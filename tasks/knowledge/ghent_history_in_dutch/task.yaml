@@ -1,0 +1,18 @@
+id: knowledge.ghent_history_in_dutch
+title: History of Ghent, answered in Dutch
+labels:
+- dutch
+- history
+- knowledge
+- quality
+difficulty: medium
+prompt: Beschrijf in het Nederlands de geschiedenis van de stad Gent in ongeveer 250 woorden.
+grader:
+  type: judge
+  rubric: "1. Written in correct, natural Dutch (not a translation-sounding text, no English words without need).\n\
+    2. Covers the medieval period: cloth industry and Ghent as one of the largest cities of Northern Europe.\n3.\
+    \ Mentions at least two of: Charles V born in Ghent (1500) and the 1539/1540 revolt, the Pacification of\n \
+    \  Ghent (1576), the Gravensteen, the Treaty of Ghent (1814), 19th-century industrialisation (cotton, Lieven\n\
+    \   Bauwens), the university (1817).\n4. No factual errors in dates, names or events.\n5. Roughly 200-320 words.\n\
+    Pass bar: items 1, 2 and 4 met.\n"
+aka: k_gent_nl

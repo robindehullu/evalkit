@@ -1,0 +1,11 @@
+id: instructions.acrostic_poem_wave
+title: 4-line acrostic poem spelling WAVE
+labels:
+- core-skills
+- instructions
+prompt: Write a 4-line poem with no title whose lines start with the letters W, A, V and E in that order. Output
+  only the poem.
+grader:
+  type: check
+  file: check.py
+aka: r1_i_acro

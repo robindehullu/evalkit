@@ -1,0 +1,11 @@
+description: Every own quality task, 3 reps (reuses quality-easy samples)
+aka: standard
+include:
+- quality-easy
+select:
+  labels_any:
+  - quality
+reps: 3
+params:
+  max_tokens: 16384
+  seed: 42

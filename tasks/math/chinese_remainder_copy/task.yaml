@@ -1,0 +1,12 @@
+id: math.chinese_remainder_copy
+title: Copy of math.chinese_remainder, evalkit wording
+labels:
+- math
+- quality
+difficulty: easy
+answer_format: answer_line
+prompt: Find the smallest positive integer n with n mod 7 = 3, n mod 11 = 4 and n mod 13 = 5.
+golden_script: golden.py
+grader:
+  type: exact
+aka: r_crt

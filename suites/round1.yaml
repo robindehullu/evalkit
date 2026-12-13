@@ -1,4 +1,0 @@
-description: LLM round 1 (h2h.py, 2026-11-06) - 34 single-turn tasks, same prompts, seeds and limits as the original
-select: {labels_any: [round1]}
-reps: 2
-params: {max_tokens: 32768, seed: 1000}

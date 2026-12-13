@@ -1,5 +1,0 @@
-id: p_dutch
-title: Speed probe - Dutch prose
-labels: [perf, dutch]
-prompt: Beschrijf in het Nederlands de geschiedenis van de stad Gent in ongeveer 250 woorden.
-grader: {type: none}

@@ -1,0 +1,16 @@
+id: math.banana_no_adjacent_a
+title: BANANA arrangements without adjacent A's
+labels:
+- core-skills
+- math
+prompt: 'How many distinct arrangements of the letters of BANANA have no two A''s next to each other?
+
+
+  Think it through, then end your reply with a final line in exactly this form:
+
+  ANSWER: <value>'
+golden: 12
+grader:
+  type: exact
+  field: answer
+aka: r1_r_banana

@@ -1,0 +1,8 @@
+id: speed.generate_english_prose
+title: 'Speed probe: English prose'
+labels:
+- speed
+prompt: Explain to a curious teenager how a refrigerator moves heat from inside to outside. About 300 words.
+grader:
+  type: none
+aka: p_prose
