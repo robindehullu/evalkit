@@ -138,7 +138,7 @@ def main(argv=None):
         import shutil
         ds = shutil.which("datasette") or str(Path(sys.executable).parent / "datasette")
         print(f"Datasette on http://127.0.0.1:{a.port}  (from another machine: ssh -L {a.port}:127.0.0.1:{a.port} desktop)")
-        os.execv(ds, [ds, "serve", str(R / "data" / "evalkit.sqlite"), "-i", "--host", "127.0.0.1",
+        os.execv(ds, [ds, "serve", str(R / "data" / "evalkit.sqlite"), "--host", "127.0.0.1",
                       "--port", str(a.port), "--setting", "max_returned_rows", "5000"])
     elif a.cmd == "judge":
         from .graders import cc_judge as CC
