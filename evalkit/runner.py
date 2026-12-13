@@ -188,6 +188,15 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     return run_id
 
 
+def split_think(content, reasoning):
+    """Servers that do not know a model's template leave '<think>...</think>' in the content. Move it to
+    reasoning so graders see only the answer (the raw response is stored unchanged)."""
+    if not reasoning and content and "</think>" in content:
+        head, _, tail = content.rpartition("</think>")
+        return tail.strip(), head.replace("<think>", "", 1).strip()
+    return content, reasoning
+
+
 def _one(con, srv, run_id, config_id, tv, spec, params, ph, rep) -> int:
     body = build_request(tv, spec, params)
     sampler = Sampler(srv.proc.pid if srv.proc else None)
@@ -199,8 +208,9 @@ def _one(con, srv, run_id, config_id, tv, spec, params, ph, rep) -> int:
         r = srv.chat(body, timeout=json.loads(tv["spec"]).get("limits", {}).get("timeout_s", 3600))
         msg = r["choices"][0]["message"]
         tm, us = r.get("timings", {}), r.get("usage", {})
-        row.update(status="ok", response=db.jdump(r), content=msg.get("content"),
-                   reasoning=msg.get("reasoning_content"), finish_reason=r["choices"][0].get("finish_reason"),
+        content, reasoning = split_think(msg.get("content"), msg.get("reasoning_content"))
+        row.update(status="ok", response=db.jdump(r), content=content,
+                   reasoning=reasoning, finish_reason=r["choices"][0].get("finish_reason"),
                    prompt_tokens=tm.get("prompt_n", us.get("prompt_tokens")),
                    gen_tokens=tm.get("predicted_n", us.get("completion_tokens")),
                    prompt_tps=tm.get("prompt_per_second"), gen_tps=tm.get("predicted_per_second"),
