@@ -112,7 +112,7 @@ class Server:
         return _post(self.url, body, timeout)
 
 
-def build_request(tv, spec, params) -> dict:
+def build_request(tv, spec, params, rep=1) -> dict:
     msgs = []
     if tv["system"]:
         msgs.append({"role": "system", "content": tv["system"]})
@@ -120,7 +120,7 @@ def build_request(tv, spec, params) -> dict:
     tspec = json.loads(tv["spec"])
     limits = tspec.get("limits", {})
     body = {"messages": msgs, "max_tokens": min(params["max_tokens"], limits.get("max_tokens", 10**9)),
-            "seed": params.get("seed"), **spec.get("sampling", {}), **params.get("sampling", {}),
+            "seed": None if params.get("seed") is None else params["seed"] + rep - 1,   # one seed per rep **spec.get("sampling", {}), **params.get("sampling", {}),
             **spec.get("request_extra", {})}
     if params.get("reasoning_effort"):
         body["chat_template_kwargs"] = {**body.get("chat_template_kwargs", {}),
@@ -199,7 +199,7 @@ def split_think(content, reasoning):
 
 
 def _one(con, srv, run_id, config_id, tv, spec, params, ph, rep) -> int:
-    body = build_request(tv, spec, params)
+    body = build_request(tv, spec, params, rep)
     sampler = Sampler(srv.proc.pid if srv.proc else None)
     sampler.start()
     t0 = time.time()

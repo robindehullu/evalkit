@@ -16,7 +16,27 @@ def answer_of(sample, tv, gspec) -> str | None:
     if field == "content":
         return content
     m = ANS.findall(content)
-    return m[-1] if m else None
+    if m:
+        return m[-1]
+    return last_boxed(content)   # fallback; the grade records the format via answer_format()
+
+
+def last_boxed(text: str) -> str | None:
+    """Contents of the last \\boxed{...}, with nested braces."""
+    i = text.rfind("\\boxed{")
+    if i < 0:
+        return None
+    j, depth = i + len("\\boxed{"), 1
+    for k in range(j, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[k], 0)
+        if depth == 0:
+            return text[j:k]
+    return None
+
+
+def answer_format(sample) -> str:
+    content = sample["content"] or ""
+    return "answer_line" if ANS.findall(content) else ("boxed" if last_boxed(content) is not None else "none")
 
 
 def norm(x) -> str:
@@ -48,7 +68,7 @@ def exact(sample, tv, gspec, golden):
     if not ok:  # 42 == 42.0
         na = to_num(ans)
         ok = na is not None and any(to_num(g) == na for g in accepted if to_num(g) is not None)
-    return float(ok), ok, {"answer": ans, "golden": golden}
+    return float(ok), ok, {"answer": ans, "golden": golden, "format": answer_format(sample)}
 
 
 def numeric(sample, tv, gspec, golden):
