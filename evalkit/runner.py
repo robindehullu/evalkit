@@ -123,7 +123,8 @@ def build_request(tv, spec, params) -> dict:
             "seed": params.get("seed"), **spec.get("sampling", {}), **params.get("sampling", {}),
             **spec.get("request_extra", {})}
     if params.get("reasoning_effort"):
-        body["chat_template_kwargs"] = {"reasoning_effort": params["reasoning_effort"]}
+        body["chat_template_kwargs"] = {**body.get("chat_template_kwargs", {}),
+                                        "reasoning_effort": params["reasoning_effort"]}
     return {k: v for k, v in body.items() if v is not None}
 
 
