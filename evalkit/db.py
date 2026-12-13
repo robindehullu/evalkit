@@ -141,6 +141,9 @@ CREATE TABLE IF NOT EXISTS suite (
 CREATE TABLE IF NOT EXISTS suite_version (        -- exact question versions + reps + params
   id INTEGER PRIMARY KEY, suite TEXT NOT NULL, version INTEGER NOT NULL, hash TEXT NOT NULL UNIQUE, reps INTEGER,
   params TEXT, params_hash TEXT, n_tasks INTEGER, created_at REAL NOT NULL, note TEXT, UNIQUE (suite, version));
+CREATE TABLE IF NOT EXISTS suite_member (        -- collections: which suites they combine, in order
+  collection TEXT NOT NULL, position INTEGER NOT NULL, member TEXT NOT NULL,
+  PRIMARY KEY (collection, position));
 CREATE TABLE IF NOT EXISTS suite_version_task (
   suite_version_id INTEGER NOT NULL REFERENCES suite_version(id),
   task_version_id INTEGER NOT NULL REFERENCES task_version(id), PRIMARY KEY (suite_version_id, task_version_id));
@@ -195,7 +198,8 @@ def config_hash(spec: dict) -> str:
 
 
 NEW_COLUMNS = {
-    "run": [("suite_version_id", "INTEGER REFERENCES suite_version(id)")],
+    "run": [("suite_version_id", "INTEGER REFERENCES suite_version(id)"), ("collection", "TEXT")],
+    "suite": [("kind", "TEXT NOT NULL DEFAULT 'suite'")],
     "sample": [("gpu_power_avg_w", "REAL"), ("gpu_power_peak_w", "REAL"), ("gpu_energy_j", "REAL"),
                ("gpu_temp_peak_c", "INTEGER"), ("gpu_util_avg_pct", "REAL"), ("gpu_clock_avg_mhz", "REAL"),
                ("cpu_util_avg_pct", "REAL"), ("ram_used_peak_mib", "INTEGER")],

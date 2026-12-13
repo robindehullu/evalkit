@@ -1,0 +1,4 @@
+description: "core-skills block: 3 logic, time and letter-counting puzzles"
+select: {labels_all: [core-skills, reasoning]}
+reps: 2
+params: {max_tokens: 32768, seed: 1000}

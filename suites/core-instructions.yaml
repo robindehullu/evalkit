@@ -1,0 +1,4 @@
+description: "core-skills block: 6 format and wording constraints, checked by script"
+select: {labels_all: [core-skills, instructions]}
+reps: 2
+params: {max_tokens: 32768, seed: 1000}

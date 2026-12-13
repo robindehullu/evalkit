@@ -176,7 +176,7 @@ def build_request(tv, spec, params, rep=1) -> dict:
 
 
 def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=False, notes=None,
-        auto_grade=True):
+        auto_grade=True, collection=None):
     from . import catalog
     current = tasks.sync(con, root)
     catalog.sync_all(con, root, current)
@@ -211,10 +211,10 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
                             capture_output=True, text=True).stdout.strip() or None
     run_id = con.execute(
-        "INSERT INTO run(suite, suite_spec, suite_version_id, config_id, environment_id, params_hash, argv,"
-        " evalkit_commit, started_at, notes) VALUES (?,?,?,?,?,?,?,?,?,?)",
-        (suite_name, db.jdump({**suite, "reps": reps}), suite_version_id, config_id, env_id, ph, db.jdump(sys.argv),
-         commit, time.time(), notes)).lastrowid
+        "INSERT INTO run(suite, suite_spec, suite_version_id, collection, config_id, environment_id, params_hash,"
+        " argv, evalkit_commit, started_at, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (suite_name, db.jdump({**suite, "reps": reps}), suite_version_id, collection, config_id, env_id, ph,
+         db.jdump(sys.argv), commit, time.time(), notes)).lastrowid
     con.commit()
     status = "failed"
     try:

@@ -46,6 +46,23 @@ Then `evalkit sync`. Editing any file in the folder makes a new task version; ol
   The API judge (`evalkit grade --judge`) still exists but is not used.
 - Grades are append-only. To correct one, add a row with grader_version `<old>+fixN`; the latest row wins.
 
+## Suites, blocks and collections
+
+Keep suites small: a block is one coherent set of tasks with fixed reps and params (`core-math`, `core-honesty`,
+`hard-coding-64k`). A collection combines suites without changing them:
+
+```yaml
+# suites/everything-text.yaml
+description: Every graded suite a text-only model can run
+collection: [core-skills-text, quality-all, hard-coding]   # suites or other collections
+```
+
+`evalkit run -s <collection> -c <config>` runs each member with its own settings (one run row per member, tagged
+with the collection) and reports them pooled; `evalkit report -s <collection> --by suite` shows each member.
+Because members keep their params, every answer is shared by all suites and collections that contain it, so a new
+collection costs nothing to report on and only runs what is missing. `evalkit list suites` shows both kinds.
+Use `include` only to build a block from other blocks with the same params.
+
 ## The November head-to-head in evalkit
 
 - `core-skills` (was round 1): 34 tasks generated from `~/bench/llm-eval/h2h.py` by `tools/history/h2h_round1.py`.

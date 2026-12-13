@@ -29,6 +29,10 @@ SELECT sv.id AS suite_version_id, sv.suite, sv.version AS suite_version, s.descr
        s.aka AS suite_aka, (s.current_version_id = sv.id) AS is_current, sv.reps, sv.params, sv.params_hash,
        sv.n_tasks, sv.note, sv.created_at AS suite_version_created_at
 FROM suite_version sv LEFT JOIN suite s ON s.name = sv.suite""",
+    "dim_collection": """
+SELECT sm.collection, c.description AS collection_description, sm.position, sm.member AS suite,
+       m.current_version_id AS suite_version_id
+FROM suite_member sm JOIN suite c ON c.name = sm.collection JOIN suite m ON m.name = sm.member""",
     "dim_environment": """
 SELECT e.id AS environment_id, json_extract(e.spec, '$.hostname') AS hostname, json_extract(e.spec, '$.kernel') AS kernel,
        json_extract(e.spec, '$.cpu') AS cpu, json_extract(e.spec, '$.mem_gib') AS mem_gib,
@@ -57,7 +61,7 @@ JOIN v_grade_latest g ON g.id = (
          ON json_extract(j.value, '$.type') = g2.grader
   WHERE g2.sample_id = s.id AND j.key IS NOT NULL ORDER BY j.key LIMIT 1)""",
     "fact_answer": """
-SELECT s.id AS sample_id, s.run_id, r.suite, r.suite_version_id, s.config_id, c.name AS config, ci.model_id,
+SELECT s.id AS sample_id, s.run_id, r.suite, r.collection, r.suite_version_id, s.config_id, c.name AS config, ci.model_id,
        r.environment_id, s.task_version_id, tv.task_id, t.category, s.rep, s.params_hash, s.status, s.error,
        date(s.started_at, 'unixepoch', 'localtime') AS day, s.started_at, s.wall_s,
        s.prompt_tokens, s.gen_tokens, s.prompt_tps, s.gen_tps, s.finish_reason,
@@ -83,7 +87,7 @@ SELECT g.id AS grade_id, g.sample_id, s.run_id, s.config_id, s.task_version_id, 
        g.details
 FROM grade g JOIN sample s ON s.id = g.sample_id JOIN task_version tv ON tv.id = s.task_version_id""",
     "fact_run": """
-SELECT r.id AS run_id, r.suite, r.suite_version_id, r.config_id, c.name AS config, r.environment_id, r.params_hash,
+SELECT r.id AS run_id, r.suite, r.collection, r.suite_version_id, r.config_id, c.name AS config, r.environment_id, r.params_hash,
        r.status, r.evalkit_commit, r.notes, date(r.started_at, 'unixepoch', 'localtime') AS day, r.started_at,
        r.finished_at, r.finished_at - r.started_at AS duration_s, r.load_s,
        COUNT(s.id) AS samples, SUM(s.status = 'ok') AS samples_ok, SUM(s.gen_tokens) AS gen_tokens,

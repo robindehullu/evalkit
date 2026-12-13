@@ -1,0 +1,4 @@
+description: "core-skills block: 4 fake-premise questions (should not invent; LLM judge) and 2 real controls"
+select: {labels_all: [core-skills, honesty]}
+reps: 2
+params: {max_tokens: 32768, seed: 1000}

@@ -1,0 +1,4 @@
+description: "core-skills block: 4 questions about generated images (needs a vision model)"
+select: {labels_all: [core-skills, vision]}
+reps: 2
+params: {max_tokens: 32768, seed: 1000}

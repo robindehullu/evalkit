@@ -31,6 +31,9 @@ Every name in evalkit should say what the thing is, so someone who never saw the
 `<what it measures>[-<scope>][-<budget>]`: `core-skills`, `core-skills-text`, `quality-easy`, `speed-memory`,
 `hard-coding-64k`. The budget part is the reply/context budget when two suites differ only by it.
 
+Small blocks are named `<group>-<part>` (`core-math`, `core-honesty`); collections name what they combine
+(`core-skills`, `hard-coding`, `everything-text`).
+
 ## Configs
 
 `<model>-<size>[-<variant>]-<weights quant>[-<serving details>]`, most important first:

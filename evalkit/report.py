@@ -35,8 +35,15 @@ def fmt(x, nd=2):
     return "-" if x is None else (f"{x:.{nd}f}" if isinstance(x, float) else str(x))
 
 
-def report(con, suite: dict, config_names=None, by=None, all_versions=False):
-    rows = samples_for(con, suite, config_names, all_versions)
+def report(con, suite, config_names=None, by=None, all_versions=False, title=None):
+    """suite: one resolved suite, or a list of them (a collection's parts; answers are pooled, each once)."""
+    ps = suite if isinstance(suite, list) else [suite]
+    rows, seen = [], set()
+    for p in ps:
+        for r in samples_for(con, p, config_names, all_versions):
+            if r["id"] not in seen:
+                seen.add(r["id"])
+                rows.append({**dict(r), "suite": p["name"]})
     if not rows:
         print("no samples for this suite/params yet")
         return
@@ -48,9 +55,13 @@ def report(con, suite: dict, config_names=None, by=None, all_versions=False):
             keys = json.loads(r["labels"]) or ["(none)"]
         elif by == "task":
             keys = [r["task_id"]]
+        elif by == "suite":
+            keys = [r["suite"]]
+        elif by == "category":
+            keys = [r["task_id"].split(".", 1)[0]]
         for k in keys:
             groups[(r["config"], k)].append(r)
-    n_tasks = len(suite["task_ids"])
+    n_tasks = len({t for p in ps for t in p["task_ids"]})
     hdr = ["config", by or "", "samples", "graded", "score", "pass%", "gen tok/s", "tokens", "draft acc%", "VRAM MiB"]
     lines = [hdr]
     for (cfg, k), rs in sorted(groups.items(), key=lambda x: (x[0][0], str(x[0][1]))):
@@ -64,7 +75,10 @@ def report(con, suite: dict, config_names=None, by=None, all_versions=False):
                       fmt(100 * mean(acc) if acc else None, 0),
                       fmt(max((r["vram_peak_mib"] or 0) for r in rs) or None)])
     widths = [max(len(str(l[i])) for l in lines) for i in range(len(hdr))]
-    print(f"suite {suite['name']}: {n_tasks} tasks x {suite['reps']} reps, params {suite['params_hash']}")
+    if len(ps) == 1 and not title:
+        print(f"suite {ps[0]['name']}: {n_tasks} tasks x {ps[0]['reps']} reps, params {ps[0]['params_hash']}")
+    else:
+        print(f"collection {title}: {n_tasks} tasks from " + ", ".join(f"{p['name']} ({len(p['task_ids'])}x{p['reps']})" for p in ps))
     for i, l in enumerate(lines):
         print("  ".join(str(c).ljust(w) for c, w in zip(l, widths)).rstrip())
         if i == 0:

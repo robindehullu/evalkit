@@ -19,8 +19,8 @@ def con_():
 
 def suite_samples(con, suite_name, config=None):
     r = root()
-    s = suites.resolve(suite_name, suites.load_all(r), tasks.discover(r))
-    return [x["id"] for x in report.samples_for(con, s, [config] if config else None)]
+    ps = suites.parts(suite_name, suites.load_all(r), tasks.discover(r))
+    return list(dict.fromkeys(x["id"] for p in ps for x in report.samples_for(con, p, [config] if config else None)))
 
 
 def all_samples(con):
@@ -50,7 +50,7 @@ def main(argv=None):
     h = sp.add_parser("human", help="grade samples by hand"); h.add_argument("-s", "--suite")
     h.add_argument("--task")
     rp = sp.add_parser("report"); rp.add_argument("-s", "--suite", required=True)
-    rp.add_argument("-c", "--config", action="append"); rp.add_argument("--by", choices=["label", "task"])
+    rp.add_argument("-c", "--config", action="append"); rp.add_argument("--by", choices=["label", "task", "category", "suite"])
     rp.add_argument("--all-versions", action="store_true")
     jd = sp.add_parser("judge", help="LLM judging through a Claude Code session (no API key)")
     jd.add_argument("action", choices=["status", "export", "import"]); jd.add_argument("batch", nargs="?")
@@ -77,7 +77,7 @@ def main(argv=None):
         if a.what == "tasks":
             ts = tasks.discover(R)
             if a.suite:
-                ids = set(suites.resolve(a.suite, suites.load_all(R), ts)["task_ids"])
+                ids = {t for p in suites.parts(a.suite, suites.load_all(R), ts) for t in p["task_ids"]}
                 ts = [t for t in ts if t["task_id"] in ids]
             for t in ts:
                 gr = t["spec"]["grader"]
@@ -85,23 +85,34 @@ def main(argv=None):
                 print(f"{t['task_id']:28} {t['difficulty'] or '':7} {gr:16} {','.join(t['labels'])}")
         elif a.what == "suites":
             ts = tasks.discover(R)
-            for name, s in suites.load_all(R).items():
-                rs = suites.resolve(name, suites.load_all(R), ts)
-                print(f"{name:16} {len(rs['task_ids']):3} tasks x {rs['reps']} reps  params {rs['params_hash']}  "
+            defs = suites.load_all(R)
+            for name, s in sorted(defs.items(), key=lambda x: (suites.is_collection(x[0], defs), x[0])):
+                if suites.is_collection(name, defs):
+                    ps = suites.parts(name, defs, ts)
+                    n = len({t for p in ps for t in p["task_ids"]})
+                    print(f"{name:24} collection, {n:3} tasks: {' + '.join(p['name'] for p in ps)}  {s.get('description', '')}")
+                    continue
+                rs = suites.resolve(name, defs, ts)
+                print(f"{name:24} {len(rs['task_ids']):3} tasks x {rs['reps']} reps  params {rs['params_hash']}  "
                       f"{s.get('description', '')}")
         elif a.what == "configs":
             for name, c in configs.load_all(R).items():
                 print(f"{name:24} {c['endpoint']['type']:13} {c.get('description', '')}")
         else:
-            for x in con.execute("SELECT r.id, r.suite, c.name, r.status, datetime(r.started_at,'unixepoch','localtime') t,"
+            for x in con.execute("SELECT r.id, r.suite, r.collection, c.name, r.status, datetime(r.started_at,'unixepoch','localtime') t,"
                                  " (SELECT COUNT(*) FROM sample WHERE run_id=r.id) n FROM run r JOIN config c ON c.id=r.config_id"
                                  " ORDER BY r.id DESC LIMIT 30"):
-                print(f"{x['id']:4} {x['t']} {x['suite']:14} {x['name']:24} {x['status']:11} {x['n']} samples")
+                print(f"{x['id']:4} {x['t']} {x['suite'] + (' (' + x['collection'] + ')' if x['collection'] else ''):30} {x['name']:24} {x['status']:11} {x['n']} samples")
     elif a.cmd == "run":
-        runner.run(con, R, a.suite, a.config, reps=a.reps, dry_run=a.dry_run, notes=a.notes, auto_grade=not a.no_grade)
+        defs = suites.load_all(R)
+        coll = a.suite if suites.is_collection(a.suite, defs) else None
+        for m in suites.members(a.suite, defs):   # a plain suite is its own only member
+            if coll:
+                print(f"--- collection {coll}: {m}", flush=True)
+            runner.run(con, R, m, a.config, reps=a.reps, dry_run=a.dry_run, notes=a.notes,
+                       auto_grade=not a.no_grade, collection=coll)
         if not a.dry_run:
-            s = suites.resolve(a.suite, suites.load_all(R), tasks.discover(R))
-            report.report(con, s, [a.config])
+            report.report(con, suites.parts(a.suite, defs, tasks.discover(R)), [a.config], title=coll)
     elif a.cmd in ("grade", "regrade"):
         ids = suite_samples(con, a.suite, a.config) if a.suite else all_samples(con)
         jo = {"model": a.judge_model, "effort": a.judge_effort, "concurrency": getattr(a, "concurrency", None)}
@@ -140,8 +151,9 @@ def main(argv=None):
             if ans:
                 graders.store_human(con, sid, float(ans), input("note > ").strip() or None)
     elif a.cmd == "report":
-        s = suites.resolve(a.suite, suites.load_all(R), tasks.discover(R))
-        report.report(con, s, a.config, a.by, a.all_versions)
+        defs = suites.load_all(R)
+        report.report(con, suites.parts(a.suite, defs, tasks.discover(R)), a.config, a.by, a.all_versions,
+                      title=a.suite if suites.is_collection(a.suite, defs) else None)
     elif a.cmd == "ui":
         import shutil
         ds = shutil.which("datasette") or str(Path(sys.executable).parent / "datasette")

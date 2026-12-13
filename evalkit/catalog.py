@@ -111,12 +111,22 @@ def suite_version_id(con, s: dict, tv_ids: list[int]) -> int:
 
 def sync_suites(con, root: Path, all_tasks: list[dict], current: dict):
     defs = suites.load_all(root)
+    con.execute("DELETE FROM suite_member")
     for name, d in defs.items():
+        if suites.is_collection(name, defs):
+            con.execute("INSERT INTO suite(name, description, aka, current_version_id, kind) VALUES (?,?,?,NULL,"
+                        "'collection') ON CONFLICT(name) DO UPDATE SET description=excluded.description,"
+                        " aka=excluded.aka, current_version_id=NULL, kind='collection'",
+                        (name, d.get("description"), d.get("aka")))
+            con.executemany("INSERT INTO suite_member(collection, position, member) VALUES (?,?,?)",
+                            [(name, i, m) for i, m in enumerate(suites.members(name, defs), 1)])
+            continue
         s = suites.resolve(name, defs, all_tasks)
         svid = suite_version_id(con, s, [current[t] for t in s["task_ids"]])
         con.execute("INSERT INTO suite(name, description, aka, current_version_id) VALUES (?,?,?,?)"
                     " ON CONFLICT(name) DO UPDATE SET description=excluded.description, aka=excluded.aka,"
-                    " current_version_id=excluded.current_version_id", (name, d.get("description"), d.get("aka"), svid))
+                    " current_version_id=excluded.current_version_id, kind='suite'",
+                    (name, d.get("description"), d.get("aka"), svid))
 
 
 def sync_all(con, root: Path, current: dict | None = None):

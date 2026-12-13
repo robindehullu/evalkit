@@ -1,0 +1,4 @@
+description: "core-skills block: 8 short Python functions checked by tests"
+select: {labels_all: [core-skills, coding]}
+reps: 2
+params: {max_tokens: 32768, seed: 1000}

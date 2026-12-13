@@ -1,10 +1,3 @@
-description: '34 short single-turn tasks: math, reasoning, coding, instructions, honesty, vision (the November head-to-head
-  round 1, same prompts, seeds and limits)'
+description: "34 short single-turn tasks in six blocks: math, reasoning, coding, instructions, honesty, vision (the November head-to-head round 1, same prompts, seeds and limits)"
 aka: round1
-select:
-  labels_any:
-  - core-skills
-reps: 2
-params:
-  max_tokens: 32768
-  seed: 1000
+collection: [core-math, core-reasoning, core-coding, core-instructions, core-honesty, core-vision]

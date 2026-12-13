@@ -32,7 +32,20 @@ def check(root: Path) -> list[str]:
             errs.append(f"task {tid}: needs a descriptive title")
         if cat not in t["labels"]:
             errs.append(f"task {tid}: labels should include its category {cat}")
-    for name, s in suites.load_all(root).items():
+    defs = suites.load_all(root)
+    for name, s in defs.items():
+        if "collection" in s:
+            bad = [m for m in s["collection"] if m not in defs]
+            if bad:
+                errs.append(f"collection {name}: unknown members {bad}")
+            elif set(s) - {"collection", "description", "aka", "name"}:
+                errs.append(f"collection {name}: only collection, description and aka are allowed "
+                            f"(members keep their own reps and params)")
+            else:
+                try:
+                    suites.members(name, defs)
+                except ValueError as e:
+                    errs.append(str(e))
         if not NAME.match(name) or HISTORY.search(name):
             errs.append(f"suite {name}: lowercase words joined by '-', naming the content")
         if not s.get("description"):

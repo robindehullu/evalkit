@@ -34,6 +34,7 @@ erDiagram
 | `dim_config` | config (exact setup) | model, quant, variant, engine + build, context, sampling, imported or not |
 | `dim_task` / `dim_task_version` | question / one version of it | category, title, old name (`aka`), prompt, reference answer, grader spec, harness |
 | `dim_suite_version` | exact question set | suite, version, description, reps, generation params, number of questions |
+| `dim_collection` | collection member | collection, position, member suite and its current version |
 | `dim_environment` | machine state | host, kernel, CPU, RAM, GPU, driver, power limit, CUDA |
 | `dim_grader` | grader version | grader kind: automatic, llm, human, imported |
 | `dim_date` | day | week, month |
@@ -47,10 +48,11 @@ the same rule `evalkit report` uses.
 |---|---|
 | `sample` | every answer: request, raw response, answer, reasoning, timings, resource measurements, `extra` (harness records) |
 | `grade` | every grade (deterministic, judge, human, imported original) with its grader version |
-| `run` | one `evalkit run` (or an import): suite, `suite_version_id`, config, environment, argv, git commit |
+| `run` | one `evalkit run` of one plain suite (or an import): suite, `suite_version_id`, `collection` (when started through one), config, environment, argv, git commit |
 | `task_version` | a question's full content at one version (all files, prompt, reference answer); hash = content without names |
 | `task`, `category`, `task_label` | the question, its category and labels (current names) |
-| `suite`, `suite_version`, `suite_version_task` | a suite, each exact set of question versions + params it has had, and the link to those questions |
+| `suite`, `suite_version`, `suite_version_task` | a suite (`kind` suite or collection), each exact set of question versions + params it has had, and the link to those questions |
+| `suite_member` | the member suites of each collection, in order |
 | `config`, `config_info` | the exact setup (resolved spec incl. model file hashes, server build, argv) and what it is (model, quant, variant, engine) |
 | `model`, `developer` | from `models.yaml` |
 | `environment` | hardware/OS/driver snapshot per run |

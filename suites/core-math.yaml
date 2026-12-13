@@ -1,0 +1,4 @@
+description: "core-skills block: 7 exact-answer math and counting problems"
+select: {labels_all: [core-skills, math]}
+reps: 2
+params: {max_tokens: 32768, seed: 1000}
