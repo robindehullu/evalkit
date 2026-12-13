@@ -50,6 +50,26 @@ print(json.dumps({"results": res}))
 '''
 
 
+def strip_main(code: str) -> str:
+    """Drop top-level `if __name__ == "__main__":` blocks: they never run when the tests import solution.py,
+    so their imports (doctest, sys, ...) must not fail the allow-list."""
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return code   # check() reports it
+    def is_main(n):
+        t = getattr(n, "test", None)
+        return (isinstance(n, ast.If) and isinstance(t, ast.Compare) and isinstance(t.left, ast.Name)
+                and t.left.id == "__name__" and len(t.comparators) == 1
+                and isinstance(t.comparators[0], ast.Constant) and t.comparators[0].value == "__main__")
+    if not any(is_main(n) for n in tree.body):
+        return code
+    lines = code.splitlines(keepends=True)
+    for n in reversed([n for n in tree.body if is_main(n)]):
+        del lines[n.lineno - 1:n.end_lineno]
+    return "".join(lines)
+
+
 def check(code: str, extra_allow=()) -> str | None:
     try:
         tree = ast.parse(code)
@@ -87,6 +107,7 @@ def python_tests(sample, tv, gspec, golden):
     if not blocks:
         return 0.0, False, {"error": "no python code block"}
     code = blocks[-1]
+    code = strip_main(code)
     why = check(code, gspec.get("allow_imports", ()))
     if why:
         return 0.0, False, {"error": f"refused: {why}"}
