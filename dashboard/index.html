@@ -50,14 +50,14 @@ function hbars(items,{max=null,fmtv=x=>fmt(x,1),color=i=>C[0]}={}){const m=max??
  return items.map((it,i)=>`<div style="display:grid;grid-template-columns:minmax(120px,34%) 1fr 64px;gap:8px;align-items:center;margin:5px 0">
  <span title="${esc(it.k)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.k)}</span>
  <div class="bar" style="height:12px"><i style="width:${100*(it.v||0)/m}%;background:${color(i,it)}"></i></div><span class="n" style="text-align:right">${fmtv(it.v)}</span></div>`).join("")}
-function line(series,{h=200,yfmt=x=>fmt(x),labels=[]}={}){const W=640,H=h,p=[34,10,22,44];const all=series.flatMap(s=>s.pts.map(p=>p[1]||0));
- const n=Math.max(...series.map(s=>s.pts.length),1),ym=Math.max(...all,1e-9),X=i=>p[3]+(W-p[1]-p[3])*(n<2?.5:i/(n-1)),Y=v=>H-p[2]-(H-p[0]-p[2])*(v||0)/ym;
+function line(series,{h=200,yfmt=x=>fmt(x),labels=[],ymax=null,colors=C}={}){const W=640,H=h,p=[34,10,22,44];const all=series.flatMap(s=>s.pts.map(p=>p[1]||0));
+ const n=Math.max(...series.map(s=>s.pts.length),1),ym=ymax??Math.max(...all,1e-9),X=i=>p[3]+(W-p[1]-p[3])*(n<2?.5:i/(n-1)),Y=v=>H-p[2]-(H-p[0]-p[2])*(v||0)/ym;
  let g="";for(let k=0;k<=4;k++){const v=ym*k/4;g+=`<line x1="${p[3]}" x2="${W-p[1]}" y1="${Y(v)}" y2="${Y(v)}" stroke="#262c38"/><text x="${p[3]-6}" y="${Y(v)+4}" text-anchor="end">${yfmt(v)}</text>`}
  const step=Math.ceil(labels.length/8);labels.forEach((l,i)=>{if(i%step==0)g+=`<text x="${X(i)}" y="${H-6}" text-anchor="middle">${esc(l)}</text>`});
  series.forEach((s,j)=>{const d=s.pts.map((q,i)=>`${i?"L":"M"}${X(i).toFixed(1)} ${Y(q[1]).toFixed(1)}`).join(" ");
-  if(s.area)g+=`<path d="${d} L${X(s.pts.length-1)} ${Y(0)} L${X(0)} ${Y(0)}Z" fill="${C[j]}" opacity=".15"/>`;
-  g+=`<path d="${d}" stroke="${C[j]}" stroke-width="2" fill="none"/>`+s.pts.map((q,i)=>`<circle cx="${X(i)}" cy="${Y(q[1])}" r="3" fill="${C[j]}"><title>${esc(s.name)} ${esc(labels[i]||"")}: ${yfmt(q[1])}</title></circle>`).join("")});
- return `<svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg>`+(series.length>1?`<div class="tag">${series.map((s,j)=>`<span style="color:${C[j]}">●</span> ${esc(s.name)}`).join(" &nbsp; ")}</div>`:"")}
+  if(s.area)g+=`<path d="${d} L${X(s.pts.length-1)} ${Y(0)} L${X(0)} ${Y(0)}Z" fill="${colors[j]}" opacity=".15"/>`;
+  g+=`<path d="${d}" stroke="${colors[j]}" stroke-width="2" fill="none"/>`+s.pts.map((q,i)=>`<circle cx="${X(i)}" cy="${Y(q[1])}" r="3" fill="${colors[j]}"><title>${esc(s.name)} ${esc(labels[i]||"")}: ${yfmt(q[1])}</title></circle>`).join("")});
+ return `<svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg>`+(series.length>1?`<div class="tag">${series.map((s,j)=>`<span style="color:${colors[j]}">●</span> ${esc(s.name)}`).join(" &nbsp; ")}</div>`:"")}
 function vbars(items,{h=200,yfmt=x=>fmt(x)}={}){const W=640,H=h,p=[14,10,22,44],ym=Math.max(...items.map(i=>i.v||0),1e-9),bw=(W-p[1]-p[3])/Math.max(items.length,1);
  let g="";for(let k=0;k<=4;k++){const v=ym*k/4,y=H-p[2]-(H-p[0]-p[2])*k/4;g+=`<line x1="${p[3]}" x2="${W-p[1]}" y1="${y}" y2="${y}" stroke="#262c38"/><text x="${p[3]-6}" y="${y+4}" text-anchor="end">${yfmt(v)}</text>`}
  const step=Math.ceil(items.length/10);items.forEach((it,i)=>{const bh=(H-p[0]-p[2])*(it.v||0)/ym,x=p[3]+i*bw;
@@ -112,7 +112,8 @@ async function loadLive(){const [d,hs]=await Promise.all([api("/api/live"),api("
  ${card("Last answer speed",gauge(lastTps,250,"gen","tok/s",2,2))}${card("Disks",m.disks.map(x=>`<div style="margin:6px 0"><span class="tag">${x.path} — ${fmt(x.used)} / ${fmt(x.total)} GiB</span><div class="bar"><i style="width:${100*x.used/x.total}%"></i></div></div>`).join(""))}
  </div><div class="grid g2" style="margin-top:16px">
  ${card(`Machine history <select id="rangesel" style="float:right;margin-top:-4px">${Object.entries(RANGES).map(([k,l])=>`<option value="${k}" ${k==range?"selected":""}>${l}</option>`).join("")}</select>`,
-  P.length?line([{name:"GPU util %",pts:P.map((q,i)=>[i,q.util]),area:true},{name:"GPU power W",pts:P.map((q,i)=>[i,q.power])},{name:"GPU temp °C",pts:P.map((q,i)=>[i,q.temp])},{name:"CPU %",pts:P.map((q,i)=>[i,q.cpu])}],{h:190,labels:P.map(q=>tl(q.t))})
+  P.length?`<div class="tag">load and temperature (0–100)</div>`+line([{name:"GPU util %",pts:P.map((q,i)=>[i,q.util]),area:true},{name:"CPU %",pts:P.map((q,i)=>[i,q.cpu])},{name:"GPU temp °C",pts:P.map((q,i)=>[i,q.temp])}],{h:150,ymax:100,labels:P.map(q=>tl(q.t)),colors:[C[0],C[3],C[2]]})
+   +`<div class="tag" style="margin-top:10px">GPU power (W)</div>`+line([{name:"average W",pts:P.map((q,i)=>[i,q.power]),area:true},{name:"peak W",pts:P.map((q,i)=>[i,q.power_max])}],{h:120,ymax:Math.max(g.power_limit||0,...P.map(q=>q.power_max||0)),labels:P.map(q=>tl(q.t)),colors:[C[1],"#2a7a5a"]})
   :`<span class="muted">No samples yet for this range; the server records every 5 s.</span>`)}
  ${card(`${g.name||"GPU"} · ${fmt(g.clock)} MHz · fan ${fmt(g.fan)}%`,`<div class="tag">processes</div><pre data-keep="procs">${esc(m.procs.join("\n")||"no evalkit or model server running")}</pre>`)}
  </div>`;
