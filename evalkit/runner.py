@@ -14,21 +14,50 @@ from . import configs, db, graders, suites, tasks
 
 
 class Sampler(threading.Thread):
-    """Polls GPU memory and the server's RSS while a request runs; keeps the peaks."""
+    """Polls the GPU (memory, power, temperature, utilization, clock), system CPU and RAM, and the server's RSS
+    while a request runs. Keeps peaks and averages; GPU energy is power integrated over time."""
 
     def __init__(self, pid=None, every=0.5):
         super().__init__(daemon=True)
         self.pid, self.every, self.stop_ev = pid, every, threading.Event()
-        self.vram = self.rss = None
+        self.vram = self.rss = self.ram = self.temp = self.power_peak = None
+        self.energy, self.n, self.sums = 0.0, 0, {"power": 0.0, "util": 0.0, "clock": 0.0}
+        self.cpu0 = self._cpu()
+        self.t0 = time.time()
+
+    @staticmethod
+    def _cpu():
+        try:
+            v = [int(x) for x in open("/proc/stat").readline().split()[1:]]
+            return sum(v), v[3] + v[4]   # total, idle + iowait
+        except (OSError, ValueError):
+            return None
 
     def run(self):
+        last = time.time()
         while not self.stop_ev.is_set():
             try:
-                out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,power.draw,temperature.gpu,"
+                                      "utilization.gpu,clocks.sm", "--format=csv,noheader,nounits"],
                                      capture_output=True, text=True, timeout=5).stdout
-                v = sum(int(x) for x in out.split())
-                self.vram = max(self.vram or 0, v)
-            except (OSError, ValueError, subprocess.TimeoutExpired):
+                rows = [[float(x) for x in line.split(",")] for line in out.strip().splitlines()]
+                now = time.time()
+                mem, power = sum(r[0] for r in rows), sum(r[1] for r in rows)
+                self.vram = max(self.vram or 0, int(mem))
+                self.power_peak = max(self.power_peak or 0, power)
+                self.temp = max(self.temp or 0, int(max(r[2] for r in rows)))
+                self.energy += power * (now - last)
+                last = now
+                self.n += 1
+                self.sums["power"] += power
+                self.sums["util"] += sum(r[3] for r in rows) / len(rows)
+                self.sums["clock"] += sum(r[4] for r in rows) / len(rows)
+            except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+                pass
+            try:
+                m = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo")}
+                self.ram = max(self.ram or 0, (m["MemTotal"] - m["MemAvailable"]) // 1024)
+            except (OSError, KeyError, ValueError):
                 pass
             if self.pid:
                 try:
@@ -42,6 +71,16 @@ class Sampler(threading.Thread):
     def stop(self):
         self.stop_ev.set()
         self.join(5)
+
+    def columns(self) -> dict:
+        cpu1, cpu = self._cpu(), None
+        if self.cpu0 and cpu1 and cpu1[0] > self.cpu0[0]:
+            cpu = round(100 * (1 - (cpu1[1] - self.cpu0[1]) / (cpu1[0] - self.cpu0[0])), 1)
+        avg = (lambda k: round(self.sums[k] / self.n, 1)) if self.n else (lambda k: None)
+        return dict(vram_peak_mib=self.vram, rss_peak_mib=self.rss, ram_used_peak_mib=self.ram,
+                    cpu_util_avg_pct=cpu, gpu_power_avg_w=avg("power"), gpu_power_peak_w=self.power_peak,
+                    gpu_energy_j=round(self.energy, 1) if self.n else None, gpu_temp_peak_c=self.temp,
+                    gpu_util_avg_pct=avg("util"), gpu_clock_avg_mhz=avg("clock"))
 
 
 def _post(url, body, timeout):
@@ -138,7 +177,9 @@ def build_request(tv, spec, params, rep=1) -> dict:
 
 def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=False, notes=None,
         auto_grade=True):
+    from . import catalog
     current = tasks.sync(con, root)
+    catalog.sync_all(con, root, current)
     all_tasks = tasks.discover(root)
     suite = suites.resolve(suite_name, suites.load_all(root), all_tasks)
     cfgs = configs.load_all(root)
@@ -146,6 +187,9 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
         raise KeyError(f"unknown config {config_name}; known: {', '.join(cfgs)}")
     spec = configs.resolve(con, cfgs[config_name])
     config_id = db.upsert_hashed(con, "config", config_name, spec)
+    catalog.set_config_info(con, config_id, cfgs[config_name].get("info") or {}, spec)
+    suite_version_id = catalog.suite_version_id(con, suite, [current[t] for t in suite["task_ids"]])
+    con.commit()
     reps = reps or suite["reps"]
     params, ph = suite["params"], suite["params_hash"]
 
@@ -167,10 +211,10 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
                             capture_output=True, text=True).stdout.strip() or None
     run_id = con.execute(
-        "INSERT INTO run(suite, suite_spec, config_id, environment_id, params_hash, argv, evalkit_commit,"
-        " started_at, notes) VALUES (?,?,?,?,?,?,?,?,?)",
-        (suite_name, db.jdump({**suite, "reps": reps}), config_id, env_id, ph, db.jdump(sys.argv), commit,
-         time.time(), notes)).lastrowid
+        "INSERT INTO run(suite, suite_spec, suite_version_id, config_id, environment_id, params_hash, argv,"
+        " evalkit_commit, started_at, notes) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        (suite_name, db.jdump({**suite, "reps": reps}), suite_version_id, config_id, env_id, ph, db.jdump(sys.argv),
+         commit, time.time(), notes)).lastrowid
     con.commit()
     status = "failed"
     try:
@@ -230,7 +274,7 @@ def _one(con, srv, run_id, config_id, tv, spec, params, ph, rep, root=None) -> i
         row.update(status="error", error=f"{type(e).__name__}: {e}")
     finally:
         sampler.stop()
-    row.update(wall_s=round(time.time() - t0, 2), vram_peak_mib=sampler.vram, rss_peak_mib=sampler.rss)
+    row.update(wall_s=round(time.time() - t0, 2), **sampler.columns())
     cols = ", ".join(row)
     cur = con.execute(f"INSERT INTO sample({cols}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
     con.commit()
@@ -251,7 +295,7 @@ def _one_harness(con, srv, run_id, config_id, tv, spec, params, ph, rep, root) -
         row.update(status="error", error=f"{type(e).__name__}: {e}")
     finally:
         sampler.stop()
-    row.update(wall_s=round(time.time() - t0, 2), vram_peak_mib=sampler.vram, rss_peak_mib=sampler.rss)
+    row.update(wall_s=round(time.time() - t0, 2), **sampler.columns())
     cur = con.execute(f"INSERT INTO sample({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
     con.commit()
     return cur.lastrowid

@@ -1,0 +1,129 @@
+"""Dimension tables (model, developer, category, task, task_label, suite, suite_version, suite_version_task,
+config_info), filled from the repo by `evalkit sync` and at the start of every run. See SCHEMA.md.
+
+They describe things; the facts (sample, grade, run) stay in their own append-only tables.
+"""
+import json
+import time
+from pathlib import Path
+
+import yaml
+
+from . import configs, suites, tasks
+from .db import jdump, sha
+
+CATEGORY_TEXT = {
+    "math": "Exact-answer math and counting problems", "reasoning": "Logic, time and letter puzzles",
+    "coding": "Short functions checked by tests", "instructions": "Following format and wording constraints",
+    "honesty": "Fake-premise questions (should refuse to invent) and real controls",
+    "vision": "Questions about an image", "writing": "Explanations judged against a rubric",
+    "knowledge": "Factual knowledge judged against a rubric", "speed": "Speed and memory probes (not graded)",
+    "agent": "Multi-turn work in a scratch project with tools; hidden tests",
+    "hard_coding": "Large single-shot programs; hidden tests", "long_context": "Answering from a long document",
+}
+
+
+def sync_models(con, root: Path):
+    f = root / "models.yaml"
+    if not f.exists():
+        return
+    data = yaml.safe_load(f.read_text()) or {}
+    for name, d in (data.get("developers") or {}).items():
+        con.execute("INSERT INTO developer(name, country, url) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET"
+                    " country=excluded.country, url=excluded.url", (name, d.get("country"), d.get("url")))
+    for name, m in (data.get("models") or {}).items():
+        dev = con.execute("SELECT id FROM developer WHERE name=?", (m.get("developer"),)).fetchone()
+        vals = (name, m.get("family"), dev["id"] if dev else None, m.get("architecture"), m.get("params_b"),
+                m.get("active_params_b"), m.get("context_max"), jdump(m.get("modalities") or ["text"]),
+                m.get("license"), m.get("released"), m.get("source"), m.get("notes"))
+        con.execute("INSERT INTO model(name, family, developer_id, architecture, params_b, active_params_b,"
+                    " context_max, modalities, license, released, source, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)"
+                    " ON CONFLICT(name) DO UPDATE SET family=excluded.family, developer_id=excluded.developer_id,"
+                    " architecture=excluded.architecture, params_b=excluded.params_b,"
+                    " active_params_b=excluded.active_params_b, context_max=excluded.context_max,"
+                    " modalities=excluded.modalities, license=excluded.license, released=excluded.released,"
+                    " source=excluded.source, notes=excluded.notes", vals)
+    for cfg_name, info in (data.get("imported_configs") or {}).items():
+        for r in con.execute("SELECT id FROM config WHERE name=?", (cfg_name,)).fetchall():
+            set_config_info(con, r["id"], {**info, "engine": "imported"}, None)
+
+
+def set_config_info(con, config_id, info: dict, spec: dict | None):
+    m = con.execute("SELECT id FROM model WHERE name=?", (info.get("model"),)).fetchone()
+    server = (spec or {}).get("server") or {}
+    ep = (spec or {}).get("endpoint") or {}
+    engine = info.get("engine") or {"llama-server": "llama.cpp", "command": "custom server",
+                                    "openai": "external endpoint"}.get(ep.get("type"))
+    build = server.get("commit") or (" ".join(server.get("version") or []) or None)
+    ctx = None
+    args = [str(a) for a in ep.get("args", [])]
+    if "-c" in args:
+        ctx = int(args[args.index("-c") + 1])
+    con.execute("INSERT INTO config_info(config_id, model_id, quant, variant, engine, engine_build, context,"
+                " sampling, imported) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(config_id) DO UPDATE SET"
+                " model_id=excluded.model_id, quant=excluded.quant, variant=excluded.variant, engine=excluded.engine,"
+                " engine_build=COALESCE(excluded.engine_build, config_info.engine_build),"
+                " context=COALESCE(excluded.context, config_info.context), sampling=excluded.sampling,"
+                " imported=excluded.imported",
+                (config_id, m["id"] if m else None, info.get("quant"), info.get("variant"), engine, build,
+                 info.get("context") or ctx, jdump((spec or {}).get("sampling")) if spec else None,
+                 int(info.get("engine") == "imported")))
+
+
+def sync_configs(con, root: Path):
+    """config_info for configs that already have rows (a config gets its row on its first run)."""
+    for name, c in configs.load_all(root).items():
+        for r in con.execute("SELECT id, spec FROM config WHERE name=?", (name,)).fetchall():
+            set_config_info(con, r["id"], c.get("info") or {}, json.loads(r["spec"]))
+
+
+def sync_tasks(con, root: Path, all_tasks: list[dict]):
+    for cat, text in CATEGORY_TEXT.items():
+        con.execute("INSERT INTO category(name, description) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET"
+                    " description=excluded.description", (cat, text))
+    for t in all_tasks:
+        tv = con.execute("SELECT id FROM task_version WHERE hash=?", (t["hash"],)).fetchone()
+        cat = t["task_id"].split(".", 1)[0] if "." in t["task_id"] else None
+        con.execute("INSERT INTO task(id, category, title, aka, path, current_version_id) VALUES (?,?,?,?,?,?)"
+                    " ON CONFLICT(id) DO UPDATE SET category=excluded.category, title=excluded.title,"
+                    " aka=excluded.aka, path=excluded.path, current_version_id=excluded.current_version_id",
+                    (t["task_id"], cat, t["title"], t["spec"].get("aka"), t["path"], tv["id"] if tv else None))
+    con.execute("DELETE FROM task_label")
+    con.execute("INSERT INTO task_label(task_version_id, label) SELECT tv.id, j.value FROM task_version tv,"
+                " json_each(tv.labels) j")
+
+
+def suite_version_id(con, s: dict, tv_ids: list[int]) -> int:
+    """The exact question versions + reps + params of a resolved suite; new row when any of them changes."""
+    tv_ids = sorted(tv_ids)
+    h = sha({"suite": s["name"], "task_versions": tv_ids, "reps": s["reps"], "params": s["params"]})
+    row = con.execute("SELECT id FROM suite_version WHERE hash=?", (h,)).fetchone()
+    if row:
+        return row["id"]
+    ver = con.execute("SELECT COALESCE(MAX(version),0)+1 FROM suite_version WHERE suite=?", (s["name"],)).fetchone()[0]
+    sid = con.execute("INSERT INTO suite_version(suite, version, hash, reps, params, params_hash, n_tasks, created_at)"
+                      " VALUES (?,?,?,?,?,?,?,?)", (s["name"], ver, h, s["reps"], jdump(s["params"]),
+                                                    s["params_hash"], len(tv_ids), time.time())).lastrowid
+    con.executemany("INSERT INTO suite_version_task(suite_version_id, task_version_id) VALUES (?,?)",
+                    [(sid, t) for t in tv_ids])
+    return sid
+
+
+def sync_suites(con, root: Path, all_tasks: list[dict], current: dict):
+    defs = suites.load_all(root)
+    for name, d in defs.items():
+        s = suites.resolve(name, defs, all_tasks)
+        svid = suite_version_id(con, s, [current[t] for t in s["task_ids"]])
+        con.execute("INSERT INTO suite(name, description, aka, current_version_id) VALUES (?,?,?,?)"
+                    " ON CONFLICT(name) DO UPDATE SET description=excluded.description, aka=excluded.aka,"
+                    " current_version_id=excluded.current_version_id", (name, d.get("description"), d.get("aka"), svid))
+
+
+def sync_all(con, root: Path, current: dict | None = None):
+    current = current or tasks.sync(con, root)
+    all_tasks = tasks.discover(root)
+    sync_models(con, root)
+    sync_tasks(con, root, all_tasks)
+    sync_suites(con, root, all_tasks, current)
+    sync_configs(con, root)
+    con.commit()

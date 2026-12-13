@@ -5,7 +5,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -118,6 +118,33 @@ CREATE TABLE IF NOT EXISTS file_hash (
   PRIMARY KEY (path, size, mtime)
 );
 
+
+-- ---------- dimensions (filled by evalkit sync; see SCHEMA.md) ----------
+CREATE TABLE IF NOT EXISTS developer (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, country TEXT, url TEXT);
+CREATE TABLE IF NOT EXISTS model (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, family TEXT, developer_id INTEGER REFERENCES developer(id),
+  architecture TEXT, params_b REAL, active_params_b REAL, context_max INTEGER, modalities TEXT, license TEXT,
+  released TEXT, source TEXT, notes TEXT);
+CREATE TABLE IF NOT EXISTS config_info (          -- what a config is, beside its exact spec in config
+  config_id INTEGER PRIMARY KEY REFERENCES config(id), model_id INTEGER REFERENCES model(id), quant TEXT,
+  variant TEXT, engine TEXT, engine_build TEXT, context INTEGER, sampling TEXT, imported INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS category (name TEXT PRIMARY KEY, description TEXT);
+CREATE TABLE IF NOT EXISTS task (
+  id TEXT PRIMARY KEY, category TEXT REFERENCES category(name), title TEXT, aka TEXT, path TEXT,
+  current_version_id INTEGER REFERENCES task_version(id));
+CREATE TABLE IF NOT EXISTS task_label (
+  task_version_id INTEGER NOT NULL REFERENCES task_version(id), label TEXT NOT NULL,
+  PRIMARY KEY (task_version_id, label));
+CREATE TABLE IF NOT EXISTS suite (
+  name TEXT PRIMARY KEY, description TEXT, aka TEXT, current_version_id INTEGER REFERENCES suite_version(id));
+CREATE TABLE IF NOT EXISTS suite_version (        -- exact question versions + reps + params
+  id INTEGER PRIMARY KEY, suite TEXT NOT NULL, version INTEGER NOT NULL, hash TEXT NOT NULL UNIQUE, reps INTEGER,
+  params TEXT, params_hash TEXT, n_tasks INTEGER, created_at REAL NOT NULL, note TEXT, UNIQUE (suite, version));
+CREATE TABLE IF NOT EXISTS suite_version_task (
+  suite_version_id INTEGER NOT NULL REFERENCES suite_version(id),
+  task_version_id INTEGER NOT NULL REFERENCES task_version(id), PRIMARY KEY (suite_version_id, task_version_id));
+
 CREATE VIEW IF NOT EXISTS v_grade_latest AS
 SELECT g.* FROM grade g
 WHERE g.id = (SELECT g2.id FROM grade g2 WHERE g2.sample_id = g.sample_id AND g2.grader = g.grader
@@ -156,7 +183,7 @@ def connect(path: Path) -> sqlite3.Connection:
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA foreign_keys=ON")
     con.executescript(SCHEMA)
-    con.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+    con.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
     con.commit()
     migrate(con)
     return con
@@ -167,8 +194,24 @@ def config_hash(spec: dict) -> str:
     return sha({k: v for k, v in spec.items() if k not in ("name", "description")})
 
 
+NEW_COLUMNS = {
+    "run": [("suite_version_id", "INTEGER REFERENCES suite_version(id)")],
+    "sample": [("gpu_power_avg_w", "REAL"), ("gpu_power_peak_w", "REAL"), ("gpu_energy_j", "REAL"),
+               ("gpu_temp_peak_c", "INTEGER"), ("gpu_util_avg_pct", "REAL"), ("gpu_clock_avg_mhz", "REAL"),
+               ("cpu_util_avg_pct", "REAL"), ("ram_used_peak_mib", "INTEGER")],
+}
+
+
 def migrate(con):
-    """Bring stored hashes to the current rules (names are not part of task or config identity)."""
+    """Bring stored data to the current rules: new columns; names are not part of task or config identity."""
+    for table, cols in NEW_COLUMNS.items():
+        have = {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}
+        for name, typ in cols:
+            if name not in have:
+                con.execute(f"ALTER TABLE {table} ADD COLUMN {name} {typ}")
+    con.commit()
+    from .views import create_views
+    create_views(con)
     done = {r["key"] for r in con.execute("SELECT key FROM meta")}
     if "hash_rules_v2" not in done:
         from .tasks import content_hash

@@ -1,4 +1,5 @@
 description: FLUNG 8B (Black Forest Labs, flow/block-diffusion LM, bf16, transformers wrapper; 16k context, no thinking)
+info: {model: flung-8b, quant: BF16, engine: transformers (servers/flung_server.py)}   # descriptive only, not part of the config's identity
 endpoint:
   type: command
   command: [~/bench/flung/.venv/bin/python, ~/bench/evalkit/servers/flung_server.py, --model, ~/models/flung-8b]

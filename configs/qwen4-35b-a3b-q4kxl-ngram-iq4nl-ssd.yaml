@@ -1,4 +1,5 @@
 description: Qwen4-35B-A3B UD-Q4_K_XL, IQ4_NL n-gram table read from SSD
+info: {model: qwen4-35b-a3b, quant: UD-Q4_K_XL, variant: n-gram table IQ4_NL read from SSD}   # descriptive only, not part of the config's identity
 endpoint:
   type: llama-server
   binary: ~/src/llama-serve/build/bin/llama-server

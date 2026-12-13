@@ -1,0 +1,39 @@
+# Model registry for the `model` and `developer` tables (evalkit sync). Leave a field out when not known for sure.
+developers:
+  Alibaba Qwen: {country: CN, url: "https://huggingface.co/Qwen"}
+  Google DeepMind: {country: US, url: "https://huggingface.co/google"}
+  NVIDIA: {country: US, url: "https://huggingface.co/nvidia"}
+  OpenEuroLLM: {country: EU, url: "https://openeurollm.eu"}
+  Black Forest Labs: {country: DE, url: "https://huggingface.co/black-forest-labs"}
+  evalkit: {notes: test stub}
+
+models:
+  qwen4-35b-a3b:
+    {family: Qwen4, developer: Alibaba Qwen, architecture: moe, params_b: 35, active_params_b: 3,
+     modalities: [text, image], source: "Qwen4-35B-A3B GGUF (unsloth UD quants), see ~/llm/models*.txt"}
+  qwen3.8-27b:
+    {family: Qwen3.8, developer: Alibaba Qwen, architecture: dense, params_b: 27, modalities: [text, image]}
+  qwen3.8-flash-next:
+    {family: Qwen3.8, developer: Alibaba Qwen, notes: "only in the imported November round 3 (6 of 10 answers)"}
+  gemma-4-26b-a4b:
+    {family: Gemma 4, developer: Google DeepMind, architecture: moe, params_b: 26, active_params_b: 4,
+     modalities: [text, image]}
+  nemotron-3.5-bolt-74b-a9b:
+    {family: Nemotron 3.5, developer: NVIDIA, architecture: moe, params_b: 74, active_params_b: 9,
+     modalities: [text, image], notes: "served as the 24GB GGUF"}
+  prelude-9b-sft-v0.2:
+    {family: Prelude, developer: OpenEuroLLM, architecture: dense (Qwen3 architecture), params_b: 9,
+     source: "HF revision 5daebfa0c217444383ddb6403cfd80612e3f4ab8, converted locally to GGUF Q8_0",
+     notes: experimental SFT checkpoint}
+  flung-8b:
+    {family: FLUNG, developer: Black Forest Labs, architecture: flow / block-diffusion, params_b: 8, context_max: 16384,
+     license: CC BY-NC, source: "HF revision 38e2406e4850e04e78f2032a7ad4c07e57ce81fe"}
+  stub:
+    {family: test stub, developer: evalkit, notes: tests/fake_server.py}
+
+# configs without a yaml file (answers imported from elsewhere)
+imported_configs:
+  gemma-4-26b-a4b-imported-2026-11: {model: gemma-4-26b-a4b, quant: Q4_K_M, variant: mtp draft}
+  nemotron-3.5-bolt-imported-2026-11: {model: nemotron-3.5-bolt-74b-a9b, quant: 24GB, variant: dflash draft}
+  qwen3.8-27b-imported-2026-11: {model: qwen3.8-27b, quant: Q4_K_M, variant: mtp draft}
+  qwen3.8-flash-next-imported-2026-11: {model: qwen3.8-flash-next}

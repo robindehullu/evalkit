@@ -1,2 +1,3 @@
 description: Gemma 4 26B-A4B via llama-swap (see ~/llm/config.yaml)
+info: {model: gemma-4-26b-a4b, quant: Q4_K_M, variant: mtp draft, engine: llama.cpp via llama-swap}   # descriptive only, not part of the config's identity
 endpoint: {type: openai, url: "http://127.0.0.1:8080/v1", model: gemma-4-26b}

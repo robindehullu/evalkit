@@ -64,8 +64,10 @@ def main(argv=None):
     R = root()
 
     if a.cmd == "sync":
+        from . import catalog
         cur = tasks.sync(con, R)
-        print(f"{len(cur)} tasks current")
+        catalog.sync_all(con, R, cur)
+        print(f"{len(cur)} tasks current; models, suites, categories and config info synced")
     elif a.cmd == "lint":
         from . import lint
         errs = lint.check(R)
