@@ -53,9 +53,11 @@ def main(argv=None):
     rp.add_argument("-c", "--config", action="append"); rp.add_argument("--by", choices=["label", "task", "category", "suite"])
     rp.add_argument("--all-versions", action="store_true")
     jd = sp.add_parser("judge", help="LLM judging through a Claude Code session (no API key)")
-    jd.add_argument("action", choices=["status", "export", "import"]); jd.add_argument("batch", nargs="?")
+    jd.add_argument("action", choices=["status", "export", "preview", "import"]); jd.add_argument("batch", nargs="?")
     jd.add_argument("-s", "--suite"); jd.add_argument("-c", "--config"); jd.add_argument("--limit", type=int)
     jd.add_argument("--model", default="claude-opus-5-5", help="the model doing the grading in Claude Code")
+    jd.add_argument("--regrade", action="store_true", help="also export answers judged under older rules")
+    jd.add_argument("--fix", action="store_true", help="import as corrections (+fix version) of grades already imported")
     sh = sp.add_parser("show"); sh.add_argument("sample_id", type=int)
     ui = sp.add_parser("ui", help="browse the database with Datasette (read-only) on 127.0.0.1")
     ui.add_argument("--port", type=int, default=8001)
@@ -163,22 +165,29 @@ def main(argv=None):
     elif a.cmd == "judge":
         from .graders import cc_judge as CC
         ids = suite_samples(con, a.suite, a.config) if a.suite else all_samples(con)
-        todo = CC.pending(con, ids, graders._load, graders.specs_of, a.model)
+        todo = CC.pending(con, ids, graders._load, graders.specs_of, a.model, R,
+                          regrade=a.regrade or a.action == "status")
         if a.action == "status":
             by = {}
-            for sid, _, _ in todo:
+            for sid, _, _, state in todo:
                 t = graders._load(con, sid)[1]["task_id"]
-                by[t] = by.get(t, 0) + 1
-            print(f"{len(todo)} samples wait for an LLM judge" + (": " + ", ".join(f"{k} {v}" for k, v in sorted(by.items())) if by else ""))
+                by.setdefault(state, {}).setdefault(t, 0)
+                by[state][t] += 1
+            print(f"judging rules {CC.rules_version(R)} (judging/SKILL.md)")
+            for state, label in (("new", "never judged"), ("stale", "judged under older rules (export --regrade)")):
+                b = by.get(state, {})
+                print(f"{sum(b.values())} answers {label}" + (": " + ", ".join(f"{k} {v}" for k, v in sorted(b.items())) if b else ""))
         elif a.action == "export":
             if not todo:
                 print("nothing to judge"); return
-            d = CC.export(con, todo, graders._load, R / "data" / "judge", a.model, a.limit)
+            d = CC.export(con, todo, graders._load, R / "data" / "judge", a.model, R, a.limit)
             print(f"{min(len(todo), a.limit or len(todo))} items -> {d}/items.md")
         else:
             if not a.batch:
-                sys.exit("judge import needs the batch folder")
-            n, errs = CC.import_(con, Path(a.batch), a.model, graders._insert)
+                sys.exit(f"judge {a.action} needs the batch folder")
+            if a.action == "preview":
+                CC.preview(Path(a.batch)); return
+            n, errs = CC.import_(con, Path(a.batch), a.model, graders._insert, R, fix=a.fix)
             print(f"imported {n} grades" + (f"; {len(errs)} errors:\n  " + "\n  ".join(errs) if errs else ""))
     elif a.cmd == "show":
         s, tv = graders._load(con, a.sample_id)
