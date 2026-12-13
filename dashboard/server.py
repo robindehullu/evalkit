@@ -1,9 +1,10 @@
-"""evalkit dashboard: a read-only web view of data/evalkit.sqlite plus live machine state.
+"""evalkit dashboard: a web view of data/evalkit.sqlite plus live machine state and the run queue.
 
   .venv/bin/python dashboard/server.py [--port 8002]
   laptop: ssh -L 8002:127.0.0.1:8002 desktop, then open http://127.0.0.1:8002
 
-Only the Python standard library; the database is opened read-only. Listens on 127.0.0.1 only."""
+Only the Python standard library; the database is opened read-only. Listens on 127.0.0.1 only.
+The only writes are run-queue changes (dashboard/queue_api.py, evalkit/runqueue.py)."""
 import argparse
 import glob
 import json
@@ -49,6 +50,27 @@ def cpu_pct(key=False):
     return pct
 
 
+def temps():
+    """CPU package, hottest NVMe sensor and hottest RAM stick (DDR5 SPD hub, jc42), in °C, from /sys/class/hwmon."""
+    out = {"cpu": None, "ssd": None, "ram": None}
+    for h in Path("/sys/class/hwmon").glob("hwmon*"):
+        try:
+            name = (h / "name").read_text().strip()
+            vals = {}
+            for t in h.glob("temp*_input"):
+                lab = t.with_name(t.name.replace("_input", "_label"))
+                vals[lab.read_text().strip() if lab.exists() else t.name] = int(t.read_text()) / 1000
+        except OSError:
+            continue
+        if name == "coretemp":
+            out["cpu"] = vals.get("Package id 0", max(vals.values(), default=None))
+        elif name == "nvme" and vals:
+            out["ssd"] = max(out["ssd"] or 0, *vals.values())
+        elif name == "jc42" and vals:
+            out["ram"] = max(out["ram"] or 0, *vals.values())
+    return out
+
+
 def machine(light=False):
     out = {"time": time.time()}
     try:
@@ -73,6 +95,10 @@ def machine(light=False):
         mem[k] = int(v.split()[0]) // 1024
     out["ram"] = {"used": mem["MemTotal"] - mem["MemAvailable"], "total": mem["MemTotal"]}
     out["cpu"] = cpu_pct(light)
+    out["temps"] = temps()
+    out["load"] = list(os.getloadavg())
+    out["cores"] = os.cpu_count()
+    out["swap"] = {"used": mem["SwapTotal"] - mem["SwapFree"], "total": mem["SwapTotal"]}
     if light:
         return out
     out["load"] = os.getloadavg()
@@ -83,8 +109,7 @@ def machine(light=False):
             out["disks"].append({"path": p, "used": u.used / 2**30, "total": u.total / 2**30})
     ps = subprocess.run(["pgrep", "-af", "evalkit run|llama-server|flung_server"], capture_output=True, text=True).stdout
     out["procs"] = [l[:200] for l in ps.splitlines() if "pgrep" not in l]
-    logs = sorted(glob.glob(str(ROOT / "data" / "queue-*.log")) + glob.glob(str(ROOT / "data" / "*-run*.log")),
-                  key=os.path.getmtime)
+    logs = sorted(glob.glob(str(ROOT / "data" / "logs" / "queue-item-*.log")), key=os.path.getmtime)  # the run queue's
     if logs:
         lines = Path(logs[-1]).read_text(errors="replace").splitlines()
         out["log"] = {"file": os.path.basename(logs[-1]), "age_s": time.time() - os.path.getmtime(logs[-1]),
@@ -125,7 +150,8 @@ def _sampler():
             m = machine(light=True)
             g = (m.get("gpus") or [{}])[0]
             r = {"t": round(m["time"], 1), "util": g.get("util"), "power": g.get("power"), "mem": g.get("mem_used"),
-                 "temp": g.get("temp"), "cpu": m.get("cpu"), "ram": m["ram"]["used"]}
+                 "temp": g.get("temp"), "cpu": m.get("cpu"), "ram": m["ram"]["used"],
+                 "cpu_t": m["temps"]["cpu"], "ssd_t": m["temps"]["ssd"], "ram_t": m["temps"]["ram"]}
             with _hist_lock:
                 HIST.append(r)
                 while HIST and HIST[0]["t"] < time.time() - KEEP_S:
@@ -157,7 +183,7 @@ def history(minutes, points=300):
     for k in sorted(buckets):
         b = buckets[k]
         out.append({"t": t0 + (k + .5) * width, **{f: mean([r.get(f) for r in b]) for f in
-                                                    ("util", "power", "mem", "temp", "cpu", "ram")},
+                                                    ("util", "power", "mem", "temp", "cpu", "ram", "cpu_t", "ssd_t", "ram_t")},
                     "power_max": max((r.get("power") or 0) for r in b)})
     return {"minutes": minutes, "bucket_s": width, "points": out}
 
@@ -361,10 +387,32 @@ def overall():
 
 ROUTES = {"/api/history": lambda q: history(float(q.get("minutes", ["10"])[0])), "/api/overall": lambda q: overall(),"/api/live": lambda q: live(), "/api/usage": lambda q: usage(), "/api/runs": lambda q: runs(),
           "/api/suites": lambda q: suites_list(),
+          "/api/queue": lambda q: queue_api.queue(),
+          "/api/queue/preview": lambda q: queue_api.preview(q.get("suite", [""])[0], q.get("config", [""])[0]),
           "/api/leaderboard": lambda q: leaderboard(q.get("suite", ["core-skills"])[0])}
 
 
+import queue_api  # noqa: E402  (run management)
+
+
 class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        u = urlparse(self.path)
+        if not u.path.startswith("/api/queue/") or self.headers.get("X-Evalkit") != "1":
+            self.send_error(403)
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+            res = {"ok": True, "result": queue_api.post(u.path, json.loads(self.rfile.read(n) or b"{}"))}
+        except Exception as e:
+            res = {"error": f"{type(e).__name__}: {e}"}
+        body = json.dumps(res, default=str).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         u = urlparse(self.path)
         try:
@@ -372,6 +420,8 @@ class H(BaseHTTPRequestHandler):
                 body, ctype = json.dumps(ROUTES[u.path](parse_qs(u.query)), default=str).encode(), "application/json"
             elif u.path in ("/", "/index.html"):
                 body, ctype = (HERE / "index.html").read_bytes(), "text/html; charset=utf-8"
+            elif u.path in ("/queue.js", "/icons.js"):
+                body, ctype = (HERE / u.path[1:]).read_bytes(), "text/javascript; charset=utf-8"
             else:
                 self.send_error(404)
                 return

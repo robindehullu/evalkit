@@ -5,13 +5,18 @@ worker can all change it). One worker process runs the waiting items in order:
 
   .venv/bin/python -m evalkit.runqueue work          # usually in tmux session "evalkit-queue"
   .venv/bin/python -m evalkit.runqueue add -s core-skills -c flung-8b-bf16 [--front] [--reps N] [--notes ..]
-  .venv/bin/python -m evalkit.runqueue list | remove ID | cancel ID | pause | resume
+  .venv/bin/python -m evalkit.runqueue list | remove ID | cancel ID | pause [ID] | resume [ID]
 
-Each item runs `evalkit run -s SUITE -c CONFIG` with its output in data/logs/queue-item-<id>.log.
-Cancelling sends Ctrl-C to that run: evalkit marks the run interrupted, stops the model server and keeps
-the answers it already has (a later run of the same suite and config reuses them).
-The worker waits while another `evalkit run` is going (for example an old queue script), so two runs
-never share the GPU."""
+Every run goes through this queue: there are no queue scripts any more. Each item runs
+`evalkit run -s SUITE -c CONFIG` with its output appended to data/logs/queue-item-<id>.log.
+
+Pausing an item (pause ID) holds it: a waiting item is skipped, a running one gets Ctrl-C. evalkit then marks
+that database run interrupted, stops the model server and keeps the answers it already has; only the answer
+being generated at that moment is lost. Resuming (resume ID) puts the item back in line at its old place, and
+its next run reuses those answers, so it continues where it stopped. Cancelling stops it for good the same way.
+`pause` / `resume` without an ID hold the whole queue instead: the current run finishes, nothing new starts.
+The worker still waits while an `evalkit run` started outside the queue is going, so two runs never share
+the GPU."""
 import argparse
 import contextlib
 import fcntl
@@ -29,7 +34,7 @@ LOCK = ROOT / "data" / "run-queue.lock"
 LOGDIR = ROOT / "data" / "logs"
 EVALKIT = ROOT / ".venv" / "bin" / "evalkit"
 TMUX = "evalkit-queue"
-FINISHED = ("done", "failed", "cancelled", "interrupted")
+FINISHED = ("done", "failed", "cancelled", "interrupted")  # "paused" is not finished: it can be resumed
 
 
 @contextlib.contextmanager
@@ -112,18 +117,51 @@ def move(iid, step):
             q["items"][pos], q["items"][j] = q["items"][j], q["items"][pos]
 
 
-def cancel(iid):
+def _interrupt(iid, flag):
+    """Ask the worker to stop a running item: set the flag the worker reads when the run exits, send Ctrl-C."""
+    with locked() as q:
+        x = _find(q, iid)
+        x[flag] = True
+        pid = x.get("pid")
+    if alive(pid):
+        os.kill(pid, signal.SIGINT)  # evalkit stops cleanly: run marked interrupted, model server stopped
+
+
+def pause(iid):
+    """Hold an item: a waiting one is skipped until resumed, a running one is stopped and keeps its answers."""
     with locked() as q:
         x = _find(q, iid)
         if x["state"] == "waiting":
+            x.update(state="paused", paused_at=time.time())
+            return
+        if x["state"] != "running":
+            raise ValueError(f"item is {x['state']}")
+    _interrupt(iid, "pause")
+
+
+def resume(iid, estimate=None):
+    """Put a paused (or interrupted) item back in line at its old place; its next run reuses the answers it
+    already has."""
+    with locked() as q:
+        x = _find(q, iid)
+        if x["state"] not in ("paused", "interrupted"):
+            raise ValueError(f"item is {x['state']}, not paused")
+        x.update(state="waiting", resumed=time.time())
+        x.pop("finished", None), x.pop("rc", None)
+        if estimate:
+            x["estimate"] = estimate
+        return x
+
+
+def cancel(iid):
+    with locked() as q:
+        x = _find(q, iid)
+        if x["state"] in ("waiting", "paused"):
             x.update(state="cancelled", finished=time.time())
             return
         if x["state"] != "running":
             raise ValueError(f"item is {x['state']}")
-        x["cancel"] = True
-        pid = x.get("pid")
-    if alive(pid):
-        os.kill(pid, signal.SIGINT)  # evalkit stops cleanly: run marked interrupted, model server stopped
+    _interrupt(iid, "cancel")
 
 
 def retry(iid):
@@ -142,10 +180,9 @@ def set_paused(p):
 
 
 def other_runs():
-    """Other users of the GPU: `evalkit run` processes and old queue scripts (data/queue-*.sh), which leave a
-    short gap between their steps that must not be mistaken for a free GPU."""
-    out = subprocess.run(["pgrep", "-af", "evalkit run |bash .*queue-.*[.]sh"], capture_output=True, text=True).stdout.splitlines()
-    return [l for l in out if "pgrep" not in l and (" -s " in l or ".sh" in l)]
+    """`evalkit run` processes started outside the queue (by hand): the worker waits for them."""
+    out = subprocess.run(["pgrep", "-af", "evalkit run "], capture_output=True, text=True).stdout.splitlines()
+    return [l for l in out if "pgrep" not in l and " -s " in l]
 
 
 def worker_alive(q):
@@ -169,7 +206,11 @@ def work(poll=3):
             sys.exit(f"another worker is running (pid {q['worker']['pid']})")
         for x in q["items"]:  # left over from a crash or reboot
             if x["state"] == "running" and not alive(x.get("pid")):
-                x.update(state="interrupted", finished=time.time())
+                x.pop("pid", None)
+                if x.pop("pause", None):
+                    x.update(state="paused", paused_at=time.time())
+                else:
+                    x.update(state="interrupted", finished=time.time())
         q["worker"] = {"pid": me, "seen": time.time(), "status": "idle"}
     print(f"queue worker {me} on {QFILE}", flush=True)
     free_before = False
@@ -182,7 +223,7 @@ def work(poll=3):
                 q["worker"]["status"] = "paused"
                 nxt = None
             elif nxt and (busy or not free_before):
-                q["worker"]["status"] = ("waiting for another run to finish: " + busy[0][:160]) if busy else "checking the GPU stays free"
+                q["worker"]["status"] = ("waiting for a run started outside the queue: " + busy[0][:160]) if busy else "checking the GPU stays free"
                 nxt = None
             else:
                 q["worker"]["status"] = "idle" if not nxt else "running"
@@ -193,12 +234,13 @@ def work(poll=3):
                 if nxt.get("reps"):
                     cmd += ["--reps", str(nxt["reps"])]
                 cmd += ["--notes", f"queue item {nxt['id']}" + (f": {nxt['notes']}" if nxt.get("notes") else "")]
-                lf = open(log, "w")
-                lf.write(f"=== {time.strftime('%T')} {nxt['suite']} {nxt['config']}\n$ {' '.join(cmd)}\n")
+                lf = open(log, "a")  # a resumed item adds to the log of its earlier runs
+                lf.write(f"=== {time.strftime('%F %T')} {nxt['suite']} {nxt['config']}"
+                         f"{' (resumed)' if nxt.get('starts') else ''}\n$ {' '.join(cmd)}\n")
                 lf.flush()
                 p = subprocess.Popen(cmd, cwd=ROOT, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                      start_new_session=True)
-                nxt.update(state="running", started=time.time(), pid=p.pid, log=str(log.relative_to(ROOT) if log.is_relative_to(ROOT) else log))
+                nxt.update(state="running", started=time.time(), pid=p.pid, starts=nxt.get("starts", 0) + 1, log=str(log.relative_to(ROOT) if log.is_relative_to(ROOT) else log))
                 print(f"{time.strftime('%T')} start #{nxt['id']} {nxt['suite']} {nxt['config']} (pid {p.pid})", flush=True)
         free_before = not busy
         if not nxt:
@@ -211,8 +253,16 @@ def work(poll=3):
         lf.close()
         with locked() as q:
             x = _find(q, nxt["id"])
-            x.update(finished=time.time(), rc=p.returncode,
-                     state="cancelled" if x.get("cancel") else "done" if p.returncode == 0 else "failed")
+            now = time.time()
+            x["ran_s"] = x.get("ran_s", 0) + now - x["started"]
+            x["rc"] = p.returncode
+            if p.returncode == 0:
+                x.update(state="done", finished=now)
+            elif x.pop("pause", None) and not x.get("cancel"):
+                x.update(state="paused", paused_at=now)
+            else:
+                x.update(state="cancelled" if x.get("cancel") else "failed", finished=now)
+            x.pop("pid", None)
             print(f"{time.strftime('%T')} {x['state']} #{x['id']} rc={p.returncode}", flush=True)
 
 
@@ -221,7 +271,9 @@ def main(argv=None):
     sp = ap.add_subparsers(dest="cmd", required=True)
     a = sp.add_parser("add"); a.add_argument("-s", "--suite", required=True); a.add_argument("-c", "--config", required=True)
     a.add_argument("--reps", type=int); a.add_argument("--notes"); a.add_argument("--front", action="store_true")
-    sp.add_parser("list"); sp.add_parser("work"); sp.add_parser("pause"); sp.add_parser("resume"); sp.add_parser("clear")
+    sp.add_parser("list"); sp.add_parser("work"); sp.add_parser("clear")
+    for c in ("pause", "resume"):
+        sp.add_parser(c, help=f"{c} item ID, or the whole queue without one").add_argument("id", type=int, nargs="?")
     for c in ("remove", "cancel", "retry"):
         sp.add_parser(c).add_argument("id", type=int)
     o = ap.parse_args(argv)
@@ -235,8 +287,12 @@ def main(argv=None):
             print(f"#{x['id']:<4} {x['state']:<11} {x['suite']:<26} {x['config']}")
     elif o.cmd == "work":
         work()
-    elif o.cmd in ("pause", "resume"):
+    elif o.cmd in ("pause", "resume") and o.id is None:
         set_paused(o.cmd == "pause")
+    elif o.cmd == "pause":
+        pause(o.id)
+    elif o.cmd == "resume":
+        resume(o.id)
     elif o.cmd == "clear":
         clear_finished()
     else:
