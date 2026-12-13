@@ -9,11 +9,11 @@ import json
 import time
 
 from .. import db
-from . import deterministic, pycode
+from . import deterministic, pycode, checkfn
 
 REGISTRY = {
     "exact": deterministic.exact, "numeric": deterministic.numeric, "regex": deterministic.regex,
-    "contains": deterministic.contains, "python_tests": pycode.python_tests,
+    "contains": deterministic.contains, "python_tests": pycode.python_tests, "check": checkfn.check,
 }
 _SRC = {name: db.sha(inspect.getsource(inspect.getmodule(fn)))[:12] for name, fn in REGISTRY.items()}
 

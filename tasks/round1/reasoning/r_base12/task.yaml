@@ -1,0 +1,15 @@
+id: r1_r_base12
+title: h2h round 1 r_base12
+labels:
+- round1
+- reasoning
+prompt: 'How many trailing zeros does 1000! have when written in base 12?
+
+
+  Think it through, then end your reply with a final line in exactly this form:
+
+  ANSWER: <value>'
+golden: 497
+grader:
+  type: exact
+  field: answer

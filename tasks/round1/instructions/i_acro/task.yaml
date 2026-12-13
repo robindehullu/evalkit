@@ -1,0 +1,10 @@
+id: r1_i_acro
+title: h2h round 1 i_acro
+labels:
+- round1
+- instructions
+prompt: Write a 4-line poem with no title whose lines start with the letters W, A, V and E in that order. Output only the
+  poem.
+grader:
+  type: check
+  file: check.py

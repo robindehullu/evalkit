@@ -1,0 +1,15 @@
+id: r1_c_expr
+title: h2h round 1 c_expr
+labels:
+- round1
+- coding
+- python
+prompt: 'Write a function eval_expr(s) that evaluates an integer arithmetic expression string with +, -, *, /, parentheses,
+  unary minus and arbitrary spaces. / is integer division truncating toward zero (so -7/2 is -3). Do not use eval or exec.
+
+
+  Use only the Python 3 standard library. Put the complete solution in one ```python code block. Do not include tests or example
+  calls in that block.'
+grader:
+  type: python_tests
+  tests: tests.py

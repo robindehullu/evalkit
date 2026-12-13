@@ -51,6 +51,10 @@ def main(argv=None):
     rp = sp.add_parser("report"); rp.add_argument("-s", "--suite", required=True)
     rp.add_argument("-c", "--config", action="append"); rp.add_argument("--by", choices=["label", "task"])
     rp.add_argument("--all-versions", action="store_true")
+    jd = sp.add_parser("judge", help="LLM judging through a Claude Code session (no API key)")
+    jd.add_argument("action", choices=["status", "export", "import"]); jd.add_argument("batch", nargs="?")
+    jd.add_argument("-s", "--suite"); jd.add_argument("-c", "--config"); jd.add_argument("--limit", type=int)
+    jd.add_argument("--model", default="claude-opus-5-5", help="the model doing the grading in Claude Code")
     sh = sp.add_parser("show"); sh.add_argument("sample_id", type=int)
     ui = sp.add_parser("ui", help="browse the database with Datasette (read-only) on 127.0.0.1")
     ui.add_argument("--port", type=int, default=8001)
@@ -136,6 +140,26 @@ def main(argv=None):
         print(f"Datasette on http://127.0.0.1:{a.port}  (from another machine: ssh -L {a.port}:127.0.0.1:{a.port} desktop)")
         os.execv(ds, [ds, "serve", str(R / "data" / "evalkit.sqlite"), "-i", "--host", "127.0.0.1",
                       "--port", str(a.port), "--setting", "max_returned_rows", "5000"])
+    elif a.cmd == "judge":
+        from .graders import cc_judge as CC
+        ids = suite_samples(con, a.suite, a.config) if a.suite else all_samples(con)
+        todo = CC.pending(con, ids, graders._load, graders.specs_of, a.model)
+        if a.action == "status":
+            by = {}
+            for sid, _, _ in todo:
+                t = graders._load(con, sid)[1]["task_id"]
+                by[t] = by.get(t, 0) + 1
+            print(f"{len(todo)} samples wait for an LLM judge" + (": " + ", ".join(f"{k} {v}" for k, v in sorted(by.items())) if by else ""))
+        elif a.action == "export":
+            if not todo:
+                print("nothing to judge"); return
+            d = CC.export(con, todo, graders._load, R / "data" / "judge", a.model, a.limit)
+            print(f"{min(len(todo), a.limit or len(todo))} items -> {d}/items.md")
+        else:
+            if not a.batch:
+                sys.exit("judge import needs the batch folder")
+            n, errs = CC.import_(con, Path(a.batch), a.model, graders._insert)
+            print(f"imported {n} grades" + (f"; {len(errs)} errors:\n  " + "\n  ".join(errs) if errs else ""))
     elif a.cmd == "show":
         s, tv = graders._load(con, a.sample_id)
         print(f"task {tv['task_id']} v{tv['version']}  rep {s['rep']}  status {s['status']}  {s['gen_tokens']} tok "

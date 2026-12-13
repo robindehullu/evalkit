@@ -1,0 +1,15 @@
+id: r1_r_letters
+title: h2h round 1 r_letters
+labels:
+- round1
+- reasoning
+prompt: 'How many times does the letter r appear in this text: "strawberry raspberry cranberry refrigerator"?
+
+
+  Think it through, then end your reply with a final line in exactly this form:
+
+  ANSWER: <value>'
+golden: 13
+grader:
+  type: exact
+  field: answer

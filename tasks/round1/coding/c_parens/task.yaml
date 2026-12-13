@@ -1,0 +1,15 @@
+id: r1_c_parens
+title: h2h round 1 c_parens
+labels:
+- round1
+- coding
+- python
+prompt: 'Write a function longest_valid_parens(s) that returns a tuple (start, length) for the longest well-formed parentheses
+  substring of s. If several have the same length return the earliest. If none exists return (0, 0).
+
+
+  Use only the Python 3 standard library. Put the complete solution in one ```python code block. Do not include tests or example
+  calls in that block.'
+grader:
+  type: python_tests
+  tests: tests.py

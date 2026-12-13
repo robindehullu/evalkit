@@ -1,0 +1,15 @@
+id: r1_r_binary
+title: h2h round 1 r_binary
+labels:
+- round1
+- reasoning
+prompt: 'How many binary strings of length 15 contain exactly five 1s and never have two 1s next to each other?
+
+
+  Think it through, then end your reply with a final line in exactly this form:
+
+  ANSWER: <value>'
+golden: 462
+grader:
+  type: exact
+  field: answer

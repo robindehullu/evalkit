@@ -1,0 +1,16 @@
+id: r1_r_flips
+title: h2h round 1 r_flips
+labels:
+- round1
+- reasoning
+prompt: 'A fair coin is flipped repeatedly until the sequence T, H, T, H appears as consecutive flips. What is the expected
+  number of flips? Give an integer.
+
+
+  Think it through, then end your reply with a final line in exactly this form:
+
+  ANSWER: <value>'
+golden: 20
+grader:
+  type: exact
+  field: answer

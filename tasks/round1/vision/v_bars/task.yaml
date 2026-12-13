@@ -1,0 +1,17 @@
+id: r1_v_bars
+title: h2h round 1 v_bars
+labels:
+- round1
+- vision
+prompt: 'This image is a bar chart with coloured bars and no labels. What colour is the tallest bar? Answer with one colour
+  word.
+
+
+  Think it through, then end your reply with a final line in exactly this form:
+
+  ANSWER: <value>'
+image: image.png
+golden: green
+grader:
+  type: exact
+  field: answer

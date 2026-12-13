@@ -1,0 +1,16 @@
+id: r1_c_csv
+title: h2h round 1 c_csv
+labels:
+- round1
+- coding
+- python
+prompt: 'Write a function parse_csv_line(line) that splits one CSV line into a list of strings without using the csv module.
+  Fields are comma-separated. A field may be wrapped in double quotes, in which case it may contain commas, and a doubled
+  quote inside means a literal quote. Spaces in unquoted fields are preserved. An empty line gives [''''].
+
+
+  Use only the Python 3 standard library. Put the complete solution in one ```python code block. Do not include tests or example
+  calls in that block.'
+grader:
+  type: python_tests
+  tests: tests.py

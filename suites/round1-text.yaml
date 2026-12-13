@@ -1,0 +1,5 @@
+description: Round 1 without the 4 vision tasks (for text-only models); shares samples with round1
+include: [round1]
+exclude: {labels_any: [vision]}
+reps: 2
+params: {max_tokens: 32768, seed: 1000}

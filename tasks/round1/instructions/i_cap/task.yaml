@@ -1,0 +1,9 @@
+id: r1_i_cap
+title: h2h round 1 i_cap
+labels:
+- round1
+- instructions
+prompt: List exactly 5 European capital cities in alphabetical order, one per line. No numbering, no bullets, no other text.
+grader:
+  type: check
+  file: check.py

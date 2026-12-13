@@ -28,7 +28,12 @@ def _files(folder: Path) -> dict:
     out = {}
     for p in sorted(folder.rglob("*")):
         if p.is_file() and not (set(p.relative_to(folder).parts) & SKIP) and p.suffix != ".pyc":
-            out[str(p.relative_to(folder))] = p.read_text(errors="replace")
+            raw = p.read_bytes()
+            try:
+                out[str(p.relative_to(folder))] = raw.decode("utf-8")
+            except UnicodeDecodeError:   # images and other binaries: stored as base64 so the version hash covers them
+                import base64
+                out[str(p.relative_to(folder))] = "base64:" + base64.b64encode(raw).decode()
     return out
 
 

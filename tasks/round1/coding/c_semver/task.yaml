@@ -1,0 +1,15 @@
+id: r1_c_semver
+title: h2h round 1 c_semver
+labels:
+- round1
+- coding
+- python
+prompt: 'Write a function semver_cmp(a, b) that compares two Semantic Versioning 2.0.0 strings and returns -1, 0 or 1 following
+  the SemVer precedence rules exactly, including pre-release identifiers and build metadata.
+
+
+  Use only the Python 3 standard library. Put the complete solution in one ```python code block. Do not include tests or example
+  calls in that block.'
+grader:
+  type: python_tests
+  tests: tests.py

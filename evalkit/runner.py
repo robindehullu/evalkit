@@ -116,11 +116,19 @@ def build_request(tv, spec, params, rep=1) -> dict:
     msgs = []
     if tv["system"]:
         msgs.append({"role": "system", "content": tv["system"]})
-    msgs.append({"role": "user", "content": tv["prompt"]})
     tspec = json.loads(tv["spec"])
+    if tspec.get("image"):   # task.yaml `image: file.png` -> OpenAI-style content parts
+        data = json.loads(tv["files"])[tspec["image"]].removeprefix("base64:")
+        mime = "image/jpeg" if tspec["image"].lower().endswith((".jpg", ".jpeg")) else "image/png"
+        msgs.append({"role": "user", "content": [{"type": "text", "text": tv["prompt"]},
+                                                 {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}]})
+    else:
+        msgs.append({"role": "user", "content": tv["prompt"]})
     limits = tspec.get("limits", {})
     body = {"messages": msgs, "max_tokens": min(params["max_tokens"], limits.get("max_tokens", 10**9)),
-            "seed": None if params.get("seed") is None else params["seed"] + rep - 1,   # one seed per rep **spec.get("sampling", {}), **params.get("sampling", {}),
+            # one seed per rep: seed, seed+1, ...
+            "seed": None if params.get("seed") is None else params["seed"] + rep - 1,
+            **spec.get("sampling", {}), **params.get("sampling", {}),
             **spec.get("request_extra", {})}
     if params.get("reasoning_effort"):
         body["chat_template_kwargs"] = {**body.get("chat_template_kwargs", {}),

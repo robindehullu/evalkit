@@ -1,0 +1,10 @@
+id: r1_i_ocean
+title: h2h round 1 i_ocean
+labels:
+- round1
+- instructions
+prompt: Write one paragraph about the ocean. It must have exactly 3 sentences, must not contain the letter z anywhere, and
+  must end with the word tide followed by a period. Output only the paragraph.
+grader:
+  type: check
+  file: check.py

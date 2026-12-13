@@ -1,0 +1,16 @@
+id: r1_r_crt
+title: h2h round 1 r_crt
+labels:
+- round1
+- reasoning
+prompt: 'What is the smallest positive integer n such that n leaves remainder 3 when divided by 7, remainder 4 when divided
+  by 11, and remainder 5 when divided by 13?
+
+
+  Think it through, then end your reply with a final line in exactly this form:
+
+  ANSWER: <value>'
+golden: 213
+grader:
+  type: exact
+  field: answer

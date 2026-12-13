@@ -1,0 +1,15 @@
+id: r1_r_div
+title: h2h round 1 r_div
+labels:
+- round1
+- reasoning
+prompt: 'How many integers from 1 to 10000 inclusive are divisible by 3 or by 5, but not by 7?
+
+
+  Think it through, then end your reply with a final line in exactly this form:
+
+  ANSWER: <value>'
+golden: 4001
+grader:
+  type: exact
+  field: answer
