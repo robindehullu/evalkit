@@ -1,0 +1,1 @@
+Customers report that order totals are sometimes off by a cent, that stock levels drift over time and that failed orders leave stock tied up. Cancelling an order also seems wrong. Find and fix all the bugs. Keep the existing function names and signatures.

@@ -1,0 +1,1 @@
+Implement merge3 in merge3.py as specified in README.md. It should behave like diff3. Lines are compared exactly, and repeated lines must be handled correctly.

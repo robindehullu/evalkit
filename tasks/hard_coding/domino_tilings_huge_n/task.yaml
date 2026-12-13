@@ -1,0 +1,17 @@
+id: hard_coding.domino_tilings_huge_n
+title: Count domino tilings of m x n, n up to 10^18
+aka: h2h2:s_tilings
+labels:
+- hard-coding
+- hard-coding-32k-set
+- hard_coding
+description: Runs unchanged in harnesses/h2h/h2h2.py (see PATCHES.md); the prompt file is for reading and judging
+  only, the harness builds the real conversation.
+prompt_file: prompt.md
+harness:
+  module: h2h2
+  task: s_tilings
+  files:
+  - harnesses/h2h/h2h2.py
+grader:
+  type: harness_cases

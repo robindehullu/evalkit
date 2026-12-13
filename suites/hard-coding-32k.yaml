@@ -1,0 +1,5 @@
+description: "9 hard tasks, 32K-token replies: 5 multi-turn agentic repo fixes with tools and hidden tests, 3 large single-shot coding tasks, 1 long-document recall (November head-to-head round 2, harness h2h2.py)"
+aka: round2
+select: {labels_any: [hard-coding-32k-set]}
+reps: 2
+params: {max_tokens: 32768, seed: 2000, seed_step: 100}

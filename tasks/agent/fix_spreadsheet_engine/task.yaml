@@ -1,0 +1,19 @@
+id: agent.fix_spreadsheet_engine
+title: 'Agent: fix a spreadsheet engine (columns past Z, staleness, cycles, ...)'
+aka: h2h3:a_sheet
+labels:
+- agent
+- hard-coding
+- hard-coding-64k-set
+description: Runs unchanged in harnesses/h2h/h2h3.py (see PATCHES.md); the prompt file is for reading and judging
+  only, the harness builds the real conversation with tools in a scratch project.
+prompt_file: prompt.md
+harness:
+  module: h2h3
+  task: a_sheet
+  files:
+  - harnesses/h2h/h2h2.py
+  - harnesses/h2h/h2h3.py
+  - harnesses/h2h/tasks3_*.py
+grader:
+  type: harness_cases

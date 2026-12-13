@@ -1,0 +1,1 @@
+Extend this SQL engine so it implements everything in README.md. Keep run(query, tables) as the entry point. The hidden tests run many queries against users and orders tables like the ones in tests_visible.py and compare every result, including value types and key order, with what SQLite returns.

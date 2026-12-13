@@ -1,0 +1,5 @@
+description: "5 harder tasks in a 65K context for every model: 2 multi-turn agentic tasks (SQL engine to spec, spreadsheet bug hunt), 2 large single-shot coding tasks, 1 long-document recall (November head-to-head round 3, harness h2h3.py)"
+aka: round3
+select: {labels_any: [hard-coding-64k-set]}
+reps: 2
+params: {max_tokens: 64000, seed: 3000, seed_step: 100}

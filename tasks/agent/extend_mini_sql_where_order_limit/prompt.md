@@ -1,0 +1,1 @@
+This is a tiny SQL engine over lists of dicts. Fix WHERE so AND binds tighter than OR, and add parentheses, NOT, ORDER BY col [ASC|DESC] with several columns, and LIMIT n. ORDER BY may use columns that are not selected; rows missing the sort column sort last whichever direction is used. Trailing unexpected tokens must raise SyntaxError.
