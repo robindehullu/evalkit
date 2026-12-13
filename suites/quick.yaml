@@ -1,0 +1,6 @@
+description: Smoke + all easy tasks, 2 reps
+include: [smoke]
+select: {difficulty: [easy]}
+exclude: {labels_any: [perf]}
+reps: 2
+params: {max_tokens: 16384, seed: 42}

@@ -1,0 +1,4 @@
+description: Speed and memory probes, short answers, low reasoning effort
+select: {labels_any: [perf]}
+reps: 2
+params: {max_tokens: 512, seed: 42, reasoning_effort: low}

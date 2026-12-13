@@ -1,0 +1,71 @@
+"""Text reports. The same numbers come from the v_sample view, which a frontend can read too."""
+import json
+from collections import defaultdict
+from statistics import mean
+
+from . import graders
+
+
+def primary_grades(con, sample_ids):
+    """One grade per sample: the first grader in the task's spec that has a grade (latest version)."""
+    out = {}
+    for sid in sample_ids:
+        tv = con.execute("SELECT tv.* FROM sample s JOIN task_version tv ON tv.id=s.task_version_id WHERE s.id=?",
+                         (sid,)).fetchone()
+        rows = {r["grader"]: r for r in con.execute("SELECT * FROM v_grade_latest WHERE sample_id=?", (sid,))}
+        for g in graders.specs_of(tv):
+            if g["type"] in rows:
+                out[sid] = rows[g["type"]]
+                break
+    return out
+
+
+def samples_for(con, suite: dict, config_names=None, all_versions=False):
+    q = ("SELECT s.*, tv.task_id, tv.labels, tv.is_current, c.name AS config FROM sample s "
+         "JOIN task_version tv ON tv.id=s.task_version_id JOIN config c ON c.id=s.config_id "
+         "WHERE s.status='ok' AND s.params_hash=? AND tv.task_id IN (%s) AND s.rep<=?" % ",".join("?" * len(suite["task_ids"])))
+    rows = con.execute(q, [suite["params_hash"], *suite["task_ids"], suite["reps"]]).fetchall()
+    rows = [r for r in rows if all_versions or r["is_current"]]
+    if config_names:
+        rows = [r for r in rows if r["config"] in config_names]
+    return rows
+
+
+def fmt(x, nd=2):
+    return "-" if x is None else (f"{x:.{nd}f}" if isinstance(x, float) else str(x))
+
+
+def report(con, suite: dict, config_names=None, by=None, all_versions=False):
+    rows = samples_for(con, suite, config_names, all_versions)
+    if not rows:
+        print("no samples for this suite/params yet")
+        return
+    grades = primary_grades(con, [r["id"] for r in rows])
+    groups = defaultdict(list)
+    for r in rows:
+        keys = [None]
+        if by == "label":
+            keys = json.loads(r["labels"]) or ["(none)"]
+        elif by == "task":
+            keys = [r["task_id"]]
+        for k in keys:
+            groups[(r["config"], k)].append(r)
+    n_tasks = len(suite["task_ids"])
+    hdr = ["config", by or "", "samples", "graded", "score", "pass%", "gen tok/s", "tokens", "draft acc%", "VRAM MiB"]
+    lines = [hdr]
+    for (cfg, k), rs in sorted(groups.items(), key=lambda x: (x[0][0], str(x[0][1]))):
+        gs = [grades[r["id"]] for r in rs if r["id"] in grades and grades[r["id"]]["score"] is not None]
+        acc = [r["draft_accepted"] / r["draft_n"] for r in rs if r["draft_n"]]
+        lines.append([cfg, k or "", f"{len(rs)}", f"{len(gs)}",
+                      fmt(mean(g["score"] for g in gs) if gs else None),
+                      fmt(100 * mean(g["passed"] or 0 for g in gs) if gs else None, 0),
+                      fmt(mean(r["gen_tps"] for r in rs if r["gen_tps"]) if any(r["gen_tps"] for r in rs) else None, 1),
+                      fmt(round(mean(r["gen_tokens"] or 0 for r in rs))),
+                      fmt(100 * mean(acc) if acc else None, 0),
+                      fmt(max((r["vram_peak_mib"] or 0) for r in rs) or None)])
+    widths = [max(len(str(l[i])) for l in lines) for i in range(len(hdr))]
+    print(f"suite {suite['name']}: {n_tasks} tasks x {suite['reps']} reps, params {suite['params_hash']}")
+    for i, l in enumerate(lines):
+        print("  ".join(str(c).ljust(w) for c, w in zip(l, widths)).rstrip())
+        if i == 0:
+            print("  ".join("-" * w for w in widths))

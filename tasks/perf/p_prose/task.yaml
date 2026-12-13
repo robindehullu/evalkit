@@ -1,0 +1,5 @@
+id: p_prose
+title: Speed probe - English prose
+labels: [perf]
+prompt: Explain to a curious teenager how a refrigerator moves heat from inside to outside. About 300 words.
+grader: {type: none}

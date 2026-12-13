@@ -1,0 +1,8 @@
+description: Qwen4-35B-A3B UD-Q4_K_XL, IQ4_NL n-gram table read from SSD
+endpoint:
+  type: llama-server
+  binary: ~/src/llama-serve/build/bin/llama-server
+  model: ~/models/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
+  port: 5910
+  args: ["--mmproj", "~/models/mmproj-Qwen4-35B-A3B-F16.gguf", "-c", "131072", "-ngl", "auto", "--parallel", "1", "--flash-attn", "auto", "--jinja", "--load-mode", "mmap", "-ot", "per_layer_token_embd=CPU", "--spec-type", "draft-mtp", "--spec-draft-n-max", "2", "--lazy-mode", "on"]
+sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}

@@ -1,0 +1,12 @@
+id: c_iso_duration
+title: Parse ISO-8601 durations
+labels: [coding, python, parsing]
+difficulty: medium
+prompt: |
+  Write a Python function `parse_duration(s: str) -> int` that converts an ISO-8601 duration with days, hours,
+  minutes and seconds (for example "P3DT4H5M", "PT45S", "P1D", "PT1H0M30S") into total seconds.
+  Raise ValueError for invalid input such as "", "P", "PT", "3D" or "P1H".
+  Use only the standard library. Put the complete solution in one ```python code block.
+grader:
+  type: python_tests
+  tests: tests.py

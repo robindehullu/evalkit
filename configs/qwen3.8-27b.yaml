@@ -1,0 +1,2 @@
+description: Qwen3.8-27B via llama-swap
+endpoint: {type: openai, url: "http://127.0.0.1:8080/v1", model: qwen3.8-27b}

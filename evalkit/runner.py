@@ -1,0 +1,213 @@
+"""Generate samples: suite x config x reps. Resumable: existing ok samples are skipped."""
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from . import configs, db, graders, suites, tasks
+
+
+class Sampler(threading.Thread):
+    """Polls GPU memory and the server's RSS while a request runs; keeps the peaks."""
+
+    def __init__(self, pid=None, every=0.5):
+        super().__init__(daemon=True)
+        self.pid, self.every, self.stop_ev = pid, every, threading.Event()
+        self.vram = self.rss = None
+
+    def run(self):
+        while not self.stop_ev.is_set():
+            try:
+                out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                                     capture_output=True, text=True, timeout=5).stdout
+                v = sum(int(x) for x in out.split())
+                self.vram = max(self.vram or 0, v)
+            except (OSError, ValueError, subprocess.TimeoutExpired):
+                pass
+            if self.pid:
+                try:
+                    for line in open(f"/proc/{self.pid}/status"):
+                        if line.startswith("VmRSS"):
+                            self.rss = max(self.rss or 0, int(line.split()[1]) // 1024)
+                except OSError:
+                    pass
+            self.stop_ev.wait(self.every)
+
+    def stop(self):
+        self.stop_ev.set()
+        self.join(5)
+
+
+def _post(url, body, timeout):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as f:
+        return json.loads(f.read())
+
+
+class Server:
+    """Starts llama-server for a config (or points at an existing OpenAI-compatible endpoint)."""
+
+    def __init__(self, spec: dict, logdir: Path):
+        self.spec, self.ep, self.proc, self.log, self.load_s = spec, spec["endpoint"], None, None, None
+        if self.ep["type"] == "llama-server":
+            self.base = f"http://127.0.0.1:{self.ep.get('port', 5910)}"
+            self.url = self.base + "/v1/chat/completions"
+            self.logdir = logdir
+        else:
+            self.base = self.ep["url"].rstrip("/").removesuffix("/v1")
+            self.url = self.ep["url"].rstrip("/") + "/chat/completions"
+
+    def __enter__(self):
+        if self.ep["type"] != "llama-server":
+            return self
+        self._check_port_free()
+        self.logdir.mkdir(parents=True, exist_ok=True)
+        self.log = self.logdir / f"server-{self.spec['name']}-{time.strftime('%Y%m%d-%H%M%S')}.log"
+        t0 = time.time()
+        self.proc = subprocess.Popen(self.spec["argv"], stdout=open(self.log, "w"), stderr=subprocess.STDOUT,
+                                     start_new_session=True)
+        while True:
+            if self.proc.poll() is not None:
+                raise RuntimeError(f"llama-server exited with {self.proc.returncode}; see {self.log}")
+            try:
+                with urllib.request.urlopen(self.base + "/health", timeout=5) as f:
+                    if json.loads(f.read()).get("status") == "ok":
+                        break
+            except (urllib.error.URLError, OSError, ValueError):
+                pass
+            if time.time() - t0 > self.ep.get("load_timeout", 1200):
+                raise RuntimeError("llama-server did not become healthy in time")
+            time.sleep(2)
+        self.load_s = round(time.time() - t0, 1)
+        print(f"server up in {self.load_s}s (log {self.log})", flush=True)
+        return self
+
+    def _check_port_free(self):
+        try:
+            urllib.request.urlopen(self.base + "/health", timeout=2)
+        except (urllib.error.URLError, OSError):
+            return
+        raise RuntimeError(f"something already listens on {self.base}; stop it or change endpoint.port")
+
+    def __exit__(self, *a):
+        if self.proc and self.proc.poll() is None:
+            os.killpg(self.proc.pid, signal.SIGTERM)
+            try:
+                self.proc.wait(60)
+            except subprocess.TimeoutExpired:
+                os.killpg(self.proc.pid, signal.SIGKILL)
+
+    def chat(self, body, timeout):
+        if self.ep["type"] == "openai" and "model" in self.ep:
+            body = {**body, "model": self.ep["model"]}
+        return _post(self.url, body, timeout)
+
+
+def build_request(tv, spec, params) -> dict:
+    msgs = []
+    if tv["system"]:
+        msgs.append({"role": "system", "content": tv["system"]})
+    msgs.append({"role": "user", "content": tv["prompt"]})
+    tspec = json.loads(tv["spec"])
+    limits = tspec.get("limits", {})
+    body = {"messages": msgs, "max_tokens": min(params["max_tokens"], limits.get("max_tokens", 10**9)),
+            "seed": params.get("seed"), **spec.get("sampling", {}), **params.get("sampling", {}),
+            **spec.get("request_extra", {})}
+    if params.get("reasoning_effort"):
+        body["chat_template_kwargs"] = {"reasoning_effort": params["reasoning_effort"]}
+    return {k: v for k, v in body.items() if v is not None}
+
+
+def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=False, notes=None,
+        auto_grade=True):
+    current = tasks.sync(con, root)
+    all_tasks = tasks.discover(root)
+    suite = suites.resolve(suite_name, suites.load_all(root), all_tasks)
+    cfgs = configs.load_all(root)
+    if config_name not in cfgs:
+        raise KeyError(f"unknown config {config_name}; known: {', '.join(cfgs)}")
+    spec = configs.resolve(con, cfgs[config_name])
+    config_id = db.upsert_hashed(con, "config", config_name, spec)
+    reps = reps or suite["reps"]
+    params, ph = suite["params"], suite["params_hash"]
+
+    todo = []
+    for tid in suite["task_ids"]:
+        tv_id = current[tid]
+        for rep in range(1, reps + 1):
+            if not con.execute("SELECT 1 FROM sample WHERE task_version_id=? AND config_id=? AND params_hash=?"
+                               " AND rep=? AND status='ok'", (tv_id, config_id, ph, rep)).fetchone():
+                todo.append((rep, tid, tv_id))
+    todo.sort()  # all tasks of rep 1 first, so a partial run still covers every task once
+    total = len(suite["task_ids"]) * reps
+    print(f"suite {suite_name}: {len(suite['task_ids'])} tasks x {reps} reps = {total} samples; "
+          f"{total - len(todo)} reused, {len(todo)} to run; config {config_name} (id {config_id})", flush=True)
+    if dry_run or not todo:
+        return None
+
+    env_id = configs.environment_id(con)
+    commit = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
+                            capture_output=True, text=True).stdout.strip() or None
+    run_id = con.execute(
+        "INSERT INTO run(suite, suite_spec, config_id, environment_id, params_hash, argv, evalkit_commit,"
+        " started_at, notes) VALUES (?,?,?,?,?,?,?,?,?)",
+        (suite_name, db.jdump({**suite, "reps": reps}), config_id, env_id, ph, db.jdump(sys.argv), commit,
+         time.time(), notes)).lastrowid
+    con.commit()
+    status = "failed"
+    try:
+        with Server(spec, root / "data" / "logs") as srv:
+            con.execute("UPDATE run SET load_s=?, server_log=? WHERE id=?", (srv.load_s, str(srv.log or ""), run_id))
+            con.commit()
+            for i, (rep, tid, tv_id) in enumerate(todo, 1):
+                tv = con.execute("SELECT * FROM task_version WHERE id=?", (tv_id,)).fetchone()
+                sid = _one(con, srv, run_id, config_id, tv, spec, params, ph, rep)
+                s = con.execute("SELECT status, gen_tps, gen_tokens, wall_s FROM sample WHERE id=?", (sid,)).fetchone()
+                msg = f"[{i}/{len(todo)}] {tid} rep{rep}: {s['status']} {s['gen_tokens']} tok {s['gen_tps']} tok/s {s['wall_s']}s"
+                if auto_grade and s["status"] == "ok":
+                    g = graders.grade_sample(con, sid, include_judge=False)
+                    if g:
+                        msg += f" score={g}"
+                print(msg, flush=True)
+        status = "done"
+    except KeyboardInterrupt:
+        status = "interrupted"
+        raise
+    finally:
+        con.execute("UPDATE run SET finished_at=?, status=? WHERE id=?", (time.time(), status, run_id))
+        con.commit()
+    return run_id
+
+
+def _one(con, srv, run_id, config_id, tv, spec, params, ph, rep) -> int:
+    body = build_request(tv, spec, params)
+    sampler = Sampler(srv.proc.pid if srv.proc else None)
+    sampler.start()
+    t0 = time.time()
+    row = dict(run_id=run_id, task_version_id=tv["id"], config_id=config_id, params_hash=ph, params=db.jdump(params),
+               rep=rep, request=db.jdump(body), started_at=t0)
+    try:
+        r = srv.chat(body, timeout=json.loads(tv["spec"]).get("limits", {}).get("timeout_s", 3600))
+        msg = r["choices"][0]["message"]
+        tm, us = r.get("timings", {}), r.get("usage", {})
+        row.update(status="ok", response=db.jdump(r), content=msg.get("content"),
+                   reasoning=msg.get("reasoning_content"), finish_reason=r["choices"][0].get("finish_reason"),
+                   prompt_tokens=tm.get("prompt_n", us.get("prompt_tokens")),
+                   gen_tokens=tm.get("predicted_n", us.get("completion_tokens")),
+                   prompt_tps=tm.get("prompt_per_second"), gen_tps=tm.get("predicted_per_second"),
+                   draft_n=tm.get("draft_n"), draft_accepted=tm.get("draft_n_accepted"))
+    except Exception as e:  # stored, retried on the next run
+        row.update(status="error", error=f"{type(e).__name__}: {e}")
+    finally:
+        sampler.stop()
+    row.update(wall_s=round(time.time() - t0, 2), vram_peak_mib=sampler.vram, rss_peak_mib=sampler.rss)
+    cols = ", ".join(row)
+    cur = con.execute(f"INSERT INTO sample({cols}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+    con.commit()
+    return cur.lastrowid

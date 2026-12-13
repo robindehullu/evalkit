@@ -1,0 +1,146 @@
+"""evalkit command line. Run from the repo root (or set EVALKIT_ROOT)."""
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+from . import configs, db, graders, report, runner, suites, tasks
+
+
+def root() -> Path:
+    r = Path(os.environ.get("EVALKIT_ROOT", Path(__file__).resolve().parent.parent))
+    return r
+
+
+def con_():
+    return db.connect(root() / "data" / "evalkit.sqlite")
+
+
+def suite_samples(con, suite_name, config=None):
+    r = root()
+    s = suites.resolve(suite_name, suites.load_all(r), tasks.discover(r))
+    return [x["id"] for x in report.samples_for(con, s, [config] if config else None)]
+
+
+def all_samples(con):
+    return [r["id"] for r in con.execute("SELECT id FROM sample WHERE status='ok'")]
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="evalkit")
+    sp = p.add_subparsers(dest="cmd", required=True)
+    sp.add_parser("sync", help="register new task versions")
+    ls = sp.add_parser("list"); ls.add_argument("what", choices=["tasks", "suites", "configs", "runs"])
+    ls.add_argument("-s", "--suite")
+    r = sp.add_parser("run"); r.add_argument("-s", "--suite", required=True); r.add_argument("-c", "--config", required=True)
+    r.add_argument("--reps", type=int); r.add_argument("--dry-run", action="store_true"); r.add_argument("--notes")
+    r.add_argument("--no-grade", action="store_true")
+    g = sp.add_parser("grade", help="grade samples that lack a grade at the current grader version")
+    g.add_argument("-s", "--suite"); g.add_argument("-c", "--config")
+    g.add_argument("--judge", action="store_true", help="also run Claude judge graders (costs money)")
+    g.add_argument("--batch", action="store_true", help="judge via the Message Batches API (half price, slower)")
+    g.add_argument("--batch-id", help="collect an earlier judge batch")
+    g.add_argument("--judge-model"); g.add_argument("--judge-effort"); g.add_argument("--concurrency", type=int)
+    g.add_argument("--dry-run", action="store_true", help="show what would be judged and stop")
+    rg = sp.add_parser("regrade", help="force new grade rows even if the grader version is unchanged")
+    rg.add_argument("--grader", required=True); rg.add_argument("-s", "--suite"); rg.add_argument("-c", "--config")
+    rg.add_argument("--judge-model"); rg.add_argument("--judge-effort"); rg.add_argument("--batch", action="store_true")
+    h = sp.add_parser("human", help="grade samples by hand"); h.add_argument("-s", "--suite")
+    h.add_argument("--task")
+    rp = sp.add_parser("report"); rp.add_argument("-s", "--suite", required=True)
+    rp.add_argument("-c", "--config", action="append"); rp.add_argument("--by", choices=["label", "task"])
+    rp.add_argument("--all-versions", action="store_true")
+    sh = sp.add_parser("show"); sh.add_argument("sample_id", type=int)
+    a = p.parse_args(argv)
+    con = con_()
+    R = root()
+
+    if a.cmd == "sync":
+        cur = tasks.sync(con, R)
+        print(f"{len(cur)} tasks current")
+    elif a.cmd == "list":
+        if a.what == "tasks":
+            ts = tasks.discover(R)
+            if a.suite:
+                ids = set(suites.resolve(a.suite, suites.load_all(R), ts)["task_ids"])
+                ts = [t for t in ts if t["task_id"] in ids]
+            for t in ts:
+                gr = t["spec"]["grader"]
+                gr = "+".join(x["type"] for x in (gr if isinstance(gr, list) else [gr]))
+                print(f"{t['task_id']:28} {t['difficulty'] or '':7} {gr:16} {','.join(t['labels'])}")
+        elif a.what == "suites":
+            ts = tasks.discover(R)
+            for name, s in suites.load_all(R).items():
+                rs = suites.resolve(name, suites.load_all(R), ts)
+                print(f"{name:16} {len(rs['task_ids']):3} tasks x {rs['reps']} reps  params {rs['params_hash']}  "
+                      f"{s.get('description', '')}")
+        elif a.what == "configs":
+            for name, c in configs.load_all(R).items():
+                print(f"{name:24} {c['endpoint']['type']:13} {c.get('description', '')}")
+        else:
+            for x in con.execute("SELECT r.id, r.suite, c.name, r.status, datetime(r.started_at,'unixepoch','localtime') t,"
+                                 " (SELECT COUNT(*) FROM sample WHERE run_id=r.id) n FROM run r JOIN config c ON c.id=r.config_id"
+                                 " ORDER BY r.id DESC LIMIT 30"):
+                print(f"{x['id']:4} {x['t']} {x['suite']:14} {x['name']:24} {x['status']:11} {x['n']} samples")
+    elif a.cmd == "run":
+        runner.run(con, R, a.suite, a.config, reps=a.reps, dry_run=a.dry_run, notes=a.notes, auto_grade=not a.no_grade)
+        if not a.dry_run:
+            s = suites.resolve(a.suite, suites.load_all(R), tasks.discover(R))
+            report.report(con, s, [a.config])
+    elif a.cmd in ("grade", "regrade"):
+        ids = suite_samples(con, a.suite, a.config) if a.suite else all_samples(con)
+        jo = {"model": a.judge_model, "effort": a.judge_effort, "concurrency": getattr(a, "concurrency", None)}
+        if a.cmd == "grade" and a.batch_id:
+            from .graders import judge as J
+            _, client = J._client()
+            todo = graders.pending(con, ids, "judge", jo)
+            reqs = {sid: (None, ver) for sid, _, ver in todo}
+            J.collect_batch(con, client, a.batch_id, reqs, J.opts(jo), graders._insert)
+            return
+        if a.cmd == "grade" and a.dry_run:
+            todo = graders.pending(con, ids, "judge", jo)
+            print(f"{len(ids)} samples in scope; judge would grade {len(todo)} (model {jo['model'] or 'default'})")
+            return
+        if a.cmd == "grade":
+            graders.grade_many(con, ids, judge=a.judge, batch=a.batch, judge_opts=jo)
+        else:
+            graders.grade_many(con, ids, judge=a.grader == "judge", batch=a.batch, judge_opts=jo, force=True,
+                               only=a.grader)
+    elif a.cmd == "human":
+        ids = suite_samples(con, a.suite) if a.suite else all_samples(con)
+        for sid in ids:
+            s, tv = graders._load(con, sid)
+            if a.task and tv["task_id"] != a.task:
+                continue
+            if not any(g["type"] == "human" for g in graders.specs_of(tv)):
+                continue
+            if con.execute("SELECT 1 FROM grade WHERE sample_id=? AND grader='human'", (sid,)).fetchone():
+                continue
+            print("=" * 80, f"\nsample {sid}  task {tv['task_id']} v{tv['version']} rep {s['rep']}\n", "-" * 80)
+            print(tv["prompt"], "\n", "-" * 80)
+            print(s["content"], "\n", "-" * 80)
+            ans = input("score 0..1 (Enter = skip, q = quit) > ").strip()
+            if ans == "q":
+                break
+            if ans:
+                graders.store_human(con, sid, float(ans), input("note > ").strip() or None)
+    elif a.cmd == "report":
+        s = suites.resolve(a.suite, suites.load_all(R), tasks.discover(R))
+        report.report(con, s, a.config, a.by, a.all_versions)
+    elif a.cmd == "show":
+        s, tv = graders._load(con, a.sample_id)
+        print(f"task {tv['task_id']} v{tv['version']}  rep {s['rep']}  status {s['status']}  {s['gen_tokens']} tok "
+              f"{s['gen_tps']} tok/s")
+        print("--- prompt ---\n" + tv["prompt"])
+        if s["reasoning"]:
+            print("--- reasoning ---\n" + s["reasoning"][:4000])
+        print("--- answer ---\n" + (s["content"] or s["error"] or ""))
+        print("--- grades ---")
+        for g in con.execute("SELECT * FROM grade WHERE sample_id=? ORDER BY created_at", (a.sample_id,)):
+            print(f"{g['grader']:12} {g['grader_version']:24} score={g['score']} passed={g['passed']} "
+                  f"{(g['details'] or '')[:300]}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

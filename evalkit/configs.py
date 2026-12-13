@@ -1,0 +1,154 @@
+"""Configs (how answers are produced) and environment capture (what machine produced them).
+
+configs/<name>.yaml
+  name: qwen4-xs-nl-ram
+  description: ...
+  endpoint:
+    type: llama-server                  # evalkit starts/stops it
+    binary: ~/src/llama-serve/build/bin/llama-server
+    model: ~/models/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+    args: [--mmproj, ~/models/..., -c, "131072", ...]
+    port: 5910
+  # or
+  endpoint:
+    type: openai                        # already running server (llama-swap, vLLM, remote)
+    url: http://127.0.0.1:8080/v1
+    model: gemma-4-26b
+  sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}
+"""
+import os
+import platform
+import re
+import subprocess
+from pathlib import Path
+
+import yaml
+
+from . import db
+
+HOME = Path.home()
+
+
+def expand(x):
+    if isinstance(x, str) and ("~" in x or "$" in x):
+        return os.path.expandvars(os.path.expanduser(x))
+    if isinstance(x, list):
+        return [expand(i) for i in x]
+    if isinstance(x, dict):
+        return {k: expand(v) for k, v in x.items()}
+    return x
+
+
+def load_all(root: Path) -> dict:
+    out = {}
+    for f in sorted((root / "configs").glob("*.yaml")):
+        c = yaml.safe_load(f.read_text())
+        c.setdefault("name", f.stem)
+        out[c["name"]] = c
+    return out
+
+
+# ---------- file hashes (cached; known hashes from ~/llm/models*.txt are trusted: verified at download) ----------
+
+def _known_hashes() -> dict:
+    known = {}
+    for f in (HOME / "llm").glob("models*.txt"):
+        for line in f.read_text().splitlines():
+            parts = line.split()
+            if len(parts) == 4:
+                known[parts[1]] = (int(parts[2]), parts[3])
+    return known
+
+
+def file_sha256(con, path: str) -> dict:
+    p = Path(path).resolve()
+    st = p.stat()
+    row = con.execute("SELECT sha256, source FROM file_hash WHERE path=? AND size=? AND mtime=?",
+                      (str(p), st.st_size, st.st_mtime)).fetchone()
+    if row:
+        return {"path": str(path), "size": st.st_size, "sha256": row["sha256"], "hash_source": row["source"]}
+    known = _known_hashes().get(p.name)
+    if known and known[0] == st.st_size:
+        h, src = known[1], "models.txt"
+    else:
+        print(f"hashing {p.name} ({st.st_size / 1e9:.1f} GB) ...", flush=True)
+        r = subprocess.run(["sha256sum", str(p)], capture_output=True, text=True, check=True)
+        h, src = r.stdout.split()[0], "computed"
+    con.execute("INSERT OR REPLACE INTO file_hash VALUES (?,?,?,?,?)", (str(p), st.st_size, st.st_mtime, h, src))
+    con.commit()
+    return {"path": str(path), "size": st.st_size, "sha256": h, "hash_source": src}
+
+
+def _split_siblings(model: Path) -> list[Path]:
+    """llama.cpp loads all shards of a split GGUF given the first one."""
+    m = re.match(r"(.*)-00001-of-(\d{5})\.gguf$", model.name)
+    if not m:
+        return [model]
+    n = int(m.group(2))
+    return [model.with_name(f"{m.group(1)}-{i:05d}-of-{n:05d}.gguf") for i in range(1, n + 1)]
+
+
+def _binary_info(binary: str) -> dict:
+    info = {"binary": binary}
+    try:
+        r = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=30)
+        info["version"] = (r.stdout + r.stderr).strip().splitlines()[-2:]
+    except OSError as e:
+        info["version_error"] = str(e)
+    src = Path(binary).resolve()
+    for parent in src.parents:
+        if (parent / ".git").exists():
+            r = subprocess.run(["git", "-C", str(parent), "rev-parse", "HEAD"], capture_output=True, text=True)
+            d = subprocess.run(["git", "-C", str(parent), "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, text=True)
+            info.update(source=str(parent), commit=r.stdout.strip(), dirty=bool(d.stdout.strip()))
+            break
+    return info
+
+
+def resolve(con, cfg: dict) -> dict:
+    """Expand paths and add everything that identifies the config: file hashes, server build, argv."""
+    cfg = expand(cfg)
+    ep = cfg["endpoint"]
+    spec = {"name": cfg["name"], "endpoint": ep, "sampling": cfg.get("sampling", {}),
+            "request_extra": cfg.get("request_extra", {})}
+    if ep["type"] == "llama-server":
+        model = Path(ep["model"])
+        ggufs = _split_siblings(model) + [Path(a) for a in ep.get("args", []) if str(a).endswith(".gguf")]
+        spec["files"] = [file_sha256(con, str(f)) for f in ggufs]
+        spec["server"] = _binary_info(ep["binary"])
+        spec["argv"] = [ep["binary"], "-m", str(model), *map(str, ep.get("args", [])),
+                        "--host", "127.0.0.1", "--port", str(ep.get("port", 5910))]
+    return spec
+
+
+# ---------- environment ----------
+
+def _run(cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=20).stdout.strip()
+    except OSError:
+        return None
+
+
+def environment() -> dict:
+    env = {"hostname": platform.node(), "kernel": platform.release(), "python": platform.python_version()}
+    try:
+        cpu = next(l for l in open("/proc/cpuinfo") if l.startswith("model name")).split(":", 1)[1].strip()
+        mem = next(l for l in open("/proc/meminfo") if l.startswith("MemTotal")).split()[1]
+        env.update(cpu=cpu, mem_gib=round(int(mem) / 2**20, 1))
+        env["governor"] = Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").read_text().strip()
+    except (OSError, StopIteration):
+        pass
+    q = _run(["nvidia-smi", "--query-gpu=name,driver_version,memory.total,power.limit,pcie.link.gen.max,"
+              "pcie.link.width.current,vbios_version", "--format=csv,noheader"])
+    if q:
+        env["gpus"] = [dict(zip(["name", "driver", "vram", "power_limit", "pcie_gen_max", "pcie_width", "vbios"],
+                                [x.strip() for x in line.split(",")])) for line in q.splitlines()]
+        cuda = re.search(r"CUDA Version:\s*([\d.]+)", _run(["nvidia-smi"]) or "")
+        env["cuda_driver"] = cuda.group(1) if cuda else None
+    return env
+
+
+def environment_id(con) -> int:
+    return db.upsert_hashed(con, "environment", None, environment())
