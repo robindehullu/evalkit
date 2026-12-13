@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>evalkit dashboard</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark;--bg:#0f1218;--panel:#171b23;--line:#262c38;--text:#e6e9ef;--muted:#8a93a6;--accent:#5b9cff;--good:#3ecf8e;--warn:#f5b44a;--bad:#f0616d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,sans-serif}
+header{display:flex;align-items:center;gap:24px;padding:14px 24px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:2}
+header h1{font-size:17px;margin:0;font-weight:600}nav{display:flex;gap:4px}
+nav button{background:none;border:0;color:var(--muted);padding:7px 13px;border-radius:7px;cursor:pointer;font:inherit}
+nav button.on{background:var(--panel);color:var(--text)}#stamp{margin-left:auto;color:var(--muted);font-size:12px}
+main{padding:20px 24px;max-width:1500px;margin:0 auto}section{display:none}section.on{display:block}
+.grid{display:grid;gap:16px}.g4{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}.g2{grid-template-columns:repeat(auto-fit,minmax(460px,1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h3{margin:0 0 10px;font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.kpi .v{font-size:28px;font-weight:650}.kpi .s{color:var(--muted);font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{padding:6px 8px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--muted);font-weight:500;cursor:pointer}td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+tr:hover td{background:#1c212b}.pill{padding:2px 8px;border-radius:99px;font-size:11px;font-weight:600}
+.running{background:#1d3b2e;color:var(--good)}.done{background:#1f2a3d;color:var(--accent)}.stalled,.failed,.interrupted{background:#3d2226;color:var(--bad)}
+.muted{color:var(--muted)}select{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:7px;padding:6px 9px;font:inherit}
+option{background:var(--panel);color:var(--text)}pre{background:#0b0e13;border-radius:8px;padding:10px;overflow:auto;font-size:12px;color:#b9c2d3;max-height:260px;margin:0}
+.bar{height:8px;background:#232936;border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
+.heat td{text-align:center;font-variant-numeric:tabular-nums}.tag{font-size:11px;color:var(--muted)}
+svg text{fill:var(--muted);font:11px system-ui}.err{color:var(--bad)}
+</style></head><body>
+<header><h1>evalkit</h1><nav id="tabs"></nav><span id="stamp"></span></header>
+<main>
+<section id="live"></section><section id="board"></section><section id="runs"></section><section id="usage"></section>
+</main>
+<script>
+const TABS=[["live","Live"],["board","Leaderboards"],["runs","Run history"],["usage","Usage"]];
+const $=s=>document.querySelector(s), api=p=>fetch(p).then(r=>r.json());
+const C=["#5b9cff","#3ecf8e","#f5b44a","#f0616d","#b38cff","#4fd1d9","#ff8fb1","#9bd35a","#e0e0e0","#ff9f5a"];
+const fmt=(x,d=0)=>x==null||isNaN(x)?"–":Number(x).toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:d});
+const pct=x=>x==null?"–":fmt(100*x,0)+"%", ago=t=>{if(!t)return"–";const s=Date.now()/1000-t;return s<90?fmt(s)+"s ago":s<5400?fmt(s/60)+"m ago":s<172800?fmt(s/3600,1)+"h ago":fmt(s/86400)+"d ago"};
+const dt=t=>t?new Date(t*1000).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"}):"–";
+const dur=s=>s==null?"–":s<60?fmt(s)+"s":s<3600?fmt(s/60)+"m":fmt(s/3600,1)+"h";
+const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const col=v=>v==null?"#2a303c":v>=.85?"#1f6f4a":v>=.6?"#3f6b2a":v>=.4?"#7a5a1c":v>=.2?"#7a3a1c":"#6b2230";
+
+/* ---- SVG widgets ---- */
+function gauge(v,max,label,unit,warn=.7,bad=.9){const f=Math.max(0,Math.min(1,(v||0)/max)),a=Math.PI*(1-f),
+ x=60+48*Math.cos(a),y=62-48*Math.sin(a),c=f>=bad?"var(--bad)":f>=warn?"var(--warn)":"var(--good)";
+ return `<svg viewBox="0 0 120 80" width="100%" style="max-width:190px"><path d="M12 62 A48 48 0 0 1 108 62" stroke="#262c38" stroke-width="10" fill="none" stroke-linecap="round"/>
+ ${f>0?`<path d="M12 62 A48 48 0 0 1 ${x.toFixed(1)} ${y.toFixed(1)}" stroke="${c}" stroke-width="10" fill="none" stroke-linecap="round"/>`:""}
+ <text x="60" y="58" text-anchor="middle" style="fill:var(--text);font-size:17px;font-weight:650">${v==null?"–":fmt(v,v<10?1:0)}</text>
+ <text x="60" y="75" text-anchor="middle">${label}${unit?" ("+unit+")":""}</text></svg>`}
+function hbars(items,{max=null,fmtv=x=>fmt(x,1),color=i=>C[0]}={}){const m=max??Math.max(...items.map(i=>i.v||0),1e-9);
+ return items.map((it,i)=>`<div style="display:grid;grid-template-columns:minmax(120px,34%) 1fr 64px;gap:8px;align-items:center;margin:5px 0">
+ <span title="${esc(it.k)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.k)}</span>
+ <div class="bar" style="height:12px"><i style="width:${100*(it.v||0)/m}%;background:${color(i,it)}"></i></div><span class="n" style="text-align:right">${fmtv(it.v)}</span></div>`).join("")}
+function line(series,{h=200,yfmt=x=>fmt(x),labels=[]}={}){const W=640,H=h,p=[34,10,22,44];const all=series.flatMap(s=>s.pts.map(p=>p[1]||0));
+ const n=Math.max(...series.map(s=>s.pts.length),1),ym=Math.max(...all,1e-9),X=i=>p[3]+(W-p[1]-p[3])*(n<2?.5:i/(n-1)),Y=v=>H-p[2]-(H-p[0]-p[2])*(v||0)/ym;
+ let g="";for(let k=0;k<=4;k++){const v=ym*k/4;g+=`<line x1="${p[3]}" x2="${W-p[1]}" y1="${Y(v)}" y2="${Y(v)}" stroke="#262c38"/><text x="${p[3]-6}" y="${Y(v)+4}" text-anchor="end">${yfmt(v)}</text>`}
+ const step=Math.ceil(labels.length/8);labels.forEach((l,i)=>{if(i%step==0)g+=`<text x="${X(i)}" y="${H-6}" text-anchor="middle">${esc(l)}</text>`});
+ series.forEach((s,j)=>{const d=s.pts.map((q,i)=>`${i?"L":"M"}${X(i).toFixed(1)} ${Y(q[1]).toFixed(1)}`).join(" ");
+  if(s.area)g+=`<path d="${d} L${X(s.pts.length-1)} ${Y(0)} L${X(0)} ${Y(0)}Z" fill="${C[j]}" opacity=".15"/>`;
+  g+=`<path d="${d}" stroke="${C[j]}" stroke-width="2" fill="none"/>`+s.pts.map((q,i)=>`<circle cx="${X(i)}" cy="${Y(q[1])}" r="3" fill="${C[j]}"><title>${esc(s.name)} ${esc(labels[i]||"")}: ${yfmt(q[1])}</title></circle>`).join("")});
+ return `<svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg>`+(series.length>1?`<div class="tag">${series.map((s,j)=>`<span style="color:${C[j]}">●</span> ${esc(s.name)}`).join(" &nbsp; ")}</div>`:"")}
+function vbars(items,{h=200,yfmt=x=>fmt(x)}={}){const W=640,H=h,p=[14,10,22,44],ym=Math.max(...items.map(i=>i.v||0),1e-9),bw=(W-p[1]-p[3])/Math.max(items.length,1);
+ let g="";for(let k=0;k<=4;k++){const v=ym*k/4,y=H-p[2]-(H-p[0]-p[2])*k/4;g+=`<line x1="${p[3]}" x2="${W-p[1]}" y1="${y}" y2="${y}" stroke="#262c38"/><text x="${p[3]-6}" y="${y+4}" text-anchor="end">${yfmt(v)}</text>`}
+ const step=Math.ceil(items.length/10);items.forEach((it,i)=>{const bh=(H-p[0]-p[2])*(it.v||0)/ym,x=p[3]+i*bw;
+  g+=`<rect x="${x+bw*.15}" y="${H-p[2]-bh}" width="${bw*.7}" height="${bh}" rx="2" fill="${C[0]}"><title>${esc(it.k)}: ${yfmt(it.v)}</title></rect>`;
+  if(i%step==0)g+=`<text x="${x+bw/2}" y="${H-6}" text-anchor="middle">${esc(it.k)}</text>`});return `<svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg>`}
+const XM={time:{l:"time per answered question (s, log) ← faster",log:true,f:x=>dur(x)},solved:{l:"time per fully solved question (s, log) ← faster",log:true,f:x=>dur(x)},
+ tokens:{l:"tokens per answer (log) ← shorter",log:true,f:x=>fmt(x)},tps:{l:"generation speed (tok/s) → faster",log:false,f:x=>fmt(x)}};
+let xmetric="time";
+function scatter(pts,xm=xmetric){const M=XM[xm],W=640,H=280,p=[14,14,34,52];pts=pts.filter(q=>q.x>0);
+ const xs=pts.map(q=>q.x),T=v=>M.log?Math.log10(v):v;let lo=M.log?Math.floor(T(Math.min(...xs,1))):0,hi=M.log?Math.ceil(T(Math.max(...xs,10))):Math.max(...xs,1)*1.08;if(hi<=lo)hi=lo+1;
+ const X=v=>p[3]+(W-p[1]-p[3])*(T(v)-lo)/(hi-lo),Y=v=>H-p[2]-(H-p[0]-p[2])*v;
+ let g="";for(let k=0;k<=4;k++)g+=`<line x1="${p[3]}" x2="${W-p[1]}" y1="${Y(k/4)}" y2="${Y(k/4)}" stroke="#262c38"/><text x="${p[3]-6}" y="${Y(k/4)+4}" text-anchor="end">${k*25}%</text>`;
+ const ticks=M.log?Array.from({length:hi-lo+1},(_,i)=>10**(lo+i)):[0,1,2,3,4].map(k=>hi*k/4);
+ ticks.forEach(v=>g+=`<line x1="${X(v||1e-9)}" x2="${X(v||1e-9)}" y1="${p[0]}" y2="${H-p[2]}" stroke="#1e232d"/><text x="${M.log?X(v):p[3]+(W-p[1]-p[3])*v/hi}" y="${H-18}" text-anchor="middle">${M.f(v)}</text>`);
+ g+=`<text x="${W/2}" y="${H-2}" text-anchor="middle">${M.l}</text>`;
+ /* labels: try right, left, then step up/down until the box hits no other label or dot; a thin line joins moved labels */
+ const P=pts.map((q,i)=>({q,i,x:M.log?X(q.x):p[3]+(W-p[1]-p[3])*q.x/hi,y:Y(q.y||0),t:q.k.replace(/-imported-2026-11$/," (Nov)").slice(0,30)}));
+ const boxes=P.map(d=>({x0:d.x-8,x1:d.x+8,y0:d.y-8,y1:d.y+8})),hit=b=>boxes.some(o=>b.x0<o.x1&&b.x1>o.x0&&b.y0<o.y1&&b.y1>o.y0);
+ let dots="",labels="";
+ P.forEach(d=>dots+=`<circle cx="${d.x}" cy="${d.y}" r="7" fill="${C[d.i%C.length]}" opacity=".85"><title>${esc(d.q.k)}: ${pct(d.q.y)}, ${M.f(d.q.x)}</title></circle>`);
+ [...P].sort((a,b)=>a.y-b.y).forEach(d=>{const w=d.t.length*6.1+4;let pick=null;
+  for(const dy of [0,14,-14,28,-28,42,-42,56,-56,70,-70]){for(const side of [1,-1]){const lx=side>0?d.x+11:d.x-11-w,ly=d.y+dy;
+    const b={x0:lx,x1:lx+w,y0:ly-9,y1:ly+5};if(b.x0<p[3]||b.x1>W-2||b.y0<0||b.y1>H-p[2])continue;if(!hit(b)){pick={b,lx,ly,side};break}}if(pick)break}
+  if(!pick){const lx=d.x+11;pick={b:{x0:lx,x1:lx+w,y0:d.y-9,y1:d.y+5},lx,ly:d.y+4,side:1}}
+  boxes.push(pick.b);const ty=pick.ly+(pick.ly==d.y?4:0);
+  if(Math.abs(pick.ly-d.y)>1)labels+=`<line x1="${d.x}" y1="${d.y}" x2="${pick.side>0?pick.lx:pick.lx+w}" y2="${pick.ly-3}" stroke="#4a5263" stroke-width="1"/>`;
+  labels+=`<text x="${pick.lx+2}" y="${ty}" style="fill:var(--text)">${esc(d.t)}</text>`});
+ return `<svg viewBox="0 0 ${W} ${H}" width="100%">${g}${labels}${dots}</svg>`}
+const xsel=()=>`<select class="xsel" style="float:right;margin-top:-4px">${Object.entries({time:"time per question",solved:"time per solved question",tokens:"tokens per answer",tps:"tok/s"}).map(([k,l])=>`<option value="${k}" ${k==xmetric?"selected":""}>${l}</option>`).join("")}</select>`;
+const card=(t,b,style="")=>`<div class="card" style="${style}"><h3>${t}</h3>${b}</div>`;
+const kpi=(t,v,s="")=>`<div class="card kpi"><h3>${t}</h3><div class="v">${v}</div><div class="s">${s}</div></div>`;
+
+/* ---- tabs ---- */
+let tab=location.hash.slice(1)||"live";
+$("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-k="${k}">${l}</button>`).join("");
+window.onhashchange=()=>{const t=location.hash.slice(1);if(t&&t!=tab){tab=t;show()}};
+$("#tabs").onclick=e=>{if(e.target.dataset.k){tab=e.target.dataset.k;location.hash=tab;show()}};
+function show(){document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.k==tab));
+ document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id==tab));LOAD[tab]();}
+
+/* ---- live ---- */
+const hist={gpu:[],power:[],tps:[]};
+async function loadLive(){const d=await api("/api/live");if(d.error){$("#live").innerHTML=`<p class="err">${esc(d.error)}</p>`;return}
+ const m=d.machine,g=m.gpus[0]||{};hist.gpu.push(g.util);hist.power.push(g.power);for(const k in hist)hist[k]=hist[k].slice(-120);
+ const lastTps=(d.active[0]?.recent||[]).find(r=>r.gen_tps)?.gen_tps;
+ let h=`<div class="grid g4">
+ ${card("GPU utilization",gauge(g.util,100,"util","%",.9,.98))}${card("GPU memory",gauge(g.mem_used/1024,(g.mem_total||1)/1024,"VRAM","GiB",.85,.95))}
+ ${card("GPU power",gauge(g.power,g.power_limit||350,"power","W",.8,.95))}${card("GPU temperature",gauge(g.temp,95,"temp","°C",.8,.9))}
+ ${card("CPU",gauge(m.cpu,100,"cpu","%"))}${card("RAM",gauge(m.ram.used/1024,m.ram.total/1024,"used","GiB",.8,.92))}
+ ${card("Last answer speed",gauge(lastTps,250,"gen","tok/s",2,2))}${card("Disks",m.disks.map(x=>`<div style="margin:6px 0"><span class="tag">${x.path} — ${fmt(x.used)} / ${fmt(x.total)} GiB</span><div class="bar"><i style="width:${100*x.used/x.total}%"></i></div></div>`).join(""))}
+ </div><div class="grid g2" style="margin-top:16px">
+ ${card("GPU over the last ~10 minutes",line([{name:"util %",pts:hist.gpu.map((v,i)=>[i,v]),area:true},{name:"power W",pts:hist.power.map((v,i)=>[i,v])}],{h:170}))}
+ ${card(`${g.name||"GPU"} · ${fmt(g.clock)} MHz · fan ${fmt(g.fan)}%`,`<div class="tag">processes</div><pre>${esc(m.procs.join("\n")||"no evalkit or model server running")}</pre>`)}
+ </div>`;
+ if(!d.active.length)h+=`<div class="card" style="margin-top:16px"><h3>Active runs</h3><span class="muted">Nothing is running.</span></div>`;
+ for(const r of d.active){const p=r.progress,f=p.total?p.done/p.total:0;
+  h+=`<div class="card" style="margin-top:16px"><h3>Running: ${esc(r.suite)} · ${esc(r.config)}</h3>
+  <div style="display:flex;gap:24px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><div class="bar" style="height:14px"><i style="width:${100*f}%;background:var(--good)"></i></div>
+  <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers for this suite · run #${r.run_id} started ${ago(r.started_at)} · last answer ${ago(r.last_sample)} · score so far ${pct(r.score)}</div></div></div>
+  <table style="margin-top:10px"><tr><th>task</th><th class="n">rep</th><th class="n">tokens</th><th class="n">tok/s</th><th class="n">time</th><th class="n">power</th><th class="n">score</th><th>when</th></tr>
+  ${r.recent.map(x=>`<tr><td>${esc(x.task_id)}</td><td class="n">${x.rep}</td><td class="n">${fmt(x.gen_tokens)}</td><td class="n">${fmt(x.gen_tps,1)}</td><td class="n">${dur(x.wall_s)}</td><td class="n">${x.gpu_power_avg_w?fmt(x.gpu_power_avg_w)+" W":"–"}</td>
+  <td class="n" style="color:${x.score==null?"":x.score>=1?"var(--good)":x.score>0?"var(--warn)":"var(--bad)"}">${x.status!="ok"?"error":pct(x.score)}</td><td class="muted">${ago(x.started_at)}</td></tr>`).join("")}</table></div>`}
+ if(m.log)h+=card(`Queue log: ${esc(m.log.file)} (updated ${dur(m.log.age_s)} ago)`,`<pre>${esc(m.log.steps.join("\n"))}\n…\n${esc(m.log.tail.join("\n"))}</pre>`,"margin-top:16px");
+ $("#live").innerHTML=h}
+
+/* ---- leaderboards ---- */
+let suite=null,sortK="score";
+async function loadBoard(){const ss=await api("/api/suites");suite=suite||"__all";
+ const sel=`<select id="suitesel"><option value="__all" ${suite=="__all"?"selected":""}>★ All benchmarks combined</option>${ss.map(s=>`<option ${s.name==suite?"selected":""} value="${s.name}">${s.name} (${s.collection?`collection of ${s.collection.length} suites, ${s.n_tasks} tasks`:`${s.n_tasks} tasks × ${s.reps}`})</option>`).join("")}</select>`;
+ if(suite=="__all")return loadOverall(sel);
+ const d=await api("/api/leaderboard?suite="+encodeURIComponent(suite));
+ if(d.error){$("#board").innerHTML=sel+`<p class="err">${esc(d.error)}</p>`;return}
+ const desc=(ss.find(s=>s.name==suite)||{}).description||"";
+ const R=[...d.rows].sort((a,b)=>sortK=="config"?a.config.localeCompare(b.config):(b[sortK]??-1)-(a[sortK]??-1));
+ const cols=[["config","config"],["score","score"],["pass","pass"],["wall","s/question"],["tps","tok/s"],["tokens","tokens/answer"],["vram","VRAM GiB"],["energy_j","J/answer"],["answers","answers"],["last","last"]];
+ let h=`<div style="display:flex;gap:12px;align-items:center;margin-bottom:14px">${sel}<span class="muted">${esc(desc)}</span></div>
+ <div class="grid g2">${card("Score",hbars(R.filter(r=>r.score!=null).sort((a,b)=>b.score-a.score).map(r=>({k:r.config,v:r.score})),{max:1,fmtv:pct,color:(i,it)=>col(it.v).replace("#1f6f4a","#3ecf8e")}))}
+ ${card("Quality vs speed"+xsel(),scatter(d.rows.filter(r=>r.score!=null).map(r=>({k:r.config,y:r.score,x:{time:r.wall,solved:r.score?r.wall/r.score:null,tokens:r.tokens,tps:r.tps}[xmetric]}))))}</div>
+ ${card("Leaderboard",`<table><tr>${cols.map(([k,l])=>`<th data-k="${k}" class="${k=="config"?"":"n"}">${l}${sortK==k?" ▾":""}</th>`).join("")}<th>model</th></tr>
+ ${R.map((r,i)=>`<tr><td><b>${i+1}.</b> ${esc(r.config)}${r.imported?' <span class="tag">imported</span>':""}</td><td class="n">${pct(r.score)}</td><td class="n">${pct(r.pass)}</td><td class="n">${dur(r.wall)}</td><td class="n">${fmt(r.tps,1)}</td>
+ <td class="n">${fmt(r.tokens)}</td><td class="n">${r.vram?fmt(r.vram/1024,1):"–"}</td><td class="n">${fmt(r.energy_j)}</td><td class="n" style="color:${r.answers<r.expected?"var(--warn)":""}">${r.answers}/${r.expected}</td><td class="muted">${dt(r.last)}</td>
+ <td class="muted">${esc([r.model,r.quant,r.engine].filter(Boolean).join(" · "))}</td></tr>`).join("")}</table>`,"margin-top:16px")}`;
+ if(d.categories.length>1){const cs=Object.keys(d.heat);h+=card("Score by category",`<table class="heat"><tr><th>config</th>${d.categories.map(c=>`<th>${c}</th>`).join("")}</tr>
+  ${cs.map(c=>`<tr><td style="text-align:left">${esc(c)}</td>${d.categories.map(k=>{const v=d.heat[c][k];return `<td style="background:${col(v)}">${pct(v)}</td>`}).join("")}</tr>`).join("")}</table>`,"margin-top:16px")}
+ const cfgs=d.rows.map(r=>r.config);
+ h+=card("Per task (hardest first)",`<div style="overflow:auto"><table class="heat"><tr><th>task</th><th>mean</th>${cfgs.map(c=>`<th title="${esc(c)}">${esc(c.slice(0,14))}…</th>`).join("")}</tr>
+ ${d.tasks.map(t=>`<tr><td style="text-align:left">${esc(t.task_id)}</td><td>${pct(t.mean)}</td>${cfgs.map(c=>`<td style="background:${col(t.by[c])}">${pct(t.by[c])}</td>`).join("")}</tr>`).join("")}</table></div>`,"margin-top:16px");
+ $("#board").innerHTML=h;$("#suitesel").onchange=e=>{suite=e.target.value;loadBoard()};
+ document.querySelectorAll(".xsel").forEach(x=>x.onchange=e=>{xmetric=e.target.value;loadBoard()});
+ document.querySelectorAll("#board th[data-k]").forEach(th=>th.onclick=()=>{sortK=th.dataset.k;loadBoard()})}
+
+/* ---- combined leaderboard ----
+ A question counts only if every selected model has a graded answer to it (same task, same generation settings),
+ so no model is helped or hurt by what it has not run yet. Score = mean over categories (each category weighs the
+ same, so 34 short tasks do not drown 14 hard ones) or plain mean over questions. */
+let OV=null,selS=null,selC=null,weight="category";
+async function loadOverall(sel){OV=await api("/api/overall");if(OV.error){$("#board").innerHTML=sel+`<p class="err">${esc(OV.error)}</p>`;return}
+ const graded=OV.suites.filter(s=>OV.items.some(i=>i.suites.includes(s.name)));
+ if(!selS)selS=new Set(graded.map(s=>s.name));if(!selC)selC=bestSet();renderOverall(sel,graded)}
+/* the widest fair comparison: the set of models with the most (models x shared questions); every subset is tried
+   up to 14 models, beyond that models with the least coverage are dropped first */
+function bestSet(){const cs=Object.keys(OV.configs),pool=OV.items.filter(i=>i.suites.some(s=>selS.has(s)));
+ const val=sub=>sub.length<2?0:sub.length*pool.filter(i=>sub.every(c=>i.scores[c]!=null)).length;
+ let best=cs,bv=val(cs);
+ if(cs.length<=14){for(let m=1;m<1<<cs.length;m++){const sub=cs.filter((c,i)=>m>>i&1),v=val(sub);if(v>bv||(v==bv&&sub.length>best.length)){bv=v;best=sub}}}
+ else{const cov=c=>pool.filter(i=>i.scores[c]!=null).length;let cur=[...cs].sort((a,b)=>cov(b)-cov(a));
+  while(cur.length>2){cur=cur.slice(0,-1);const v=val(cur);if(v>bv){bv=v;best=cur}}}
+ return new Set(best)}
+function renderOverall(sel,graded){const cfgs=Object.keys(OV.configs).sort(),C_=[...selC].filter(c=>cfgs.includes(c));
+ const pool=OV.items.filter(i=>i.suites.some(s=>selS.has(s))),common=pool.filter(i=>C_.every(c=>i.scores[c]!=null));
+ const cats=[...new Set(common.map(i=>i.category))].sort();
+ const res=C_.map(c=>{const by={};common.forEach(i=>(by[i.category]=by[i.category]||[]).push(i.scores[c]));
+  const catm=Object.fromEntries(Object.entries(by).map(([k,v])=>[k,v.reduce((a,b)=>a+b,0)/v.length]));
+  const sc=!common.length?null:weight=="category"?Object.values(catm).reduce((a,b)=>a+b,0)/Object.keys(catm).length:common.reduce((a,i)=>a+i.scores[c],0)/common.length;
+  const n=common.length||1,wall=common.reduce((a,i)=>a+(i.wall[c]||0),0)/n,tok=common.reduce((a,i)=>a+(i.tokens[c]||0),0)/n;
+  return{c,sc,catm,wall,tok,own:pool.filter(i=>i.scores[c]!=null).length}}).sort((a,b)=>(b.sc??-1)-(a.sc??-1));
+ const full=c=>[...selS].every(s=>(OV.coverage[c]||{})[s]>=1);
+ let h=`<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px">${sel}
+ <span class="muted">Weight:</span><select id="wsel"><option value="category" ${weight=="category"?"selected":""}>each category equal</option><option value="task" ${weight=="task"?"selected":""}>each question equal</option></select>
+ <button id="dropinc" class="pill done" style="border:0;cursor:pointer;padding:6px 12px">Keep only models with every ticked suite complete</button>
+ <button id="best" class="pill running" style="border:0;cursor:pointer;padding:6px 12px">Widest fair comparison</button>
+ <button id="selall" class="pill done" style="border:0;cursor:pointer;padding:6px 12px">Tick all</button></div>
+ <div class="card kpi" style="margin-bottom:16px"><div class="v">${C_.length} models · ${common.length} shared questions</div><div class="s">out of ${pool.length} questions in the ticked suites. Only questions every ticked model answered count, so the comparison is fair; untick models or suites to widen it.</div></div>`;
+ if(!common.length)h+=`<p class="err">The ticked models share no graded questions. Untick models with low coverage or use the button above.</p>`;
+ h+=`<div class="grid g2">${card("Combined score",hbars(res.filter(r=>r.sc!=null).map(r=>({k:r.c,v:r.sc})),{max:1,fmtv:pct,color:(i,it)=>col(it.v).replace("#1f6f4a","#3ecf8e")}))}
+ ${card("Quality vs speed, on the shared questions"+xsel(),scatter(res.filter(r=>r.sc!=null).map(r=>({k:r.c,y:r.sc,x:{time:r.wall,solved:r.sc?r.wall/r.sc:null,tokens:r.tok,tps:OV.configs[r.c].tps}[xmetric]}))))}</div>`;
+ h+=card("Combined leaderboard",`<table class="heat"><tr><th style="text-align:left">config</th><th>score</th>${cats.map(k=>`<th>${k}</th>`).join("")}<th>s/question</th><th>tokens/answer</th><th>tok/s</th><th>answered</th></tr>
+ ${res.map((r,i)=>`<tr><td style="text-align:left"><b>${i+1}.</b> ${esc(r.c)}${OV.configs[r.c].imported?' <span class="tag">imported</span>':""}</td><td style="background:${col(r.sc)}"><b>${pct(r.sc)}</b></td>
+ ${cats.map(k=>`<td style="background:${col(r.catm[k])}">${pct(r.catm[k])}</td>`).join("")}<td>${dur(r.wall)}</td><td>${fmt(r.tok)}</td><td>${fmt(OV.configs[r.c].tps,1)}</td><td class="muted">${r.own}/${pool.length}</td></tr>`).join("")}</table>`,"margin-top:16px");
+ h+=card("Coverage: share of each suite's questions with a graded answer (tick to include)",`<div style="overflow:auto"><table class="heat"><tr><th style="text-align:left">model \\ suite</th>
+ ${graded.map(s=>`<th><label title="${esc(s.description||"")}"><input type="checkbox" data-s="${s.name}" ${selS.has(s.name)?"checked":""}> ${s.name}</label></th>`).join("")}</tr>
+ ${cfgs.map(c=>`<tr><td style="text-align:left"><label><input type="checkbox" data-c="${esc(c)}" ${selC.has(c)?"checked":""}> ${esc(c)}</label>${full(c)?"":' <span class="tag">incomplete</span>'}</td>
+ ${graded.map(s=>{const v=(OV.coverage[c]||{})[s.name];return `<td style="background:${v==null?"#1b1f27":col(v)};opacity:${selS.has(s.name)&&selC.has(c)?1:.45}">${v==null?"–":pct(v)}</td>`}).join("")}</tr>`).join("")}</table></div>`,"margin-top:16px");
+ $("#board").innerHTML=h;const rer=()=>renderOverall(sel,graded);
+ $("#suitesel").onchange=e=>{suite=e.target.value;loadBoard()};document.querySelectorAll(".xsel").forEach(x=>x.onchange=e=>{xmetric=e.target.value;rer()});$("#wsel").onchange=e=>{weight=e.target.value;rer()};
+ $("#dropinc").onclick=()=>{selC=new Set(cfgs.filter(full));rer()};$("#best").onclick=()=>{selC=bestSet();rer()};$("#selall").onclick=()=>{selC=new Set(cfgs);selS=new Set(graded.map(s=>s.name));rer()};
+ document.querySelectorAll("#board input[data-s]").forEach(x=>x.onchange=()=>{x.checked?selS.add(x.dataset.s):selS.delete(x.dataset.s);rer()});
+ document.querySelectorAll("#board input[data-c]").forEach(x=>x.onchange=()=>{x.checked?selC.add(x.dataset.c):selC.delete(x.dataset.c);rer()})}
+
+/* ---- runs ---- */
+async function loadRuns(){const r=await api("/api/runs");if(r.error){$("#runs").innerHTML=`<p class="err">${esc(r.error)}</p>`;return}
+ const own=r.filter(x=>!/imported/.test(x.config));
+ let h=`<div class="grid g4">${kpi("Runs",fmt(r.length),`${own.length} on this desktop, ${r.length-own.length} imported`)}
+ ${kpi("Running",fmt(r.filter(x=>x.state=="running").length))}${kpi("Stalled",fmt(r.filter(x=>x.state=="stalled").length),"marked running, no progress")}
+ ${kpi("Answers in runs",fmt(r.reduce((a,x)=>a+(x.samples||0),0)))}</div>`;
+ h+=card("Run history",`<table><tr><th class="n">#</th><th>state</th><th>suite</th><th>config</th><th class="n">answers</th><th class="n">score</th><th class="n">tokens</th><th class="n">duration</th><th class="n">load</th><th>started</th><th>notes</th></tr>
+ ${r.map(x=>`<tr><td class="n">${x.run_id}</td><td><span class="pill ${x.state}">${x.state}</span></td><td>${esc(x.suite)}</td><td>${esc(x.config)}</td><td class="n">${x.samples_ok}/${x.samples}</td>
+ <td class="n">${pct(x.score)}</td><td class="n">${fmt(x.gen_tokens)}</td><td class="n">${dur(x.finished_at?x.duration_s:(x.last_sample||x.started_at)-x.started_at)}</td><td class="n">${x.load_s?dur(x.load_s):"–"}</td>
+ <td class="muted">${dt(x.started_at)}</td><td class="muted">${esc(x.notes||"")}</td></tr>`).join("")}</table>`,"margin-top:16px");$("#runs").innerHTML=h}
+
+/* ---- usage ---- */
+async function loadUsage(){const u=await api("/api/usage");if(u.error){$("#usage").innerHTML=`<p class="err">${esc(u.error)}</p>`;return}
+ const t=u.total,own=u.days.filter(d=>d.answers>d.imported);
+ let h=`<div class="grid g4">${kpi("Answers",fmt(t.answers),`${fmt(t.imported)} imported · ${t.tasks} tasks · ${t.configs} configs`)}
+ ${kpi("Generated tokens",fmt(t.gen_tokens/1e6,2)+" M",fmt(t.prompt_tokens/1e6,2)+" M prompt tokens")}
+ ${kpi("Model time",fmt(t.gpu_hours,1)+" h","sum of answer wall time")}${kpi("GPU energy",t.kwh?fmt(t.kwh,2)+" kWh":"–","measured since the new sampler")}
+ ${kpi("Grades",fmt(t.grades),u.graders.map(g=>`${g.grader} ${g.n}`).join(" · "))}${kpi("Waiting for the judge",fmt(u.judge_waiting),"grade them in a Claude Code session")}</div>
+ <div class="grid g2" style="margin-top:16px">
+ ${card("Answers per day",vbars(u.days.map(d=>({k:d.day.slice(5),v:d.answers}))))}
+ ${card("Generated tokens per day",vbars(u.days.map(d=>({k:d.day.slice(5),v:d.gen_tokens||0})),{yfmt:x=>fmt(x/1e3)+"k"}))}
+ ${card("Model hours per day",line([{name:"hours",pts:u.days.map((d,i)=>[i,d.gpu_hours]),area:true}],{labels:u.days.map(d=>d.day.slice(5)),yfmt:x=>fmt(x,1)}))}
+ ${card("Model time by config (h)",hbars(u.per_config.map(c=>({k:c.config,v:c.hours}))))}
+ ${card("Average speed by config (tok/s)",hbars([...u.per_config].sort((a,b)=>(b.tps||0)-(a.tps||0)).map(c=>({k:c.config,v:c.tps})),{color:i=>C[1]}))}
+ ${card("Tokens by config",hbars(u.per_config.map(c=>({k:c.config,v:c.gen_tokens})),{fmtv:x=>fmt(x/1e3)+"k",color:i=>C[2]}))}</div>`;
+ $("#usage").innerHTML=h}
+
+const LOAD={live:loadLive,board:loadBoard,runs:loadRuns,usage:loadUsage};
+show();setInterval(()=>{$("#stamp").textContent="updated "+new Date().toLocaleTimeString();if(tab=="live")loadLive();else if(tab=="runs")loadRuns()},5000);
+</script></body></html>

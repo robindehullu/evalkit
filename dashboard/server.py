@@ -1,0 +1,323 @@
+"""evalkit dashboard: a read-only web view of data/evalkit.sqlite plus live machine state.
+
+  .venv/bin/python dashboard/server.py [--port 8002]
+  laptop: ssh -L 8002:127.0.0.1:8002 desktop, then open http://127.0.0.1:8002
+
+Only the Python standard library; the database is opened read-only. Listens on 127.0.0.1 only."""
+import argparse
+import glob
+import json
+import os
+import shutil
+import sqlite3
+import subprocess
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+ROOT = Path(__file__).resolve().parents[1]
+DB = ROOT / "data" / "evalkit.sqlite"
+HERE = Path(__file__).resolve().parent
+
+
+def con():
+    c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
+    c.row_factory = sqlite3.Row
+    return c
+
+
+def rows(sql, args=()):
+    with con() as c:
+        return [dict(r) for r in c.execute(sql, args)]
+
+
+# ---------- live machine state ----------
+_cpu_prev = None
+
+
+def cpu_pct():
+    global _cpu_prev
+    with open("/proc/stat") as f:
+        v = [int(x) for x in f.readline().split()[1:]]
+    idle, total = v[3] + v[4], sum(v)
+    pct = None
+    if _cpu_prev:
+        dt = total - _cpu_prev[1]
+        pct = round(100 * (1 - (idle - _cpu_prev[0]) / dt), 1) if dt else None
+    _cpu_prev = (idle, total)
+    return pct
+
+
+def machine():
+    out = {"time": time.time()}
+    try:
+        q = subprocess.run(["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,power.draw,"
+                            "power.limit,temperature.gpu,clocks.sm,fan.speed", "--format=csv,noheader,nounits"],
+                           capture_output=True, text=True, timeout=5).stdout.strip().splitlines()
+        keys = ["name", "util", "mem_used", "mem_total", "power", "power_limit", "temp", "clock", "fan"]
+        out["gpus"] = []
+        for line in q:
+            d = dict(zip(keys, [x.strip() for x in line.split(",")]))
+            for k in keys[1:]:
+                try:
+                    d[k] = float(d[k])
+                except ValueError:
+                    d[k] = None
+            out["gpus"].append(d)
+    except (OSError, subprocess.TimeoutExpired):
+        out["gpus"] = []
+    mem = {}
+    for line in open("/proc/meminfo"):
+        k, v = line.split(":")
+        mem[k] = int(v.split()[0]) // 1024
+    out["ram"] = {"used": mem["MemTotal"] - mem["MemAvailable"], "total": mem["MemTotal"]}
+    out["cpu"] = cpu_pct()
+    out["load"] = os.getloadavg()
+    out["disks"] = []
+    for p in ("/", "/mnt/nvme"):
+        if os.path.exists(p):
+            u = shutil.disk_usage(p)
+            out["disks"].append({"path": p, "used": u.used / 2**30, "total": u.total / 2**30})
+    ps = subprocess.run(["pgrep", "-af", "evalkit run|llama-server|flung_server"], capture_output=True, text=True).stdout
+    out["procs"] = [l[:200] for l in ps.splitlines() if "pgrep" not in l]
+    logs = sorted(glob.glob(str(ROOT / "data" / "queue-*.log")) + glob.glob(str(ROOT / "data" / "*-run*.log")),
+                  key=os.path.getmtime)
+    if logs:
+        lines = Path(logs[-1]).read_text(errors="replace").splitlines()
+        out["log"] = {"file": os.path.basename(logs[-1]), "age_s": time.time() - os.path.getmtime(logs[-1]),
+                      "steps": [l for l in lines if l.startswith("===")][-20:], "tail": lines[-12:]}
+    return out
+
+
+# ---------- database views ----------
+def suite_set(suite):
+    s = rows("SELECT sv.* FROM suite s JOIN suite_version sv ON sv.id = s.current_version_id WHERE s.name=?", (suite,))
+    if not s:
+        return None, []
+    tids = [r["task_id"] for r in rows("SELECT tv.task_id FROM suite_version_task st JOIN task_version tv"
+                                        " ON tv.id = st.task_version_id WHERE st.suite_version_id=?", (s[0]["id"],))]
+    return s[0], tids
+
+
+def collections():
+    """suites/*.yaml with `collection: [...]`: bundles of suites that each keep their own settings."""
+    import yaml
+    out = {}
+    for f in (ROOT / "suites").glob("*.yaml"):
+        d = yaml.safe_load(f.read_text()) or {}
+        if d.get("collection"):
+            out[f.stem] = {"members": d["collection"], "description": d.get("description")}
+    return out
+
+
+def leaf_suites(name, cols=None, _seen=()):
+    cols = cols if cols is not None else collections()
+    if name not in cols:
+        return [name]
+    if name in _seen:
+        return []
+    return [x for m in cols[name]["members"] for x in leaf_suites(m, cols, _seen + (name,))]
+
+
+def suite_answers(suite, extra_cols=""):
+    cols = collections()
+    if suite in cols:   # a collection: its member suites' answers together, each with its own settings
+        svs, tids, ans = [], [], []
+        for m in dict.fromkeys(leaf_suites(suite, cols)):
+            sv, t, a = suite_answers(m, extra_cols)
+            if sv:
+                svs.append(sv)
+                tids += [(x, sv["reps"]) for x in t]
+                ans += a
+        if not svs:
+            return None, [], []
+        return {"version": "collection", "reps": None, "expected": sum(r for _, r in tids)}, [x for x, _ in tids], ans
+    sv, tids = suite_set(suite)
+    if not sv:
+        return sv, tids, []
+    q = (f"SELECT f.config_id, f.config, f.task_id, f.category, f.rep, f.score, f.passed, f.gen_tps, f.gen_tokens,"
+         f" f.vram_peak_mib, f.gpu_energy_j, f.wall_s, f.started_at, f.finish_reason {extra_cols} FROM fact_answer f"
+         f" JOIN task_version tv ON tv.id = f.task_version_id"
+         f" WHERE f.status='ok' AND f.params_hash=? AND f.rep<=? AND tv.is_current=1"
+         f" AND f.task_id IN ({','.join('?' * len(tids))})")
+    return sv, tids, rows(q, [sv["params_hash"], sv["reps"], *tids])
+
+
+def mean(xs):
+    xs = [x for x in xs if x is not None]
+    return sum(xs) / len(xs) if xs else None
+
+
+def leaderboard(suite):
+    sv, tids, ans = suite_answers(suite)
+    if not sv:
+        return {"error": f"unknown suite {suite}"}
+    info = {r["config_id"]: r for r in rows("SELECT * FROM dim_config")}
+    by = {}
+    for a in ans:
+        by.setdefault(a["config"], []).append(a)
+    total = sv.get("expected") or len(tids) * sv["reps"]
+    out = []
+    for name, xs in by.items():
+        ci = info.get(xs[0]["config_id"], {})
+        graded = [x for x in xs if x["score"] is not None]
+        out.append({"config": name, "model": ci.get("model"), "developer": ci.get("developer"), "quant": ci.get("quant"),
+                    "engine": ci.get("engine"), "imported": ci.get("imported"), "answers": len(xs), "expected": total,
+                    "graded": len(graded), "score": mean([x["score"] for x in graded]),
+                    "pass": mean([float(x["passed"]) for x in graded if x["passed"] is not None]),
+                    "tps": mean([x["gen_tps"] for x in xs]), "wall": mean([x["wall_s"] for x in xs]), "tokens": mean([x["gen_tokens"] for x in xs]),
+                    "vram": max([x["vram_peak_mib"] or 0 for x in xs]) or None,
+                    "energy_j": mean([x["gpu_energy_j"] for x in xs]),
+                    "last": max(x["started_at"] for x in xs)})
+    out.sort(key=lambda r: (r["score"] is None, -(r["score"] or 0)))
+    cats = sorted({a["category"] for a in ans if a["category"]})
+    heat = {}
+    for a in ans:
+        if a["score"] is not None:
+            heat.setdefault(a["config"], {}).setdefault(a["category"], []).append(a["score"])
+    heat = {c: {k: mean(v) for k, v in d.items()} for c, d in heat.items()}
+    tasks_ = {}
+    for a in ans:
+        if a["score"] is not None:
+            tasks_.setdefault(a["task_id"], {}).setdefault(a["config"], []).append(a["score"])
+    hardest = sorted(({"task_id": t, "mean": mean([mean(v) for v in d.values()]),
+                       "by": {c: mean(v) for c, v in d.items()}} for t, d in tasks_.items()), key=lambda r: r["mean"])
+    return {"suite": suite, "suite_version": sv["version"], "reps": sv["reps"], "n_tasks": len(tids),
+            "rows": out, "categories": cats, "heat": heat, "tasks": hardest}
+
+
+def suites_list(leaves_only=False):
+    cols = collections()
+    out = []
+    for r in rows("SELECT s.name, s.description, sv.n_tasks, sv.reps FROM suite s"
+                  " LEFT JOIN suite_version sv ON sv.id = s.current_version_id ORDER BY s.name"):
+        if not (ROOT / "suites" / f"{r['name']}.yaml").exists():
+            continue   # suite file removed or renamed
+        if r["name"] in cols:
+            if leaves_only:
+                continue
+            leaves = list(dict.fromkeys(leaf_suites(r["name"], cols)))
+            r.update(collection=leaves, n_tasks=sum((x["n_tasks"] or 0) for x in rows(
+                "SELECT sv.n_tasks FROM suite s JOIN suite_version sv ON sv.id = s.current_version_id"
+                f" WHERE s.name IN ({','.join('?' * len(leaves))})", leaves)))
+        elif r["n_tasks"] is None:
+            continue
+        out.append(r)
+    return out
+
+
+def runs(limit=200):
+    r = rows("SELECT fr.*, (SELECT AVG(pg.score) FROM sample s JOIN v_primary_grade pg ON pg.sample_id = s.id"
+             " WHERE s.run_id = fr.run_id) AS score, (SELECT MAX(started_at) FROM sample WHERE run_id = fr.run_id)"
+             " AS last_sample FROM fact_run fr ORDER BY fr.started_at DESC LIMIT ?", (limit,))
+    alive = subprocess.run(["pgrep", "-f", "evalkit run"], capture_output=True).returncode == 0
+    newest = max((x["run_id"] for x in r if x["status"] == "running"), default=None)
+    for x in r:
+        if x["status"] == "running":   # one GPU, one run at a time: only the newest unfinished run can be live
+            fresh = time.time() - (x["last_sample"] or x["started_at"]) < 4 * 3600
+            x["state"] = "running" if alive and fresh and x["run_id"] == newest else "stalled"
+        else:
+            x["state"] = x["status"]
+    return r
+
+
+def live():
+    act = [r for r in runs(30) if r["state"] == "running"]
+    for r in act:
+        sv, tids, ans = suite_answers(r["suite"])
+        done = sum(1 for a in ans if a["config"] == r["config"])
+        r["progress"] = {"done": done, "total": (sv.get("expected") or len(tids) * sv["reps"]) if sv else 0}
+        r["recent"] = rows("SELECT task_id, rep, status, gen_tokens, gen_tps, wall_s, score, passed, started_at,"
+                           " gpu_power_avg_w FROM fact_answer WHERE run_id=? ORDER BY sample_id DESC LIMIT 15",
+                           (r["run_id"],))
+    return {"active": act, "machine": machine()}
+
+
+def usage():
+    day = rows("SELECT day, COUNT(*) AS answers, SUM(status='ok') AS ok, SUM(gen_tokens) AS gen_tokens,"
+               " SUM(prompt_tokens) AS prompt_tokens, SUM(wall_s)/3600.0 AS gpu_hours, SUM(gpu_energy_j)/3.6e6 AS kwh,"
+               " SUM(config LIKE '%imported%') AS imported FROM fact_answer GROUP BY day ORDER BY day")
+    tot = rows("SELECT COUNT(*) AS answers, SUM(gen_tokens) AS gen_tokens, SUM(prompt_tokens) AS prompt_tokens,"
+               " SUM(wall_s)/3600.0 AS gpu_hours, SUM(gpu_energy_j)/3.6e6 AS kwh, COUNT(DISTINCT config) AS configs,"
+               " COUNT(DISTINCT task_id) AS tasks, SUM(config LIKE '%imported%') AS imported FROM fact_answer")[0]
+    tot["runs"] = rows("SELECT COUNT(*) n FROM run")[0]["n"]
+    tot["grades"] = rows("SELECT COUNT(*) n FROM grade")[0]["n"]
+    graders = rows("SELECT grader, COUNT(*) AS n FROM grade GROUP BY grader ORDER BY n DESC")
+    per_config = rows("SELECT config, COUNT(*) AS answers, SUM(gen_tokens) AS gen_tokens, SUM(wall_s)/3600.0 AS hours,"
+                      " AVG(gen_tps) AS tps FROM fact_answer WHERE status='ok' GROUP BY config ORDER BY hours DESC")
+    waiting = rows("SELECT COUNT(*) n FROM sample s JOIN task_version tv ON tv.id = s.task_version_id"
+                   " WHERE s.status='ok' AND tv.spec LIKE '%\"judge\"%' AND NOT EXISTS (SELECT 1 FROM grade g"
+                   " WHERE g.sample_id = s.id AND g.grader='judge')")[0]["n"]
+    return {"days": day, "total": tot, "graders": graders, "per_config": per_config, "judge_waiting": waiting}
+
+
+def overall():
+    """Every graded benchmark item (task x generation settings, from every suite) with each config's mean score.
+    The page picks suites and configs and compares them on the items they all have."""
+    items, cov = {}, {}
+    cfg_tps = {}
+    for su in suites_list(leaves_only=True):
+        sv, tids, ans = suite_answers(su["name"])
+        if not sv:
+            continue
+        for a in ans:
+            if a["score"] is None:
+                continue
+            key = f"{a['task_id']}@{sv['params_hash']}"
+            it = items.setdefault(key, {"key": key, "task_id": a["task_id"], "category": a["category"],
+                                        "suites": set(), "scores": {}, "wall": {}, "tokens": {}})
+            it["suites"].add(su["name"])
+            it["scores"].setdefault(a["config"], []).append(a["score"])
+            it["wall"].setdefault(a["config"], []).append(a["wall_s"])
+            it["tokens"].setdefault(a["config"], []).append(a["gen_tokens"])
+            cfg_tps.setdefault(a["config"], []).append(a["gen_tps"])
+        total = len(tids)
+        done = {}
+        for a in ans:
+            if a["score"] is not None:
+                done.setdefault(a["config"], set()).add(a["task_id"])
+        for c, ts in done.items():
+            cov.setdefault(c, {})[su["name"]] = len(ts) / total if total else 0
+    out = [{**it, "suites": sorted(it["suites"]), "scores": {c: mean(v) for c, v in it["scores"].items()},
+            "wall": {c: mean(v) for c, v in it["wall"].items()}, "tokens": {c: mean(v) for c, v in it["tokens"].items()}}
+           for it in items.values()]
+    info = {r["config"]: r for r in rows("SELECT config, model, developer, quant, imported FROM dim_config")}
+    return {"items": out, "coverage": cov, "suites": suites_list(leaves_only=True),
+            "configs": {c: {**info.get(c, {}), "tps": mean(v)} for c, v in cfg_tps.items()}}
+
+
+ROUTES = {"/api/overall": lambda q: overall(),"/api/live": lambda q: live(), "/api/usage": lambda q: usage(), "/api/runs": lambda q: runs(),
+          "/api/suites": lambda q: suites_list(),
+          "/api/leaderboard": lambda q: leaderboard(q.get("suite", ["core-skills"])[0])}
+
+
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        u = urlparse(self.path)
+        try:
+            if u.path in ROUTES:
+                body, ctype = json.dumps(ROUTES[u.path](parse_qs(u.query)), default=str).encode(), "application/json"
+            elif u.path in ("/", "/index.html"):
+                body, ctype = (HERE / "index.html").read_bytes(), "text/html; charset=utf-8"
+            else:
+                self.send_error(404)
+                return
+        except Exception as e:  # show errors in the page instead of a dead connection
+            body, ctype = json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), "application/json"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--port", type=int, default=8002)
+    a = p.parse_args()
+    print(f"evalkit dashboard on http://127.0.0.1:{a.port} (database {DB}, read-only)", flush=True)
+    ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()
