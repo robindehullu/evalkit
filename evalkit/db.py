@@ -217,11 +217,15 @@ def migrate(con):
     from .views import create_views
     create_views(con)
     done = {r["key"] for r in con.execute("SELECT key FROM meta")}
-    if "hash_rules_v2" not in done:
-        from .tasks import content_hash
-        # rows that now hash the same (they differed only in names): the current/newest keeps the plain hash
-        for table, col, fn, order in (("task_version", "files", content_hash, "is_current DESC, id DESC"),
-                                      ("config", "spec", config_hash, "id DESC")):
+    from .tasks import content_hash
+    # one-off rehashes when the hash rules change; rows that now hash the same keep the plain hash on the
+    # current/newest one, the others get -superseded-<id>
+    for key, targets in (("hash_rules_v2", (("task_version", "files", content_hash, "is_current DESC, id DESC"),
+                                            ("config", "spec", config_hash, "id DESC"))),      # names left out
+                         ("hash_rules_v3", (("task_version", "files", content_hash, "is_current DESC, id DESC"),))):
+        if key in done:                                                                       # ^ grader left out
+            continue
+        for table, col, fn, order in targets:
             rows = con.execute(f"SELECT id, {col} FROM {table} ORDER BY {order}").fetchall()
             con.execute(f"UPDATE {table} SET hash = 'migrating-' || id")
             seen = set()
@@ -230,7 +234,7 @@ def migrate(con):
                 con.execute(f"UPDATE {table} SET hash=? WHERE id=?", (h if h not in seen else f"{h}-superseded-{r['id']}",
                                                                       r["id"]))
                 seen.add(h)
-        con.execute("INSERT INTO meta VALUES ('hash_rules_v2', '2026-12-13')")
+        con.execute("INSERT INTO meta VALUES (?, '2026-12-13')", (key,))
         con.commit()
 
 

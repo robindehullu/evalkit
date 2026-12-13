@@ -19,14 +19,25 @@ ANSWER_SUFFIX = ("\n\nThink it through, then end your reply with a final line in
                  "ANSWER: <value>")
 SKIP = {"__pycache__", ".pytest_cache"}
 META = ("id", "title", "labels", "difficulty", "description", "aka")
+# Only the grader's type is part of the task version: how answers are graded does not change them. Editing a grader's
+# settings (a rubric, a pass bar) keeps the task version and its answers; the grader's own version changes, so the
+# grades go stale. (The type stays so two tasks with one prompt but different kinds of grading stay apart.)
+
+
+def _hashed_spec(spec: dict) -> dict:
+    out = {k: v for k, v in spec.items() if k not in META}
+    if "grader" in out:
+        g = out["grader"]
+        out["grader"] = [x.get("type") for x in (g if isinstance(g, list) else [g])]
+    return out
 
 
 def content_hash(files: dict) -> str:
-    """Hash of a task's content: all files, with task.yaml reduced to its non-naming keys."""
+    """Hash of a task's content: all files, with task.yaml reduced to what shapes the answers (no names, only the grader types)."""
     f = dict(files)
     if "task.yaml" in f:
         spec = yaml.safe_load(f["task.yaml"]) or {}
-        f["task.yaml"] = jdump({k: v for k, v in spec.items() if k not in META})
+        f["task.yaml"] = jdump(_hashed_spec(spec))
     return sha(jdump(f))
 REQUIRED = ("id", "grader")
 
