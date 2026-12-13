@@ -109,7 +109,7 @@ async function loadLive(){const d=await api("/api/live");if(d.error){$("#live").
  ${card("Last answer speed",gauge(lastTps,250,"gen","tok/s",2,2))}${card("Disks",m.disks.map(x=>`<div style="margin:6px 0"><span class="tag">${x.path} — ${fmt(x.used)} / ${fmt(x.total)} GiB</span><div class="bar"><i style="width:${100*x.used/x.total}%"></i></div></div>`).join(""))}
  </div><div class="grid g2" style="margin-top:16px">
  ${card("GPU over the last ~10 minutes",line([{name:"util %",pts:hist.gpu.map((v,i)=>[i,v]),area:true},{name:"power W",pts:hist.power.map((v,i)=>[i,v])}],{h:170}))}
- ${card(`${g.name||"GPU"} · ${fmt(g.clock)} MHz · fan ${fmt(g.fan)}%`,`<div class="tag">processes</div><pre>${esc(m.procs.join("\n")||"no evalkit or model server running")}</pre>`)}
+ ${card(`${g.name||"GPU"} · ${fmt(g.clock)} MHz · fan ${fmt(g.fan)}%`,`<div class="tag">processes</div><pre data-keep="procs">${esc(m.procs.join("\n")||"no evalkit or model server running")}</pre>`)}
  </div>`;
  if(!d.active.length)h+=`<div class="card" style="margin-top:16px"><h3>Active runs</h3><span class="muted">Nothing is running.</span></div>`;
  for(const r of d.active){const p=r.progress,f=p.total?p.done/p.total:0;
@@ -119,8 +119,11 @@ async function loadLive(){const d=await api("/api/live");if(d.error){$("#live").
   <table style="margin-top:10px"><tr><th>task</th><th class="n">rep</th><th class="n">tokens</th><th class="n">tok/s</th><th class="n">time</th><th class="n">power</th><th class="n">score</th><th>when</th></tr>
   ${r.recent.map(x=>`<tr><td>${esc(x.task_id)}</td><td class="n">${x.rep}</td><td class="n">${fmt(x.gen_tokens)}</td><td class="n">${fmt(x.gen_tps,1)}</td><td class="n">${dur(x.wall_s)}</td><td class="n">${x.gpu_power_avg_w?fmt(x.gpu_power_avg_w)+" W":"–"}</td>
   <td class="n" style="color:${x.score==null?"":x.score>=1?"var(--good)":x.score>0?"var(--warn)":"var(--bad)"}">${x.status!="ok"?"error":pct(x.score)}</td><td class="muted">${ago(x.started_at)}</td></tr>`).join("")}</table></div>`}
- if(m.log)h+=card(`Queue log: ${esc(m.log.file)} (updated ${dur(m.log.age_s)} ago)`,`<pre>${esc(m.log.steps.join("\n"))}\n…\n${esc(m.log.tail.join("\n"))}</pre>`,"margin-top:16px");
- $("#live").innerHTML=h}
+ if(m.log)h+=card(`Queue log: ${esc(m.log.file)} (updated ${dur(m.log.age_s)} ago)`,`<pre data-keep="log">${esc(m.log.steps.join("\n"))}\n…\n${esc(m.log.tail.join("\n"))}</pre>`,"margin-top:16px");
+ /* keep scroll positions across the 5 s refresh; logs follow the newest line unless you scrolled up */
+ const keep={};document.querySelectorAll("#live pre[data-keep]").forEach(e=>keep[e.dataset.keep]={top:e.scrollTop,bottom:e.scrollHeight-e.scrollTop-e.clientHeight<8});
+ $("#live").innerHTML=h;
+ document.querySelectorAll("#live pre[data-keep]").forEach(e=>{const k=keep[e.dataset.keep];e.scrollTop=!k||k.bottom?e.scrollHeight:k.top})}
 
 /* ---- leaderboards ---- */
 let suite=null,sortK="score";
