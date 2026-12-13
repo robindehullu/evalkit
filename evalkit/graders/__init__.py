@@ -9,11 +9,12 @@ import json
 import time
 
 from .. import db
-from . import deterministic, pycode, checkfn
+from . import deterministic, pycode, checkfn, cases
 
 REGISTRY = {
     "exact": deterministic.exact, "numeric": deterministic.numeric, "regex": deterministic.regex,
     "contains": deterministic.contains, "python_tests": pycode.python_tests, "check": checkfn.check,
+    "harness_cases": cases.harness_cases,
 }
 _SRC = {name: db.sha(inspect.getsource(inspect.getmodule(fn)))[:12] for name, fn in REGISTRY.items()}
 
@@ -28,7 +29,7 @@ def version_of(gspec: dict, judge_opts=None) -> str:
     if t == "judge":
         from . import judge
         return judge.version(gspec, judge_opts or {})
-    if t in ("human", "none"):
+    if t in ("human", "none", "original_grade"):
         return t
     return f"{_SRC[t]}-{db.sha(gspec)[:8]}"
 
@@ -58,7 +59,7 @@ def grade_sample(con, sid, include_judge=False, force=False, only=None) -> str |
     golden = json.loads(tv["golden"]) if tv["golden"] else None
     for gspec in specs_of(tv):
         t = gspec["type"]
-        if t in ("judge", "human", "none") or (only and t != only):
+        if t in ("judge", "human", "none", "original_grade") or (only and t != only):
             continue
         ver = version_of(gspec)
         if force:

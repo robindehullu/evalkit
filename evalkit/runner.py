@@ -179,7 +179,7 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
             con.commit()
             for i, (rep, tid, tv_id) in enumerate(todo, 1):
                 tv = con.execute("SELECT * FROM task_version WHERE id=?", (tv_id,)).fetchone()
-                sid = _one(con, srv, run_id, config_id, tv, spec, params, ph, rep)
+                sid = _one(con, srv, run_id, config_id, tv, spec, params, ph, rep, root)
                 s = con.execute("SELECT status, gen_tps, gen_tokens, wall_s FROM sample WHERE id=?", (sid,)).fetchone()
                 msg = f"[{i}/{len(todo)}] {tid} rep{rep}: {s['status']} {s['gen_tokens']} tok {s['gen_tps']} tok/s {s['wall_s']}s"
                 if auto_grade and s["status"] == "ok":
@@ -206,7 +206,9 @@ def split_think(content, reasoning):
     return content, reasoning
 
 
-def _one(con, srv, run_id, config_id, tv, spec, params, ph, rep) -> int:
+def _one(con, srv, run_id, config_id, tv, spec, params, ph, rep, root=None) -> int:
+    if json.loads(tv["spec"]).get("harness"):
+        return _one_harness(con, srv, run_id, config_id, tv, spec, params, ph, rep, root)
     body = build_request(tv, spec, params, rep)
     sampler = Sampler(srv.proc.pid if srv.proc else None)
     sampler.start()
@@ -233,3 +235,38 @@ def _one(con, srv, run_id, config_id, tv, spec, params, ph, rep) -> int:
     cur = con.execute(f"INSERT INTO sample({cols}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
     con.commit()
     return cur.lastrowid
+
+
+def _one_harness(con, srv, run_id, config_id, tv, spec, params, ph, rep, root) -> int:
+    from . import harness
+    sampler = Sampler(srv.proc.pid if srv.proc else None)
+    sampler.start()
+    t0 = time.time()
+    row = dict(run_id=run_id, task_version_id=tv["id"], config_id=config_id, params_hash=ph, params=db.jdump(params),
+               rep=rep, request=db.jdump({"harness": json.loads(tv["spec"])["harness"]}), started_at=t0)
+    try:
+        req, rec = harness.run(root, srv, spec, json.loads(tv["spec"]), params, rep)
+        row.update(harness_row(rec), request=db.jdump(req))
+    except Exception as e:
+        row.update(status="error", error=f"{type(e).__name__}: {e}")
+    finally:
+        sampler.stop()
+    row.update(wall_s=round(time.time() - t0, 2), vram_peak_mib=sampler.vram, rss_peak_mib=sampler.rss)
+    cur = con.execute(f"INSERT INTO sample({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+    con.commit()
+    return cur.lastrowid
+
+
+def harness_row(rec: dict) -> dict:
+    """Sample columns from a harness record (also used to import the original November records)."""
+    stop = str(rec.get("stop") or "")
+    failed = stop.startswith(("error:", "http ")) and not rec.get("results")
+    content = rec.get("content")
+    if content is None and rec.get("files"):
+        content = "\n\n".join(f"### {k}\n{v}" for k, v in sorted(rec["files"].items()))
+    gen_s = rec.get("gen_s") or 0
+    return dict(status="error" if failed else "ok", error=stop if failed else None, content=content,
+                finish_reason=stop or None, prompt_tokens=rec.get("prompt_tokens"), gen_tokens=rec.get("tokens"),
+                gen_tps=round(rec["tokens"] / gen_s, 1) if gen_s and rec.get("tokens") else None,
+                prompt_tps=round(rec["prompt_tokens"] / rec["prompt_s"], 1) if rec.get("prompt_s") else None,
+                extra=db.jdump({"harness_record": {k: v for k, v in rec.items() if k != "content"}}))

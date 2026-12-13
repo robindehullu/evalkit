@@ -158,14 +158,44 @@ def connect(path: Path) -> sqlite3.Connection:
     con.executescript(SCHEMA)
     con.execute("INSERT OR IGNORE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
     con.commit()
+    migrate(con)
     return con
+
+
+def config_hash(spec: dict) -> str:
+    """A config's identity is its setup, not its name (renaming keeps its results)."""
+    return sha({k: v for k, v in spec.items() if k not in ("name", "description")})
+
+
+def migrate(con):
+    """Bring stored hashes to the current rules (names are not part of task or config identity)."""
+    done = {r["key"] for r in con.execute("SELECT key FROM meta")}
+    if "hash_rules_v2" not in done:
+        from .tasks import content_hash
+        # rows that now hash the same (they differed only in names): the current/newest keeps the plain hash
+        for table, col, fn, order in (("task_version", "files", content_hash, "is_current DESC, id DESC"),
+                                      ("config", "spec", config_hash, "id DESC")):
+            rows = con.execute(f"SELECT id, {col} FROM {table} ORDER BY {order}").fetchall()
+            con.execute(f"UPDATE {table} SET hash = 'migrating-' || id")
+            seen = set()
+            for r in rows:
+                h = fn(json.loads(r[col]))
+                con.execute(f"UPDATE {table} SET hash=? WHERE id=?", (h if h not in seen else f"{h}-superseded-{r['id']}",
+                                                                      r["id"]))
+                seen.add(h)
+        con.execute("INSERT INTO meta VALUES ('hash_rules_v2', '2026-12-13')")
+        con.commit()
 
 
 def upsert_hashed(con, table: str, name_or_none, spec: dict) -> int:
     """Insert a config/environment row keyed by the hash of its spec; return its id."""
-    h = sha(spec)
-    row = con.execute(f"SELECT id FROM {table} WHERE hash=?", (h,)).fetchone()
+    h = config_hash(spec) if table == "config" else sha(spec)
+    row = con.execute(f"SELECT id, {'name' if table == 'config' else 'NULL AS name'} FROM {table} WHERE hash=?",
+                      (h,)).fetchone()
     if row:
+        if table == "config" and name_or_none and row["name"] != name_or_none:   # renamed config file
+            con.execute("UPDATE config SET name=?, spec=? WHERE id=?", (name_or_none, jdump(spec), row["id"]))
+            con.commit()
         return row["id"]
     if table == "config":
         cur = con.execute("INSERT INTO config(name, hash, spec, created_at) VALUES (?,?,?,?)",

@@ -31,6 +31,7 @@ def main(argv=None):
     p = argparse.ArgumentParser(prog="evalkit")
     sp = p.add_subparsers(dest="cmd", required=True)
     sp.add_parser("sync", help="register new task versions")
+    sp.add_parser("lint", help="check task, suite and config names against NAMING.md")
     ls = sp.add_parser("list"); ls.add_argument("what", choices=["tasks", "suites", "configs", "runs"])
     ls.add_argument("-s", "--suite")
     r = sp.add_parser("run"); r.add_argument("-s", "--suite", required=True); r.add_argument("-c", "--config", required=True)
@@ -65,6 +66,11 @@ def main(argv=None):
     if a.cmd == "sync":
         cur = tasks.sync(con, R)
         print(f"{len(cur)} tasks current")
+    elif a.cmd == "lint":
+        from . import lint
+        errs = lint.check(R)
+        print("\n".join(errs) or "names ok")
+        sys.exit(1 if errs else 0)
     elif a.cmd == "list":
         if a.what == "tasks":
             ts = tasks.discover(R)
@@ -138,7 +144,7 @@ def main(argv=None):
         import shutil
         ds = shutil.which("datasette") or str(Path(sys.executable).parent / "datasette")
         print(f"Datasette on http://127.0.0.1:{a.port}  (from another machine: ssh -L {a.port}:127.0.0.1:{a.port} desktop)")
-        os.execv(ds, [ds, "serve", str(R / "data" / "evalkit.sqlite"), "--host", "127.0.0.1",
+        os.execv(ds, [ds, "serve", str(R / "data" / "evalkit.sqlite"), "-i", "--host", "127.0.0.1",
                       "--port", str(a.port), "--setting", "max_returned_rows", "5000"])
     elif a.cmd == "judge":
         from .graders import cc_judge as CC

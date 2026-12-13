@@ -1,0 +1,43 @@
+# Naming rules
+
+Every name in evalkit should say what the thing is, so someone who never saw the history can read a report.
+`evalkit lint` checks the rules that a script can check; the rest is for review.
+
+## General
+
+- Lowercase ASCII. Words joined with `-` in suite and config names, with `_` inside task subjects.
+- Name the content, not the history: no `round1`, `r1_`, `v2`, `new`, `legacy`, `test2`, `final`, `a`/`b`.
+  A date is fine when the date *is* the content (`...-imported-2026-11`).
+- No single-letter prefixes or codes (`r_`, `c_`, `xl`, `nl`) unless they are the real name of the thing
+  (`q4kxl` is the name of a quant).
+- Every task has a `title`, every suite and config a `description`, written for someone new.
+- When a thing is renamed, record the old name: tasks carry `aka: <old id>` in task.yaml; suites and configs list
+  it in `tools/names_*.py`. Renaming keeps all results (names are not part of the version hash).
+
+## Tasks
+
+`<category>.<subject>`, in folder `tasks/<category>/<subject>/`.
+
+- category: one of `math`, `reasoning`, `coding`, `instructions`, `honesty`, `vision`, `writing`, `knowledge`,
+  `speed`, `agent` (multi-turn with tools), `hard_coding` (single-shot, large), `long_context`.
+  Add a category to `CATEGORIES` in `evalkit/lint.py` when a new kind of task appears.
+- subject: what is asked, 2-6 words: `semver_compare`, `fake_premise_list_fastsort`, `fix_inventory_orders`.
+- Labels: the category, plus one set label naming the task collection the task belongs to
+  (`core-skills`, `quality`, `speed`, `hard-coding`). Suites select by labels.
+- Two tasks that ask the same question in different wording: the later one ends in `_copy`.
+
+## Suites
+
+`<what it measures>[-<scope>][-<budget>]`: `core-skills`, `core-skills-text`, `quality-easy`, `speed-memory`,
+`hard-coding-64k`. The budget part is the reply/context budget when two suites differ only by it.
+
+## Configs
+
+`<model>-<size>[-<variant>]-<weights quant>[-<serving details>]`, most important first:
+`qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram`, `prelude-9b-sft-v0.2-q8-think`, `gemma-4-26b-a4b-q4km-mtp-llamaswap`.
+Answers imported from elsewhere: `<model>-imported-<yyyy-mm>`.
+
+## Graders
+
+Grader type names say where the grade comes from: `exact`, `python_tests`, `judge`, `human`,
+`original_grade` (copied from the harness that first produced the answer), `harness_cases`.

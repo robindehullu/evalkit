@@ -2,7 +2,8 @@
 
 A task is a folder containing task.yaml (and any extra files: golden.py, tests.py, fixtures).
 The version hash covers every file in the folder, so editing a test, the golden script or the
-prompt all create a new version.
+prompt all create a new version. Naming metadata (id, title, labels, difficulty, description, aka) is left out
+of the hash: renaming or relabelling a task keeps its version and all its results (see NAMING.md).
 """
 import json
 import subprocess
@@ -17,6 +18,16 @@ from .db import jdump, sha
 ANSWER_SUFFIX = ("\n\nThink it through, then end your reply with a final line in exactly this form:\n"
                  "ANSWER: <value>")
 SKIP = {"__pycache__", ".pytest_cache"}
+META = ("id", "title", "labels", "difficulty", "description", "aka")
+
+
+def content_hash(files: dict) -> str:
+    """Hash of a task's content: all files, with task.yaml reduced to its non-naming keys."""
+    f = dict(files)
+    if "task.yaml" in f:
+        spec = yaml.safe_load(f["task.yaml"]) or {}
+        f["task.yaml"] = jdump({k: v for k, v in spec.items() if k not in META})
+    return sha(jdump(f))
 REQUIRED = ("id", "grader")
 
 
@@ -67,11 +78,18 @@ def load_folder(folder: Path, root: Path) -> dict:
     if spec.get("answer_format") == "answer_line":
         prompt = prompt.rstrip() + ANSWER_SUFFIX
     files = _files(folder)
+    if spec.get("harness"):   # code shared by several tasks (harnesses/...): part of each task's version
+        for pat in spec["harness"].get("files", []):
+            hits = sorted(root.glob(pat))
+            if not hits:
+                raise TaskError(f"{folder}/task.yaml: harness file pattern {pat} matches nothing")
+            for p in hits:
+                files["harness:" + str(p.relative_to(root))] = p.read_text()
     return {
         "task_id": spec["id"], "path": str(folder.relative_to(root)), "title": spec.get("title"),
         "labels": sorted(spec.get("labels", [])), "difficulty": spec.get("difficulty"),
         "spec": spec, "prompt": prompt, "system": spec.get("system"), "files": files,
-        "hash": sha(jdump(files)), "folder": folder,
+        "hash": content_hash(files), "folder": folder,
     }
 
 
@@ -88,11 +106,19 @@ def discover(root: Path) -> list[dict]:
 
 def sync(con, root: Path) -> dict:
     """Register new task versions. Returns {task_id: task_version_id} of the current versions."""
-    current, new = {}, []
+    current, new, renamed = {}, [], []
     for t in discover(root):
-        row = con.execute("SELECT id FROM task_version WHERE hash=?", (t["hash"],)).fetchone()
+        row = con.execute("SELECT id, task_id FROM task_version WHERE hash=?", (t["hash"],)).fetchone()
         if row:
             tv_id = row["id"]
+            if row["task_id"] != t["task_id"]:   # same content under a new id: a rename, history moves along
+                if con.execute("SELECT 1 FROM task_version WHERE task_id=?", (t["task_id"],)).fetchone():
+                    raise TaskError(f"cannot rename {row['task_id']} to {t['task_id']}: that id already has versions")
+                con.execute("UPDATE task_version SET task_id=? WHERE task_id=?", (t["task_id"], row["task_id"]))
+                renamed.append(f"{row['task_id']} -> {t['task_id']}")
+            # naming metadata is not part of the version: refresh it in place
+            con.execute("UPDATE task_version SET path=?, title=?, labels=?, difficulty=?, spec=? WHERE id=?",
+                        (t["path"], t["title"], jdump(t["labels"]), t["difficulty"], jdump(t["spec"]), tv_id))
         else:
             golden = _golden(t["folder"], t["spec"])
             ver = con.execute("SELECT COALESCE(MAX(version),0)+1 FROM task_version WHERE task_id=?",
@@ -107,6 +133,8 @@ def sync(con, root: Path) -> dict:
         con.execute("UPDATE task_version SET is_current = (id = ?) WHERE task_id = ?", (tv_id, t["task_id"]))
         current[t["task_id"]] = tv_id
     con.commit()
+    if renamed:
+        print("renamed:", ", ".join(renamed))
     if new:
         print("new task versions:", ", ".join(new))
     return current
