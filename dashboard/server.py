@@ -33,23 +33,23 @@ def rows(sql, args=()):
 
 
 # ---------- live machine state ----------
-_cpu_prev = None
+_cpu_prev = {}
 
 
-def cpu_pct():
-    global _cpu_prev
+def cpu_pct(key=False):
+    """CPU use since the previous call with the same key (the sampler and the page each keep their own)."""
     with open("/proc/stat") as f:
         v = [int(x) for x in f.readline().split()[1:]]
     idle, total = v[3] + v[4], sum(v)
-    pct = None
-    if _cpu_prev:
-        dt = total - _cpu_prev[1]
-        pct = round(100 * (1 - (idle - _cpu_prev[0]) / dt), 1) if dt else None
-    _cpu_prev = (idle, total)
+    pct, prev = None, _cpu_prev.get(key)
+    if prev:
+        dt = total - prev[1]
+        pct = round(100 * (1 - (idle - prev[0]) / dt), 1) if dt else None
+    _cpu_prev[key] = (idle, total)
     return pct
 
 
-def machine():
+def machine(light=False):
     out = {"time": time.time()}
     try:
         q = subprocess.run(["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,power.draw,"
@@ -72,7 +72,9 @@ def machine():
         k, v = line.split(":")
         mem[k] = int(v.split()[0]) // 1024
     out["ram"] = {"used": mem["MemTotal"] - mem["MemAvailable"], "total": mem["MemTotal"]}
-    out["cpu"] = cpu_pct()
+    out["cpu"] = cpu_pct(light)
+    if light:
+        return out
     out["load"] = os.getloadavg()
     out["disks"] = []
     for p in ("/", "/mnt/nvme"):
@@ -88,6 +90,76 @@ def machine():
         out["log"] = {"file": os.path.basename(logs[-1]), "age_s": time.time() - os.path.getmtime(logs[-1]),
                       "steps": [l for l in lines if l.startswith("===")][-20:], "tail": lines[-12:]}
     return out
+
+
+# ---------- machine history: sampled in the background, kept 7 days in data/dashboard-metrics.jsonl ----------
+import collections
+import threading
+
+METRICS = ROOT / "data" / "dashboard-metrics.jsonl"
+KEEP_S, EVERY_S = 7 * 86400, 5
+HIST = collections.deque()
+_hist_lock = threading.Lock()
+
+
+def _load_history():
+    if not METRICS.exists():
+        return
+    cut = time.time() - KEEP_S
+    with open(METRICS) as f:
+        for line in f:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r["t"] >= cut:
+                HIST.append(r)
+    with open(METRICS, "w") as f:   # rewrite without the expired lines
+        f.writelines(json.dumps(r) + "\n" for r in HIST)
+
+
+def _sampler():
+    n = 0
+    while True:
+        try:
+            m = machine(light=True)
+            g = (m.get("gpus") or [{}])[0]
+            r = {"t": round(m["time"], 1), "util": g.get("util"), "power": g.get("power"), "mem": g.get("mem_used"),
+                 "temp": g.get("temp"), "cpu": m.get("cpu"), "ram": m["ram"]["used"]}
+            with _hist_lock:
+                HIST.append(r)
+                while HIST and HIST[0]["t"] < time.time() - KEEP_S:
+                    HIST.popleft()
+            with open(METRICS, "a") as f:
+                f.write(json.dumps(r) + "\n")
+            n += 1
+            if n % 17280 == 0:   # once a day: drop expired lines from the file
+                with _hist_lock, open(METRICS, "w") as f:
+                    f.writelines(json.dumps(x) + "\n" for x in HIST)
+        except Exception:
+            pass
+        time.sleep(EVERY_S)
+
+
+def history(minutes, points=300):
+    """Averages over equal time buckets, at most `points` of them."""
+    t1 = time.time()
+    t0 = t1 - minutes * 60
+    with _hist_lock:
+        xs = [r for r in HIST if r["t"] >= t0]
+    if not xs:
+        return {"minutes": minutes, "points": []}
+    width = max(EVERY_S, minutes * 60 / points)
+    buckets = {}
+    for r in xs:
+        buckets.setdefault(int((r["t"] - t0) // width), []).append(r)
+    out = []
+    for k in sorted(buckets):
+        b = buckets[k]
+        out.append({"t": t0 + (k + .5) * width, **{f: mean([r.get(f) for r in b]) for f in
+                                                    ("util", "power", "mem", "temp", "cpu", "ram")},
+                    "power_max": max((r.get("power") or 0) for r in b)})
+    return {"minutes": minutes, "bucket_s": width, "points": out}
 
 
 # ---------- database views ----------
@@ -287,7 +359,7 @@ def overall():
             "configs": {c: {**info.get(c, {}), "tps": mean(v)} for c, v in cfg_tps.items()}}
 
 
-ROUTES = {"/api/overall": lambda q: overall(),"/api/live": lambda q: live(), "/api/usage": lambda q: usage(), "/api/runs": lambda q: runs(),
+ROUTES = {"/api/history": lambda q: history(float(q.get("minutes", ["10"])[0])), "/api/overall": lambda q: overall(),"/api/live": lambda q: live(), "/api/usage": lambda q: usage(), "/api/runs": lambda q: runs(),
           "/api/suites": lambda q: suites_list(),
           "/api/leaderboard": lambda q: leaderboard(q.get("suite", ["core-skills"])[0])}
 
@@ -319,5 +391,7 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, default=8002)
     a = p.parse_args()
+    _load_history()
+    threading.Thread(target=_sampler, daemon=True).start()
     print(f"evalkit dashboard on http://127.0.0.1:{a.port} (database {DB}, read-only)", flush=True)
     ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()

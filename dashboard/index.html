@@ -99,9 +99,11 @@ function show(){document.querySelectorAll("nav button").forEach(b=>b.classList.t
  document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id==tab));LOAD[tab]();}
 
 /* ---- live ---- */
-const hist={gpu:[],power:[],tps:[]};
-async function loadLive(){const d=await api("/api/live");if(d.error){$("#live").innerHTML=`<p class="err">${esc(d.error)}</p>`;return}
- const m=d.machine,g=m.gpus[0]||{};hist.gpu.push(g.util);hist.power.push(g.power);for(const k in hist)hist[k]=hist[k].slice(-120);
+let range=10;  /* minutes shown in the machine history chart */
+const RANGES={10:"10 min",60:"1 hour",360:"6 hours",1440:"24 hours",10080:"7 days"};
+async function loadLive(){const [d,hs]=await Promise.all([api("/api/live"),api("/api/history?minutes="+range)]);if(d.error){$("#live").innerHTML=`<p class="err">${esc(d.error)}</p>`;return}
+ const m=d.machine,g=m.gpus[0]||{},P=hs.points||[];
+ const tl=t=>{const x=new Date(t*1000);return range>1440?x.toLocaleDateString("en-GB",{day:"2-digit",month:"2-digit"})+" "+x.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"}):x.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})};
  const lastTps=(d.active[0]?.recent||[]).find(r=>r.gen_tps)?.gen_tps;
  let h=`<div class="grid g4">
  ${card("GPU utilization",gauge(g.util,100,"util","%",.9,.98))}${card("GPU memory",gauge(g.mem_used/1024,(g.mem_total||1)/1024,"VRAM","GiB",.85,.95))}
@@ -109,7 +111,9 @@ async function loadLive(){const d=await api("/api/live");if(d.error){$("#live").
  ${card("CPU",gauge(m.cpu,100,"cpu","%"))}${card("RAM",gauge(m.ram.used/1024,m.ram.total/1024,"used","GiB",.8,.92))}
  ${card("Last answer speed",gauge(lastTps,250,"gen","tok/s",2,2))}${card("Disks",m.disks.map(x=>`<div style="margin:6px 0"><span class="tag">${x.path} — ${fmt(x.used)} / ${fmt(x.total)} GiB</span><div class="bar"><i style="width:${100*x.used/x.total}%"></i></div></div>`).join(""))}
  </div><div class="grid g2" style="margin-top:16px">
- ${card("GPU over the last ~10 minutes",line([{name:"util %",pts:hist.gpu.map((v,i)=>[i,v]),area:true},{name:"power W",pts:hist.power.map((v,i)=>[i,v])}],{h:170}))}
+ ${card(`Machine history <select id="rangesel" style="float:right;margin-top:-4px">${Object.entries(RANGES).map(([k,l])=>`<option value="${k}" ${k==range?"selected":""}>${l}</option>`).join("")}</select>`,
+  P.length?line([{name:"GPU util %",pts:P.map((q,i)=>[i,q.util]),area:true},{name:"GPU power W",pts:P.map((q,i)=>[i,q.power])},{name:"GPU temp °C",pts:P.map((q,i)=>[i,q.temp])},{name:"CPU %",pts:P.map((q,i)=>[i,q.cpu])}],{h:190,labels:P.map(q=>tl(q.t))})
+  :`<span class="muted">No samples yet for this range; the server records every 5 s.</span>`)}
  ${card(`${g.name||"GPU"} · ${fmt(g.clock)} MHz · fan ${fmt(g.fan)}%`,`<div class="tag">processes</div><pre data-keep="procs">${esc(m.procs.join("\n")||"no evalkit or model server running")}</pre>`)}
  </div>`;
  if(!d.active.length)h+=`<div class="card" style="margin-top:16px"><h3>Active runs</h3><span class="muted">Nothing is running.</span></div>`;
@@ -123,7 +127,7 @@ async function loadLive(){const d=await api("/api/live");if(d.error){$("#live").
  if(m.log)h+=card(`Queue log: ${esc(m.log.file)} (updated ${dur(m.log.age_s)} ago)`,`<pre data-keep="log">${esc(m.log.steps.join("\n"))}\n…\n${esc(m.log.tail.join("\n"))}</pre>`,"margin-top:16px");
  /* keep scroll positions across the 5 s refresh; logs follow the newest line unless you scrolled up */
  const keep={};document.querySelectorAll("#live pre[data-keep]").forEach(e=>keep[e.dataset.keep]={top:e.scrollTop,bottom:e.scrollHeight-e.scrollTop-e.clientHeight<8});
- $("#live").innerHTML=h;
+ $("#live").innerHTML=h;$("#rangesel").onchange=e=>{range=+e.target.value;loadLive()};
  document.querySelectorAll("#live pre[data-keep]").forEach(e=>{const k=keep[e.dataset.keep];e.scrollTop=!k||k.bottom?e.scrollHeight:k.top})}
 
 /* ---- leaderboards ---- */
