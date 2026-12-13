@@ -222,9 +222,9 @@ async function loadUsage(){const u=await api("/api/usage");if(u.error){$("#usage
  ${card("Answers per day",vbars(u.days.map(d=>({k:dm(d.day),v:d.answers}))))}
  ${card("Generated tokens per day",vbars(u.days.map(d=>({k:dm(d.day),v:d.gen_tokens||0})),{yfmt:x=>fmt(x/1e3)+"k"}))}
  ${card("Model hours per day",line([{name:"hours",pts:u.days.map((d,i)=>[i,d.gpu_hours]),area:true}],{labels:u.days.map(d=>dm(d.day)),yfmt:x=>fmt(x,1)}))}
- ${card("Model time by config (h)",hbars(u.per_config.map(c=>({k:c.config,v:c.hours}))))}
+ ${card("Model time by config (h)",hbars([...u.per_config].sort((a,b)=>(b.hours||0)-(a.hours||0)).map(c=>({k:c.config,v:c.hours}))))}
  ${card("Average speed by config (tok/s)",hbars([...u.per_config].sort((a,b)=>(b.tps||0)-(a.tps||0)).map(c=>({k:c.config,v:c.tps})),{color:i=>C[1]}))}
- ${card("Tokens by config",hbars(u.per_config.map(c=>({k:c.config,v:c.gen_tokens})),{fmtv:x=>fmt(x/1e3)+"k",color:i=>C[2]}))}</div>`;
+ ${card("Tokens by config",hbars([...u.per_config].sort((a,b)=>(b.gen_tokens||0)-(a.gen_tokens||0)).map(c=>({k:c.config,v:c.gen_tokens})),{fmtv:x=>fmt(x/1e3)+"k",color:i=>C[2]}))}</div>`;
  $("#usage").innerHTML=h}
 
 const LOAD={live:loadLive,board:loadBoard,runs:loadRuns,usage:loadUsage};
