@@ -52,6 +52,8 @@ def main(argv=None):
     rp.add_argument("-c", "--config", action="append"); rp.add_argument("--by", choices=["label", "task"])
     rp.add_argument("--all-versions", action="store_true")
     sh = sp.add_parser("show"); sh.add_argument("sample_id", type=int)
+    ui = sp.add_parser("ui", help="browse the database with Datasette (read-only) on 127.0.0.1")
+    ui.add_argument("--port", type=int, default=8001)
     a = p.parse_args(argv)
     con = con_()
     R = root()
@@ -128,6 +130,12 @@ def main(argv=None):
     elif a.cmd == "report":
         s = suites.resolve(a.suite, suites.load_all(R), tasks.discover(R))
         report.report(con, s, a.config, a.by, a.all_versions)
+    elif a.cmd == "ui":
+        import shutil
+        ds = shutil.which("datasette") or str(Path(sys.executable).parent / "datasette")
+        print(f"Datasette on http://127.0.0.1:{a.port}  (from another machine: ssh -L {a.port}:127.0.0.1:{a.port} desktop)")
+        os.execv(ds, [ds, "serve", str(R / "data" / "evalkit.sqlite"), "-i", "--host", "127.0.0.1",
+                      "--port", str(a.port), "--setting", "max_returned_rows", "5000"])
     elif a.cmd == "show":
         s, tv = graders._load(con, a.sample_id)
         print(f"task {tv['task_id']} v{tv['version']}  rep {s['rep']}  status {s['status']}  {s['gen_tokens']} tok "
