@@ -119,6 +119,11 @@ def resolve(con, cfg: dict) -> dict:
         spec["server"] = _binary_info(ep["binary"])
         spec["argv"] = [ep["binary"], "-m", str(model), *map(str, ep.get("args", [])),
                         "--host", "127.0.0.1", "--port", str(ep.get("port", 5910))]
+    elif ep["type"] == "command":
+        # Any OpenAI-compatible server that evalkit starts itself (e.g. a transformers wrapper).
+        files = sorted({str(f) for pat in ep.get("hash_files", []) for f in Path("/").glob(str(pat).lstrip("/"))})
+        spec["files"] = [file_sha256(con, f) for f in files]
+        spec["argv"] = [*map(str, ep["command"]), "--host", "127.0.0.1", "--port", str(ep.get("port", 5910))]
     return spec
 
 

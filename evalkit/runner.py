@@ -50,12 +50,15 @@ def _post(url, body, timeout):
         return json.loads(f.read())
 
 
+MANAGED = ("llama-server", "command")   # endpoint types evalkit starts and stops itself
+
+
 class Server:
     """Starts llama-server for a config (or points at an existing OpenAI-compatible endpoint)."""
 
     def __init__(self, spec: dict, logdir: Path):
         self.spec, self.ep, self.proc, self.log, self.load_s = spec, spec["endpoint"], None, None, None
-        if self.ep["type"] == "llama-server":
+        if self.ep["type"] in MANAGED:
             self.base = f"http://127.0.0.1:{self.ep.get('port', 5910)}"
             self.url = self.base + "/v1/chat/completions"
             self.logdir = logdir
@@ -64,7 +67,7 @@ class Server:
             self.url = self.ep["url"].rstrip("/") + "/chat/completions"
 
     def __enter__(self):
-        if self.ep["type"] != "llama-server":
+        if self.ep["type"] not in MANAGED:
             return self
         self._check_port_free()
         self.logdir.mkdir(parents=True, exist_ok=True)
@@ -74,7 +77,7 @@ class Server:
                                      start_new_session=True)
         while True:
             if self.proc.poll() is not None:
-                raise RuntimeError(f"llama-server exited with {self.proc.returncode}; see {self.log}")
+                raise RuntimeError(f"server exited with {self.proc.returncode}; see {self.log}")
             try:
                 with urllib.request.urlopen(self.base + "/health", timeout=5) as f:
                     if json.loads(f.read()).get("status") == "ok":
@@ -82,7 +85,7 @@ class Server:
             except (urllib.error.URLError, OSError, ValueError):
                 pass
             if time.time() - t0 > self.ep.get("load_timeout", 1200):
-                raise RuntimeError("llama-server did not become healthy in time")
+                raise RuntimeError("server did not become healthy in time")
             time.sleep(2)
         self.load_s = round(time.time() - t0, 1)
         print(f"server up in {self.load_s}s (log {self.log})", flush=True)
