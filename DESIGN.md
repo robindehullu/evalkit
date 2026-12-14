@@ -69,7 +69,11 @@ RAM within noise, same answers) and candidates another beats on speed or RAM wit
 later rounds measure only the contenders. Exclusions can name a group, for an option that matters for one size
 only. A run is identified by its probe settings and group bases and candidates by their setup, so editing the axes
 of a running study keeps its measurements. What studies have taught us, and the traps in the measurements:
-`explore/LEARNINGS.md`; read it before writing a study. Greedy answers are compared with the group's reference
+`explore/LEARNINGS.md`; read it before writing a study. Quality is judged on next-token distributions, not greedy answers (one
+rounding difference changes every word after it): each candidate reads the same fixed text and its top-k
+probabilities at 256 positions are compared with the reference's (mean KL divergence, share of the same top token;
+`kl_*` probe settings). A KL above `kl_max` marks the candidate DIFFER; `evalkit explore <study> --quality` measures
+runs from before the check, and the reference twice for the noise floor. Greedy answers are compared with the group's reference
 candidate: options that only move data must give the same text; one that changes answers is flagged and cannot be
 picked on speed alone. `evalkit explore <name> --report` shows the table, a pick per group (fastest;
 within 3%, the one holding the least RAM) and the trade-offs against it. Results live in `explore_*` tables, never in `sample`, so

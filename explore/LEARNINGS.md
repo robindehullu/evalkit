@@ -12,11 +12,18 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
   vision projector on CPU) gave the same speed, VRAM and greedy answers with 0, 2 and 4 GiB (2026-12-14). Sweep it
   only for setups that spill experts, like Q4_K_XL (+15% with 2 GiB in the 2026-12-13 quick test). Use a per-group
   exclusion (`exclude: [{group: iq4xs, moe_cache: 2g}]`) when an axis matters for one size only.
-- **An option that changes the numbers is a quality question, not a speed question.** The Q8_0 n-gram table gave
-  other greedy answers than IQ4_NL (0 of 7 the same) at the same speed and +9.5 GiB RAM. A speed study can only flag
-  it (DIFFER): run a quality suite on it before choosing it.
-- **Options that only move data must give identical greedy answers.** Where the n-gram table lives (RAM or read from
-  SSD) and the expert cache did, every time. If such an option changes answers, suspect the setup, not the option.
+- **Greedy answers cannot tell rounding from a real change: compare next-token distributions (KL).** Greedy
+  decoding amplifies the smallest difference: one token flips and every word after it differs. Options that only
+  move data (where the n-gram table lives, RAM or SSD) gave identical answers, but the MoE expert cache on Q4_K_XL,
+  which runs some expert matmuls on the GPU instead of the CPU (same weights, other rounding), gave other answers
+  for all 7 prompts, exactly like the Q8_0 n-gram table, which does change the weights. Judged on greedy answers,
+  both were "DIFFER" and the study picked the slowest setup. The quality check (on by default, `kl_*` probe
+  settings) feeds every candidate the same text and compares its next-token distributions with the reference's:
+  mean KL divergence and how often the most likely token is the same. The verdict comes from the KL; the greedy
+  answers stay in the report as illustration. Runs from before the check: `evalkit explore <study> --quality`.
+- **Calibrate the KL threshold (`kl_max`) against the reference's own noise floor,** which the report shows (the
+  reference measured twice, in fresh servers). Rough scale from llama.cpp quant studies: rounding noise ~1e-4,
+  Q8_0 vs BF16 ~1e-3, a 4-bit quant vs BF16 ~1e-2.
 
 ## How to run a study
 
@@ -54,5 +61,16 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
   it uses in the page cache, which is why it is nearly as fast. Pick depends on what the RAM is for: as fast as
   possible, RAM; sharing the machine, SSD.
 - **IQ4_XS, MoE cache:** no effect (see above); dropped from the study.
-- **IQ4_XS, Q8_0 table:** same speed, other answers, +9.5 GiB RAM: open quality question.
-- Q4_K_XL: running.
+- **IQ4_XS, Q8_0 table:** same speed, +9.5 GiB RAM, and a real change: KL 0.024, top-1 token the same 91% of the
+  time. Whether it is better needs a quality suite; for speed it brings nothing.
+- **Quality check (256 positions, 7-9 s a candidate):** the reference against itself in a fresh server: KL exactly 0
+  (the server is deterministic). Table on SSD vs RAM: 0. Expert cache (Q4_K_XL): 0.0006, top-1 same 97%. Q8_0
+  table: 0.010-0.024, top-1 same 91-94%. So the cache changes predictions about 20x less than a different table
+  quant, at the level of Q8_0 vs BF16; `kl_max` 0.003 sits between the two.
+- **Q4_K_XL (experts partly in RAM):** the expert cache is the big lever: 2 GiB +12%, 4 GiB +16% (decode 113 and
+  4k-answer 118 tok/s vs 98 and 95), prompt processing unchanged (~1,300 tok/s, about a third of IQ4_XS). Cost:
+  ~10 GiB more RAM held, and VRAM to 23.3 of 24 GB. Pick: table in RAM + 4 GiB cache (116 tok/s, 37 GiB RAM held);
+  trade-off: table on SSD + 4 GiB cache, 3% slower and 10 GiB less RAM. Without the cache, SSD vs RAM: 3% slower,
+  10 GiB less, the same trade as IQ4_XS.
+- **Q4_K_XL vs IQ4_XS:** even with the cache, Q4_K_XL decodes at ~2/3 of IQ4_XS and prefills at ~1/3; its gain is
+  quality, not speed.

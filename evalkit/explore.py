@@ -52,6 +52,7 @@ file.
 import ctypes
 import itertools
 import json
+import math
 import mmap
 import os
 import re
@@ -59,6 +60,7 @@ import statistics
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 import yaml
@@ -80,7 +82,7 @@ def load_all(root: Path) -> dict:
     return out
 
 
-PROBE = {"decode_tokens": 1024, "long_tokens": 4096, "reps": 2, "depths": [4096, 16384, 32768], "cold": True,
+PROBE = {"kl_positions": 256, "kl_top": 20, "kl_max": 0.003, "decode_tokens": 1024, "long_tokens": 4096, "reps": 2, "depths": [4096, 16384, 32768], "cold": True,
          "reasoning_effort": "low", "seed": 42}
 
 
@@ -264,6 +266,81 @@ def long_text(root: Path) -> str:
     return "\n\n".join(parts) or ("The quick brown fox jumps over the lazy dog. " * 20000)
 
 
+# ---------- quality: next-token distributions on a fixed text ----------
+#
+# Greedy answers are too blunt to compare setups: one rounding difference flips one token and every word after it
+# differs, so a setup that only moves computation (an expert cache, CPU vs GPU kernels) looks as different as one
+# that changes the weights. Instead: feed every candidate the same fixed text (the long-context documents) and
+# read its next-token distribution (top kl_top tokens) at kl_positions positions, one position per request with the
+# prompt cache on, so each request computes one new token. Against the reference: mean KL divergence and how often
+# the most likely token is the same. Rounding noise gives a KL of ~1e-4; a different quantisation of the weights,
+# 1e-3 and up (Q8_0 vs BF16 ~1e-3, a 4-bit quant ~1e-2).
+
+KL_WARMUP = 32   # tokens of context before the first measured position
+
+
+def _post_json(url, body, timeout=120):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as f:
+        return json.loads(f.read())
+
+
+def distributions(srv, root, positions, top, seed=0) -> dict:
+    base = srv.base
+    text = long_text(root)[: (positions + KL_WARMUP) * 8]
+    toks = _post_json(base + "/tokenize", {"content": text, "add_special": True})["tokens"]
+    if toks and isinstance(toks[0], dict):
+        toks = [t["id"] for t in toks]
+    toks = toks[: KL_WARMUP + positions]
+    ids, lps = [], []
+    for k in range(KL_WARMUP, len(toks)):
+        r = _post_json(base + "/completion", {"prompt": toks[:k], "n_predict": 1, "n_probs": top, "temperature": 0.0,
+                                              "seed": seed, "cache_prompt": True, "return_tokens": False})
+        tl = r["completion_probabilities"][0]["top_logprobs"]
+        ids.append([t["id"] for t in tl])
+        lps.append([round(t["logprob"], 5) for t in tl])
+    return {"warmup": KL_WARMUP, "tokens": toks[KL_WARMUP:], "ids": ids, "logprobs": lps}
+
+
+def kl_compare(ref: dict, cand: dict) -> dict | None:
+    """Mean KL(reference || candidate) over the positions both measured, from top-k lists: the candidate's
+    probability of a token outside its own top-k is taken as its k-th probability (an upper bound, so the KL is
+    slightly understated), and the mass outside the reference's top-k is one more bucket. Plus how often the most
+    likely token is the same."""
+    if not ref or not cand or ref.get("tokens") != cand.get("tokens"):
+        return None
+    kls, same = [], 0
+    for ri, rl, ci, cl in zip(ref["ids"], ref["logprobs"], cand["ids"], cand["logprobs"]):
+        if not ri or not ci:
+            continue
+        cp = {i: math.exp(l) for i, l in zip(ci, cl)}
+        floor = math.exp(min(cl))
+        p = [math.exp(l) for l in rl]
+        q = [cp.get(i, floor) for i in ri]
+        pr, qr = max(1 - sum(p), 1e-10), max(1 - sum(q), 1e-10)
+        kls.append(max(0.0, sum(a * math.log(a / max(b, 1e-10)) for a, b in zip(p, q) if a > 0)
+                       + pr * math.log(pr / qr)))   # rounded log-probs can give -1e-7 for identical lists
+        same += ri[0] == ci[0]
+    if not kls:
+        return None
+    kls.sort()
+    return {"kl": sum(kls) / len(kls), "kl_p99": kls[min(len(kls) - 1, int(len(kls) * 0.99))],
+            "top1_same": same / len(kls), "n": len(kls)}
+
+
+def measure_dist(pr, srv, root, params):
+    t0 = time.time()
+    try:
+        d = distributions(srv, root, params["kl_positions"], params["kl_top"], params.get("seed", 0))
+        pr.store({"probe": "dist", "rep": 1, "status": "ok", "started_at": t0, "wall_s": round(time.time() - t0, 1),
+                  "prompt_tokens": len(d["ids"]), "extra": d})
+        print(f"    dist: {len(d['ids'])} positions in {time.time() - t0:.0f}s", flush=True)
+    except Exception as e:
+        pr.store({"probe": "dist", "rep": 1, "status": "error", "started_at": t0, "wall_s": round(time.time() - t0, 1),
+                  "error": f"{type(e).__name__}: {e}"[:2000]})
+        print(f"    dist: failed: {type(e).__name__}: {e}"[:300], flush=True)
+
+
 # ---------- one candidate round ----------
 
 class Probe:
@@ -350,6 +427,8 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label):
                 for name, prompt in speed_prompts(root):
                     ask(f"decode:{name}", prompt, params["decode_tokens"], rep)
             ask("long", LONG_PROMPT, params["long_tokens"])
+            if params.get("kl_positions"):
+                measure_dist(pr, srv, root, params)
             text = long_text(root)
             ctx = _ctx(spec)
             for depth in params["depths"]:
@@ -393,7 +472,7 @@ def study_hash(study, params):
     rounds and racing are left out, so changing them continues the same run: candidates are matched by their
     setup (config hash), so a measured setup is never run again under a new name, and setups no longer in the
     study file are reported as dropped."""
-    return db.sha({"probe": params,
+    return db.sha({"probe": {k: v for k, v in params.items() if not k.startswith("kl_")},
                    "groups": {g: {"base": v["base"], "change": v.get("change")} for g, v in study["groups"].items()}})
 
 
@@ -508,6 +587,47 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     return run_id
 
 
+def quality(con, root: Path, name: str, run_id=None):
+    """Measure the next-token distributions of every candidate of a run that lacks them (round 0), the reference
+    first and, as the noise floor, once more at the end. For runs from before the check; a study run measures them
+    in every round itself."""
+    study = load_all(root)[name]
+    params = {**PROBE, **(study.get("probe") or {})}
+    q = "SELECT id FROM explore_run WHERE study=?" + (" AND id=?" if run_id else "") + " ORDER BY id DESC LIMIT 1"
+    run_id = con.execute(q, (name, run_id) if run_id else (name,)).fetchone()["id"]
+    cands = con.execute("SELECT * FROM explore_candidate WHERE explore_run_id=? AND COALESCE(out_reason,'') NOT LIKE"
+                        " 'dropped%' ORDER BY grp, is_reference DESC, id", (run_id,)).fetchall()
+    todo = []
+    for c in cands:
+        n = con.execute("SELECT COUNT(*) FROM explore_measure WHERE candidate_id=? AND probe='dist' AND status='ok'",
+                        (c["id"],)).fetchone()[0]
+        if not con.execute("SELECT 1 FROM explore_measure WHERE candidate_id=? AND probe='end'", (c["id"],)).fetchone():
+            continue   # never completed a round: nothing to judge
+        if n == 0:
+            todo.append((c, 1))
+        if c["is_reference"] and n < 2:
+            todo.append((c, 2))   # the reference again, in a fresh server: the noise floor
+    todo.sort(key=lambda t: (t[0]["grp"], t[1], not t[0]["is_reference"], t[0]["id"]))
+    print(f"quality check of {name} run {run_id}: {len(todo)} server starts", flush=True)
+    for i, (c, rep) in enumerate(todo, 1):
+        print(f"[{i}/{len(todo)}] {c['grp']}/{c['name']}{' (again)' if rep == 2 else ''}", flush=True)
+        con.execute("DELETE FROM explore_measure WHERE candidate_id=? AND round=0 AND rep=? AND probe='dist'",
+                    (c["id"], rep))
+        spec = json.loads(c["spec"])
+        try:
+            with runner.Server(spec, root / "data" / "logs") as srv:
+                pr = Probe(con, srv, spec, c["id"], 0, params)
+                pr.store = (lambda row, _s=pr.store, _r=rep: _s({**row, "rep": _r}))
+                measure_dist(pr, srv, root, params)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except Exception as e:
+            print(f"  failed: {type(e).__name__}: {e}"[:300], flush=True)
+            if "already listens" in str(e):
+                break
+    return run_id
+
+
 def _queue_on_hold(path):
     try:
         return bool(json.loads(Path(path).read_text()).get("paused"))
@@ -588,7 +708,7 @@ def eliminate(con, run_id: int, after_round: int):
         for r in alive:
             twin = next((k for k in kept if equivalent(k, r)), None)
             if twin and not r["is_reference"]:
-                out[r["candidate_id"]] = f"same as {twin['name']} (speed and RAM within noise, same answers)"
+                out[r["candidate_id"]] = f"same as {twin['name']} (speed and RAM within noise, same quality)"
             else:
                 kept.append(r)
         # dominated: only candidates with the reference's answers can push others out
@@ -654,7 +774,8 @@ def summary(con, run_id: int, max_round=None) -> dict:
                "vram_mib": max((m["vram_mib"] or 0 for m in loads), default=None),
                "resident_end_mib": _med([m["resident_mib"] for m in ends]),
                "buffers": (json.loads(loads[0]["extra"] or "{}").get("buffers") if loads else None),
-               "texts": {(m["probe"], m["rep"], m["round"]): m["text"] for m in ok if m["probe"].startswith(("decode:", "long"))}}
+               "texts": {(m["probe"], m["rep"], m["round"]): m["text"] for m in ok if m["probe"].startswith(("decode:", "long"))},
+               "dists": [json.loads(m["extra"]) for m in ok if m["probe"] == "dist"]}
         groups.setdefault(c["grp"], []).append(row)
     for g, rows in groups.items():
         ref = next((r for r in rows if r["is_reference"]), None)
@@ -678,9 +799,18 @@ def summary(con, run_id: int, max_round=None) -> dict:
                         same += t == rt[(p, rep)]
             r["same_answers"] = (same, total) if ref and r is not ref else None
             r["changes_answers"] = bool(total and same < total)
+        # the quality check: next-token distributions against the reference's (see distributions())
+        kl_max = (json.loads(run["spec"] or "{}").get("probe") or {}).get("kl_max", PROBE["kl_max"])
+        noise = kl_compare(ref["dists"][0], ref["dists"][-1]) if ref and len(ref["dists"]) > 1 else None
         for r in rows:
-            del r["texts"]
-        groups[g] = {"rows": rows, "pick": pick(rows), "reference_stable": ref_stable}
+            r["kl"] = None if r is ref or not ref or not ref["dists"] or not r["dists"] else \
+                kl_compare(ref["dists"][0], r["dists"][0])
+            if r["kl"]:   # measured: this decides, the greedy texts only illustrate
+                r["changes_answers"] = r["kl"]["kl"] > kl_max
+        for r in rows:
+            del r["texts"], r["dists"]
+        groups[g] = {"rows": rows, "pick": pick(rows), "reference_stable": ref_stable, "kl_noise": noise,
+                     "kl_max": kl_max}
     return {"run": dict(run), "groups": groups}
 
 
@@ -730,15 +860,22 @@ def report(con, name: str, run_id=None, as_json=False):
         print(f"\n== {g}")
         hdr = ["candidate", "rounds", "load s", "decode tok/s", "per round", "long tok/s", "first tok/s",
                *[_depth_label(rows, d) for d in depths], "RAM held MiB", "own MiB", "files in RAM MiB", "VRAM MiB",
-               "answers", "race"]
+               "KL", "top-1 same", "greedy answers", "race"]
         out = [hdr]
         for x in rows:
+            k = x["kl"]
+            sa = x["same_answers"]
+            verdict = "" if x["is_reference"] else ("DIFFER " if x["changes_answers"] else
+                                                    "same " if not k or not sa or sa[0] == sa[1] else "close ")
             ans = "reference" if x["is_reference"] else ("-" if not x["same_answers"] else
-                  f"{'same' if not x['changes_answers'] else 'DIFFER'} {x['same_answers'][0]}/{x['same_answers'][1]}")
+                  f"{verdict if not k else ''}{x['same_answers'][0]}/{x['same_answers'][1]} same")
+            kl_col = "reference" if x["is_reference"] else (f"{verdict}{k['kl']:.5f}" if k else "-")
+            top1 = f"{k['top1_same']:.1%}" if k else "-"
             out.append([x["name"], str(x["rounds"]), f(x["load_s"], 0), f(x["decode_tps"]),
                         "/".join(map(str, x["decode_rounds"])) or "-", f(x["long_tps"]), f(x["first_tps"]),
                         *[f((x["prefill"].get(d) or {}).get("prompt_tps"), 0) for d in depths],
-                        f(x["ram_held_mib"]), f(x["rss_anon_mib"]), f(x["resident_end_mib"], 0), f(x["vram_mib"]), ans,
+                        f(x["ram_held_mib"]), f(x["rss_anon_mib"]), f(x["resident_end_mib"], 0), f(x["vram_mib"]),
+                        kl_col, top1, ans,
                         "dropped" if (x["out_reason"] or "").startswith("dropped") else
                         f"out after r{x['out_after_round']}" if x["out_after_round"] else "in"])
         w = [max(len(r[i]) for r in out) for i in range(len(hdr))]
@@ -758,7 +895,12 @@ def report(con, name: str, run_id=None, as_json=False):
         if gs["reference_stable"] is False:
             print("  note: the reference's own greedy answers changed between rounds, so answer differences are not"
                   " a reliable sign of a numerical change here")
+        n = gs.get("kl_noise")
+        if any(x["kl"] for x in rows):
+            print(f"  quality: KL = mean KL divergence of the next-token distribution from the reference's on a fixed"
+                  f" text; DIFFER above {gs['kl_max']}" + (f"; the reference against itself (noise floor): "
+                  f"{n['kl']:.5f}, top-1 same {n['top1_same']:.1%}" if n else ""))
         if any(x["changes_answers"] for x in rows):
-            print("  candidates marked DIFFER give other greedy answers than the reference: check their quality with"
-                  " a suite before choosing them on speed")
+            print("  candidates marked DIFFER change the model's predictions (or, without a KL measurement, its greedy"
+                  " answers): check their quality with a suite before choosing them on speed")
     return s

@@ -67,6 +67,8 @@ def main(argv=None):
     ex.add_argument("--rounds", type=int); ex.add_argument("--only", nargs="+", help="groups or group/candidate")
     ex.add_argument("--new", action="store_true", help="start a new exploration run instead of continuing one")
     ex.add_argument("--dry-run", action="store_true"); ex.add_argument("--notes")
+    ex.add_argument("--quality", action="store_true",
+                    help="measure the quality check (next-token distributions) for candidates of a run that lack it")
     sp.add_parser("structured", help="answer-format enforcement: state of every answer, stale answers and rerun cost")
     ui = sp.add_parser("ui", help="browse the database with Datasette (read-only) on 127.0.0.1")
     ui.add_argument("--port", type=int, default=8001)
@@ -213,6 +215,9 @@ def main(argv=None):
             return
         if a.report:
             explore.report(con, a.study, a.run, a.json)
+            return
+        if a.quality:
+            explore.report(con, a.study, explore.quality(con, R, a.study, a.run))
             return
         explore.run(con, R, a.study, rounds=a.rounds, only=a.only, new=a.new, dry_run=a.dry_run, notes=a.notes)
         if not a.dry_run:
