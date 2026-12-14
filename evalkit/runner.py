@@ -143,18 +143,24 @@ class Server:
         t0 = time.time()
         self.proc = subprocess.Popen(self.spec["argv"], stdout=open(self.log, "w"), stderr=subprocess.STDOUT,
                                      start_new_session=True)
-        while True:
-            if self.proc.poll() is not None:
-                raise RuntimeError(f"server exited with {self.proc.returncode}; see {self.log}")
-            try:
-                with urllib.request.urlopen(self.base + "/health", timeout=5) as f:
-                    if json.loads(f.read()).get("status") == "ok":
-                        break
-            except (urllib.error.URLError, OSError, ValueError):
-                pass
-            if time.time() - t0 > self.ep.get("load_timeout", 1200):
-                raise RuntimeError("server did not become healthy in time")
-            time.sleep(2)
+        try:
+            while True:
+                if self.proc.poll() is not None:
+                    raise RuntimeError(f"server exited with {self.proc.returncode}; see {self.log}")
+                try:
+                    with urllib.request.urlopen(self.base + "/health", timeout=5) as f:
+                        if json.loads(f.read()).get("status") == "ok":
+                            break
+                except (urllib.error.URLError, OSError, ValueError):
+                    pass
+                if time.time() - t0 > self.ep.get("load_timeout", 1200):
+                    raise RuntimeError("server did not become healthy in time")
+                time.sleep(2)
+        except BaseException:
+            # interrupted (Ctrl-C, queue pause) or failed while loading: __exit__ does not run for a failed
+            # __enter__, so stop the server here instead of leaving it holding the port and the GPU (2026-12-14)
+            self.__exit__(None, None, None)
+            raise
         self.load_s = round(time.time() - t0, 1)
         print(f"server up in {self.load_s}s (log {self.log})", flush=True)
         return self

@@ -1,0 +1,614 @@
+"""Exploration studies: find the fastest way to run one model locally, without adding configs to the leaderboards.
+
+A study (explore/<name>.yaml) takes one base config per group, usually one per size or quant of a model, and tries
+every combination of the options on its axes: where a table lives, a cache size, a server flag. Candidates are
+compared only within their group. For each candidate, in every round:
+
+  1. the page cache of its model files is emptied (cold start, no root needed: posix_fadvise DONTNEED), then its
+     server is started: load time, idle memory, how much of each model file sits in RAM, the GPU/CPU split
+  2. one short first answer (the cost of a cold start on the first request)
+  3. decode probes: the speed prompts, greedy (temperature 0), `decode_tokens` each, `reps` times
+  4. one long answer of `long_tokens`
+  5. prompt processing at growing depths (`depths`, in tokens; natural text from the long-context tasks, prompt
+     cache off), with a short answer at that depth
+  6. memory again at the end: peak RSS split into anonymous (the process's own) and file-backed (mapped model
+     files, reclaimable), system RAM in use, model-file residency
+
+Rounds interleave the candidates (round 2 runs them in reverse order) so drift such as heat or other load does not
+favour one candidate. Greedy answers are compared with the group's reference candidate: options that only move
+data (where a table lives, a cache) should give the same text; a candidate that changes answers is flagged, and
+speed alone cannot pick it (run a quality suite first).
+
+Results go to explore_run / explore_candidate / explore_measure (SCHEMA.md), not to sample: no config versions,
+no leaderboard rows. `evalkit explore NAME` runs or resumes the study (a resumed study skips candidate rounds it
+has), `evalkit explore NAME --report` shows the comparison and the pick per group.
+
+explore/<name>.yaml
+  description: ...
+  groups:                       # compared separately; each from a config in configs/
+    iq4xs: {base: qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram}
+    q4kxl: {base: qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram, change: {add: [--no-mmproj-offload]}}
+  axes:                         # every combination of one option per axis is a candidate
+    table:
+      nl-ram: {set: {--lazy-mode: "off"}, remove: [--ple]}
+      nl-ssd: {set: {--lazy-mode: "on"}, remove: [--ple]}
+    moe_cache:
+      none: {remove: [--moe-cache-mib]}
+      2g: {set: {--moe-cache-mib: "2048"}}
+  reference: {table: nl-ram, moe_cache: none}   # answers are compared with this candidate of each group
+  exclude: [{table: nl-ssd, moe_cache: 2g}]      # optional: combinations to skip
+  rounds: 2
+  probe: {decode_tokens: 1024, long_tokens: 4096, reps: 2, depths: [4096, 16384, 32768], cold: true}
+
+Changes to a config's server arguments: `set` {flag: value} replaces the flag's value or adds the flag (value null
+removes it), `remove` [flags] drops flags with their value, `add` [...] appends arguments, `model` swaps the model
+file.
+"""
+import ctypes
+import itertools
+import json
+import mmap
+import os
+import re
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import yaml
+
+from . import configs, db, runner
+
+HELD_RC = 75   # same as the CLI: the queue was put on hold, stop between candidate rounds
+MAX_FAILED = 3  # candidate rounds failing one after another: something is wrong beyond one candidate, stop
+
+
+# ---------- study files ----------
+
+def load_all(root: Path) -> dict:
+    out = {}
+    for f in sorted((root / "explore").glob("*.yaml")):
+        s = yaml.safe_load(f.read_text())
+        s.setdefault("name", f.stem)
+        out[s["name"]] = s
+    return out
+
+
+PROBE = {"decode_tokens": 1024, "long_tokens": 4096, "reps": 2, "depths": [4096, 16384, 32768], "cold": True,
+         "reasoning_effort": "low", "seed": 42}
+
+
+def apply_change(args: list, ch: dict | None) -> list:
+    """Server arguments after one change (see the module docstring)."""
+    args = [str(a) for a in args]
+    ch = ch or {}
+
+    def drop(flag):
+        while flag in args:
+            i = args.index(flag)
+            has_value = i + 1 < len(args) and not args[i + 1].startswith("--") and not re.fullmatch(r"-[a-zA-Z]+", args[i + 1])
+            del args[i:i + 1 + has_value]
+
+    for flag in ch.get("remove", []):
+        drop(str(flag))
+    for flag, value in (ch.get("set") or {}).items():
+        flag = str(flag)
+        if value is None:
+            drop(flag)
+        elif flag in args:
+            args[args.index(flag) + 1] = str(value)
+        else:
+            args += [flag, str(value)]
+    args += [str(a) for a in ch.get("add", [])]
+    return args
+
+
+def candidates(study: dict, cfgs: dict) -> list[dict]:
+    """[{group, name, axes, cfg, is_reference}] in run order: per group, every combination of the axes."""
+    axes = study.get("axes") or {}
+    names = list(axes)
+    combos = [dict(zip(names, vals)) for vals in itertools.product(*(list(axes[a]) for a in names))] or [{}]
+    combos = [c for c in combos
+              if not any(all(str(c.get(k)) == str(v) for k, v in ex.items()) for ex in study.get("exclude") or [])]
+    ref = {k: str(v) for k, v in (study.get("reference") or {}).items()}
+    out = []
+    for group, g in study["groups"].items():
+        if g["base"] not in cfgs:
+            raise KeyError(f"group {group}: unknown base config {g['base']}")
+        base = json.loads(json.dumps(cfgs[g["base"]]))
+        ep = base["endpoint"]
+        if ep.get("type") != "llama-server":
+            raise ValueError(f"group {group}: base {g['base']} is not a llama-server config (evalkit must start it)")
+        for c in combos:
+            cfg = json.loads(json.dumps(base))
+            e = cfg["endpoint"]
+            for ch in [g.get("change")] + [axes[a][v] for a, v in c.items()]:
+                e["args"] = apply_change(e.get("args", []), ch)
+                if ch and ch.get("model"):
+                    e["model"] = ch["model"]
+            name = "-".join(str(v) for v in c.values()) or "base"
+            cfg["name"] = f"explore-{study['name']}-{group}-{name}"
+            out.append({"group": group, "name": name, "axes": c, "cfg": cfg,
+                        "is_reference": int(bool(ref) and all(str(c.get(k)) == v for k, v in ref.items()))})
+    return out
+
+
+# ---------- page cache: empty it before a cold start, and measure what sits in it ----------
+
+_libc = ctypes.CDLL("libc.so.6", use_errno=True)
+_libc.mmap.restype = ctypes.c_void_p
+_libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+_libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+_libc.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_ubyte)]
+
+
+def evict(path) -> None:
+    """Drop a file's clean pages from the page cache (works without root when no process maps the file)."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
+    finally:
+        os.close(fd)
+
+
+def resident_mib(path) -> int | None:
+    """How much of a file is in the page cache now (mincore), in MiB."""
+    try:
+        size = os.path.getsize(path)
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return None
+    page, chunk, total = mmap.PAGESIZE, 1 << 30, 0
+    try:
+        for off in range(0, size, chunk):
+            ln = min(chunk, size - off)
+            addr = _libc.mmap(None, ln, mmap.PROT_READ, mmap.MAP_SHARED, fd, off)
+            if addr in (None, ctypes.c_void_p(-1).value):
+                return None
+            try:
+                n = (ln + page - 1) // page
+                vec = (ctypes.c_ubyte * n)()
+                if _libc.mincore(addr, ln, vec) != 0:
+                    return None
+                total += sum(b & 1 for b in vec)
+            finally:
+                _libc.munmap(addr, ln)
+    finally:
+        os.close(fd)
+    return total * page // 2**20
+
+
+def server_pid(srv):
+    """The model server's process id (runner.Server keeps it as .pid, older versions only as .proc)."""
+    return getattr(srv, "pid", None) or (srv.proc.pid if getattr(srv, "proc", None) else None)
+
+
+def model_files(spec: dict) -> list[str]:
+    return [f["path"] for f in spec.get("files", [])]
+
+
+# ---------- memory snapshot ----------
+
+def proc_mem(pid) -> dict:
+    out = {}
+    try:
+        for line in open(f"/proc/{pid}/status"):
+            k = line.split(":")[0]
+            if k in ("VmRSS", "RssAnon", "RssFile"):
+                out[k] = int(line.split()[1]) // 1024
+    except OSError:
+        pass
+    return {"rss_mib": out.get("VmRSS"), "rss_anon_mib": out.get("RssAnon"), "rss_file_mib": out.get("RssFile")}
+
+
+def system_ram_used_mib():
+    try:
+        m = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo")}
+        return (m["MemTotal"] - m["MemAvailable"]) // 1024
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def vram_used_mib():
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=10).stdout
+        return sum(int(float(x)) for x in out.split())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def buffers(log) -> dict:
+    """Where the server put the weights and the KV cache: '<device> model/KV buffer size' lines of its log."""
+    out = {}
+    try:
+        for m in re.finditer(r"(\S+) (model|KV|compute) buffer size =\s*([\d.]+) MiB", Path(log).read_text(errors="replace")):
+            k = f"{m.group(2)} {m.group(1)}"
+            out[k] = round(out.get(k, 0) + float(m.group(3)))
+    except OSError:
+        pass
+    return out
+
+
+def snapshot(srv, spec) -> dict:
+    files = {Path(p).name: resident_mib(p) for p in model_files(spec)}
+    return {**proc_mem(server_pid(srv)), "ram_used_mib": system_ram_used_mib(), "vram_mib": vram_used_mib(),
+            "resident_mib": sum(v for v in files.values() if v) if files else None,
+            "extra": {"resident_by_file": files}}
+
+
+# ---------- prompts ----------
+
+def speed_prompts(root: Path) -> list[tuple[str, str]]:
+    out = []
+    for f in sorted((root / "tasks" / "speed").glob("*/task.yaml")):
+        t = yaml.safe_load(f.read_text())
+        out.append((t["id"].split(".")[-1], t["prompt"]))
+    return out
+
+
+LONG_PROMPT = ("Write a detailed history of computing, from mechanical calculators to today's GPUs, in clear "
+               "sections with headings. Be thorough.")
+
+
+def long_text(root: Path) -> str:
+    """Natural text for the prompt-processing probes: the long-context tasks' documents, one after another."""
+    parts = [p.read_text() for p in sorted((root / "tasks" / "long_context").glob("*/prompt.md"))]
+    return "\n\n".join(parts) or ("The quick brown fox jumps over the lazy dog. " * 20000)
+
+
+# ---------- one candidate round ----------
+
+class Probe:
+    def __init__(self, con, srv, spec, cand_id, rnd, params):
+        self.con, self.srv, self.spec, self.cand_id, self.rnd, self.p = con, srv, spec, cand_id, rnd, params
+
+    def body(self, prompt, max_tokens, cache_prompt=True):
+        b = {"messages": [{"role": "user", "content": prompt}], "max_tokens": max_tokens, "temperature": 0.0,
+             "seed": self.p["seed"], **self.spec.get("request_extra", {})}
+        if self.p.get("reasoning_effort"):
+            b["chat_template_kwargs"] = {"reasoning_effort": self.p["reasoning_effort"]}
+        if not cache_prompt:
+            b["cache_prompt"] = False
+        return b
+
+    def ask(self, probe, prompt, max_tokens, rep=1, cache_prompt=True):
+        sampler = runner.Sampler(server_pid(self.srv))
+        sampler.start()
+        t0 = time.time()
+        row = {"probe": probe, "rep": rep, "started_at": t0}
+        try:
+            r = self.srv.chat(self.body(prompt, max_tokens, cache_prompt), timeout=1800)
+            msg, tm = r["choices"][0]["message"], r.get("timings", {})
+            content, reasoning = runner.split_think(msg.get("content"), msg.get("reasoning_content"))
+            row.update(status="ok", prompt_tokens=tm.get("prompt_n"), prompt_tps=tm.get("prompt_per_second"),
+                       gen_tokens=tm.get("predicted_n"), gen_tps=tm.get("predicted_per_second"),
+                       draft_n=tm.get("draft_n"), draft_accepted=tm.get("draft_n_accepted"),
+                       text=((reasoning or "") + "\n</think>\n" + (content or "")) if reasoning else (content or ""))
+        except Exception as e:
+            row.update(status="error", error=f"{type(e).__name__}: {e}"[:2000])
+        finally:
+            sampler.stop()
+        c = sampler.columns()
+        row.update(wall_s=round(time.time() - t0, 2), vram_mib=c["vram_peak_mib"], rss_mib=c["rss_peak_mib"],
+                   ram_used_mib=c["ram_used_peak_mib"], gpu_power_avg_w=c["gpu_power_avg_w"])
+        self.store(row)
+        return row
+
+    def store(self, row):
+        row = dict(row)
+        if isinstance(row.get("extra"), dict):
+            row["extra"] = db.jdump(row["extra"])
+        row.update(candidate_id=self.cand_id, round=self.rnd)
+        cols = ",".join(row)
+        self.con.execute(f"INSERT INTO explore_measure({cols}) VALUES ({','.join('?' * len(row))})", list(row.values()))
+        self.con.commit()
+
+
+def run_candidate(con, root, spec, cand_id, rnd, params, label):
+    files = model_files(spec)
+    pr = None
+    if params.get("cold", True):
+        if hasattr(runner, "stop_kept"):
+            runner.stop_kept(root / "data")   # a kept server maps the files: it would keep them cached
+        for f in files:
+            evict(f)
+    cold = {Path(f).name: resident_mib(f) for f in files}
+    t0 = time.time()
+    try:
+        with runner.Server(spec, root / "data" / "logs") as srv:
+            pr = Probe(con, srv, spec, cand_id, rnd, params)
+            snap = snapshot(srv, spec)
+            snap["extra"].update(buffers=buffers(srv.log), resident_before_start=cold, server_log=str(srv.log))
+            pr.store({"probe": "load", "rep": 1, "status": "ok", "started_at": t0, "load_s": srv.load_s,
+                      "wall_s": srv.load_s, **snap})
+            print(f"  {label} round {rnd}: up in {srv.load_s}s, RSS {snap['rss_mib']} MiB "
+                  f"(own {snap['rss_anon_mib']}), VRAM {snap['vram_mib']} MiB, model files in RAM {snap['resident_mib']} MiB", flush=True)
+            errors = 0
+
+            def ask(*a, **k):
+                nonlocal errors
+                r = pr.ask(*a, **k)
+                errors = errors + 1 if r["status"] == "error" else 0
+                note = f"{r.get('gen_tps') or 0:.1f} tok/s" if r["status"] == "ok" else r["error"][:160]
+                if r["status"] == "ok" and r["probe"].startswith("prefill"):
+                    note = f"prompt {r['prompt_tokens']} tok at {r['prompt_tps'] or 0:.0f} tok/s, then " + note
+                print(f"    {r['probe']} rep{r['rep']}: {note}", flush=True)
+                if errors >= 2:
+                    raise runner.ServerDown(f"two probes in a row failed, last: {r['error'][:300]}")
+                return r
+
+            ask("first", "Say hello in one short sentence.", 64)
+            for rep in range(1, params["reps"] + 1):
+                for name, prompt in speed_prompts(root):
+                    ask(f"decode:{name}", prompt, params["decode_tokens"], rep)
+            ask("long", LONG_PROMPT, params["long_tokens"])
+            text = long_text(root)
+            ctx = _ctx(spec)
+            for depth in params["depths"]:
+                if ctx and depth + 512 > ctx:
+                    print(f"    prefill {depth}: skipped, context is {ctx}", flush=True)
+                    continue
+                chunk = text[:int(depth * 3.6)]
+                while len(chunk) < depth * 3.6:
+                    chunk += "\n\n" + text
+                chunk = chunk[:int(depth * 3.6)]
+                ask(f"prefill:{depth}", chunk + "\n\nIn one sentence: what kind of document is this?", 64,
+                    cache_prompt=False)
+            snap = snapshot(srv, spec)
+            pr.store({"probe": "end", "rep": 1, "status": "ok", "started_at": time.time(), **snap})
+        return "ok"
+    except (KeyboardInterrupt, SystemExit):
+        raise
+    except Exception as e:
+        print(f"  {label} round {rnd}: failed: {type(e).__name__}: {e}", flush=True)
+        (pr or Probe(con, None, spec, cand_id, rnd, params)).store(
+            {"probe": "load" if pr is None else "abort", "rep": 1, "status": "error", "started_at": t0,
+             "error": f"{type(e).__name__}: {e}"[:2000], "wall_s": round(time.time() - t0, 1)})
+        return "blocked" if "already listens" in str(e) else "error"
+
+
+def _ctx(spec):
+    a = [str(x) for x in spec["endpoint"].get("args", [])]
+    for f in ("-c", "--ctx-size"):
+        if f in a:
+            try:
+                return int(a[a.index(f) + 1])
+            except (ValueError, IndexError):
+                pass
+    return None
+
+
+# ---------- a study ----------
+
+def study_hash(study, cands, root):
+    return db.sha({"study": {k: v for k, v in study.items() if k not in ("description", "name")},
+                   "argv": [(c["group"], c["name"], c["cfg"]["endpoint"]) for c in cands]})
+
+
+def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=False, notes=None):
+    studies = load_all(root)
+    if name not in studies:
+        raise KeyError(f"unknown study {name}; known: {', '.join(studies) or 'none (explore/*.yaml)'}")
+    study = studies[name]
+    params = {**PROBE, **(study.get("probe") or {})}
+    rounds = rounds or study.get("rounds", 2)
+    cands = candidates(study, configs.load_all(root))
+    if only:
+        cands = [c for c in cands if c["group"] in only or f"{c['group']}/{c['name']}" in only]
+    h = study_hash(study, cands, root)
+    units = [(r, c) for r in range(1, rounds + 1) for c in (cands if r % 2 else cands[::-1])]
+    print(f"study {name}: {len(cands)} candidates in {len({c['group'] for c in cands})} groups x {rounds} rounds "
+          f"= {len(units)} server starts (~{eta_s(len(units)) // 60} min)", flush=True)
+    for c in cands:
+        print(f"  {c['group']}/{c['name']}{' (reference)' if c['is_reference'] else ''}: "
+              + " ".join(c["cfg"]["endpoint"]["args"]), flush=True)
+    if dry_run:
+        return None
+    prev = None if new else con.execute(
+        "SELECT id FROM explore_run WHERE study=? AND study_hash=? AND status!='done' ORDER BY id DESC LIMIT 1",
+        (name, h)).fetchone()
+    if prev:
+        run_id = prev["id"]
+        con.execute("UPDATE explore_run SET status='running', finished_at=NULL WHERE id=?", (run_id,))
+        print(f"continuing exploration run {run_id}", flush=True)
+    else:
+        commit = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
+                                capture_output=True, text=True).stdout.strip() or None
+        run_id = con.execute(
+            "INSERT INTO explore_run(study, study_hash, spec, environment_id, evalkit_commit, argv, notes, started_at,"
+            " status, rounds) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (name, h, db.jdump({**study, "probe": params}), configs.environment_id(con), commit, db.jdump(sys.argv),
+             notes, time.time(), "running", rounds)).lastrowid
+    con.commit()
+    ids = {}
+    for c in cands:
+        spec = configs.resolve(con, c["cfg"])
+        row = con.execute("SELECT id FROM explore_candidate WHERE explore_run_id=? AND grp=? AND name=?",
+                          (run_id, c["group"], c["name"])).fetchone()
+        ids[(c["group"], c["name"])] = (row["id"] if row else con.execute(
+            "INSERT INTO explore_candidate(explore_run_id, grp, name, axes, is_reference, base_config, hash, spec)"
+            " VALUES (?,?,?,?,?,?,?,?)", (run_id, c["group"], c["name"], db.jdump(c["axes"]), c["is_reference"],
+                                          study["groups"][c["group"]]["base"], db.config_hash(spec), db.jdump(spec))).lastrowid,
+                                        spec)
+    con.commit()
+    hold = os.environ.get("EVALKIT_QUEUE_FILE")
+    status = "interrupted"
+    failed_in_a_row = 0
+    try:
+        for i, (rnd, c) in enumerate(units, 1):
+            cid, spec = ids[(c["group"], c["name"])]
+            if con.execute("SELECT 1 FROM explore_measure WHERE candidate_id=? AND round=? AND probe='end'",
+                           (cid, rnd)).fetchone():
+                continue   # done in an earlier, interrupted invocation (failed rounds are tried again)
+            if hold and _queue_on_hold(hold):
+                print("queue on hold: stopping between candidates", flush=True)
+                con.execute("UPDATE explore_run SET status='interrupted' WHERE id=?", (run_id,))
+                con.commit()
+                sys.exit(HELD_RC)
+            con.execute("DELETE FROM explore_measure WHERE candidate_id=? AND round=?", (cid, rnd))  # a half round
+            print(f"[{i}/{len(units)}] {c['group']}/{c['name']} round {rnd}", flush=True)
+            res = run_candidate(con, root, spec, cid, rnd, params, f"{c['group']}/{c['name']}")
+            failed_in_a_row = failed_in_a_row + 1 if res != "ok" else 0
+            if res == "blocked" or failed_in_a_row >= MAX_FAILED:
+                print(f"stopped: {'the server port is taken' if res == 'blocked' else f'{failed_in_a_row} candidate rounds in a row failed'}"
+                      " (see the errors above); run the study again to continue", flush=True)
+                status = "failed"
+                break
+        else:
+            status = "done"
+    finally:
+        con.execute("UPDATE explore_run SET status=?, finished_at=? WHERE id=?", (status, time.time(), run_id))
+        con.commit()
+    return run_id
+
+
+def _queue_on_hold(path):
+    try:
+        return bool(json.loads(Path(path).read_text()).get("paused"))
+    except (OSError, ValueError):
+        return False
+
+
+def eta_s(units: int) -> int:
+    return units * 240   # ~4 min per server start: cold load, ~10k decoded tokens, three prefill depths
+
+
+# ---------- report ----------
+
+TIE = 0.03   # decode speeds within 3% count as equal: then the candidate holding less RAM of its own wins
+
+
+def _med(xs):
+    xs = [x for x in xs if x is not None]
+    return statistics.median(xs) if xs else None
+
+
+def summary(con, run_id: int) -> dict:
+    """Per group: one row per candidate with medians over rounds, its answers against the reference, and the pick."""
+    run = con.execute("SELECT * FROM explore_run WHERE id=?", (run_id,)).fetchone()
+    cands = con.execute("SELECT * FROM explore_candidate WHERE explore_run_id=? ORDER BY id", (run_id,)).fetchall()
+    groups = {}
+    for c in cands:
+        ms = con.execute("SELECT * FROM explore_measure WHERE candidate_id=? ORDER BY round, id", (c["id"],)).fetchall()
+        ok = [m for m in ms if m["status"] == "ok"]
+        dec = [m for m in ok if m["probe"].startswith("decode:")]
+        per_round = {}
+        for m in dec:
+            per_round.setdefault(m["round"], []).append(m["gen_tps"])
+        depths = {}
+        for m in ok:
+            if m["probe"].startswith("prefill:"):
+                depths.setdefault(int(m["probe"].split(":")[1]), []).append(m)
+        loads = [m for m in ok if m["probe"] == "load"]
+        ends = [m for m in ok if m["probe"] == "end"]
+        rounds_done = len({m["round"] for m in ends})
+        row = {"candidate_id": c["id"], "name": c["name"], "axes": json.loads(c["axes"] or "{}"),
+               "is_reference": c["is_reference"], "rounds": rounds_done,
+               "errors": [m["error"] for m in ms if m["status"] == "error"],
+               "load_s": _med([m["load_s"] for m in loads]),
+               "first_tps": _med([m["gen_tps"] for m in ok if m["probe"] == "first"]),
+               "decode_tps": _med([m["gen_tps"] for m in dec]),
+               "decode_rounds": [round(_med(v), 1) for _, v in sorted(per_round.items())],
+               "long_tps": _med([m["gen_tps"] for m in ok if m["probe"] == "long"]),
+               "prefill": {d: {"prompt_tps": _med([m["prompt_tps"] for m in v]), "gen_tps": _med([m["gen_tps"] for m in v]),
+                               "prompt_tokens": _med([m["prompt_tokens"] for m in v])} for d, v in sorted(depths.items())},
+               "rss_anon_mib": max((m["rss_anon_mib"] or 0 for m in ends), default=None),
+               "rss_file_mib": max((m["rss_file_mib"] or 0 for m in ends), default=None),
+               "rss_peak_mib": max((m["rss_mib"] or 0 for m in ok), default=None),
+               "ram_used_peak_mib": max((m["ram_used_mib"] or 0 for m in ok), default=None),
+               "vram_mib": max((m["vram_mib"] or 0 for m in loads), default=None),
+               "resident_end_mib": _med([m["resident_mib"] for m in ends]),
+               "buffers": (json.loads(loads[0]["extra"] or "{}").get("buffers") if loads else None),
+               "texts": {(m["probe"], m["rep"], m["round"]): m["text"] for m in ok if m["probe"].startswith(("decode:", "long"))}}
+        groups.setdefault(c["grp"], []).append(row)
+    for g, rows in groups.items():
+        ref = next((r for r in rows if r["is_reference"]), None)
+        # the reference against itself: greedy answers should not change between its rounds; if they do, the
+        # server is not deterministic and "DIFFER" means little
+        ref_stable = None
+        if ref:
+            first = {}
+            ref_stable = True
+            for (p, rep, rnd), t in sorted(ref["texts"].items(), key=lambda kv: kv[0][2]):
+                ref_stable &= first.setdefault((p, rep), t) == t
+        for r in rows:
+            same = total = 0
+            if ref and r is not ref:
+                rt = {}
+                for (p, rep, rnd), t in sorted(ref["texts"].items(), key=lambda kv: kv[0][2]):
+                    rt.setdefault((p, rep), t)
+                for (p, rep, _), t in r["texts"].items():
+                    if (p, rep) in rt:
+                        total += 1
+                        same += t == rt[(p, rep)]
+            r["same_answers"] = (same, total) if ref and r is not ref else None
+            r["changes_answers"] = bool(total and same < total)
+        for r in rows:
+            del r["texts"]
+        groups[g] = {"rows": rows, "pick": pick(rows), "reference_stable": ref_stable}
+    return {"run": dict(run), "groups": groups}
+
+
+def pick(rows):
+    """Fastest decode among complete candidates that give the reference's answers; within TIE, less own RAM."""
+    ok = [r for r in rows if r["rounds"] and r["decode_tps"] and not r["changes_answers"]]
+    if not ok:
+        return None
+    speed = lambda r: _med([r["decode_tps"], r["long_tps"]])
+    best = max(speed(r) for r in ok)
+    close = [r for r in ok if speed(r) >= best * (1 - TIE)]
+    win = min(close, key=lambda r: (r["rss_anon_mib"] or 0, -speed(r)))
+    why = f"decode {speed(win):.1f} tok/s"
+    if len(close) > 1:
+        why += (f"; {len(close) - 1} other(s) within {TIE:.0%} of the fastest ({best:.1f}), this one holds the least"
+                f" RAM of its own ({win['rss_anon_mib']} MiB)")
+    return {"name": win["name"], "why": why}
+
+
+def report(con, name: str, run_id=None, as_json=False):
+    q = "SELECT id FROM explore_run WHERE study=?" + (" AND id=?" if run_id else "") + " ORDER BY id DESC LIMIT 1"
+    row = con.execute(q, (name, run_id) if run_id else (name,)).fetchone()
+    if not row:
+        print(f"no exploration run of {name} yet")
+        return None
+    s = summary(con, row["id"])
+    if as_json:
+        print(json.dumps(s, indent=1, default=str))
+        return s
+    r = s["run"]
+    print(f"study {name}, exploration run {r['id']} ({r['status']}, started {time.strftime('%F %H:%M', time.localtime(r['started_at']))})")
+    f = lambda x, nd=1: "-" if x is None else (f"{x:.{nd}f}" if isinstance(x, float) else str(x))
+    for g, gs in s["groups"].items():
+        rows = gs["rows"]
+        depths = sorted({d for x in rows for d in x["prefill"]})
+        print(f"\n== {g}")
+        hdr = ["candidate", "rounds", "load s", "decode tok/s", "per round", "long tok/s", "first tok/s",
+               *[f"pp@{d // 1024}k" for d in depths], "own RAM MiB", "mapped MiB", "files in RAM MiB", "VRAM MiB",
+               "answers"]
+        out = [hdr]
+        for x in rows:
+            ans = "reference" if x["is_reference"] else ("-" if not x["same_answers"] else
+                  f"{'same' if not x['changes_answers'] else 'DIFFER'} {x['same_answers'][0]}/{x['same_answers'][1]}")
+            out.append([x["name"], str(x["rounds"]), f(x["load_s"], 0), f(x["decode_tps"]),
+                        "/".join(map(str, x["decode_rounds"])) or "-", f(x["long_tps"]), f(x["first_tps"]),
+                        *[f((x["prefill"].get(d) or {}).get("prompt_tps"), 0) for d in depths],
+                        f(x["rss_anon_mib"]), f(x["rss_file_mib"]), f(x["resident_end_mib"], 0), f(x["vram_mib"]), ans])
+        w = [max(len(r[i]) for r in out) for i in range(len(hdr))]
+        for i, r in enumerate(out):
+            print("  ".join(c.ljust(w[j]) if j == 0 else c.rjust(w[j]) for j, c in enumerate(r)))
+            if i == 0:
+                print("  ".join("-" * x for x in w))
+        for x in rows:
+            for e in dict.fromkeys(x["errors"]):
+                print(f"  {x['name']}: error: {e[:200]}")
+        p = gs["pick"]
+        print(f"pick: {p['name']} ({p['why']})" if p else "pick: none yet (no complete candidate with the reference's answers)")
+        if gs["reference_stable"] is False:
+            print("  note: the reference's own greedy answers changed between rounds, so answer differences are not"
+                  " a reliable sign of a numerical change here")
+        if any(x["changes_answers"] for x in rows):
+            print("  candidates marked DIFFER give other greedy answers than the reference: check their quality with"
+                  " a suite before choosing them on speed")
+    return s

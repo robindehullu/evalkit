@@ -60,6 +60,13 @@ def main(argv=None):
     jd.add_argument("--fix", action="store_true", help="import as corrections (+fix version) of grades already imported;"
                     " only lines that differ from the answer's latest grade are added")
     sh = sp.add_parser("show"); sh.add_argument("sample_id", type=int)
+    ex = sp.add_parser("explore", help="exploration study: the fastest way to run a model locally (explore/*.yaml)")
+    ex.add_argument("study", nargs="?"); ex.add_argument("--report", action="store_true")
+    ex.add_argument("--json", action="store_true", help="with --report: the summary as JSON")
+    ex.add_argument("--run", type=int, help="with --report: this exploration run instead of the newest")
+    ex.add_argument("--rounds", type=int); ex.add_argument("--only", nargs="+", help="groups or group/candidate")
+    ex.add_argument("--new", action="store_true", help="start a new exploration run instead of continuing one")
+    ex.add_argument("--dry-run", action="store_true"); ex.add_argument("--notes")
     sp.add_parser("structured", help="answer-format enforcement: state of every answer, stale answers and rerun cost")
     ui = sp.add_parser("ui", help="browse the database with Datasette (read-only) on 127.0.0.1")
     ui.add_argument("--port", type=int, default=8001)
@@ -198,6 +205,18 @@ def main(argv=None):
             print(f"imported {n} grades"
                   + (f", {same} {'unchanged left as they are' if a.fix else 'already imported, skipped'}" if same else "")
                   + (f"; {len(errs)} errors:\n  " + "\n  ".join(errs) if errs else ""))
+    elif a.cmd == "explore":
+        from . import explore
+        if not a.study:
+            for n, s in explore.load_all(R).items():
+                print(f"{n:28} {' '.join(str(s.get('description', '')).split())[:110]}")
+            return
+        if a.report:
+            explore.report(con, a.study, a.run, a.json)
+            return
+        explore.run(con, R, a.study, rounds=a.rounds, only=a.only, new=a.new, dry_run=a.dry_run, notes=a.notes)
+        if not a.dry_run:
+            explore.report(con, a.study)
     elif a.cmd == "show":
         s, tv = graders._load(con, a.sample_id)
         print(f"task {tv['task_id']} v{tv['version']}  rep {s['rep']}  status {s['status']}  {s['gen_tokens']} tok "

@@ -62,6 +62,14 @@ the same rule `evalkit report` uses.
 | `environment` | hardware/OS/driver snapshot per run |
 | `file_hash` | cache of model file sha256s |
 
+Exploration studies (`evalkit/explore.py`) have tables of their own, outside the star schema and the leaderboards:
+
+| Table | One row per | Holds |
+|---|---|---|
+| `explore_run` | one run of a study (`explore/<name>.yaml`) | study, hash of its candidates, spec incl. probe settings, rounds, environment, status (running / done / interrupted / failed) |
+| `explore_candidate` | one combination of the study's options in one group | group (`grp`), name, axes, `is_reference`, base config, config hash and resolved spec (argv, file hashes) |
+| `explore_measure` | one probe of one candidate in one round | probe (`load`, `first`, `decode:<prompt>`, `long`, `prefill:<tokens>`, `end`, `abort`), status/error, load time, prompt/gen tokens and tok/s, draft counts, VRAM, RSS (`rss_anon_mib` own memory, `rss_file_mib` mapped files), system RAM in use, model files in the page cache (`resident_mib`, per file in `extra`), GPU power, the greedy answer text (`text`), and in `extra` the server's weight/KV buffer split |
+
 ## Measurement notes
 
 - GPU power, energy, utilization and clock are whole-GPU readings (nvidia-smi every 0.5 s while the request runs).

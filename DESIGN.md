@@ -57,6 +57,21 @@ and for judges the raw judge response, token usage and cost.
   money): `evalkit grade --judge`, optionally `--batch` (Message Batches API, half price, results within ~1 h).
 - `human`: `evalkit human` walks through ungraded samples and stores your score.
 
+### Exploration studies (finding the best local setup)
+A config answers "how good is this model, run this way"; a study answers "which way of running it is fastest here".
+`explore/<name>.yaml` names one base config per group (a size or quant of a model) and axes of server options
+(where a table lives, a cache size, any flag); every combination is a candidate, compared only within its group.
+`evalkit explore <name>` starts each candidate from a cold page cache and measures load time, a first answer,
+greedy decode (speed prompts, a long answer), prompt processing at several depths, memory (RSS split into the
+process's own and mapped model files, page-cache residency of each model file, VRAM, the GPU/CPU weight split), in
+interleaved rounds so drift does not favour one candidate. Greedy answers are compared with the group's reference
+candidate: options that only move data must give the same text; one that changes answers is flagged and cannot be
+picked on speed alone. `evalkit explore <name> --report` shows the table and a pick per group (fastest decode;
+within 3%, the one holding less RAM of its own). Results live in `explore_*` tables, never in `sample`, so
+candidates do not become configs or leaderboard rows; the pick is then written into the real config by hand (a new
+config version). A study is one queue item (`runqueue add -e <name>`), resumes where it stopped, and stops between
+candidates when the queue is put on hold. Details: `evalkit/explore.py`.
+
 ## Database
 See `evalkit/db.py` for the schema. Main views:
 - `v_grade_latest`: newest grade per (sample, grader name).
@@ -72,4 +87,5 @@ evalkit regrade --grader NAME [--suite S]          # force a new grade row with 
 evalkit human [--suite S]
 evalkit report -s SUITE [-c CONFIG ...] [--by label|task]
 evalkit show SAMPLE_ID
+evalkit explore [STUDY] [--report] [--rounds N] [--only GROUP[/CANDIDATE]] [--new] [--dry-run]
 ```

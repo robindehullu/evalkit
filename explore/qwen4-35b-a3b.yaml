@@ -1,0 +1,23 @@
+description: >-
+  Qwen4-35B-A3B, per size variant: where the n-gram table lives (RAM, read from SSD on demand, or the Q8_0 table in
+  RAM) and how big a GPU cache for experts that end up on the CPU. Follows up the quick 2026-12-13 test
+  (~/bench/qwen4: SSD as fast as RAM with ~11 GB less RAM in use, --moe-cache-mib 2048 +15% on Q4_K_XL) with cold
+  starts, longer answers, prompt processing at depth and interleaved rounds.
+groups:
+  iq4xs: {base: qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram}
+  # same context and vision projector placement as the IQ4_XS config since 2026-12-14, so the groups compare alike
+  q4kxl: {base: qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram, change: {set: {-c: "110592"}, add: [--no-mmproj-offload]}}
+axes:
+  table:
+    nl-ram: {set: {--lazy-mode: "off"}, remove: [--ple]}
+    nl-ssd: {set: {--lazy-mode: "on"}, remove: [--ple]}
+    q8-ram: {set: {--lazy-mode: "off", --ple: ~/models/Qwen4-35B-A3B-engram-Q8_0.gguf}}
+  moe_cache:
+    none: {remove: [--moe-cache-mib]}
+    2g: {set: {--moe-cache-mib: "2048"}}
+    4g: {set: {--moe-cache-mib: "4096"}}
+exclude:
+  - {table: q8-ram, moe_cache: 4g}
+reference: {table: nl-ram, moe_cache: none}
+rounds: 2
+probe: {decode_tokens: 1024, long_tokens: 4096, reps: 2, depths: [4096, 16384, 32768, 65536], cold: true}

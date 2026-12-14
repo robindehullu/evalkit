@@ -9,6 +9,27 @@ SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+-- exploration studies (evalkit/explore.py): the fastest way to run a model locally, kept apart from answers
+CREATE TABLE IF NOT EXISTS explore_run (
+  id INTEGER PRIMARY KEY, study TEXT NOT NULL, study_hash TEXT NOT NULL, spec TEXT NOT NULL, rounds INTEGER,
+  environment_id INTEGER REFERENCES environment(id), evalkit_commit TEXT, argv TEXT, notes TEXT,
+  started_at REAL NOT NULL, finished_at REAL, status TEXT NOT NULL      -- running, done, interrupted
+);
+CREATE TABLE IF NOT EXISTS explore_candidate (   -- one combination of the study's options for one group
+  id INTEGER PRIMARY KEY, explore_run_id INTEGER NOT NULL REFERENCES explore_run(id), grp TEXT NOT NULL,
+  name TEXT NOT NULL, axes TEXT, is_reference INTEGER NOT NULL DEFAULT 0, base_config TEXT, hash TEXT, spec TEXT,
+  UNIQUE(explore_run_id, grp, name)
+);
+CREATE TABLE IF NOT EXISTS explore_measure (     -- one probe of one candidate in one round
+  id INTEGER PRIMARY KEY, candidate_id INTEGER NOT NULL REFERENCES explore_candidate(id), round INTEGER NOT NULL,
+  probe TEXT NOT NULL,              -- load, first, decode:<prompt>, long, prefill:<tokens>, end, abort
+  rep INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, error TEXT, started_at REAL, wall_s REAL, load_s REAL,
+  prompt_tokens INTEGER, prompt_tps REAL, gen_tokens INTEGER, gen_tps REAL, draft_n INTEGER, draft_accepted INTEGER,
+  vram_mib INTEGER, rss_mib INTEGER, rss_anon_mib INTEGER, rss_file_mib INTEGER, ram_used_mib INTEGER,
+  resident_mib INTEGER,             -- model files in the page cache, MiB
+  gpu_power_avg_w REAL, text TEXT, extra TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_explore_measure ON explore_measure(candidate_id, round);
 
 CREATE TABLE IF NOT EXISTS task_version (
   id          INTEGER PRIMARY KEY,

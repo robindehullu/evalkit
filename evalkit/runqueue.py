@@ -5,6 +5,7 @@ worker can all change it). One worker process runs the waiting items in order:
 
   .venv/bin/python -m evalkit.runqueue work          # usually in tmux session "evalkit-queue"
   .venv/bin/python -m evalkit.runqueue add -s core-skills -c flung-8b-bf16 [--front] [--reps N] [--notes ..]
+  .venv/bin/python -m evalkit.runqueue add -e qwen4-35b-a3b      # an exploration study (evalkit/explore.py)
   .venv/bin/python -m evalkit.runqueue list | remove ID | cancel ID | pause [ID] | resume [ID]
 
 Every run goes through this queue: there are no queue scripts any more. Each item runs
@@ -67,6 +68,25 @@ def alive(pid):
 def names(kind):
     d = ROOT / kind
     return sorted(p.stem for p in d.glob("*.yaml"))
+
+
+def add_explore(study, notes=None, front=False):
+    """Queue an exploration study (explore/<study>.yaml). It shows as suite "explore", config = the study's name."""
+    if study not in names("explore"):
+        raise ValueError(f"unknown exploration study {study!r}")
+    from . import configs, explore
+    s = explore.load_all(ROOT)[study]
+    n = len(explore.candidates(s, configs.load_all(ROOT))) * s.get("rounds", 2)
+    with locked() as q:
+        it = {"id": q["next_id"], "kind": "explore", "study": study, "suite": "explore", "config": study, "reps": None,
+              "notes": (notes or "").strip()[:200] or None, "state": "waiting", "added": time.time(),
+              "estimate": {"eta_s": explore.eta_s(n), "basis": f"{n} server starts x ~4 min"}}
+        q["next_id"] += 1
+        first = next((i for i, x in enumerate(q["items"]) if x["state"] == "waiting"), len(q["items"]))
+        q["items"].insert(first if front else len(q["items"]), it)
+        if front:
+            it["front"] = True
+        return it
 
 
 def add(suite, config, reps=None, notes=None, front=False, estimate=None):
@@ -181,8 +201,9 @@ def set_paused(p):
 
 def other_runs():
     """`evalkit run` processes started outside the queue (by hand): the worker waits for them."""
-    out = subprocess.run(["pgrep", "-af", "evalkit run "], capture_output=True, text=True).stdout.splitlines()
-    return [l for l in out if "pgrep" not in l and " -s " in l]
+    out = subprocess.run(["pgrep", "-af", "evalkit (run|explore) "], capture_output=True, text=True).stdout.splitlines()
+    return [l for l in out if "pgrep" not in l and (" -s " in l or ("evalkit explore " in l and "--report" not in l
+                                                                    and "--dry-run" not in l))]
 
 
 def worker_alive(q):
@@ -230,7 +251,10 @@ def work(poll=3):
             if nxt:
                 LOGDIR.mkdir(parents=True, exist_ok=True)
                 log = LOGDIR / f"queue-item-{nxt['id']}.log"
-                cmd = [str(EVALKIT), "run", "-s", nxt["suite"], "-c", nxt["config"]]
+                if nxt.get("kind") == "explore":
+                    cmd = [str(EVALKIT), "explore", nxt["study"]]
+                else:
+                    cmd = [str(EVALKIT), "run", "-s", nxt["suite"], "-c", nxt["config"]]
                 if nxt.get("reps"):
                     cmd += ["--reps", str(nxt["reps"])]
                 cmd += ["--notes", f"queue item {nxt['id']}" + (f": {nxt['notes']}" if nxt.get("notes") else "")]
@@ -269,7 +293,8 @@ def work(poll=3):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="python -m evalkit.runqueue", description=__doc__.split("\n")[0])
     sp = ap.add_subparsers(dest="cmd", required=True)
-    a = sp.add_parser("add"); a.add_argument("-s", "--suite", required=True); a.add_argument("-c", "--config", required=True)
+    a = sp.add_parser("add"); a.add_argument("-s", "--suite"); a.add_argument("-c", "--config")
+    a.add_argument("-e", "--explore", help="queue an exploration study (explore/<name>.yaml) instead of a suite")
     a.add_argument("--reps", type=int); a.add_argument("--notes"); a.add_argument("--front", action="store_true")
     sp.add_parser("list"); sp.add_parser("work"); sp.add_parser("clear")
     for c in ("pause", "resume"):
@@ -277,7 +302,11 @@ def main(argv=None):
     for c in ("remove", "cancel", "retry"):
         sp.add_parser(c).add_argument("id", type=int)
     o = ap.parse_args(argv)
-    if o.cmd == "add":
+    if o.cmd == "add" and o.explore:
+        print(add_explore(o.explore, o.notes, o.front))
+    elif o.cmd == "add":
+        if not (o.suite and o.config):
+            ap.error("add needs -s SUITE and -c CONFIG, or -e STUDY")
         print(add(o.suite, o.config, o.reps, o.notes, o.front))
     elif o.cmd == "list":
         q = read()

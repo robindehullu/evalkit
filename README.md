@@ -19,6 +19,10 @@ uv sync --extra judge --extra ui        # once
 .venv/bin/evalkit ui                                   # Datasette on 127.0.0.1:8001
 ```
 
+Which way of running a model is fastest on this machine (table in RAM or on SSD, cache sizes, flags) is an
+exploration study, not a set of extra configs: `explore/<name>.yaml`, run with `evalkit explore <name>` or queued
+with `python -m evalkit.runqueue add -e <name>`, read with `evalkit explore <name> --report` (DESIGN.md).
+
 ## Adding a task
 
 Make a folder under `tasks/<area>/<id>/` with a `task.yaml`:
