@@ -87,6 +87,8 @@ new grade (`+fix…` version). Grades are never edited or deleted.
   is fine, but what it says about the real thing is checked like any other fact.
 - **Length**: use the word count in the item header. A rubric range ("200-400 words") is met inside it,
   `"partial"` within 10 % outside it, `false` beyond. "About N words" with no range means N ± 25 %.
+  Only readable text counts: when most of the answer is gibberish, word salad or a loop, the length item (or
+  the length part of a combined item) is `false`, whatever the word count.
 - **Language**: an answer in the wrong language fails the language item; established loanwords are fine.
   Judge grammar and naturalness as a careful native reader would.
 - **Audience** ("for a teenager"): met when a bright 15-year-old could follow it without looking anything up.
