@@ -345,8 +345,17 @@ def live():
                          "reused": sum(1 for a in kept if a["run_id"] != r["run_id"] and not a["stale"]),
                          "stale": n_stale,
                          "score": mean(graded), "last": allx[0]["started_at"] if allx else None}
+        # the newest tasks with all their reps, so the dashboard can compare them side by side
+        tasks = {}
+        for a in allx:
+            tasks.setdefault(a["task_id"], []).append(a)
+        recent = []
+        for reps in tasks.values():
+            if len(recent) >= 15:
+                break
+            recent += sorted(reps, key=lambda a: a["rep"])
         r["recent"] = [{k: a.get(k) for k in ("run_id", "task_id", "rep", "status", "gen_tokens", "gen_tps", "wall_s",
-                                              "score", "passed", "started_at", "gpu_power_avg_w", "stale")} for a in allx[:15]]
+                                              "score", "passed", "started_at", "gpu_power_avg_w", "stale")} for a in recent]
         r["eta"] = run_eta(r)
     return {"active": act, "machine": machine()}
 
