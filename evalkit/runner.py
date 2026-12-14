@@ -90,6 +90,34 @@ def _post(url, body, timeout):
 
 
 MANAGED = ("llama-server", "command")   # endpoint types evalkit starts and stops itself
+LLAMA_SWAP = os.environ.get("EVALKIT_LLAMA_SWAP", "http://127.0.0.1:8080")
+
+
+def free_llama_swap(url=LLAMA_SWAP, timeout=180) -> list[str]:
+    """Unload llama-swap's models so a server evalkit starts itself fits on the GPU. llama-swap keeps its last model
+    loaded for globalTTL (600 s in ~/llm/config.yaml), so a run right after a llama-swap run ran out of VRAM
+    (2026-12-14). The queue runs one job at a time, so nothing of evalkit's is using that model. Returns what it
+    unloaded; does nothing when llama-swap is not running or holds no model."""
+    def running():
+        with urllib.request.urlopen(url + "/running", timeout=5) as f:
+            return [r.get("model", "?") for r in json.loads(f.read()).get("running") or []]
+    try:
+        models = running()
+    except (urllib.error.URLError, OSError, ValueError):
+        return []
+    if not models:
+        return []
+    print(f"unloading llama-swap model(s) {', '.join(models)} to free the GPU", flush=True)
+    req = urllib.request.Request(url + "/api/models/unload", data=b"", method="POST")
+    with urllib.request.urlopen(req, timeout=60):
+        pass
+    t0 = time.time()
+    while running():
+        if time.time() - t0 > timeout:
+            raise RuntimeError(f"llama-swap still holds {', '.join(running())} after {timeout}s")
+        time.sleep(2)
+    time.sleep(3)   # the model's server process exits and the driver frees its memory
+    return models
 
 
 class Server:
@@ -109,6 +137,7 @@ class Server:
         if self.ep["type"] not in MANAGED:
             return self
         self._check_port_free()
+        free_llama_swap()
         self.logdir.mkdir(parents=True, exist_ok=True)
         self.log = self.logdir / f"server-{self.spec['name']}-{time.strftime('%Y%m%d-%H%M%S')}.log"
         t0 = time.time()
