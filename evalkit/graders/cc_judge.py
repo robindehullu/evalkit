@@ -5,6 +5,8 @@
                                                 -> data/judge/<batch>/items.md + key.json + grades.jsonl
   (Claude grades the items in the session following judging/SKILL.md, one JSON object per line in grades.jsonl)
   evalkit judge import data/judge/<batch> --model claude-opus-5-5
+  evalkit judge import data/judge/<batch> --fix  after correcting lines in grades.jsonl: adds a +fix grade only for
+                                                the lines whose judgement differs from the answer's latest grade
 
 The rules live in judging/SKILL.md (also installed as the Claude Code skill evalkit-judge). Their text is part of
 the grader version, so changing the rules makes every earlier judgement stale (export --regrade grades them again).
@@ -169,14 +171,30 @@ def preview(d: Path) -> None:
     print(f"\n{len(done)} graded" + (f"; not yet graded: {left}" if left else ""))
 
 
-def import_(con, d: Path, model: str, insert, root: Path, fix=False) -> tuple[int, list[str]]:
+def _judgement(g: dict) -> tuple:
+    """The part of a grade the judge decides; two grades with the same judgement get the same score."""
+    return g["criteria"], g.get("minor", []), g["summary"]
+
+
+def _latest_judgement(con, sid) -> tuple | None:
+    r = con.execute("SELECT details FROM grade WHERE sample_id=? AND grader='judge'"
+                    " ORDER BY created_at DESC, id DESC LIMIT 1", (sid,)).fetchone()
+    return _judgement(json.loads(r[0])) if r else None
+
+
+def import_(con, d: Path, model: str, insert, root: Path, fix=False) -> tuple[int, int, list[str]]:
+    """Import grades.jsonl. Returns (imported, unchanged, errors); unchanged counts lines whose grade is already in.
+
+    A line already imported with a different judgement is an error (it needs --fix), never silently dropped.
+    fix: import as corrections, only for lines whose judgement differs from the answer's latest grade, so a batch
+    with one corrected line adds one +fix grade and leaves the other answers' grades as they are."""
     k = json.loads((d / "key.json").read_text())
     if "items" not in k:
         raise SystemExit(f"{d} is an old-format batch; import it with an older evalkit")
     if k["rules"] != rules_version(root):
         raise SystemExit(f"batch was exported under {k['rules']}, the rules are now {rules_version(root)}: export again")
     key = k["items"]
-    n, errs, seen = 0, [], set()
+    n, unchanged, errs, seen = 0, 0, [], set()
     for i, line in enumerate((d / "grades.jsonl").read_text().splitlines(), 1):
         if not line.strip():
             continue
@@ -190,7 +208,23 @@ def import_(con, d: Path, model: str, insert, root: Path, fix=False) -> tuple[in
             errs.append(f"line {i}: {type(ex).__name__}: {ex}")
             continue
         seen.add(g["item"])
+        if fix:
+            prev = _latest_judgement(con, e["sample_id"])
+            if prev is None:
+                errs.append(f"line {i}: item {g['item']} has no grade to fix; import without --fix")
+                continue
+            if prev == _judgement(g):
+                unchanged += 1
+                continue
         ver = e["grader_version"] + (f"+fix{int(time.time())}" if fix else "")
+        if con.execute("SELECT 1 FROM grade WHERE sample_id=? AND grader='judge' AND grader_version=?",
+                       (e["sample_id"], ver)).fetchone():  # the insert would be ignored: say so instead of counting it
+            if _latest_judgement(con, e["sample_id"]) == _judgement(g):  # already in, possibly as a later +fix
+                unchanged += 1
+            else:
+                errs.append(f"line {i}: item {g['item']} was already imported with a different judgement; "
+                            + ("run the import again" if fix else "import it with --fix to correct it"))
+            continue
         insert(con, e["sample_id"], "judge", ver, score, passed,
                {"criteria": g["criteria"], "minor": g.get("minor", []), "summary": g["summary"],
                 "via": "claude-code", "rules": k["rules"], "formula": FORMULA, "batch": d.name, "item": g["item"]},
@@ -200,4 +234,4 @@ def import_(con, d: Path, model: str, insert, root: Path, fix=False) -> tuple[in
     if missing:
         errs.append(f"not graded: items {missing}")
     con.commit()
-    return n, errs
+    return n, unchanged, errs
