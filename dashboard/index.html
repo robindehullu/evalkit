@@ -189,9 +189,15 @@ function show(){document.querySelectorAll("nav button").forEach(b=>b.classList.t
    a = one entry of /api/live "active"; averages are over this run's own recent answers (up to 15). */
 function runAvg(a){const own=a.recent.filter(x=>x.run_id==a.run_id&&x.status=="ok");
  return k=>{const v=own.map(x=>x[k]).filter(v=>v!=null);return v.length?v.reduce((s,x)=>s+x,0)/v.length:null}}
-function runStats(a){const p=a.progress,avg=runAvg(a),w=avg("wall_s"),left=Math.max(0,p.total-p.done),pw=avg("gpu_power_avg_w");
- return `<div class="dst">${[["score so far",pct(p.score)],["tok/s",fmt(avg("gen_tps"),1)],["per answer",dur(w)],["GPU power",pw?fmt(pw)+" W":"–"],["suite left",!left?"done":w!=null?"~"+dur(left*w):"–"]]
-  .map(([l,v])=>`<div><i>${l}</i><b>${v}</b></div>`).join("")}</div>`}
+/* how a time estimate was made (evalkit/estimate.py): answers per rule */
+const BASIS={own:"this model's own earlier times on these questions",tokens:"other models' answer lengths on these questions, at this model's speed and verbosity",others:"other models' times (no speed known for this model yet)",config:"this model's average time per answer (no one answered these questions yet)",none:"no estimate"};
+function etaBasis(b,load){const e=Object.entries(b||{}).sort((x,y)=>y[1]-x[1]);
+ return (e.length?"Estimated per question. "+e.map(([k,n])=>`${n} answer${n==1?"":"s"}: ${BASIS[k]||k}`).join("; ")+".":"")+(load?` Plus ~${dur(load)} to load the model.`:"")}
+function runStats(a){const p=a.progress,avg=runAvg(a),w=avg("wall_s"),pw=avg("gpu_power_avg_w"),E=a.eta&&!a.eta.error?a.eta:null;
+ const left=E?E.suite_left:Math.max(0,p.total-p.done),ls=E?E.suite_s:w!=null?left*w:null,tip=E?etaBasis(E.basis):"Answers left × average time of this run's recent answers.";
+ const st=[["score so far",pct(p.score)],["tok/s",fmt(avg("gen_tps"),1)],["per answer",dur(w)],["GPU power",pw?fmt(pw)+" W":"–"],["suite left",!left?"done":ls!=null?"~"+dur(ls):"–",tip]];
+ if(E&&a.collection&&a.collection!=a.suite)st.push(["collection left",!E.total_left?"done":"~"+dur(E.total_s),`${E.total_left} answers left in ${a.collection}. ${tip}`]);
+ return `<div class="dst">${st.map(([l,v,t])=>`<div${t?` title="${esc(t)}" style="cursor:help"`:""}><i>${l}</i><b>${v}</b></div>`).join("")}</div>`}
 const runPart=a=>a.collection&&a.collection!=a.suite?` (block of ${esc(a.collection)})`:"";
 let range=10,procsOpen=false;  /* minutes shown in the machine history chart */
 const RANGES={10:"10 min",60:"1 hour",360:"6 hours",1440:"24 hours",10080:"7 days"};

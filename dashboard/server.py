@@ -341,7 +341,21 @@ def live():
                          "score": mean(graded), "last": allx[0]["started_at"] if allx else None}
         r["recent"] = [{k: a.get(k) for k in ("run_id", "task_id", "rep", "status", "gen_tokens", "gen_tps", "wall_s",
                                               "score", "passed", "started_at", "gpu_power_avg_w")} for a in allx[:15]]
+        r["eta"] = run_eta(r)
     return {"active": act, "machine": machine()}
+
+
+def run_eta(r):
+    """Time left for a running run, per question (evalkit/estimate.py): this suite, and the whole collection."""
+    try:
+        with est.connect() as con:
+            p = est.plan(r["collection"] or r["suite"], r["config"], con=con, load=False,
+                         busy_since=est.busy_since(con, r["config"]))
+    except Exception as e:   # an estimate is a nicety: never break the live view for it
+        return {"error": str(e)}
+    part = next((x for x in p["parts"] if x["suite"] == r["suite"]), None)
+    return {"suite_s": part and part["eta_s"], "suite_left": part and part["to_run"], "total_s": p["eta_s"],
+            "total_left": p["to_run"], "basis": p["basis"]}
 
 
 def usage():
@@ -422,6 +436,7 @@ ROUTES = {"/api/history": lambda q: history(float(q.get("minutes", ["10"])[0])),
 
 
 import queue_api  # noqa: E402  (run management)
+from evalkit import estimate as est  # noqa: E402  (time estimates; queue_api puts evalkit on sys.path)
 
 
 class H(BaseHTTPRequestHandler):

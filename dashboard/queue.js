@@ -55,7 +55,7 @@ function qForm(q){if(QO)return;QO=q;
   const key=s+"|"+c;prevKey=key;$("#qprev").textContent="Checking which answers already exist…";
   const p=await api(`/api/queue/preview?suite=${encodeURIComponent(s)}&config=${encodeURIComponent(c)}`);if(prevKey!=key)return;
   $("#qprev").innerHTML=p.error?`<span class="err">${esc(p.error)}</span>`:p.to_run==0?`Nothing new to run: all ${p.reused} answers already exist.`:
-   `<b style="color:var(--text)">${p.to_run} new answer${p.to_run==1?"":"s"}</b>, ${p.reused} reused${p.eta_s?` · roughly ${dur(p.eta_s)} at this config's average pace`:""}`};
+   `<b style="color:var(--text)">${p.to_run} new answer${p.to_run==1?"":"s"}</b>, ${p.reused} reused${p.eta_s?` · <span title="${esc(etaBasis(p.basis))}" style="cursor:help">roughly ${dur(p.eta_s)}</span>`:""}`};
  $("#qsuite").onchange=upd;$("#qconfig").onchange=upd;
  const add=front=>{const b={suite:$("#qsuite").value,config:$("#qconfig").value,reps:+$("#qreps").value||null,notes:$("#qnotes").value,front};
   act("add",b,front?"Added at the front of the queue":"Added to the queue");$("#qnotes").value=""};
@@ -96,8 +96,9 @@ async function loadQueue(){if(!$("#qform")){$("#queue").innerHTML=`<div id="qsta
   :ext?`<div class="t" style="font-weight:600;font-size:16px">${what(ext)}</div><div class="tag" style="margin:4px 0 12px">run #${ext.run_id} · started outside the queue ${ago(ext.started_at)}</div>${runBody(ext)}`
   :`<div class="empty">${!wait.length?"Nothing is running from the queue.":!q.worker_alive?"Start the worker to run the queue.":"The next run starts as soon as the GPU is free."}</div>`);
  {const d=$("#qnow .qlog");if(d){d.ontoggle=()=>logOpen=d.open;const pe=d.querySelector("pre");pe.scrollTop=logBottom?pe.scrollHeight:logTop}}
- $("#qnext").innerHTML=card(`${icon("list-ordered")}Up next <span class="muted" style="font-weight:400">${wait.length||""}</span>`,wait.length?wait.map((x,i)=>{const e=x.estimate||{};
-  return `<div class="qrow"><span class="qnum">${i+1}</span><div><div class="t">${what(x)}</div><div class="s">${e.to_run!=null?`${e.to_run} new answers${e.reused?`, ${e.reused} reused`:""}${e.eta_s?` · ~${dur(e.eta_s)}`:""} · `:""}added ${ago(x.added)}${x.reps?` · ${x.reps} reps`:""}${x.notes?` · ${esc(x.notes)}`:""}</div></div>
+ const tot=wait.reduce((s,x)=>s+((x.estimate||{}).eta_s||0),0),unk=wait.filter(x=>!(x.estimate||{}).eta_s&&(x.estimate||{}).to_run!==0).length;
+ $("#qnext").innerHTML=card(`${icon("list-ordered")}Up next <span class="muted" style="font-weight:400">${wait.length||""}${tot?` · ~${dur(tot)} in all${unk?` (+${unk} without an estimate)`:""}`:""}</span>`,wait.length?wait.map((x,i)=>{const e=x.estimate||{};
+  return `<div class="qrow"><span class="qnum">${i+1}</span><div><div class="t">${what(x)}</div><div class="s">${e.to_run!=null?`${e.to_run} new answers${e.reused?`, ${e.reused} reused`:""}${e.eta_s?` · <span title="${esc(etaBasis(e.basis,e.load_s))}" style="cursor:help">~${dur(e.eta_s)}</span>`:""} · `:""}added ${ago(x.added)}${x.reps?` · ${x.reps} reps`:""}${x.notes?` · ${esc(x.notes)}`:""}</div></div>
   <div class="qacts"><button class="btn icon" data-ps="${x.id}" title="Pause: keep it in the queue but skip it until resumed">${icon("pause")}</button><button class="btn icon" data-mv="${x.id}" data-st="-1" title="Move up" ${i==0?"disabled":""}>${icon("arrow-up")}</button><button class="btn icon" data-mv="${x.id}" data-st="1" title="Move down" ${i==wait.length-1?"disabled":""}>${icon("arrow-down")}</button><button class="btn icon danger" data-rm="${x.id}" title="Remove from queue">${icon("x")}</button></div></div>`}).join("")
   :`<div class="empty">The queue is empty.</div>`,"margin-top:16px");
  $("#qpaused").innerHTML=held.length?card(`${icon("pause")}Paused <span class="muted" style="font-weight:400">${held.length} · kept in the queue, skipped until resumed; a resumed run continues from the answers it has</span>`,held.map(x=>{const e=x.estimate||{};

@@ -1,14 +1,14 @@
 """Run management for the dashboard: the run queue (evalkit/runqueue.py). Every run goes through it.
 
 GET  /api/queue                      queue, worker state, suites and configs to choose from
-GET  /api/queue/preview?suite=&config=   how many answers a run would add (evalkit run --dry-run) and a time estimate
+GET  /api/queue/preview?suite=&config=   how many answers a run would add (evalkit run --dry-run) and a
+                                     per-question time estimate (evalkit/estimate.py)
 POST /api/queue/{add,remove,move,cancel,retry,clear,pause,resume,start}   JSON body
      pause / resume with {"id": N} hold or continue one item; without an id they hold or release the whole queue
 
 POSTs must carry the header X-Evalkit: 1. A browser only sends custom headers to another site after a
 CORS preflight, which this server never answers, so another web page cannot queue or cancel runs."""
 import re
-import sqlite3
 import subprocess
 import sys
 import time
@@ -16,18 +16,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from evalkit import estimate as est  # noqa: E402
 from evalkit import runqueue as rq  # noqa: E402
 
-DB = ROOT / "data" / "evalkit.sqlite"
 
 
-def _avg_wall():
-    """Mean seconds per answer for each config, for time estimates."""
+def _plan(suite, config, **kw):
+    """Per-question time estimate (evalkit/estimate.py); None when it fails, so the queue still shows."""
     try:
-        c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
-        return dict(c.execute("SELECT config, avg(wall_s) FROM fact_answer WHERE status='ok' GROUP BY config").fetchall())
-    except sqlite3.Error:
-        return {}
+        return est.plan(suite, config, **kw)
+    except Exception:
+        return None
 
 
 def preview(suite, config):
@@ -37,14 +36,19 @@ def preview(suite, config):
                          capture_output=True, text=True, timeout=120).stdout
     to_run = sum(int(m) for m in re.findall(r"(\d+) to run", out))
     reused = sum(int(m) for m in re.findall(r"(\d+) reused", out))
-    w = _avg_wall().get(config)
-    return {"to_run": to_run, "reused": reused, "eta_s": to_run * w if w else None,
+    p = _plan(suite, config) or {}
+    return {"to_run": to_run, "reused": reused, "eta_s": p.get("eta_s") if p.get("to_run") == to_run else None,
+            "basis": p.get("basis"),
             "text": [l for l in out.splitlines() if "to run" in l]}
 
 
 def queue():
     q = rq.read()
-    walls = _avg_wall()
+    con = est.connect()
+    # the model load counts once per group of items on the same server (the runner keeps it loaded in between)
+    key = getattr(rq, "server_key", None)
+    cfgs = rq._configs() if key else None
+    prev = next((x["config"] for x in q["items"] if x["state"] == "running"), None)
     for x in q["items"]:
         if x["state"] == "running" and x.get("log"):
             try:
@@ -52,8 +56,16 @@ def queue():
             except OSError:
                 x["tail"] = []
         e = x.get("estimate") or {}
-        if x["state"] in ("waiting", "paused") and e.get("to_run") is not None and walls.get(x["config"]):
-            e["eta_s"] = e["to_run"] * walls[x["config"]]
+        if x["state"] in ("waiting", "paused", "running"):
+            run = x["state"] == "running"
+            same = prev is not None and (prev == x["config"] or (key and key(prev, cfgs) == key(x["config"], cfgs)))
+            p = _plan(x["suite"], x["config"], con=con, busy_since=est.busy_since(con, x["config"]) if run else None,
+                      load=not run and not (x["state"] == "waiting" and same))
+            if p:   # live counts: answers other runs made meanwhile are no longer to run
+                e.update({k: p[k] for k in ("to_run", "reused", "eta_s", "basis", "load_s")})
+                x["estimate"] = e
+            if x["state"] == "waiting":
+                prev = x["config"]
     return {**q, "worker_alive": rq.worker_alive(q),
             "suites": rq.names("suites"), "configs": rq.names("configs"), "now": time.time()}
 
@@ -61,8 +73,8 @@ def queue():
 def _estimate(suite, config):
     """Answers still to run and already there, saved with an item when it is added or resumed."""
     try:
-        est = preview(suite, config)
-        return {k: est.get(k) for k in ("to_run", "reused")}
+        pv = preview(suite, config)
+        return {k: pv.get(k) for k in ("to_run", "reused")}
     except Exception:
         return None
 
