@@ -445,8 +445,15 @@ def overall():
     return {"items": out, "coverage": cov, "suites": leaves,
             "configs": {c: {**info.get(c, {}), "tps": mean(v)} for c, v in cfg_tps.items()}}
 
+def labels():
+    """config name -> how it is shown (its model variant, configs.display_name) and its status, for every page."""
+    return {r["name"]: {"label": r["label"] or r["name"], "status": r["status"]}
+            for r in rows("SELECT name, label, status FROM config")}
+
+
 ROUTES = {"/api/history": lambda q: history(float(q.get("minutes", ["10"])[0])), "/api/overall": lambda q: overall(),"/api/live": lambda q: live(), "/api/usage": lambda q: usage(), "/api/runs": lambda q: runs(),
           "/api/suites": lambda q: suites_list(),
+          "/api/labels": lambda q: labels(),
           "/api/queue": lambda q: queue_api.queue(),
           "/api/queue/preview": lambda q: queue_api.preview(q.get("suite", [""])[0], q.get("config", [""])[0]),
           "/api/leaderboard": lambda q: leaderboard(q.get("suite", ["core-skills"])[0])}

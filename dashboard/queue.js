@@ -41,11 +41,11 @@ let QO=null,prevKey="";
 const SI={waiting:["clock","var(--muted)"],running:["loader-circle spin","var(--good)"],done:["circle-check","var(--good)"],failed:["circle-x","var(--bad)"],
  cancelled:["circle-x","var(--muted)"],interrupted:["circle-exclamation-point","var(--warn)"],paused:["pause","var(--warn)"]};
 const stateIcon=new Proxy({},{get:(_,k)=>{const[n,c]=SI[k]||["clock",""],[name,cls]=n.split(" ");return `<span style="color:${c}">${icon(name,cls||"")}</span>`}});
-const what=x=>`${esc(x.suite)} <span class="muted">·</span> ${esc(x.config)}`;
+const what=x=>`${esc(x.suite)} <span class="muted">·</span> ${cfgHtml(x.config)}`;
 function qForm(q){if(QO)return;QO=q;
  $("#qform").innerHTML=card(icon("plus")+"Add a run",`<div class="form">
  <label for="qsuite">Suite</label><select id="qsuite"><option value="">Choose a suite…</option>${q.suites.map(s=>`<option>${esc(s)}</option>`).join("")}</select>
- <label for="qconfig">Config</label><select id="qconfig"><option value="">Choose a config…</option>${q.configs.filter(c=>!c.startsWith("stub")).map(c=>`<option>${esc(c)}</option>`).join("")}</select>
+ <label for="qconfig">Model</label><select id="qconfig"><option value="">Choose a model…</option>${q.configs.filter(c=>!c.startsWith("stub")&&!["test","archived"].includes((CL[c]||{}).status)).sort((a,b)=>cfgLabel(a).localeCompare(cfgLabel(b))).map(c=>`<option value="${esc(c)}" title="config ${esc(c)}">${esc(cfgLabel(c))}</option>`).join("")}</select>
  <label for="qreps">Reps</label><input id="qreps" type="number" min="1" max="20" placeholder="suite default">
  <label for="qnotes">Note</label><input id="qnotes" type="text" maxlength="200" placeholder="optional, saved with the run">
  <span></span><div id="qprev" class="tag">Pick a suite and a config to see how many answers it adds.</div>
@@ -110,7 +110,7 @@ async function loadQueue(){if(!$("#qform")){$("#queue").innerHTML=`<div id="qsta
  const on=(sel,f)=>{const e=$(sel);if(e)e.onclick=f};
  on("#qstart",()=>act("start",{},"Worker started"));on("#qpause",()=>act("pause"));on("#qresume",()=>act("resume"));on("#qclear",()=>act("clear"));
  on("#qpauserun",()=>act("pause",{id:run.id},"Pausing: the answer in progress is dropped, the rest are kept"));
- on("#qcancel",()=>{if(confirm(`Stop ${run.suite} · ${run.config} for good?\n\nIt leaves the queue. The answers it already has are kept; to continue later, use Pause instead.`))act("cancel",{id:run.id},"Stopping the run…")});
+ on("#qcancel",()=>{if(confirm(`Stop ${run.suite} · ${cfgLabel(run.config)} for good?\n\nIt leaves the queue. The answers it already has are kept; to continue later, use Pause instead.`))act("cancel",{id:run.id},"Stopping the run…")});
  document.querySelectorAll("[data-mv]").forEach(b=>b.onclick=()=>act("move",{id:+b.dataset.mv,step:+b.dataset.st}));
  document.querySelectorAll("[data-ps]").forEach(b=>b.onclick=()=>act("pause",{id:+b.dataset.ps},"Paused"));
  document.querySelectorAll("[data-rs]").forEach(b=>b.onclick=()=>act("resume",{id:+b.dataset.rs},"Back in the queue"));
@@ -127,7 +127,7 @@ async function loadHistory(){const r=await api("/api/runs");if(r.error){$("#qhis
  const sel=`<select id="hmode">${[["desktop","Run on this desktop"],["imported","Imported"],["all","All runs"]].map(([k,l])=>`<option value="${k}" ${k==histMode?"selected":""}>${l}</option>`).join("")}</select>`;
  $("#qhist").innerHTML=card(`${icon("rotate-ccw-clock")}History <span class="muted" style="font-weight:400">${r.length} runs (${r.filter(x=>!imp(x)).length} here, ${r.filter(imp).length} imported) · ${fmt(ans)} answers${n("running")?` · ${n("running")} running`:""}${n("stalled")?` · <span style="color:var(--bad)">${n("stalled")} stalled</span>`:""}</span><span style="float:right;margin-top:-6px">${sel}</span>`,
  `<div style="overflow:auto"><table><tr><th></th><th class="n">#</th><th>state</th><th>suite</th><th>config</th><th class="n">answers</th><th class="n">score</th><th class="n">tokens</th><th class="n">duration</th><th>started</th><th>notes</th></tr>
- ${rs.slice(0,histN).map(x=>`<tr><td>${imp(x)||x.state=="running"?"":`<button class="btn icon" data-rq="${esc(x.suite)}|${esc(x.config)}" title="Queue ${esc(x.suite)} · ${esc(x.config)} again (reuses its answers)">${icon("rotate-ccw")}</button>`}</td><td class="n">${x.run_id}</td><td><span class="pill ${x.state}">${x.state}</span></td><td>${esc(x.suite)}</td><td>${runCfg(x)}</td>${runAns(x)}
+ ${rs.slice(0,histN).map(x=>`<tr><td>${imp(x)||x.state=="running"?"":`<button class="btn icon" data-rq="${esc(x.suite)}|${esc(x.config)}" title="Queue ${esc(x.suite)} · ${esc(cfgLabel(x.config))} again (reuses its answers)">${icon("rotate-ccw")}</button>`}</td><td class="n">${x.run_id}</td><td><span class="pill ${x.state}">${x.state}</span></td><td>${esc(x.suite)}</td><td>${runCfg(x)}</td>${runAns(x)}
  <td class="n">${pct(x.score)}</td><td class="n">${fmt(x.gen_tokens)}</td><td class="n">${dur(x.finished_at?x.duration_s:(x.last_sample||x.started_at)-x.started_at)}</td>
  <td class="muted">${dt(x.started_at)}</td><td class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis" title="${esc(x.notes||"")}">${esc(x.notes||"")}</td>
  </tr>`).join("")}</table></div>

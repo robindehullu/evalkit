@@ -103,6 +103,10 @@ svg text{fill:var(--muted);font:11px -apple-system,BlinkMacSystemFont,system-ui,
 <script>
 const TABS=[["live","Live"],["board","Leaderboards"],["runs","Run history"],["usage","Usage"]];
 const $=s=>document.querySelector(s), api=p=>fetch(p).then(r=>r.json());
+/* a config is shown as its model variant (Qwen4-35B-A3B IQ4_XS); its name is in the tooltip; archived setups are tagged */
+let CL={};const loadLabels=()=>api("/api/labels").then(x=>{if(x&&!x.error)CL=x}).catch(()=>{});
+const cfgLabel=c=>(CL[c]||{}).label||c,
+ cfgHtml=c=>`<span title="config ${esc(c)}">${esc(cfgLabel(c))}</span>${(CL[c]||{}).status=="archived"?' <span class="tag" title="an archived setup of this model variant, kept for reference">archived</span>':""}`;
 const C=["#0a84ff","#30d158","#ff9f0a","#ff453a","#bf5af2","#64d2ff","#ff375f","#a2845e","#8e8e93","#ffd60a"];
 const fmt=(x,d=0)=>x==null||isNaN(x)?"–":Number(x).toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:d});
 const pct=x=>x==null?"–":fmt(100*x,0)+"%", ago=t=>{if(!t)return"–";const s=Date.now()/1000-t;return s<90?fmt(s)+"s ago":s<5400?fmt(s/60)+"m ago":s<172800?fmt(s/3600,1)+"h ago":fmt(s/86400)+"d ago"};
@@ -190,7 +194,7 @@ let tab=location.hash.slice(1)||"live";
 $("#tabs").innerHTML=TABS.map(([k,l])=>`<button data-k="${k}">${l}</button>`).join("");
 window.onhashchange=()=>{const t=location.hash.slice(1);if(t&&t!=tab){tab=t;show()}};
 $("#tabs").onclick=e=>{if(e.target.dataset.k){tab=e.target.dataset.k;location.hash=tab;show()}};
-function show(){document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.k==tab));
+function show(){loadLabels();document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.k==tab));
  document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id==tab));LOAD[tab]?.();}
 
 /* ---- live ---- */
@@ -212,7 +216,7 @@ const runPart=a=>a.collection&&a.collection!=a.suite?` (block of ${esc(a.collect
    made / asked. An answer a later rerun replaced (superseded) or that was set aside (invalid) was made fine:
    counted as made and shown as replaced, not as a failure. Only answers that failed when they ran are red.
    Shared with queue.js. */
-const runCfg=x=>`${esc(x.config)}${x.config_versions>1?` <span class="tag" title="config version ${x.config_version} of ${x.config_versions}">v${x.config_version}</span>`:""}`;
+const runCfg=x=>`${cfgHtml(x.config)}${x.config_versions>1?` <span class="tag" title="config version ${x.config_version} of ${x.config_versions}">v${x.config_version}</span>`:""}`;
 const runAns=x=>{const rep=x.samples_replaced||0,bad=x.samples_failed||0;
  return `<td class="n" title="${x.samples_ok} still counted${rep?`, ${rep} replaced by a later rerun or set aside`:""}${bad?`, ${bad} failed`:""}">${x.samples-bad}/${x.samples}${rep?` <span class="muted">· ${rep} replaced</span>`:""}${bad?` <span style="color:var(--bad)">· ${bad} failed</span>`:""}</td>`};
 /* answers of earlier runs in a running run: reused as they are, or stale (answer format now enforced,
@@ -266,7 +270,7 @@ async function loadLive(){const [d,hs]=await Promise.all([api("/api/live"),api("
  <pre data-keep="procs">${esc(m.procs.join("\n"))}</pre></details>`;
  if(!d.active.length)h+=`<div class="card" style="margin-top:12px"><h3>Active runs</h3><span class="muted">Nothing is running.</span></div>`;
  for(const r of d.active){const p=r.progress,f=p.total?p.done/p.total:0;
-  h+=`<div class="card" style="margin-top:12px"><h3>Running: ${esc(r.suite)} · ${esc(r.config)}</h3>
+  h+=`<div class="card" style="margin-top:12px"><h3>Running: ${esc(r.suite)} · ${cfgHtml(r.config)}</h3>
   <div style="display:flex;gap:24px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><div class="bar" style="height:14px"><i style="width:${100*f}%;background:var(--good)"></i></div>
   <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers for ${esc(r.suite)}${runPart(r)}${earlier(p)} · run #${r.run_id} started ${ago(r.started_at)} · last answer ${ago(p.last)}</div></div></div>
   ${runStats(r)}
@@ -386,6 +390,9 @@ async function loadRuns(){const r=await api("/api/runs");if(r.error){$("#runs").
 
 /* ---- usage ---- */
 async function loadUsage(){const u=await api("/api/usage");if(u.error){$("#usage").innerHTML=`<p class="err">${esc(u.error)}</p>`;return}
+ {const m={};for(const c of u.per_config){const o=m[cfgLabel(c.config)]||(m[cfgLabel(c.config)]={config:cfgLabel(c.config),answers:0,gen_tokens:0,hours:0,t:0,n:0});
+  o.answers+=c.answers||0;o.gen_tokens+=c.gen_tokens||0;o.hours+=c.hours||0;if(c.tps!=null){o.t+=c.tps*(c.answers||0);o.n+=c.answers||0}}
+  u.per_config=Object.values(m).map(o=>({...o,tps:o.n?o.t/o.n:null}))}
  const t=u.total,own=u.days.filter(d=>d.answers>d.imported);
  let h=`<div class="grid g4">${kpi("Answers",fmt(t.answers),`${fmt(t.imported)} imported · ${t.tasks} tasks · ${t.configs} configs`)}
  ${kpi("Generated tokens",fmt(t.gen_tokens/1e6,2)+" M",fmt(t.prompt_tokens/1e6,2)+" M prompt tokens")}
@@ -395,16 +402,16 @@ async function loadUsage(){const u=await api("/api/usage");if(u.error){$("#usage
  ${card("Answers per day",vbars(u.days.map(d=>({k:dm(d.day),v:d.answers}))))}
  ${card("Generated tokens per day",vbars(u.days.map(d=>({k:dm(d.day),v:d.gen_tokens||0})),{yfmt:x=>fmt(x/1e3)+"k"}))}
  ${card("Model hours per day",line([{name:"hours",pts:u.days.map((d,i)=>[i,d.gpu_hours]),area:true}],{labels:u.days.map(d=>dm(d.day)),yfmt:x=>fmt(x,1)}))}
- ${card("Model time by config (h)",hbars([...u.per_config].sort((a,b)=>(b.hours||0)-(a.hours||0)).map(c=>({k:c.config,v:c.hours}))))}
- ${card("Average speed by config (tok/s)",hbars([...u.per_config].sort((a,b)=>(b.tps||0)-(a.tps||0)).map(c=>({k:c.config,v:c.tps})),{color:i=>C[1]}))}
- ${card("Tokens by config",hbars([...u.per_config].sort((a,b)=>(b.gen_tokens||0)-(a.gen_tokens||0)).map(c=>({k:c.config,v:c.gen_tokens})),{fmtv:x=>fmt(x/1e3)+"k",color:i=>C[2]}))}</div>`;
+ ${card("Model time by model (h)",hbars([...u.per_config].sort((a,b)=>(b.hours||0)-(a.hours||0)).map(c=>({k:c.config,v:c.hours}))))}
+ ${card("Average speed by model (tok/s)",hbars([...u.per_config].sort((a,b)=>(b.tps||0)-(a.tps||0)).map(c=>({k:c.config,v:c.tps})),{color:i=>C[1]}))}
+ ${card("Tokens by model",hbars([...u.per_config].sort((a,b)=>(b.gen_tokens||0)-(a.gen_tokens||0)).map(c=>({k:c.config,v:c.gen_tokens})),{fmtv:x=>fmt(x/1e3)+"k",color:i=>C[2]}))}</div>`;
  $("#usage").innerHTML=h}
 
 /* ---- day / night toggle ---- */
 const themeBtn=$("#theme"),paintTheme=()=>{const l=document.documentElement.dataset.theme=="light";themeBtn.textContent=l?"☾":"☀";themeBtn.title=l?"Switch to dark":"Switch to light"};paintTheme();
 themeBtn.onclick=()=>{const r=document.documentElement,l=r.dataset.theme!="light";r.classList.add("themefade");if(l)r.dataset.theme="light";else delete r.dataset.theme;localStorage.setItem("evalkit-theme",l?"light":"dark");paintTheme();setTimeout(()=>r.classList.remove("themefade"),350)};
 const LOAD={live:loadLive,board:loadBoard,runs:loadRuns,usage:loadUsage};
-show();setInterval(()=>{$("#stamp").textContent="updated "+new Date().toLocaleTimeString("en-GB");if(tab=="live")loadLive();else if(tab=="runs")loadRuns()},5000);
+loadLabels().finally(show);setInterval(()=>{$("#stamp").textContent="updated "+new Date().toLocaleTimeString("en-GB");if(tab=="live")loadLive();else if(tab=="runs")loadRuns()},5000);
 setInterval(refreshBoard,15000);
 </script>
 <script src="/icons.js"></script><script src="/queue.js"></script><!-- Lucide icons: dashboard/icons.js; Queue tab: dashboard/queue.js -->
