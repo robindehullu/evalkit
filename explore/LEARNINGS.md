@@ -27,6 +27,17 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
 
 ## How to run a study
 
+- **Plan, don't crawl: write planned studies (`consider:`), not grids.** The planner skips what cannot matter from
+  facts measured in seconds before any start, sizes levels from them (cache sizes around the spill) and only combines
+  options that helped alone. For Qwen4 it plans what took us a 32-candidate grid and two corrections to learn: IQ4_XS
+  fits on the GPU, so only the table's place is a question; Q4_K_XL spills ~3.9 GiB, so cache, q8 KV and context are.
+  Put what a study teaches about an option into its `when`/`why` in explore/options/llama-server.yaml, not only here.
+- **The fit estimate needs calibration against a measured case.** `llama-fit-params --fit-print on` leaves out the
+  CUDA context, the MTP draft and allocator slack (~1.5 GiB here) and does not count the vision projector (its file
+  + ~0.4 GiB on GPU). Calibrated on two Qwen4 IQ4_XS loads (2026-12-14); a predicted spill under 0.5 GiB counts as
+  "fits". Recheck the overhead when the server build, the GPU or the draft setup changes: a study that surveys
+  "everything fits" while its reference shows experts in RAM (VRAM full, cache helps) means the overhead is low.
+
 - **Race (the default).** Round 1 runs every candidate; after each round, duplicates (same speed and RAM within
   noise, same answers) and candidates another beats on speed or RAM without losing on the other stop. On Qwen4
   IQ4_XS it left 2 of 8 candidates for round 2.

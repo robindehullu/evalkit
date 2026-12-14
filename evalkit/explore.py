@@ -22,6 +22,11 @@ is dominated. Only the rest, the reference always among them, run the next round
 data (where a table lives, a cache) should give the same text; a candidate that changes answers is flagged, and
 speed alone cannot pick it (run a quality suite first).
 
+A study either lists `axes` (a grid: every combination, as below) or `consider` (a planned study, see
+evalkit/explore_plan.py): options from explore/options/llama-server.yaml that can matter for the model and the
+machine, chosen from facts measured before any start, tried one at a time and then combined only when each helped.
+Prefer planned studies; a grid is for when the options' effects are unknown.
+
 Results go to explore_run / explore_candidate / explore_measure (SCHEMA.md), not to sample: no config versions,
 no leaderboard rows. `evalkit explore NAME` runs or resumes the study (a resumed study skips candidate rounds it
 has), `evalkit explore NAME --report` shows the comparison and the pick per group.
@@ -65,7 +70,7 @@ from pathlib import Path
 
 import yaml
 
-from . import configs, db, runner
+from . import configs, db, explore_plan, runner
 
 HELD_RC = 75   # same as the CLI: the queue was put on hold, stop between candidate rounds
 MAX_FAILED = 3  # candidate rounds failing one after another: something is wrong beyond one candidate, stop
@@ -121,17 +126,12 @@ def candidates(study: dict, cfgs: dict) -> list[dict]:
                    for ex in study.get("exclude") or [])
     ref = {k: str(v) for k, v in (study.get("reference") or {}).items()}
     out = []
-    for group, g in study["groups"].items():
-        if g["base"] not in cfgs:
-            raise KeyError(f"group {group}: unknown base config {g['base']}")
-        base = json.loads(json.dumps(cfgs[g["base"]]))
-        ep = base["endpoint"]
-        if ep.get("type") != "llama-server":
-            raise ValueError(f"group {group}: base {g['base']} is not a llama-server config (evalkit must start it)")
+    for group in study["groups"]:
+        base = group_base(study, cfgs, group)
         for c in (c for c in combos if not excluded(group, c)):
             cfg = json.loads(json.dumps(base))
             e = cfg["endpoint"]
-            for ch in [g.get("change")] + [axes[a][v] for a, v in c.items()]:
+            for ch in [axes[a][v] for a, v in c.items()]:
                 e["args"] = apply_change(e.get("args", []), ch)
                 if ch and ch.get("model"):
                     e["model"] = ch["model"]
@@ -483,22 +483,13 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     study = studies[name]
     params = {**PROBE, **(study.get("probe") or {})}
     rounds = rounds or study.get("rounds", 2)
-    cands = candidates(study, configs.load_all(root))
-    if only:
-        cands = [c for c in cands if c["group"] in only or f"{c['group']}/{c['name']}" in only]
+    cfgs = configs.load_all(root)
+    planned = explore_plan.is_planned(study)
     h = study_hash(study, params)
-    units = [(r, c) for r in range(1, rounds + 1) for c in (cands if r % 2 else cands[::-1])]
-    print(f"study {name}: {len(cands)} candidates in {len({c['group'] for c in cands})} groups x {rounds} rounds "
-          f"= {len(units)} server starts (~{eta_s(len(units)) // 60} min)", flush=True)
-    for c in cands:
-        print(f"  {c['group']}/{c['name']}{' (reference)' if c['is_reference'] else ''}: "
-              + " ".join(c["cfg"]["endpoint"]["args"]), flush=True)
-    if dry_run:
-        return None
     prev = None if new else con.execute(
-        "SELECT id FROM explore_run WHERE study=? AND study_hash=? AND status!='done' ORDER BY id DESC LIMIT 1",
+        "SELECT id, spec FROM explore_run WHERE study=? AND study_hash=? AND status!='done' ORDER BY id DESC LIMIT 1",
         (name, h)).fetchone()
-    if not prev and not new:   # a run started before this hash rule (2026-12-14): same probe and groups
+    if not prev and not new and not dry_run:   # a run started before this hash rule (2026-12-14): same probe and groups
         for r in con.execute("SELECT id, spec FROM explore_run WHERE study=? AND status!='done' ORDER BY id DESC",
                              (name,)).fetchall():
             old = json.loads(r["spec"])
@@ -506,6 +497,30 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
                 con.execute("UPDATE explore_run SET study_hash=? WHERE id=?", (h, r["id"]))
                 prev = r
                 break
+    facts = plan_notes = None
+    if planned:   # decide what to try from the facts, measured once per run (a resumed run keeps its plan)
+        facts = json.loads(prev["spec"]).get("facts") if prev else None
+        if facts is None:
+            if hasattr(runner, "stop_kept"):
+                runner.stop_kept(root / "data")   # a kept server holds VRAM the survey would count
+            facts = explore_plan.survey(study, cfgs, root)
+        p = explore_plan.plan(study, cfgs, facts, root)
+        cands, plan_notes = p["candidates"], p["notes"]
+        for line in explore_plan.describe(facts, plan_notes):
+            print(line, flush=True)
+    else:
+        cands = candidates(study, cfgs)
+    if only:
+        cands = [c for c in cands if c["group"] in only or f"{c['group']}/{c['name']}" in only]
+    n = len(cands) * rounds
+    print(f"study {name}: {len(cands)} candidates in {len({c['group'] for c in cands})} groups x {rounds} rounds "
+          f"= {n} server starts (~{eta_s(n) // 60} min)"
+          + (", then stage 2: combinations of the options that help on their own" if planned else ""), flush=True)
+    for c in cands:
+        print(f"  {c['group']}/{c['name']}{' (reference)' if c['is_reference'] else ''}: "
+              + " ".join(c["cfg"]["endpoint"]["args"]), flush=True)
+    if dry_run:
+        return None
     if prev:
         run_id = prev["id"]
         con.execute("UPDATE explore_run SET status='running', finished_at=NULL WHERE id=?", (run_id,))
@@ -513,12 +528,65 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     else:
         commit = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
                                 capture_output=True, text=True).stdout.strip() or None
+        spec = {**study, "probe": params, **({"facts": facts, "plan": plan_notes} if planned else {})}
         run_id = con.execute(
             "INSERT INTO explore_run(study, study_hash, spec, environment_id, evalkit_commit, argv, notes, started_at,"
             " status, rounds) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (name, h, db.jdump({**study, "probe": params}), configs.environment_id(con), commit, db.jdump(sys.argv),
+            (name, h, db.jdump(spec), configs.environment_id(con), commit, db.jdump(sys.argv),
              notes, time.time(), "running", rounds)).lastrowid
     con.commit()
+    status = "interrupted"
+    try:
+        status = _run_stage(con, root, run_id, study, cands, 1, rounds, params, drop=not only)
+        if planned and status == "done":
+            c2, n2 = explore_plan.combine(study, cfgs, facts, root, cands, summary(con, run_id))
+            if only:
+                c2 = [c for c in c2 if c["group"] in only]
+            for g, x in n2.items():
+                helped = ", ".join(f"{o} ({', '.join(l)})" for o, l in x["helped"].items()) or "none"
+                print(f"stage 2, {g}: helped on their own: {helped}; {x['combinations']} combination(s)"
+                      + (f", the first {x['combinations'] - x['capped']} tried" if x["capped"] else ""), flush=True)
+            spec = json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0])
+            con.execute("UPDATE explore_run SET spec=? WHERE id=?", (db.jdump({**spec, "stage2": n2}), run_id))
+            con.commit()
+            if c2:
+                status = _run_stage(con, root, run_id, study, c2, 2, rounds, params, drop=not only)
+    finally:
+        con.execute("UPDATE explore_run SET status=?, finished_at=? WHERE id=?", (status, time.time(), run_id))
+        con.commit()
+    return run_id
+
+
+def group_base(study, cfgs, group) -> dict:
+    """A copy of a group's base config with the group's own `change` applied."""
+    g = study["groups"][group]
+    if g["base"] not in cfgs:
+        raise KeyError(f"group {group}: unknown base config {g['base']}")
+    base = json.loads(json.dumps(cfgs[g["base"]]))
+    ep = base["endpoint"]
+    if ep.get("type") != "llama-server":
+        raise ValueError(f"group {group}: base {g['base']} is not a llama-server config (evalkit must start it)")
+    ch = g.get("change")
+    if ch:
+        ep["args"] = apply_change(ep.get("args", []), ch)
+        if ch.get("model"):
+            ep["model"] = ch["model"]
+    return base
+
+
+def estimate_starts(study, cfgs) -> int:
+    """Server starts before racing: a grid study's candidates x rounds; for a planned study an upper bound (the
+    reference and two levels of every option considered, per group, plus a few combinations), as the plan needs the
+    survey."""
+    if explore_plan.is_planned(study):
+        per_group = 1 + 2 * len(study.get("consider") or []) + 2
+        return per_group * len(study["groups"]) * study.get("rounds", 2)
+    return len(candidates(study, cfgs)) * study.get("rounds", 2)
+
+
+def _register(con, run_id, study, cands, stage, drop=True):
+    """Candidate rows for one stage: matched by setup (config hash), so renamed candidates keep their measurements;
+    with `drop`, this stage's candidates no longer in the study are marked dropped."""
     ids = {}
     for c in cands:
         spec = configs.resolve(con, c["cfg"])
@@ -532,59 +600,63 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         if row and row["name"] != c["name"]:
             print(f"  {c['group']}/{row['name']} is now called {c['name']}: its measurements are kept", flush=True)
         if row:
-            con.execute("UPDATE explore_candidate SET name=?, axes=?, is_reference=? WHERE id=?",
-                        (c["name"], db.jdump(c["axes"]), c["is_reference"], row["id"]))
+            con.execute("UPDATE explore_candidate SET name=?, axes=?, is_reference=?, stage=?, rationale=? WHERE id=?",
+                        (c["name"], db.jdump(c["axes"]), c["is_reference"], stage, c.get("rationale"), row["id"]))
         ids[(c["group"], c["name"])] = (row["id"] if row else con.execute(
-            "INSERT INTO explore_candidate(explore_run_id, grp, name, axes, is_reference, base_config, hash, spec)"
-            " VALUES (?,?,?,?,?,?,?,?)", (run_id, c["group"], c["name"], db.jdump(c["axes"]), c["is_reference"],
-                                          study["groups"][c["group"]]["base"], h_cfg, db.jdump(spec))).lastrowid,
-                                        spec)
+            "INSERT INTO explore_candidate(explore_run_id, grp, name, axes, is_reference, base_config, hash, spec,"
+            " stage, rationale) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (run_id, c["group"], c["name"], db.jdump(c["axes"]), c["is_reference"], study["groups"][c["group"]]["base"],
+             h_cfg, db.jdump(spec), stage, c.get("rationale"))).lastrowid, spec)
     # setups measured earlier that the study file no longer has: kept in the report, out of the race and the pick
     keep = [cid for cid, _ in ids.values()]
-    for r in con.execute(f"SELECT id, grp, name FROM explore_candidate WHERE explore_run_id=? AND out_after_round IS NULL"
-                         f" AND id NOT IN ({','.join('?' * len(keep))})", (run_id, *keep)).fetchall():
-        done = con.execute("SELECT MAX(round) FROM explore_measure WHERE candidate_id=? AND probe='end'",
-                           (r["id"],)).fetchone()[0] or 0
-        con.execute("UPDATE explore_candidate SET out_after_round=?, out_reason=?, is_reference=0 WHERE id=?",
-                    (done, "dropped from the study file", r["id"]))
-        print(f"  {r['grp']}/{r['name']}: dropped from the study file (its {done} round(s) stay in the report)", flush=True)
+    if drop and keep:
+        for r in con.execute(f"SELECT id, grp, name FROM explore_candidate WHERE explore_run_id=? AND out_after_round"
+                             f" IS NULL AND COALESCE(stage, 1)=? AND id NOT IN ({','.join('?' * len(keep))})",
+                             (run_id, stage, *keep)).fetchall():
+            done = con.execute("SELECT MAX(round) FROM explore_measure WHERE candidate_id=? AND probe='end'",
+                               (r["id"],)).fetchone()[0] or 0
+            con.execute("UPDATE explore_candidate SET out_after_round=?, out_reason=?, is_reference=0 WHERE id=?",
+                        (done, "dropped from the study file", r["id"]))
+            print(f"  {r['grp']}/{r['name']}: dropped from the study file (its {done} round(s) stay in the report)",
+                  flush=True)
     con.commit()
+    return ids
+
+
+def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True) -> str:
+    """The rounds of one stage, interleaved, raced at every round boundary and after the last round."""
+    ids = _register(con, run_id, study, cands, stage, drop)
+    units = [(r, c) for r in range(1, rounds + 1) for c in (cands if r % 2 else cands[::-1])]
     hold = os.environ.get("EVALKIT_QUEUE_FILE")
-    status = "interrupted"
-    failed_in_a_row = 0
-    race, raced = study.get("race", True), set()
-    try:
-        for i, (rnd, c) in enumerate(units, 1):
-            cid, spec = ids[(c["group"], c["name"])]
-            if race and rnd > 1 and rnd not in raced:
-                eliminate(con, run_id, rnd - 1)   # once per round boundary; decisions are stored
-                raced.add(rnd)
-            if con.execute("SELECT 1 FROM explore_measure WHERE candidate_id=? AND round=? AND probe='end'",
-                           (cid, rnd)).fetchone():
-                continue   # done in an earlier, interrupted invocation (failed rounds are tried again)
-            out = con.execute("SELECT out_after_round FROM explore_candidate WHERE id=?", (cid,)).fetchone()[0]
-            if out is not None and out < rnd:
-                continue
-            if hold and _queue_on_hold(hold):
-                print("queue on hold: stopping between candidates", flush=True)
-                con.execute("UPDATE explore_run SET status='interrupted' WHERE id=?", (run_id,))
-                con.commit()
-                sys.exit(HELD_RC)
-            con.execute("DELETE FROM explore_measure WHERE candidate_id=? AND round=?", (cid, rnd))  # a half round
-            print(f"[{i}/{len(units)}] {c['group']}/{c['name']} round {rnd}", flush=True)
-            res = run_candidate(con, root, spec, cid, rnd, params, f"{c['group']}/{c['name']}")
-            failed_in_a_row = failed_in_a_row + 1 if res != "ok" else 0
-            if res == "blocked" or failed_in_a_row >= MAX_FAILED:
-                print(f"stopped: {'the server port is taken' if res == 'blocked' else f'{failed_in_a_row} candidate rounds in a row failed'}"
-                      " (see the errors above); run the study again to continue", flush=True)
-                status = "failed"
-                break
-        else:
-            status = "done"
-    finally:
-        con.execute("UPDATE explore_run SET status=?, finished_at=? WHERE id=?", (status, time.time(), run_id))
-        con.commit()
-    return run_id
+    race, raced, failed_in_a_row = study.get("race", True), set(), 0
+    tag = f"stage {stage} " if stage > 1 else ""
+    for i, (rnd, c) in enumerate(units, 1):
+        cid, spec = ids[(c["group"], c["name"])]
+        if race and rnd > 1 and rnd not in raced:
+            eliminate(con, run_id, rnd - 1)   # once per round boundary; decisions are stored
+            raced.add(rnd)
+        if con.execute("SELECT 1 FROM explore_measure WHERE candidate_id=? AND round=? AND probe='end'",
+                       (cid, rnd)).fetchone():
+            continue   # done in an earlier, interrupted invocation (failed rounds are tried again)
+        out = con.execute("SELECT out_after_round FROM explore_candidate WHERE id=?", (cid,)).fetchone()[0]
+        if out is not None and out < rnd:
+            continue
+        if hold and _queue_on_hold(hold):
+            print("queue on hold: stopping between candidates", flush=True)
+            con.execute("UPDATE explore_run SET status='interrupted' WHERE id=?", (run_id,))
+            con.commit()
+            sys.exit(HELD_RC)
+        con.execute("DELETE FROM explore_measure WHERE candidate_id=? AND round=?", (cid, rnd))  # a half round
+        print(f"[{tag}{i}/{len(units)}] {c['group']}/{c['name']} round {rnd}", flush=True)
+        res = run_candidate(con, root, spec, cid, rnd, params, f"{c['group']}/{c['name']}")
+        failed_in_a_row = failed_in_a_row + 1 if res != "ok" else 0
+        if res == "blocked" or failed_in_a_row >= MAX_FAILED:
+            print(f"stopped: {'the server port is taken' if res == 'blocked' else f'{failed_in_a_row} candidate rounds in a row failed'}"
+                  " (see the errors above); run the study again to continue", flush=True)
+            return "failed"
+    if race:
+        eliminate(con, run_id, rounds)   # the last round decides too: the next stage builds on what is left
+    return "done"
 
 
 def quality(con, root: Path, name: str, run_id=None):
@@ -754,7 +826,8 @@ def summary(con, run_id: int, max_round=None) -> dict:
         ends = [m for m in ok if m["probe"] == "end"]
         rounds_done = len({m["round"] for m in ends})
         row = {"candidate_id": c["id"], "name": c["name"], "axes": json.loads(c["axes"] or "{}"),
-               "is_reference": c["is_reference"], "rounds": rounds_done,
+               "is_reference": c["is_reference"], "rounds": rounds_done, "stage": c["stage"] or 1,
+               "rationale": c["rationale"],
                "out_after_round": c["out_after_round"], "out_reason": c["out_reason"],
                "errors": [m["error"] for m in ms if m["status"] == "error"],
                "load_s": _med([m["load_s"] for m in loads]),
@@ -809,16 +882,19 @@ def summary(con, run_id: int, max_round=None) -> dict:
                 r["changes_answers"] = r["kl"]["kl"] > kl_max
         for r in rows:
             del r["texts"], r["dists"]
-        groups[g] = {"rows": rows, "pick": pick(rows), "reference_stable": ref_stable, "kl_noise": noise,
+        rspec = json.loads(run["spec"] or "{}")
+        budget = rspec["ram_budget_gib"] * 1024 if rspec.get("ram_budget_gib") else None
+        groups[g] = {"rows": rows, "pick": pick(rows, budget), "reference_stable": ref_stable, "kl_noise": noise,
                      "kl_max": kl_max}
     return {"run": dict(run), "groups": groups}
 
 
-def pick(rows):
+def pick(rows, budget_mib=None):
     """Fastest among complete candidates that give the reference's answers; within TIE, the one holding the least
     RAM. Also the trade-offs: other candidates nobody beats on both speed and RAM (the Pareto front)."""
     ok = [r for r in rows if r["rounds"] and speed(r) and not r["changes_answers"]
-          and not (r["out_reason"] or "").startswith(("same as", "dropped"))]   # duplicates add nothing; dropped
+          and not (r["out_reason"] or "").startswith(("same as", "dropped"))
+          and not (budget_mib and (r["ram_held_mib"] or 0) > budget_mib)]   # duplicates add nothing; dropped
     #                                                                            setups are no longer in question
     if not ok:
         return None
@@ -831,6 +907,8 @@ def pick(rows):
     front = [r for r in ok if r is not win and not any(dominates(o, r) for o in ok if o is not r)
              and not equivalent(r, win)]
     alts = [f"{r['name']}: {versus(r, win)}" for r in front]
+    if budget_mib:
+        why += f"; within the RAM budget of {budget_mib / 1024:.0f} GiB"
     return {"name": win["name"], "why": why, "alternatives": alts}
 
 
@@ -854,10 +932,18 @@ def report(con, name: str, run_id=None, as_json=False):
     r = s["run"]
     print(f"study {name}, exploration run {r['id']} ({r['status']}, started {time.strftime('%F %H:%M', time.localtime(r['started_at']))})")
     f = lambda x, nd=1: "-" if x is None else (f"{x:.{nd}f}" if isinstance(x, float) else str(x))
+    rspec = json.loads(r["spec"] or "{}")
     for g, gs in s["groups"].items():
         rows = gs["rows"]
         depths = sorted({d for x in rows for d in x["prefill"]})
         print(f"\n== {g}")
+        if rspec.get("facts", {}).get(g):   # a planned study: what the plan was based on
+            for line in explore_plan.describe({g: rspec["facts"][g]}, rspec.get("plan") or {}):
+                print("plan: " + line.removeprefix(f"{g}: "))
+            st2 = (rspec.get("stage2") or {}).get(g)
+            if st2:
+                helped = ", ".join(f"{o} ({', '.join(l)})" for o, l in st2["helped"].items()) or "none"
+                print(f"plan: stage 2 combined what helped on its own: {helped}; {st2['combinations']} combination(s)")
         hdr = ["candidate", "rounds", "load s", "decode tok/s", "per round", "long tok/s", "first tok/s",
                *[_depth_label(rows, d) for d in depths], "RAM held MiB", "own MiB", "files in RAM MiB", "VRAM MiB",
                "KL", "top-1 same", "greedy answers", "race"]

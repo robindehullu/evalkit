@@ -80,7 +80,18 @@ them unless asked. Configs that are neither are `active` (a model with one setup
 rounding difference changes every word after it): each candidate reads the same fixed text and its top-k
 probabilities at 256 positions are compared with the reference's (mean KL divergence, share of the same top token;
 `kl_*` probe settings). A KL above `kl_max` marks the candidate DIFFER; `evalkit explore <study> --quality` measures
-runs from before the check, and the reference twice for the noise floor. Greedy answers are compared with the group's reference
+runs from before the check, and the reference twice for the noise floor.
+
+Planned studies (`consider:` instead of `axes:`, evalkit/explore_plan.py) reason before they measure. A grid crawls
+every combination like a hyperparameter search, but most options can only matter in a known situation: an expert
+cache when experts sit in RAM, a q8 KV cache or a shorter context when something spills, the table on SSD when there
+is a table. So a planned study first surveys each base setup without loading it (`llama-fit-params --fit-print on`
+from the fork: GPU memory for weights, KV cache and compute with everything on the GPU; nvidia-smi; /proc/meminfo),
+then keeps only the options whose condition in the catalogue (`explore/options/llama-server.yaml`: what each option
+does, what it trades, when it can matter, whether it only moves data, changes rounding, changes the weights or gives
+up a capability) holds, sizes their levels from the facts, and records why for every option kept or skipped. Stage 1
+tries each kept option alone against the reference; stage 2 combines only the options that helped on their own.
+Racing prunes within each stage. `--dry-run` shows the plan; the facts and the plan are stored with the run. Greedy answers are compared with the group's reference
 candidate: options that only move data must give the same text; one that changes answers is flagged and cannot be
 picked on speed alone. `evalkit explore <name> --report` shows the table, a pick per group (fastest;
 within 3%, the one holding the least RAM) and the trade-offs against it. Results live in `explore_*` tables, never in `sample`, so

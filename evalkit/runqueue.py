@@ -76,7 +76,7 @@ def add_explore(study, notes=None, front=False):
         raise ValueError(f"unknown exploration study {study!r}")
     from . import configs, explore
     s = explore.load_all(ROOT)[study]
-    n = len(explore.candidates(s, configs.load_all(ROOT))) * s.get("rounds", 2)
+    n = explore.estimate_starts(s, configs.load_all(ROOT))
     with locked() as q:
         it = {"id": q["next_id"], "kind": "explore", "study": study, "suite": "explore", "config": study, "reps": None,
               "notes": (notes or "").strip()[:200] or None, "state": "waiting", "added": time.time(),

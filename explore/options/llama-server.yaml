@@ -1,0 +1,95 @@
+# Server options the exploration planner may try (evalkit/explore_plan.py), what each one trades and when it can
+# matter at all. A study lists the options to consider; the planner keeps only those whose `when` holds for the
+# facts measured before any start (the survey), and says why for every option it keeps or skips.
+#
+# Facts (per group, from `llama-fit-params --fit-print on`, nvidia-smi and /proc/meminfo; MiB unless noted):
+#   gpu_total_mib     the card                     gpu_usable_mib  total - fit margin - other processes - overhead
+#   gpu_need_mib      weights + KV + compute with every layer on the GPU (+ the vision projector when it is on GPU)
+#   spill_mib         need - usable when > 0: that much of the model runs from RAM (with -ngl auto, experts first)
+#   experts_mib       MoE expert weights (0 for a dense model)
+#   kv_mib            KV cache at the configured context;  kv_q8_saving_mib  what q8_0 K and V would free
+#   context           -c, tokens;  kv_mib_per_token
+#   has_table, table_mib   an engram/PLE side table (this fork's --lazy-mode) and what sits in RAM with it
+#   mmproj_mib, mmproj_on_gpu   the vision projector
+#   ram_total_mib, ram_available_mib
+# Study settings usable in `when` too: min_context (default: the configured context), ram_budget_mib.
+#
+# kind says what a candidate's answers may do: `data` only moves data (next-token distributions must stay
+# identical: KL 0), `numerics` changes rounding (KL small, judged by kl_max), `weights` changes the model (a
+# quality question: only tried when a study lists it), `capability` gives up something the model could do (only
+# with a study setting that allows it).
+
+survey:
+  # The fit estimate leaves out the CUDA context, the MTP draft context and allocator slack, and counts the vision
+  # projector as nothing. Calibrated on Qwen4-35B-A3B IQ4_XS (2026-12-14), two measured cases: at 110592 context with
+  # the projector on CPU every expert stays on the GPU; at 131072 with the projector on GPU -ngl auto put ~1.6 GiB of
+  # experts in RAM. Both hold with a 1500 MiB overhead and the projector costing its file size + 400 MiB on GPU.
+  gpu_overhead_mib: 1500
+  mmproj_compute_mib: 400
+  fit_margin_mib: 1024           # llama-server's default --fit-target
+  spill_noise_mib: 512           # a predicted spill below this counts as "fits": the estimate is not that precise
+
+options:
+  table_place:
+    does: "where the engram/PLE side table lives: loaded into RAM, or read from SSD on demand (--lazy-mode)"
+    kind: data
+    trades: "RAM held (about the table's size) for a few % decode speed (Qwen4 2026-12-14: SSD 3-4% slower, 10 GiB less)"
+    when: has_table
+    why: "the side table holds {table_mib_gib} GiB in RAM"
+    why_not: "the model has no side table"
+    levels:
+      ram: {set: {--lazy-mode: "off"}}
+      ssd: {set: {--lazy-mode: "on"}}
+
+  table_quant:
+    does: "another quantisation of the side table (--ple shard); the study names the files in its `options` block"
+    kind: weights
+    trades: "RAM and the model's numbers (Qwen4 Q8_0 table: +9.5 GiB, KL 0.010-0.024, no speed gain)"
+    when: has_table
+    why: the study lists other table files
+    why_not: "the model has no side table"
+
+  moe_cache:
+    does: "a GPU cache for the MoE experts that -ngl auto leaves in RAM, so hot experts run on the GPU"
+    kind: numerics
+    trades: "RAM held and part of the VRAM for decode speed (Qwen4 Q4_K_XL: +16% with 4 GiB, KL 0.0006)"
+    when: spill_mib > 0 and experts_mib > 0
+    why: "~{spill_gib} GiB of the model runs from RAM"
+    why_not: "every expert fits in VRAM, so there is nothing in RAM to cache"
+    sizes: ["spill_mib / 2", "spill_mib", "spill_mib * 1.5"]   # Qwen4 Q4_K_XL, ~3.9 GiB spill: 2 GiB +12%, 4 GiB +16%
+    round_to: 1024
+    name: "{gib}g"
+    change: {set: {--moe-cache-mib: "{value}"}}
+
+  mmproj_cpu:
+    does: "the vision projector on the CPU (--no-mmproj-offload): its VRAM goes to the text model"
+    kind: data
+    trades: "slower image encoding for {mmproj_mib} MiB of VRAM; text answers are unaffected"
+    when: mmproj_on_gpu and spill_mib > 0
+    why: "the vision projector holds {mmproj_mib} MiB of VRAM while ~{spill_gib} GiB of the model runs from RAM"
+    why_not: "no vision projector on the GPU, or nothing spills"
+    levels:
+      cpu: {add: [--no-mmproj-offload]}
+
+  kv_q8:
+    does: "q8_0 KV cache (-ctk q8_0 -ctv q8_0) instead of f16"
+    kind: numerics
+    trades: "a little attention precision for {kv_q8_saving_mib} MiB of VRAM, so less of the model runs from RAM"
+    when: spill_mib > 0 and kv_q8_saving_mib > 256
+    why: "q8_0 KV frees {kv_q8_saving_mib} MiB while ~{spill_gib} GiB of the model runs from RAM"
+    why_not: "nothing spills to RAM, or the KV cache is already small or quantised"
+    levels:
+      q8: {set: {-ctk: q8_0, -ctv: q8_0}}
+
+  context:
+    does: "a shorter context (-c) frees KV cache VRAM"
+    kind: capability
+    trades: "the longest prompt the model can take, for VRAM"
+    when: spill_mib > 0 and min_context < context
+    why: "the study allows down to {min_context} tokens; each 4096 tokens of context cost {kv_mib_per_4k} MiB"
+    why_not: "nothing spills, or the study does not allow a shorter context (min_context)"
+    sizes: ["max(min_context, context - spill_mib / kv_mib_per_token)"]
+    round_to: 4096
+    round_down: true
+    name: "c{k}k"
+    change: {set: {-c: "{value}"}}
