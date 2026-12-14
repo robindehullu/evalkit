@@ -63,6 +63,26 @@ Because members keep their params, every answer is shared by all suites and coll
 collection costs nothing to report on and only runs what is missing. `evalkit list suites` shows both kinds.
 Use `include` only to build a block from other blocks with the same params.
 
+## Structured output (enforced answer lines)
+
+Tasks whose prompt ends with `ANSWER: <value>` lines (math, reasoning, vision, the two contract-recall tasks) have that
+format enforced at decoding time **by default**, on every config whose server can do it (llama.cpp: `llama-server`
+and `openai`/llama-swap endpoints). evalkit sends a llama.cpp grammar: free text first, then exactly the requested
+answer lines, then the end of the reply. A value must be a plain integer when the expected answer is one (so
+`617 units` or `4,001` cannot happen); otherwise it is any single line. Thinking is not constrained: llama.cpp applies
+the grammar after the reasoning block. Format tasks (`instructions.*`) and coding tasks are never constrained, because
+their format is part of what they measure. `command` endpoints (FLUNG) and imported answers are not enforced; a config
+can opt out with `structured_output: false`.
+
+Every answer on such a task has a state in `sample.structured`: `enforced`, `conforms` (made before enforcement but
+already in the right format, so the grammar would not have changed it), `capped` (cut off by the token limit, which
+the grammar would not have changed either), `unenforced` (config cannot enforce) or **`stale`** (made before
+enforcement and breaks the format). Stale answers still count until replaced, and `evalkit report` shows how many are
+in each row. Any run of a suite that contains a stale answer reruns it with the grammar; the old answer stays in the
+database with status `superseded`. `evalkit structured` lists the stale answers and the rerun time; the collection
+`exact-answers` holds every constrained task, so `evalkit run -s exact-answers -c <config>` reruns exactly a config's
+stale answers. Details: `evalkit/structured.py`.
+
 ## The November head-to-head in evalkit
 
 - `core-skills` (was round 1): 34 tasks generated from `~/bench/llm-eval/h2h.py` by `tools/history/h2h_round1.py`.

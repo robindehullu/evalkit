@@ -1,0 +1,4 @@
+description: "hard-coding-64k block: the harder contract recall task alone (same params as hard-coding-64k, so answers are shared)"
+select: {ids: [long_context.contract_recall_harder]}
+reps: 2
+params: {max_tokens: 64000, seed: 3000, seed_step: 100}

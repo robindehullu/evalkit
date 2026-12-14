@@ -62,12 +62,14 @@ def report(con, suite, config_names=None, by=None, all_versions=False, title=Non
         for k in keys:
             groups[(r["config"], k)].append(r)
     n_tasks = len({t for p in ps for t in p["task_ids"]})
-    hdr = ["config", by or "", "samples", "graded", "score", "pass%", "gen tok/s", "tokens", "draft acc%", "VRAM MiB"]
+    hdr = ["config", by or "", "samples", "graded", "stale", "score", "pass%", "gen tok/s", "tokens", "draft acc%", "VRAM MiB"]
     lines = [hdr]
     for (cfg, k), rs in sorted(groups.items(), key=lambda x: (x[0][0], str(x[0][1]))):
         gs = [grades[r["id"]] for r in rs if r["id"] in grades and grades[r["id"]]["score"] is not None]
         acc = [r["draft_accepted"] / r["draft_n"] for r in rs if r["draft_n"]]
         lines.append([cfg, k or "", f"{len(rs)}", f"{len(gs)}",
+                      # answers made before answer formats were enforced that break the format (structured.py)
+                      str(sum(1 for r in rs if r["structured"] == "stale") or ""),
                       fmt(mean(g["score"] for g in gs) if gs else None),
                       fmt(100 * mean(g["passed"] or 0 for g in gs) if gs else None, 0),
                       fmt(mean(r["gen_tps"] for r in rs if r["gen_tps"]) if any(r["gen_tps"] for r in rs) else None, 1),

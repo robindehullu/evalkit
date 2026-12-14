@@ -1,0 +1,4 @@
+description: "quality block: the own math tasks with ANSWER lines (same params as quality-all, so answers are shared)"
+select: {labels_all: [quality, math]}
+reps: 3
+params: {max_tokens: 16384, seed: 42}

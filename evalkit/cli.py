@@ -59,6 +59,7 @@ def main(argv=None):
     jd.add_argument("--regrade", action="store_true", help="also export answers judged under older rules")
     jd.add_argument("--fix", action="store_true", help="import as corrections (+fix version) of grades already imported")
     sh = sp.add_parser("show"); sh.add_argument("sample_id", type=int)
+    sp.add_parser("structured", help="answer-format enforcement: state of every answer, stale answers and rerun cost")
     ui = sp.add_parser("ui", help="browse the database with Datasette (read-only) on 127.0.0.1")
     ui.add_argument("--port", type=int, default=8001)
     a = p.parse_args(argv)
@@ -105,6 +106,11 @@ def main(argv=None):
                                  " (SELECT COUNT(*) FROM sample WHERE run_id=r.id) n FROM run r JOIN config c ON c.id=r.config_id"
                                  " ORDER BY r.id DESC LIMIT 30"):
                 print(f"{x['id']:4} {x['t']} {x['suite'] + (' (' + x['collection'] + ')' if x['collection'] else ''):30} {x['name']:24} {x['status']:11} {x['n']} samples")
+    elif a.cmd == "structured":
+        from . import catalog, structured
+        cur = tasks.sync(con, R)
+        catalog.sync_all(con, R, cur)
+        structured.status(con, R)
     elif a.cmd == "run":
         defs = suites.load_all(R)
         coll = a.suite if suites.is_collection(a.suite, defs) else None

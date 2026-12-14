@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS sample (
   params_hash     TEXT NOT NULL,
   params          TEXT NOT NULL,          -- generation params JSON
   rep             INTEGER NOT NULL,       -- 1-based
-  status          TEXT NOT NULL,          -- ok | error
+  status          TEXT NOT NULL,          -- ok | error | invalid | superseded (replaced by a structured-output rerun)
   error           TEXT,
   request         TEXT NOT NULL,          -- JSON body sent
   response        TEXT,                   -- raw JSON response
@@ -202,7 +202,8 @@ NEW_COLUMNS = {
     "suite": [("kind", "TEXT NOT NULL DEFAULT 'suite'")],
     "sample": [("gpu_power_avg_w", "REAL"), ("gpu_power_peak_w", "REAL"), ("gpu_energy_j", "REAL"),
                ("gpu_temp_peak_c", "INTEGER"), ("gpu_util_avg_pct", "REAL"), ("gpu_clock_avg_mhz", "REAL"),
-               ("cpu_util_avg_pct", "REAL"), ("ram_used_peak_mib", "INTEGER")],
+               ("cpu_util_avg_pct", "REAL"), ("ram_used_peak_mib", "INTEGER"),
+               ("structured", "TEXT")],   # answer-format enforcement state, see evalkit/structured.py
 }
 
 

@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import configs, db, graders, suites, tasks
+from . import configs, db, graders, structured, suites, tasks
 
 
 class Sampler(threading.Thread):
@@ -151,7 +151,7 @@ class Server:
         return _post(self.url, body, timeout)
 
 
-def build_request(tv, spec, params, rep=1) -> dict:
+def build_request(tv, spec, params, rep=1, root=None) -> dict:
     msgs = []
     if tv["system"]:
         msgs.append({"role": "system", "content": tv["system"]})
@@ -172,6 +172,8 @@ def build_request(tv, spec, params, rep=1) -> dict:
     if params.get("reasoning_effort"):
         body["chat_template_kwargs"] = {**body.get("chat_template_kwargs", {}),
                                         "reasoning_effort": params["reasoning_effort"]}
+    # answer-line grammar on tasks that end with ANSWER lines, for configs that can enforce it (structured.py)
+    body.update(structured.for_task(root or Path(__file__).resolve().parents[1], spec, tv))
     return {k: v for k, v in body.items() if v is not None}
 
 
@@ -180,6 +182,7 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     from . import catalog
     current = tasks.sync(con, root)
     catalog.sync_all(con, root, current)
+    structured.mark(con, root, quiet=True)   # which answers are stale now that answer formats are enforced
     all_tasks = tasks.discover(root)
     suite = suites.resolve(suite_name, suites.load_all(root), all_tasks)
     cfgs = configs.load_all(root)
@@ -197,13 +200,16 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     for tid in suite["task_ids"]:
         tv_id = current[tid]
         for rep in range(1, reps + 1):
-            if not con.execute("SELECT 1 FROM sample WHERE task_version_id=? AND config_id=? AND params_hash=?"
-                               " AND rep=? AND status='ok'", (tv_id, config_id, ph, rep)).fetchone():
+            ok = con.execute("SELECT structured FROM sample WHERE task_version_id=? AND config_id=? AND params_hash=?"
+                             " AND rep=? AND status='ok'", (tv_id, config_id, ph, rep)).fetchone()
+            if not ok or ok["structured"] == "stale":   # a stale answer is replaced when its run succeeds
                 todo.append((rep, tid, tv_id))
     todo.sort()  # all tasks of rep 1 first, so a partial run still covers every task once
     total = len(suite["task_ids"]) * reps
+    n_stale = sum(1 for rep, _, tv_id in todo if structured.stale_sample(con, tv_id, config_id, ph, rep))
     print(f"suite {suite_name}: {len(suite['task_ids'])} tasks x {reps} reps = {total} samples; "
-          f"{total - len(todo)} reused, {len(todo)} to run; config {config_name} (id {config_id})", flush=True)
+          f"{total - len(todo)} reused, {len(todo)} to run{f' ({n_stale} stale: rerun with enforced answer format)' if n_stale else ''};"
+          f" config {config_name} (id {config_id})", flush=True)
     if dry_run or not todo:
         return None
 
@@ -253,12 +259,12 @@ def split_think(content, reasoning):
 def _one(con, srv, run_id, config_id, tv, spec, params, ph, rep, root=None) -> int:
     if json.loads(tv["spec"]).get("harness"):
         return _one_harness(con, srv, run_id, config_id, tv, spec, params, ph, rep, root)
-    body = build_request(tv, spec, params, rep)
+    body = build_request(tv, spec, params, rep, root)
     sampler = Sampler(srv.proc.pid if srv.proc else None)
     sampler.start()
     t0 = time.time()
     row = dict(run_id=run_id, task_version_id=tv["id"], config_id=config_id, params_hash=ph, params=db.jdump(params),
-               rep=rep, request=db.jdump(body), started_at=t0)
+               rep=rep, request=db.jdump(body), started_at=t0, structured="enforced" if "grammar" in body else None)
     try:
         r = srv.chat(body, timeout=json.loads(tv["spec"]).get("limits", {}).get("timeout_s", 3600))
         msg = r["choices"][0]["message"]
@@ -275,10 +281,7 @@ def _one(con, srv, run_id, config_id, tv, spec, params, ph, rep, root=None) -> i
     finally:
         sampler.stop()
     row.update(wall_s=round(time.time() - t0, 2), **sampler.columns())
-    cols = ", ".join(row)
-    cur = con.execute(f"INSERT INTO sample({cols}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
-    con.commit()
-    return cur.lastrowid
+    return structured.insert_replacing(con, row)
 
 
 def _one_harness(con, srv, run_id, config_id, tv, spec, params, ph, rep, root) -> int:
@@ -290,15 +293,14 @@ def _one_harness(con, srv, run_id, config_id, tv, spec, params, ph, rep, root) -
                rep=rep, request=db.jdump({"harness": json.loads(tv["spec"])["harness"]}), started_at=t0)
     try:
         req, rec = harness.run(root, srv, spec, json.loads(tv["spec"]), params, rep)
-        row.update(harness_row(rec), request=db.jdump(req))
+        row.update(harness_row(rec), request=db.jdump(req),
+                   structured="enforced" if (req.get("request_extra") or {}).get("grammar") else None)
     except Exception as e:
         row.update(status="error", error=f"{type(e).__name__}: {e}")
     finally:
         sampler.stop()
     row.update(wall_s=round(time.time() - t0, 2), **sampler.columns())
-    cur = con.execute(f"INSERT INTO sample({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
-    con.commit()
-    return cur.lastrowid
+    return structured.insert_replacing(con, row)
 
 
 def harness_row(rec: dict) -> dict:

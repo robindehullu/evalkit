@@ -62,7 +62,7 @@ JOIN v_grade_latest g ON g.id = (
   WHERE g2.sample_id = s.id AND j.key IS NOT NULL ORDER BY j.key LIMIT 1)""",
     "fact_answer": """
 SELECT s.id AS sample_id, s.run_id, r.suite, r.collection, r.suite_version_id, s.config_id, c.name AS config, ci.model_id,
-       r.environment_id, s.task_version_id, tv.task_id, t.category, s.rep, s.params_hash, s.status, s.error,
+       r.environment_id, s.task_version_id, tv.task_id, t.category, s.rep, s.params_hash, s.status, s.error, s.structured,
        date(s.started_at, 'unixepoch', 'localtime') AS day, s.started_at, s.wall_s,
        s.prompt_tokens, s.gen_tokens, s.prompt_tps, s.gen_tps, s.finish_reason,
        s.draft_n, s.draft_accepted, CASE WHEN s.draft_n > 0 THEN 1.0 * s.draft_accepted / s.draft_n END AS draft_accept_rate,

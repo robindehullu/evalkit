@@ -15,6 +15,8 @@ configs/<name>.yaml
     url: http://127.0.0.1:8080/v1
     model: gemma-4-26b
   sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}
+  structured_output: false              # optional opt-out: answer lines are enforced by grammar by default on
+                                        # llama.cpp endpoints (llama-server, openai); see evalkit/structured.py
 """
 import os
 import platform
@@ -112,6 +114,8 @@ def resolve(con, cfg: dict) -> dict:
     ep = cfg["endpoint"]
     spec = {"name": cfg["name"], "endpoint": ep, "sampling": cfg.get("sampling", {}),
             "request_extra": cfg.get("request_extra", {})}
+    if "structured_output" in cfg:   # only when set, so configs without it keep their identity
+        spec["structured_output"] = bool(cfg["structured_output"])
     if ep["type"] == "llama-server":
         model = Path(ep["model"])
         ggufs = _split_siblings(model) + [Path(a) for a in ep.get("args", []) if str(a).endswith(".gguf")]
