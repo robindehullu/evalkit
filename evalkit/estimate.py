@@ -32,7 +32,7 @@ TTL = 20   # seconds the task list and the answer history are cached (the dashbo
 
 HIST = """SELECT s.run_id, tv.task_id, s.params_hash, c.name AS config, s.started_at, s.wall_s,
   s.prompt_tokens, s.gen_tokens, s.prompt_tps, s.gen_tps
-  FROM sample s JOIN config c ON c.id = s.config_id JOIN task_version tv ON tv.id = s.task_version_id
+  FROM sample s JOIN config_version cv ON cv.id = s.config_version_id JOIN config c ON c.id = cv.config_id JOIN task_version tv ON tv.id = s.task_version_id
   WHERE s.status = 'ok' AND s.wall_s > 0"""
 
 
@@ -123,7 +123,7 @@ def _cached(key, make):
 def times(con, before=None):
     def make():
         hist = con.execute(HIST + (" AND s.started_at < ?" if before else ""), (before,) if before else ()).fetchall()
-        loads = dict(con.execute("SELECT c.name, AVG(r.load_s) FROM run r JOIN config c ON c.id = r.config_id"
+        loads = dict(con.execute("SELECT c.name, AVG(r.load_s) FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id"
                                  " WHERE r.load_s > 0" + (" AND r.started_at < ?" if before else "") +
                                  " GROUP BY c.name", (before,) if before else ()).fetchall())
         return Times(hist, loads)
@@ -143,13 +143,14 @@ def plan(name, config, *, con=None, busy_since=None, load=True):
     defs, all_tasks = _catalog()
     hashes = {t["task_id"]: t["hash"] for t in all_tasks}
     tv = dict(con.execute("SELECT hash, id FROM task_version").fetchall())
-    row = con.execute("SELECT c.id FROM config c LEFT JOIN config_info ci ON ci.config_id = c.id"
-                      " WHERE c.name = ? AND COALESCE(ci.imported, 0) = 0 ORDER BY c.id DESC LIMIT 1",
+    row = con.execute("SELECT cv.id FROM config_version cv JOIN config c ON c.id = cv.config_id"
+                      " LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id WHERE c.name = ?"
+                      " AND COALESCE(ci.imported, 0) = 0 ORDER BY COALESCE(cv.is_current, 1) DESC, cv.version DESC LIMIT 1",
                       (config,)).fetchone()
     have = set()
-    if row:   # what the runner reuses: ok answers of this exact config that are not stale
+    if row:   # what the runner reuses: ok answers of the current version of the config that are not stale
         have = {tuple(x) for x in con.execute(
-            "SELECT task_version_id, params_hash, rep FROM sample WHERE config_id = ? AND status = 'ok'"
+            "SELECT task_version_id, params_hash, rep FROM sample WHERE config_version_id = ? AND status = 'ok'"
             " AND COALESCE(structured, '') <> 'stale'", (row["id"],)).fetchall()}
     T = times(con)
     seen, parts, basis = set(), [], defaultdict(int)
@@ -185,7 +186,7 @@ def plan(name, config, *, con=None, busy_since=None, load=True):
 
 def busy_since(con, config):
     """When the answer in progress of config's running run started: the end of its last answer, else its start."""
-    r = con.execute("SELECT r.id, r.started_at, r.load_s FROM run r JOIN config c ON c.id = r.config_id"
+    r = con.execute("SELECT r.id, r.started_at, r.load_s FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id"
                     " WHERE c.name = ? AND r.status = 'running' ORDER BY r.started_at DESC LIMIT 1", (config,)).fetchone()
     if not r:
         return None
@@ -197,8 +198,8 @@ def backtest(con=None):
     """Replay finished runs: estimate each from the answers made before it started; print estimate vs actual."""
     con = con or connect()
     runs = con.execute("SELECT r.id, r.suite, c.name AS config, r.started_at, COUNT(s.id) AS n, SUM(s.wall_s) AS wall"
-                       " FROM run r JOIN config c ON c.id = r.config_id JOIN sample s ON s.run_id = r.id"
-                       " LEFT JOIN config_info ci ON ci.config_id = c.id"
+                       " FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id JOIN sample s ON s.run_id = r.id"
+                       " LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id"
                        " WHERE r.status IN ('done', 'interrupted') AND COALESCE(ci.imported, 0) = 0 AND s.status = 'ok'"
                        " GROUP BY r.id HAVING n >= 3 ORDER BY r.started_at").fetchall()
     print(f"{'run':>4} {'suite':24} {'config':44} {'n':>3} {'actual':>8} {'new':>8} {'old':>8}  rules")

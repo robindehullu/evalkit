@@ -104,7 +104,7 @@ def main(argv=None):
                 print(f"{name:24} {c['endpoint']['type']:13} {c.get('description', '')}")
         else:
             for x in con.execute("SELECT r.id, r.suite, r.collection, c.name, r.status, datetime(r.started_at,'unixepoch','localtime') t,"
-                                 " (SELECT COUNT(*) FROM sample WHERE run_id=r.id) n FROM run r JOIN config c ON c.id=r.config_id"
+                                 " (SELECT COUNT(*) FROM sample WHERE run_id=r.id) n FROM run r JOIN config_version cv ON cv.id=r.config_version_id JOIN config c ON c.id=cv.config_id"
                                  " ORDER BY r.id DESC LIMIT 30"):
                 print(f"{x['id']:4} {x['t']} {x['suite'] + (' (' + x['collection'] + ')' if x['collection'] else ''):30} {x['name']:24} {x['status']:11} {x['n']} samples")
     elif a.cmd == "structured":

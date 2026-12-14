@@ -1,5 +1,5 @@
 """Dimension tables (model, developer, category, task, task_label, suite, suite_version, suite_version_task,
-config_info), filled from the repo by `evalkit sync` and at the start of every run. See SCHEMA.md.
+config_version_info), filled from the repo by `evalkit sync` and at the start of every run. See SCHEMA.md.
 
 They describe things; the facts (sample, grade, run) stay in their own append-only tables.
 """
@@ -10,7 +10,7 @@ from pathlib import Path
 import yaml
 
 from . import configs, suites, tasks
-from .db import jdump, sha
+from .db import config_hash, jdump, sha
 
 CATEGORY_TEXT = {
     "math": "Exact-answer math and counting problems", "reasoning": "Logic, time and letter puzzles",
@@ -44,11 +44,13 @@ def sync_models(con, root: Path):
                     " modalities=excluded.modalities, license=excluded.license, released=excluded.released,"
                     " source=excluded.source, notes=excluded.notes", vals)
     for cfg_name, info in (data.get("imported_configs") or {}).items():
-        for r in con.execute("SELECT id FROM config WHERE name=?", (cfg_name,)).fetchall():
+        for r in con.execute("SELECT cv.id FROM config_version cv JOIN config c ON c.id = cv.config_id WHERE c.name=?",
+                             (cfg_name,)).fetchall():
             set_config_info(con, r["id"], {**info, "engine": "imported"}, None)
 
 
-def set_config_info(con, config_id, info: dict, spec: dict | None):
+def set_config_info(con, config_version_id, info: dict, spec: dict | None):
+    """config_version_info of one config version: model, quant, engine and build, context, sampling, imported."""
     m = con.execute("SELECT id FROM model WHERE name=?", (info.get("model"),)).fetchone()
     server = (spec or {}).get("server") or {}
     ep = (spec or {}).get("endpoint") or {}
@@ -59,21 +61,32 @@ def set_config_info(con, config_id, info: dict, spec: dict | None):
     args = [str(a) for a in ep.get("args", [])]
     if "-c" in args:
         ctx = int(args[args.index("-c") + 1])
-    con.execute("INSERT INTO config_info(config_id, model_id, quant, variant, engine, engine_build, context,"
-                " sampling, imported) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(config_id) DO UPDATE SET"
+    con.execute("INSERT INTO config_version_info(config_version_id, model_id, quant, variant, engine, engine_build, context,"
+                " sampling, imported) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(config_version_id) DO UPDATE SET"
                 " model_id=excluded.model_id, quant=excluded.quant, variant=excluded.variant, engine=excluded.engine,"
-                " engine_build=COALESCE(excluded.engine_build, config_info.engine_build),"
-                " context=COALESCE(excluded.context, config_info.context), sampling=excluded.sampling,"
+                " engine_build=COALESCE(excluded.engine_build, config_version_info.engine_build),"
+                " context=COALESCE(excluded.context, config_version_info.context), sampling=excluded.sampling,"
                 " imported=excluded.imported",
-                (config_id, m["id"] if m else None, info.get("quant"), info.get("variant"), engine, build,
+                (config_version_id, m["id"] if m else None, info.get("quant"), info.get("variant"), engine, build,
                  info.get("context") or ctx, jdump((spec or {}).get("sampling")) if spec else None,
                  int(info.get("engine") == "imported")))
 
 
 def sync_configs(con, root: Path):
-    """config_info for configs that already have rows (a config gets its row on its first run)."""
+    """For every config yaml: which of its versions is current, and config_version_info for each version (a config
+    and its versions get their rows when they first run)."""
     for name, c in configs.load_all(root).items():
-        for r in con.execute("SELECT id, spec FROM config WHERE name=?", (name,)).fetchall():
+        # which version is current: the one the yaml resolves to now. Answers of older versions go stale
+        # (db.stale_sql); a version that has not run yet has no row, so then every older row is 0.
+        try:
+            h = config_hash(configs.resolve(con, c))
+        except Exception:   # model file or server binary missing: leave the versions as they were
+            h = None
+        if h:
+            con.execute("UPDATE config_version SET is_current = (hash = ?)"
+                        " WHERE config_id = (SELECT id FROM config WHERE name = ?)", (h, name))
+        for r in con.execute("SELECT cv.id, cv.spec FROM config_version cv JOIN config c ON c.id = cv.config_id"
+                             " WHERE c.name=?", (name,)).fetchall():
             set_config_info(con, r["id"], c.get("info") or {}, json.loads(r["spec"]))
 
 

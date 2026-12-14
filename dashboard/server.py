@@ -234,7 +234,7 @@ def suite_answers(suite, extra_cols=""):
     sv, tids = suite_set(suite)
     if not sv:
         return sv, tids, []
-    q = (f"SELECT f.config_id, f.config, f.task_id, f.category, f.rep, f.score, f.passed, f.gen_tps, f.gen_tokens,"
+    q = (f"SELECT f.config_id, f.config_version_id, f.config, f.task_id, f.category, f.rep, f.score, f.passed, f.gen_tps, f.gen_tokens,"
          f" f.vram_peak_mib, f.gpu_energy_j, f.wall_s, f.started_at, f.finish_reason, f.imported {extra_cols}"
          f" FROM fact_answer f JOIN task_version tv ON tv.id = f.task_version_id"
          # is_newest: a config holding imported answers and new ones for the same question counts the newest only
@@ -252,16 +252,16 @@ def leaderboard(suite):
     sv, tids, ans = suite_answers(suite)
     if not sv:
         return {"error": f"unknown suite {suite}"}
-    info = {r["config_id"]: r for r in rows("SELECT * FROM dim_config")}
+    info = {r["config_version_id"]: r for r in rows("SELECT * FROM dim_config_version")}
     by = {}
     for a in ans:
         by.setdefault(a["config"], []).append(a)
     total = sv.get("expected") or len(tids) * sv["reps"]
     out = []
     for name, xs in by.items():
-        # describe the config by a row of its own (not imported) when it has one
-        ci = next((info[x["config_id"]] for x in xs if not x["imported"] and x["config_id"] in info),
-                  info.get(xs[0]["config_id"], {}))
+        # describe the config by a version of its own (not imported) when it has one
+        ci = next((info[x["config_version_id"]] for x in xs if not x["imported"] and x["config_version_id"] in info),
+                  info.get(xs[0]["config_version_id"], {}))
         graded = [x for x in xs if x["score"] is not None]
         out.append({"config": name, "model": ci.get("model"), "developer": ci.get("developer"), "quant": ci.get("quant"),
                     "engine": ci.get("engine"), "imported": int(all(x["imported"] for x in xs)),
@@ -312,7 +312,8 @@ def suites_list(leaves_only=False):
 def runs(limit=200):
     r = rows("SELECT fr.*, (SELECT AVG(pg.score) FROM sample s JOIN v_primary_grade pg ON pg.sample_id = s.id"
              " WHERE s.run_id = fr.run_id) AS score, (SELECT MAX(started_at) FROM sample WHERE run_id = fr.run_id)"
-             " AS last_sample FROM fact_run fr ORDER BY fr.started_at DESC LIMIT ?", (limit,))
+             " AS last_sample, (SELECT COUNT(*) FROM config_version v WHERE v.config_id = fr.config_id) AS config_versions"
+             " FROM fact_run fr ORDER BY fr.started_at DESC LIMIT ?", (limit,))
     alive = subprocess.run(["pgrep", "-f", "evalkit run"], capture_output=True).returncode == 0
     newest = max((x["run_id"] for x in r if x["status"] == "running"), default=None)
     for x in r:
@@ -329,7 +330,7 @@ def live():
     for r in act:
         sv, tids, ans = suite_answers(r["suite"], ", f.sample_id, f.run_id, f.status, f.gpu_power_avg_w, f.structured")
         # a resumed run reuses the answers earlier runs left: show them as if it were one continuous run
-        kept = [a for a in ans if a["config_id"] == r["config_id"]]
+        kept = [a for a in ans if a["config_version_id"] == r["config_version_id"]]   # answers of this exact setup
         own = rows("SELECT sample_id, run_id, task_id, rep, status, gen_tokens, gen_tps, wall_s, score, passed,"
                    " started_at, gpu_power_avg_w, structured FROM fact_answer WHERE run_id=?", (r["run_id"],))
         seen = {a["sample_id"] for a in kept}
@@ -436,10 +437,10 @@ def overall():
                     "graded": {c: sorted(r) for c, r in by.items()},
                     "wall": {c: mean([a["wall_s"] for a in r.values()]) for c, r in by.items()},
                     "tokens": {c: mean([a["gen_tokens"] for a in r.values()]) for c, r in by.items()}})
-    # a config name can have several rows (imported answers, older builds): imported only when every row is
+    # a config can have several versions (imported answers, older setups): imported only when every version is
     info = {r["config"]: r for r in rows("SELECT config, MAX(model) AS model, MAX(developer) AS developer,"
                                          " MAX(quant) AS quant, MIN(COALESCE(imported, 0)) AS imported,"
-                                         " MAX(COALESCE(imported, 0)) AS has_imported FROM dim_config GROUP BY config")}
+                                         " MAX(COALESCE(imported, 0)) AS has_imported FROM dim_config_version GROUP BY config")}
     return {"items": out, "coverage": cov, "suites": leaves,
             "configs": {c: {**info.get(c, {}), "tps": mean(v)} for c, v in cfg_tps.items()}}
 

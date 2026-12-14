@@ -13,6 +13,8 @@ One SQLite file, `data/evalkit.sqlite`. Two layers:
 ```mermaid
 erDiagram
     fact_answer }o--|| dim_config : config_id
+    fact_answer }o--|| dim_config_version : config_version_id
+    dim_config_version }o--|| dim_config : config_id
     fact_answer }o--|| dim_task_version : task_version_id
     fact_answer }o--|| dim_suite_version : suite_version_id
     fact_answer }o--|| dim_environment : environment_id
@@ -29,9 +31,10 @@ erDiagram
 |---|---|---|
 | `fact_answer` | one model answer (a sample) | ids of every dimension, status, tokens, tok/s, wall time, draft acceptance, VRAM/RSS/RAM peaks, CPU %, GPU power avg/peak, GPU energy (J) and J/token, GPU temp peak, GPU util and clock, the primary grade (score, passed, grader), answer text and reasoning |
 | `fact_grade` | one grade | sample, grader + version, judge model, score, passed, details, `is_latest` |
-| `fact_run` | one run | suite version, config, environment, duration, load time, samples, tokens, energy, VRAM peak |
+| `fact_run` | one run | suite version, config and config version, environment, duration, load time, samples (`samples_ok` still counted, `samples_replaced` superseded/invalid, `samples_failed` error), tokens, energy, VRAM peak |
 | `dim_model` | model | family, developer (+ country), architecture, total/active params, context, modalities, license |
-| `dim_config` | config (exact setup) | model, quant, variant, engine + build, context, sampling, imported or not |
+| `dim_config` | config (one per `configs/<name>.yaml`) | current version, number of versions, and the current version's model, quant, variant, engine + build, context |
+| `dim_config_version` | one exact setup of a config (v1, v2 ...) | config, version, is_current, model, quant, variant, engine + build, context, sampling, argv, imported or not |
 | `dim_task` / `dim_task_version` | question / one version of it | category, title, old name (`aka`), prompt, reference answer, grader spec, harness |
 | `dim_suite_version` | exact question set | suite, version, description, reps, generation params, number of questions |
 | `dim_collection` | collection member | collection, position, member suite and its current version |
@@ -53,7 +56,8 @@ the same rule `evalkit report` uses.
 | `task`, `category`, `task_label` | the question, its category and labels (current names) |
 | `suite`, `suite_version`, `suite_version_task` | a suite (`kind` suite or collection), each exact set of question versions + params it has had, and the link to those questions |
 | `suite_member` | the member suites of each collection, in order |
-| `config`, `config_info` | the exact setup (resolved spec incl. model file hashes, server build, argv) and what it is (model, quant, variant, engine) |
+| `config` | one config: its name (the yaml file) |
+| `config_version`, `config_version_info` | one exact setup of a config: version number, resolved spec (incl. model file hashes, server build, argv), hash, is_current; and what it is (model, quant, variant, engine, imported) |
 | `model`, `developer` | from `models.yaml` |
 | `environment` | hardware/OS/driver snapshot per run |
 | `file_hash` | cache of model file sha256s |
@@ -64,7 +68,16 @@ the same rule `evalkit report` uses.
   Anything else using the GPU at the same time is included; the queue runs one job at a time to keep them clean.
 - Energy is GPU board power only (not CPU, RAM or the rest of the PC); for very short answers it is dominated by
   the 0.5 s sampling step.
-- Imported answers (configs `*-imported-*`) have no resource measurements.
+- Imported answers (`imported = 1` in `fact_answer`, `fact_run`, `dim_config_version`) have no resource measurements.
+- Config versions: a config (`config`, one per yaml) has one `config_version` per exact setup it has had: v1, v2 ...
+  in the order they first ran (imported answers are versions too, `imported = 1`). Changing the yaml (args, files,
+  server build) makes the next version on its first run; answers and runs point at the version that made them
+  (`config_version_id`). Every sync and run start sets `config_version.is_current` = 1 on the version the yaml
+  resolves to now. `fact_answer.is_newest` marks the newest ok answer per config, question version, params and rep;
+  leaderboards and `evalkit report` count only those. Ok answers of an older, non-imported version have
+  `fact_answer.stale` = 1, like answers whose answer format is now enforced (`structured = stale`): they keep
+  counting until a rerun replaces them, then their status becomes `superseded`. Until 2026-12-14 (schema 4) each
+  setup was its own `config` row; `db.split_config_versions` converted that, keeping the ids as version ids.
 
 ## Example queries
 

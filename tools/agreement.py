@@ -10,7 +10,8 @@ from evalkit import db, report  # noqa: E402
 
 con = db.connect(ROOT / "data" / "evalkit.sqlite")
 rows = con.execute("""SELECT s.id, tv.task_id, c.name cfg, s.rep, g.passed legacy FROM sample s
-    JOIN task_version tv ON tv.id=s.task_version_id JOIN config c ON c.id=s.config_id
+    JOIN task_version tv ON tv.id=s.task_version_id
+    JOIN config_version cv ON cv.id = s.config_version_id JOIN config c ON c.id = cv.config_id
     JOIN grade g ON g.sample_id=s.id AND g.grader='original_grade' WHERE s.status='ok'""").fetchall()
 prim = report.primary_grades(con, [r["id"] for r in rows])
 agree = dis = missing = 0

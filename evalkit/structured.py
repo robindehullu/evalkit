@@ -130,7 +130,7 @@ def mark(con, root, quiet=False) -> dict:
     """Refresh sample.structured for every ok answer of a current task version. Returns {config: {state: n}}."""
     lines_of, out = {}, {}
     rows = con.execute("SELECT s.id, s.request, s.content, s.finish_reason, s.structured, s.task_version_id,"
-                       " c.name AS config, c.spec AS cspec FROM sample s JOIN config c ON c.id = s.config_id"
+                       " c.name AS config, cv.spec AS cspec FROM sample s " + "JOIN config_version cv ON cv.id = s.config_version_id JOIN config c ON c.id = cv.config_id"
                        " JOIN task_version tv ON tv.id = s.task_version_id WHERE s.status = 'ok' AND tv.is_current = 1"
                        ).fetchall()
     for s in rows:
@@ -150,19 +150,31 @@ def mark(con, root, quiet=False) -> dict:
     return out
 
 
-def stale_sample(con, tv_id, config_id, params_hash, rep):
-    return con.execute("SELECT id FROM sample WHERE task_version_id=? AND config_id=? AND params_hash=? AND rep=?"
-                       " AND status='ok' AND structured='stale'", (tv_id, config_id, params_hash, rep)).fetchone()
+def stale_sample(con, tv_id, config_version_id, params_hash, rep):
+    return con.execute("SELECT id FROM sample WHERE task_version_id=? AND config_version_id=? AND params_hash=? AND rep=?"
+                       " AND status='ok' AND structured='stale'", (tv_id, config_version_id, params_hash, rep)).fetchone()
 
 
 def insert_replacing(con, row: dict) -> int:
     """Insert a new sample; when it is ok and replaces a stale answer, that answer becomes 'superseded' (kept)."""
     old = None
     if row.get("status") == "ok":
-        old = stale_sample(con, row["task_version_id"], row["config_id"], row["params_hash"], row["rep"])
-        if old:   # free the (task, config, params, rep) slot of ok answers first: it is unique
+        old = stale_sample(con, row["task_version_id"], row["config_version_id"], row["params_hash"], row["rep"])
+        if old:   # free the (task, config version, params, rep) slot of ok answers first: it is unique
             con.execute("UPDATE sample SET status='superseded' WHERE id=?", (old["id"],))
     cur = con.execute(f"INSERT INTO sample({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
+    if row.get("status") == "ok":   # the same answer made by an older version of this config: replaced now
+        for o in con.execute(
+                "SELECT s.id, cv.version FROM sample s JOIN config_version cv ON cv.id = s.config_version_id"
+                " LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id"
+                " WHERE cv.config_id = (SELECT config_id FROM config_version WHERE id = ?) AND cv.id <> ?"
+                " AND s.status = 'ok' AND s.task_version_id = ? AND s.params_hash = ? AND s.rep = ?"
+                " AND COALESCE(cv.is_current, 1) = 0 AND COALESCE(ci.imported, 0) = 0",
+                (row["config_version_id"], row["config_version_id"], row["task_version_id"], row["params_hash"],
+                 row["rep"])).fetchall():
+            new_v = con.execute("SELECT version FROM config_version WHERE id=?", (row["config_version_id"],)).fetchone()[0]
+            con.execute("UPDATE sample SET status='superseded', error=? WHERE id=?",
+                        (f"superseded by sample {cur.lastrowid}: config v{o['version']} -> v{new_v}", o["id"]))
     if old:
         con.execute("UPDATE sample SET error=? WHERE id=?",
                     (f"superseded by sample {cur.lastrowid}: answer format now enforced (structured output)", old["id"]))
@@ -175,7 +187,7 @@ def status(con, root):
     print("answers on tasks with answer lines, by state (see evalkit/structured.py):")
     mark(con, root)
     rows = con.execute("SELECT c.name AS config, tv.task_id, s.rep, s.wall_s, s.gen_tokens FROM sample s"
-                       " JOIN config c ON c.id = s.config_id JOIN task_version tv ON tv.id = s.task_version_id"
+                       " JOIN config_version cv ON cv.id = s.config_version_id JOIN config c ON c.id = cv.config_id JOIN task_version tv ON tv.id = s.task_version_id"
                        " WHERE s.status='ok' AND s.structured='stale' ORDER BY c.name, tv.task_id, s.rep").fetchall()
     if not rows:
         print("\nno stale answers: nothing to rerun")

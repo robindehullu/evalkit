@@ -4,6 +4,7 @@ from collections import defaultdict
 from statistics import mean
 
 from . import graders
+from .db import stale_sql
 
 
 def primary_grades(con, sample_ids):
@@ -21,14 +22,22 @@ def primary_grades(con, sample_ids):
 
 
 def samples_for(con, suite: dict, config_names=None, all_versions=False):
-    q = ("SELECT s.*, tv.task_id, tv.labels, tv.is_current, c.name AS config FROM sample s "
-         "JOIN task_version tv ON tv.id=s.task_version_id JOIN config c ON c.id=s.config_id "
+    q = ("SELECT s.*, tv.task_id, tv.labels, tv.is_current, c.name AS config, " + stale_sql() + " AS stale FROM sample s "
+         "JOIN task_version tv ON tv.id=s.task_version_id JOIN config_version cv ON cv.id=s.config_version_id "
+         "JOIN config c ON c.id=cv.config_id LEFT JOIN config_version_info ci ON ci.config_version_id=cv.id "
          "WHERE s.status='ok' AND s.params_hash=? AND tv.task_id IN (%s) AND s.rep<=?" % ",".join("?" * len(suite["task_ids"])))
     rows = con.execute(q, [suite["params_hash"], *suite["task_ids"], suite["reps"]]).fetchall()
     rows = [r for r in rows if all_versions or r["is_current"]]
     if config_names:
         rows = [r for r in rows if r["config"] in config_names]
-    return rows
+    # a config holds answers from several versions (imported rows, older setups): keep the newest
+    # answer per question version and rep, the same rule as fact_answer.is_newest
+    newest = {}
+    for r in rows:
+        k = (r["config"], r["task_version_id"], r["rep"])
+        if k not in newest or ((r["started_at"] or 0), r["id"]) > ((newest[k]["started_at"] or 0), newest[k]["id"]):
+            newest[k] = r
+    return list(newest.values())
 
 
 def fmt(x, nd=2):
@@ -68,8 +77,9 @@ def report(con, suite, config_names=None, by=None, all_versions=False, title=Non
         gs = [grades[r["id"]] for r in rs if r["id"] in grades and grades[r["id"]]["score"] is not None]
         acc = [r["draft_accepted"] / r["draft_n"] for r in rs if r["draft_n"]]
         lines.append([cfg, k or "", f"{len(rs)}", f"{len(gs)}",
-                      # answers made before answer formats were enforced that break the format (structured.py)
-                      str(sum(1 for r in rs if r["structured"] == "stale") or ""),
+                      # still counted until a rerun replaces them: answer format not enforced, or an older
+                      # version of the config (db.stale_sql)
+                      str(sum(1 for r in rs if r["stale"]) or ""),
                       fmt(mean(g["score"] for g in gs) if gs else None),
                       fmt(100 * mean(g["passed"] or 0 for g in gs) if gs else None, 0),
                       fmt(mean(r["gen_tps"] for r in rs if r["gen_tps"]) if any(r["gen_tps"] for r in rs) else None, 1),

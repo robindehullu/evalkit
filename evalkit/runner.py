@@ -218,8 +218,9 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     if config_name not in cfgs:
         raise KeyError(f"unknown config {config_name}; known: {', '.join(cfgs)}")
     spec = configs.resolve(con, cfgs[config_name])
-    config_id = db.upsert_hashed(con, "config", config_name, spec)
-    catalog.set_config_info(con, config_id, cfgs[config_name].get("info") or {}, spec)
+    config_version_id = db.upsert_config_version(con, config_name, spec)
+    version = con.execute("SELECT version FROM config_version WHERE id=?", (config_version_id,)).fetchone()[0]
+    catalog.set_config_info(con, config_version_id, cfgs[config_name].get("info") or {}, spec)
     suite_version_id = catalog.suite_version_id(con, suite, [current[t] for t in suite["task_ids"]])
     con.commit()
     reps = reps or suite["reps"]
@@ -229,16 +230,16 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     for tid in suite["task_ids"]:
         tv_id = current[tid]
         for rep in range(1, reps + 1):
-            ok = con.execute("SELECT structured FROM sample WHERE task_version_id=? AND config_id=? AND params_hash=?"
-                             " AND rep=? AND status='ok'", (tv_id, config_id, ph, rep)).fetchone()
+            ok = con.execute("SELECT structured FROM sample WHERE task_version_id=? AND config_version_id=? AND params_hash=?"
+                             " AND rep=? AND status='ok'", (tv_id, config_version_id, ph, rep)).fetchone()
             if not ok or ok["structured"] == "stale":   # a stale answer is replaced when its run succeeds
                 todo.append((rep, tid, tv_id))
     todo.sort()  # all tasks of rep 1 first, so a partial run still covers every task once
     total = len(suite["task_ids"]) * reps
-    n_stale = sum(1 for rep, _, tv_id in todo if structured.stale_sample(con, tv_id, config_id, ph, rep))
+    n_stale = sum(1 for rep, _, tv_id in todo if structured.stale_sample(con, tv_id, config_version_id, ph, rep))
     print(f"suite {suite_name}: {len(suite['task_ids'])} tasks x {reps} reps = {total} samples; "
           f"{total - len(todo)} reused, {len(todo)} to run{f' ({n_stale} stale: rerun with enforced answer format)' if n_stale else ''};"
-          f" config {config_name} (id {config_id})", flush=True)
+          f" config {config_name} v{version} (version id {config_version_id})", flush=True)
     if dry_run or not todo:
         return None
 
@@ -246,9 +247,9 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     commit = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
                             capture_output=True, text=True).stdout.strip() or None
     run_id = con.execute(
-        "INSERT INTO run(suite, suite_spec, suite_version_id, collection, config_id, environment_id, params_hash,"
+        "INSERT INTO run(suite, suite_spec, suite_version_id, collection, config_version_id, environment_id, params_hash,"
         " argv, evalkit_commit, started_at, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        (suite_name, db.jdump({**suite, "reps": reps}), suite_version_id, collection, config_id, env_id, ph,
+        (suite_name, db.jdump({**suite, "reps": reps}), suite_version_id, collection, config_version_id, env_id, ph,
          db.jdump(sys.argv), commit, time.time(), notes)).lastrowid
     con.commit()
     status = "failed"
@@ -258,7 +259,7 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
             con.commit()
             for i, (rep, tid, tv_id) in enumerate(todo, 1):
                 tv = con.execute("SELECT * FROM task_version WHERE id=?", (tv_id,)).fetchone()
-                sid = _one(con, srv, run_id, config_id, tv, spec, params, ph, rep, root)
+                sid = _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root)
                 s = con.execute("SELECT status, gen_tps, gen_tokens, wall_s FROM sample WHERE id=?", (sid,)).fetchone()
                 msg = f"[{i}/{len(todo)}] {tid} rep{rep}: {s['status']} {s['gen_tokens']} tok {s['gen_tps']} tok/s {s['wall_s']}s"
                 if auto_grade and s["status"] == "ok":
@@ -285,14 +286,14 @@ def split_think(content, reasoning):
     return content, reasoning
 
 
-def _one(con, srv, run_id, config_id, tv, spec, params, ph, rep, root=None) -> int:
+def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=None) -> int:
     if json.loads(tv["spec"]).get("harness"):
-        return _one_harness(con, srv, run_id, config_id, tv, spec, params, ph, rep, root)
+        return _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root)
     body = build_request(tv, spec, params, rep, root)
     sampler = Sampler(srv.proc.pid if srv.proc else None)
     sampler.start()
     t0 = time.time()
-    row = dict(run_id=run_id, task_version_id=tv["id"], config_id=config_id, params_hash=ph, params=db.jdump(params),
+    row = dict(run_id=run_id, task_version_id=tv["id"], config_version_id=config_version_id, params_hash=ph, params=db.jdump(params),
                rep=rep, request=db.jdump(body), started_at=t0, structured="enforced" if "grammar" in body else None)
     try:
         r = srv.chat(body, timeout=json.loads(tv["spec"]).get("limits", {}).get("timeout_s", 3600))
@@ -313,12 +314,12 @@ def _one(con, srv, run_id, config_id, tv, spec, params, ph, rep, root=None) -> i
     return structured.insert_replacing(con, row)
 
 
-def _one_harness(con, srv, run_id, config_id, tv, spec, params, ph, rep, root) -> int:
+def _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root) -> int:
     from . import harness
     sampler = Sampler(srv.proc.pid if srv.proc else None)
     sampler.start()
     t0 = time.time()
-    row = dict(run_id=run_id, task_version_id=tv["id"], config_id=config_id, params_hash=ph, params=db.jdump(params),
+    row = dict(run_id=run_id, task_version_id=tv["id"], config_version_id=config_version_id, params_hash=ph, params=db.jdump(params),
                rep=rep, request=db.jdump({"harness": json.loads(tv["spec"])["harness"]}), started_at=t0)
     try:
         req, rec = harness.run(root, srv, spec, json.loads(tv["spec"]), params, rep)
