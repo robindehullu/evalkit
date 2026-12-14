@@ -44,11 +44,19 @@ main{padding:24px 28px 48px;max-width:1500px;margin:0 auto}section{display:none}
 .dl b{font-size:19px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.01em}.dl b small{font-size:12px;font-weight:500;color:var(--muted)}.dl i{font-style:normal;font-size:12px;color:var(--muted)}
 .dst{display:grid;grid-template-columns:repeat(auto-fit,minmax(70px,1fr));gap:8px;margin-top:12px;padding-top:12px;border-top:.5px solid var(--line)}
 .dst i{display:block;font-style:normal;font-size:11px;color:var(--muted)}.dst b{font-size:15px;font-weight:600;font-variant-numeric:tabular-nums}
-.gc{grid-template-columns:repeat(auto-fit,minmax(270px,1fr));align-items:start}.gc .card h3 .tag{float:none!important;display:block;font-weight:400;margin-top:2px}
-.met{padding:10px 0;border-top:.5px solid var(--line)}.met:first-child{border-top:0;padding-top:0}
+/* Live tab: the four machine cards sit in one row and stay short, so the running suite table shows without scrolling */
+.gc{grid-template-columns:repeat(4,minmax(0,1fr));align-items:start;gap:12px}
+@media (max-width:1000px){.gc{grid-template-columns:repeat(2,minmax(0,1fr))}}@media (max-width:560px){.gc{grid-template-columns:1fr}}
+.gc .card{padding:12px 14px;border-radius:14px}.gc .card h3{margin-bottom:6px;font-size:14px}
+.gc .card h3 .tag{float:none!important;display:block;font-weight:400;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.met{display:grid;grid-template-columns:112px minmax(0,1fr) auto;column-gap:8px;align-items:center;padding:5px 0;border-top:.5px solid var(--line)}.met:first-child{border-top:0;padding-top:0}
+.met.big{grid-template-columns:96px minmax(0,1fr);column-gap:10px}.mg svg{width:96px!important;max-width:96px!important;display:block}
+.ml{font-size:13px;font-weight:500;line-height:1.25;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ml small{display:block;font-size:11px;font-weight:400;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mv{font-size:16px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.01em;text-align:right;white-space:nowrap}.mv small{font-size:11px;font-weight:500;color:var(--muted)}
+.msp{display:block;min-width:0}.met.big .msp{margin-top:4px}.met .bar{height:6px}
 .mh{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}.mh span{font-weight:500}
 .mh b{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums;letter-spacing:-.01em}.mh b small{font-size:13px;font-weight:500;color:var(--muted)}
-.mx{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);margin-top:3px}.msp{display:block;margin-top:6px}.mg{display:flex;justify-content:center}.mgl{text-align:center;font-weight:600;margin:-2px 0 2px}.mgl small{font-weight:400;color:var(--muted)}.gg .card{text-align:center}.gg svg{max-width:220px!important}.mg svg{max-width:230px!important}.met.big .mx{justify-content:center;gap:16px}
+
 .card h3{margin:0 0 12px;font-size:15px;font-weight:600;color:var(--text);letter-spacing:-.01em}
 .kpi h3{font-size:13px;font-weight:500;color:var(--muted);margin-bottom:4px}
 .kpi .v{font-size:30px;line-height:1.1;font-weight:700;letter-spacing:-.025em;font-variant-numeric:tabular-nums}.kpi .s{color:var(--muted);font-size:12px;margin-top:4px}
@@ -177,6 +185,14 @@ function show(){document.querySelectorAll("nav button").forEach(b=>b.classList.t
  document.querySelectorAll("section").forEach(s=>s.classList.toggle("on",s.id==tab));LOAD[tab]?.();}
 
 /* ---- live ---- */
+/* Shared by the Live run card and the Runs tab's "Now running" card (queue.js), so both show the same numbers.
+   a = one entry of /api/live "active"; averages are over this run's own recent answers (up to 15). */
+function runAvg(a){const own=a.recent.filter(x=>x.run_id==a.run_id&&x.status=="ok");
+ return k=>{const v=own.map(x=>x[k]).filter(v=>v!=null);return v.length?v.reduce((s,x)=>s+x,0)/v.length:null}}
+function runStats(a){const p=a.progress,avg=runAvg(a),w=avg("wall_s"),left=Math.max(0,p.total-p.done),pw=avg("gpu_power_avg_w");
+ return `<div class="dst">${[["score so far",pct(p.score)],["tok/s",fmt(avg("gen_tps"),1)],["per answer",dur(w)],["GPU power",pw?fmt(pw)+" W":"–"],["suite left",!left?"done":w!=null?"~"+dur(left*w):"–"]]
+  .map(([l,v])=>`<div><i>${l}</i><b>${v}</b></div>`).join("")}</div>`}
+const runPart=a=>a.collection&&a.collection!=a.suite?` (block of ${esc(a.collection)})`:"";
 let range=10,procsOpen=false;  /* minutes shown in the machine history chart */
 const RANGES={10:"10 min",60:"1 hour",360:"6 hours",1440:"24 hours",10080:"7 days"};
 async function loadLive(){const [d,hs]=await Promise.all([api("/api/live"),api("/api/history?minutes="+range)]);if(d.error){$("#live").innerHTML=`<p class="err">${esc(d.error)}</p>`;return}
@@ -184,18 +200,19 @@ async function loadLive(){const [d,hs]=await Promise.all([api("/api/live"),api("
  const tl=t=>{const x=new Date(t*1000);return range>1440?x.toLocaleDateString("en-GB",{day:"2-digit",month:"2-digit"})+" "+x.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"}):x.toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit"})};
  const lastTps=(d.active[0]?.recent||[]).find(r=>r.gen_tps)?.gen_tps;
  const T=m.temps||{},GT=95,VT=(g.mem_total||1)/1024,PL=g.power_limit||350;
- /* one row per metric: name and value, a bar against its maximum, and its own history line underneath */
+ /* one compact row per metric: name (with note and maximum underneath), its history line, its value;
+    the main metric of a card gets a small gauge instead of the value. Metrics without history show a bar against the maximum. */
  const metric=(label,v,max,unit,key,{dec=0,warn=.7,bad=.9,scale=1,note="",big=false}={})=>{const f=v==null?0:Math.min(1,v/max),c=lvl(f,warn,bad);
   const pts=P.map((q,i)=>[i,q[key]==null?null:q[key]*scale]).filter(x=>x[1]!=null);
-  const W=300,H=40,n=Math.max(P.length-1,1),X=i=>W*i/n,Y=y=>H-2-(H-4)*Math.min(y,max)/max;
+  const W=300,H=big?30:24,n=Math.max(P.length-1,1),X=i=>W*i/n,Y=y=>H-2-(H-4)*Math.min(y,max)/max;
   const d=pts.map((q,i)=>`${i?"L":"M"}${X(q[0]).toFixed(1)} ${Y(q[1]).toFixed(1)}`).join(" ");
-  const head=big?`<div class="mg">${gauge(v,max,"","",warn,bad)}</div><div class="mgl">${label} <small>(${unit})</small></div>`:`<div class="mh"><span>${label}</span><b style="color:${v==null?"var(--muted)":c}">${v==null?"–":fmt(v,dec)}<small> ${unit}</small></b></div>
-   <div class="bar" title="${fmt(100*f)}% of ${fmt(max,dec)} ${unit}"><i style="width:${100*f}%;background:${c}"></i></div>`;
-  return `<div class="met${big?" big":""}">${head}
-   <div class="mx"><span>${note}</span><span>max ${fmt(max,dec)} ${unit}</span></div>
-   ${key&&pts.length>1?`<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" class="msp"><path d="${d} L${X(pts[pts.length-1][0])} ${H} L${X(pts[0][0])} ${H}Z" style="fill:${c};opacity:.12"/><path d="${d}" fill="none" style="stroke:${c}" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`:""}</div>`};
+  const sub=[note,`max ${fmt(max,dec)} ${unit}`].filter(Boolean).join(" · "),tip=`${label}: ${v==null?"–":fmt(v,dec)} ${unit}, ${fmt(100*f)}% of ${fmt(max,dec)} ${unit}${note?` (${note})`:""}`;
+  const line=key&&pts.length>1?`<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" preserveAspectRatio="none" class="msp"><path d="${d} L${X(pts[pts.length-1][0])} ${H} L${X(pts[0][0])} ${H}Z" style="fill:${c};opacity:.12"/><path d="${d}" fill="none" style="stroke:${c}" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`
+   :`<div class="bar"><i style="width:${100*f}%;background:${c}"></i></div>`;
+  return big?`<div class="met big" title="${esc(tip)}"><div class="mg">${gauge(v,max,"","",warn,bad)}</div><div style="min-width:0"><div class="ml">${label} (${unit})<small>${sub}</small></div>${line}</div></div>`
+   :`<div class="met" title="${esc(tip)}"><div class="ml">${label}<small>${sub}</small></div>${line}<div class="mv" style="color:${v==null?"var(--muted)":c}">${v==null?"–":fmt(v,dec)}<small> ${unit}</small></div></div>`};
  const t0=P.length?tl(P[0].t):"",rangeSel=`<select id="rangesel">${Object.entries(RANGES).map(([k,l])=>`<option value="${k}" ${k==range?"selected":""}>${l}</option>`).join("")}</select>`;
- let h=`<div style="display:flex;gap:10px;align-items:center;margin-bottom:12px"><span class="muted">History in each chart:</span>${rangeSel}<span class="muted">${P.length?`from ${t0} to now (right edge)`:"no samples yet; the server records every 5 s"}</span></div>
+ let h=`<div style="display:flex;gap:10px;align-items:center;margin:-8px 0 10px;font-size:13px"><span class="muted">History in each chart:</span>${rangeSel}<span class="muted">${P.length?`from ${t0} to now (right edge)`:"no samples yet; the server records every 5 s"}</span></div>
  <div class="grid gc">
  ${card(`GPU <span class="tag" style="float:right">${esc(g.name||"")} · ${fmt(g.clock)} MHz · fan ${fmt(g.fan)}% · last answer ${lastTps?fmt(lastTps)+" tok/s":"–"}</span>`,
    metric("GPU utilization",g.util,100,"%","util",{warn:2,bad:2,big:true})+metric("Power",g.power,PL,"W","power",{warn:.8,bad:.95})
@@ -207,17 +224,19 @@ async function loadLive(){const [d,hs]=await Promise.all([api("/api/live"),api("
    +(m.swap?metric("Swap in use",m.swap.used/1024,(m.swap.total||1)/1024,"GiB",null,{dec:1,warn:.5,bad:.8}):""))}
  ${card("Storage",metric("NVMe temp",T.ssd,85,"°C","ssd_t",{warn:.75,bad:.88,big:true,note:"slows down above ~75 °C"})
    +m.disks.map(x=>metric(x.path=="/"?"System disk (/)":x.path,x.used,x.total,"GiB",null,{warn:.85,bad:.95,note:`${fmt(x.total-x.used)} GiB free`})).join(""))}
- </div>
- <details id="procs" class="procs" ${procsOpen?"open":""}><summary>${m.procs.length?`${m.procs.length} evalkit and model-server process${m.procs.length==1?"":"es"}`:"no evalkit or model server running"}</summary>
+ </div>`;
+ const procs=`<details id="procs" class="procs" ${procsOpen?"open":""}><summary>${m.procs.length?`${m.procs.length} evalkit and model-server process${m.procs.length==1?"":"es"}`:"no evalkit or model server running"}</summary>
  <pre data-keep="procs">${esc(m.procs.join("\n"))}</pre></details>`;
- if(!d.active.length)h+=`<div class="card" style="margin-top:16px"><h3>Active runs</h3><span class="muted">Nothing is running.</span></div>`;
+ if(!d.active.length)h+=`<div class="card" style="margin-top:12px"><h3>Active runs</h3><span class="muted">Nothing is running.</span></div>`;
  for(const r of d.active){const p=r.progress,f=p.total?p.done/p.total:0;
-  h+=`<div class="card" style="margin-top:16px"><h3>Running: ${esc(r.suite)} · ${esc(r.config)}</h3>
+  h+=`<div class="card" style="margin-top:12px"><h3>Running: ${esc(r.suite)} · ${esc(r.config)}</h3>
   <div style="display:flex;gap:24px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><div class="bar" style="height:14px"><i style="width:${100*f}%;background:var(--good)"></i></div>
-  <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers for this suite${p.reused?` (${p.reused} from earlier runs)`:""} · run #${r.run_id} started ${ago(r.started_at)} · last answer ${ago(p.last)} · score so far ${pct(p.score)}</div></div></div>
+  <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers for ${esc(r.suite)}${runPart(r)}${p.reused?` (${p.reused} from earlier runs)`:""} · run #${r.run_id} started ${ago(r.started_at)} · last answer ${ago(p.last)}</div></div></div>
+  ${runStats(r)}
   <table style="margin-top:10px"><tr><th>task</th><th class="n">rep</th><th class="n">tokens</th><th class="n">tok/s</th><th class="n">time</th><th class="n">power</th><th class="n">score</th><th>when</th></tr>
   ${r.recent.map(x=>`<tr${x.run_id!=r.run_id?` style="opacity:.6" title="Answered by run #${x.run_id}; this run reuses it"`:""}><td>${esc(x.task_id)}</td><td class="n">${x.rep}</td><td class="n">${fmt(x.gen_tokens)}</td><td class="n">${fmt(x.gen_tps,1)}</td><td class="n">${dur(x.wall_s)}</td><td class="n">${x.gpu_power_avg_w?fmt(x.gpu_power_avg_w)+" W":"–"}</td>
   <td class="n" style="color:${x.score==null?"":x.score>=1?"var(--good)":x.score>0?"var(--warn)":"var(--bad)"}">${x.status!="ok"?"error":pct(x.score)}</td><td class="muted">${ago(x.started_at)}${x.run_id!=r.run_id?` · run #${x.run_id}`:""}</td></tr>`).join("")}</table></div>`}
+ h+=procs;
  if(m.log)h+=card(`Latest queue run log: ${esc(m.log.file)} (updated ${dur(m.log.age_s)} ago)`,`<pre data-keep="log">${esc(m.log.steps.join("\n"))}\n…\n${esc(m.log.tail.join("\n"))}</pre>`,"margin-top:16px");
  /* keep scroll positions across the 5 s refresh; logs follow the newest line unless you scrolled up */
  const keep={};document.querySelectorAll("#live pre[data-keep]").forEach(e=>keep[e.dataset.keep]={top:e.scrollTop,bottom:e.scrollHeight-e.scrollTop-e.clientHeight<8});
@@ -246,7 +265,7 @@ async function loadBoard(){const g=++boardGen,ss=await api("/api/suites");if(g!=
  <div class="grid g2">${card("Score",hbars(R.filter(r=>r.score!=null).sort((a,b)=>b.score-a.score).map(r=>({k:r.config,v:r.score})),{max:1,fmtv:pct,color:(i,it)=>col(it.v).replace("--h1","--green")}))}
  ${card("Quality vs speed"+xsel(),scatter(d.rows.filter(r=>r.score!=null).map(r=>({k:r.config,y:r.score,x:{time:r.wall,solved:r.score?r.wall/r.score:null,tokens:r.tokens,tps:r.tps}[xmetric]}))))}</div>
  ${card("Leaderboard",`<table><tr>${cols.map(([k,l])=>`<th data-k="${k}" class="${k=="config"?"":"n"}">${l}${sortK==k?" ▾":""}</th>`).join("")}<th>model</th></tr>
- ${R.map((r,i)=>`<tr><td><b>${i+1}.</b> ${esc(r.config)}${r.imported?' <span class="tag">imported</span>':""}</td><td class="n">${pct(r.score)}</td><td class="n">${pct(r.pass)}</td><td class="n">${dur(r.wall)}</td><td class="n">${fmt(r.tps,1)}</td>
+ ${R.map((r,i)=>`<tr><td><b>${i+1}.</b> ${esc(r.config)}${r.imported?' <span class="tag">imported</span>':r.imported_answers?` <span class="tag">${r.imported_answers} imported</span>`:""}</td><td class="n">${pct(r.score)}</td><td class="n">${pct(r.pass)}</td><td class="n">${dur(r.wall)}</td><td class="n">${fmt(r.tps,1)}</td>
  <td class="n">${fmt(r.tokens)}</td><td class="n">${r.vram?fmt(r.vram/1024,1):"–"}</td><td class="n">${fmt(r.energy_j)}</td><td class="n" style="color:${r.answers<r.expected?"var(--warn)":""}">${r.answers}/${r.expected}</td><td class="muted">${dt(r.last)}</td>
  <td class="muted">${esc([r.model,r.quant,r.engine].filter(Boolean).join(" · "))}</td></tr>`).join("")}</table>`,"margin-top:16px")}`;
  if(d.categories.length>1){const cs=Object.keys(d.heat);h+=card("Score by category",`<table class="heat"><tr><th>config</th>${d.categories.map(c=>`<th>${c}</th>`).join("")}</tr>
@@ -314,7 +333,7 @@ function renderOverall(sel,graded){const cfgs=Object.keys(OV.configs).sort(),C_=
 
 /* ---- runs ---- */
 async function loadRuns(){const r=await api("/api/runs");if(r.error){$("#runs").innerHTML=`<p class="err">${esc(r.error)}</p>`;return}
- const own=r.filter(x=>!/imported/.test(x.config));
+ const own=r.filter(x=>!x.imported);
  let h=`<div class="grid g4">${kpi("Runs",fmt(r.length),`${own.length} on this desktop, ${r.length-own.length} imported`)}
  ${kpi("Running",fmt(r.filter(x=>x.state=="running").length))}${kpi("Stalled",fmt(r.filter(x=>x.state=="stalled").length),"marked running, no progress")}
  ${kpi("Answers in runs",fmt(r.reduce((a,x)=>a+(x.samples||0),0)))}</div>`;

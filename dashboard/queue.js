@@ -60,19 +60,16 @@ function qForm(q){if(QO)return;QO=q;
  const add=front=>{const b={suite:$("#qsuite").value,config:$("#qconfig").value,reps:+$("#qreps").value||null,notes:$("#qnotes").value,front};
   act("add",b,front?"Added at the front of the queue":"Added to the queue");$("#qnotes").value=""};
  $("#qadd").onclick=()=>add(false);$("#qfront").onclick=()=>add(true)}
-/* The running run, condensed from the Live tab's run card: progress, pace and the last few answers.
+/* The running run, condensed from the Live tab's run card: progress, the same stats row (runStats in index.html)
+   and the last few answers.
    The log stays one click away (Run log) for when something goes wrong. a = one entry of /api/live "active". */
 let logOpen=false;
 function runBody(a){if(!a)return `<div class="empty">Starting: no answers yet.</div>`;
- const p=a.progress,f=p.total?Math.min(1,p.done/p.total):0,own=a.recent.filter(x=>x.run_id==a.run_id&&x.status=="ok"),
-  avg=k=>{const v=own.map(x=>x[k]).filter(v=>v!=null);return v.length?v.reduce((s,x)=>s+x,0)/v.length:null},
-  w=avg("wall_s"),left=Math.max(0,p.total-p.done),pw=avg("gpu_power_avg_w"),
+ const p=a.progress,f=p.total?Math.min(1,p.done/p.total):0,
   sc=x=>x.status!="ok"?"var(--bad)":x.score==null?"var(--muted)":x.score>=1?"var(--good)":x.score>0?"var(--warn)":"var(--bad)";
- const part=a.collection&&a.collection!=a.suite?` (block of ${esc(a.collection)})`:"";
  return `<div class="bar" style="height:10px"><i style="width:${100*f}%;background:var(--good)"></i></div>
- <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers for ${esc(a.suite)}${part}${p.reused?` (${p.reused} from earlier runs)`:""} · run #${a.run_id} · last answer ${ago(p.last)}</div>
- <div class="dst">${[["score so far",pct(p.score)],["tok/s",fmt(avg("gen_tps"),1)],["per answer",dur(w)],["GPU power",pw?fmt(pw)+" W":"–"],["suite left",!left?"done":w!=null?"~"+dur(left*w):"–"]]
-  .map(([l,v])=>`<div><i>${l}</i><b>${v}</b></div>`).join("")}</div>
+ <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers for ${esc(a.suite)}${runPart(a)}${p.reused?` (${p.reused} from earlier runs)`:""} · run #${a.run_id} · last answer ${ago(p.last)}</div>
+ ${runStats(a)}
  <table style="margin-top:12px;table-layout:fixed"><tr><th style="width:auto">last answers</th><th class="n" style="width:58px">tok/s</th><th class="n" style="width:52px">time</th><th class="n" style="width:56px">score</th><th class="n" style="width:68px">when</th></tr>
  ${a.recent.slice(0,5).map(x=>`<tr${x.run_id!=a.run_id?` style="opacity:.6" title="Answered by run #${x.run_id}; this run reuses it"`:""}><td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(x.task_id)} · rep ${x.rep} · ${fmt(x.gen_tokens)} tokens">${esc(x.task_id)}${x.rep>1?` <span class="muted">rep ${x.rep}</span>`:""}</td><td class="n">${fmt(x.gen_tps,1)}</td><td class="n">${dur(x.wall_s)}</td>
   <td class="n" style="color:${sc(x)}">${x.status!="ok"?"error":pct(x.score)}</td><td class="n muted">${ago(x.started_at)}</td></tr>`).join("")}</table>
