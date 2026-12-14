@@ -62,6 +62,14 @@ JOIN v_grade_latest g ON g.id = (
   WHERE g2.sample_id = s.id AND j.key IS NOT NULL ORDER BY j.key LIMIT 1)""",
     "fact_answer": """
 SELECT s.id AS sample_id, s.run_id, r.suite, r.collection, r.suite_version_id, s.config_id, c.name AS config, ci.model_id,
+       COALESCE(ci.imported, 0) AS imported,
+       -- one config name can hold answers from several exact setups (imported rows, older builds): is_newest marks
+       -- the newest ok answer per question version, params and rep; leaderboards and reports count only those
+       (s.status = 'ok' AND NOT EXISTS (SELECT 1 FROM sample s2 JOIN config c2 ON c2.id = s2.config_id
+          WHERE c2.name = c.name AND s2.task_version_id = s.task_version_id AND s2.params_hash = s.params_hash
+            AND s2.rep = s.rep AND s2.status = 'ok' AND s2.id <> s.id
+            AND (COALESCE(s2.started_at, 0) > COALESCE(s.started_at, 0)
+                 OR (COALESCE(s2.started_at, 0) = COALESCE(s.started_at, 0) AND s2.id > s.id)))) AS is_newest,
        r.environment_id, s.task_version_id, tv.task_id, t.category, s.rep, s.params_hash, s.status, s.error, s.structured,
        date(s.started_at, 'unixepoch', 'localtime') AS day, s.started_at, s.wall_s,
        s.prompt_tokens, s.gen_tokens, s.prompt_tps, s.gen_tps, s.finish_reason,
@@ -87,12 +95,14 @@ SELECT g.id AS grade_id, g.sample_id, s.run_id, s.config_id, s.task_version_id, 
        g.details
 FROM grade g JOIN sample s ON s.id = g.sample_id JOIN task_version tv ON tv.id = s.task_version_id""",
     "fact_run": """
-SELECT r.id AS run_id, r.suite, r.collection, r.suite_version_id, r.config_id, c.name AS config, r.environment_id, r.params_hash,
+SELECT r.id AS run_id, r.suite, r.collection, r.suite_version_id, r.config_id, c.name AS config,
+       COALESCE(ci.imported, 0) AS imported, r.environment_id, r.params_hash,
        r.status, r.evalkit_commit, r.notes, date(r.started_at, 'unixepoch', 'localtime') AS day, r.started_at,
        r.finished_at, r.finished_at - r.started_at AS duration_s, r.load_s,
        COUNT(s.id) AS samples, SUM(s.status = 'ok') AS samples_ok, SUM(s.gen_tokens) AS gen_tokens,
        SUM(s.gpu_energy_j) AS gpu_energy_j, MAX(s.vram_peak_mib) AS vram_peak_mib
-FROM run r JOIN config c ON c.id = r.config_id LEFT JOIN sample s ON s.run_id = r.id
+FROM run r JOIN config c ON c.id = r.config_id LEFT JOIN config_info ci ON ci.config_id = c.id
+LEFT JOIN sample s ON s.run_id = r.id
 GROUP BY r.id""",
 }
 
