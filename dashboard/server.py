@@ -323,12 +323,20 @@ def runs(limit=200):
 def live():
     act = [r for r in runs(30) if r["state"] == "running"]
     for r in act:
-        sv, tids, ans = suite_answers(r["suite"])
-        done = sum(1 for a in ans if a["config"] == r["config"])
-        r["progress"] = {"done": done, "total": (sv.get("expected") or len(tids) * sv["reps"]) if sv else 0}
-        r["recent"] = rows("SELECT task_id, rep, status, gen_tokens, gen_tps, wall_s, score, passed, started_at,"
-                           " gpu_power_avg_w FROM fact_answer WHERE run_id=? ORDER BY sample_id DESC LIMIT 15",
-                           (r["run_id"],))
+        sv, tids, ans = suite_answers(r["suite"], ", f.sample_id, f.run_id, f.status, f.gpu_power_avg_w")
+        # a resumed run reuses the answers earlier runs left: show them as if it were one continuous run
+        kept = [a for a in ans if a["config_id"] == r["config_id"]]
+        own = rows("SELECT sample_id, run_id, task_id, rep, status, gen_tokens, gen_tps, wall_s, score, passed,"
+                   " started_at, gpu_power_avg_w FROM fact_answer WHERE run_id=?", (r["run_id"],))
+        seen = {a["sample_id"] for a in kept}
+        allx = kept + [a for a in own if a["sample_id"] not in seen]   # this run's errors too, as before
+        allx.sort(key=lambda a: a["started_at"] or 0, reverse=True)
+        graded = [a["score"] for a in kept if a["score"] is not None]
+        r["progress"] = {"done": len(kept), "total": (sv.get("expected") or len(tids) * sv["reps"]) if sv else 0,
+                         "reused": sum(1 for a in kept if a["run_id"] != r["run_id"]),
+                         "score": mean(graded), "last": allx[0]["started_at"] if allx else None}
+        r["recent"] = [{k: a.get(k) for k in ("run_id", "task_id", "rep", "status", "gen_tokens", "gen_tps", "wall_s",
+                                              "score", "passed", "started_at", "gpu_power_avg_w")} for a in allx[:15]]
     return {"active": act, "machine": machine()}
 
 
