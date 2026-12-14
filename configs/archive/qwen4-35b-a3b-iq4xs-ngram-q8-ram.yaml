@@ -1,4 +1,5 @@
 description: Qwen4-35B-A3B UD-IQ4_XS, Q8_0 n-gram table in RAM
+archived: "replaced by qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram (explore qwen4-35b-a3b run 1, 2026-12-14): as fast, 9.5 GiB more RAM held, and it changes the predictions (KL 0.024): a quality question, not a speed gain"
 info: {model: qwen4-35b-a3b, quant: UD-IQ4_XS, variant: n-gram table Q8_0 in RAM}   # descriptive only, not part of the config's identity
 endpoint:
   type: llama-server

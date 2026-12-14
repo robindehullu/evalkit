@@ -109,8 +109,9 @@ def main(argv=None):
                 print(f"{name:24} {len(rs['task_ids']):3} tasks x {rs['reps']} reps  params {rs['params_hash']}  "
                       f"{s.get('description', '')}")
         elif a.what == "configs":
-            for name, c in configs.load_all(R).items():
-                print(f"{name:24} {c['endpoint']['type']:13} {c.get('description', '')}")
+            for name, c in sorted(configs.load_all(R).items(),
+                                  key=lambda kv: (kv[1]["status"] == "archived", (kv[1].get("info") or {}).get("model") or "", kv[0])):
+                print(f"{name:44} {c['status']:9} {c['endpoint']['type']:13} {c.get('description', '')}")
         else:
             for x in con.execute("SELECT r.id, r.suite, r.collection, c.name, r.status, datetime(r.started_at,'unixepoch','localtime') t,"
                                  " (SELECT COUNT(*) FROM sample WHERE run_id=r.id) n FROM run r JOIN config_version cv ON cv.id=r.config_version_id JOIN config c ON c.id=cv.config_id"

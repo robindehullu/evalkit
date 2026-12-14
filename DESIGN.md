@@ -69,7 +69,14 @@ RAM within noise, same answers) and candidates another beats on speed or RAM wit
 later rounds measure only the contenders. Exclusions can name a group, for an option that matters for one size
 only. A run is identified by its probe settings and group bases and candidates by their setup, so editing the axes
 of a running study keeps its measurements. What studies have taught us, and the traps in the measurements:
-`explore/LEARNINGS.md`; read it before writing a study. Quality is judged on next-token distributions, not greedy answers (one
+`explore/LEARNINGS.md`; read it before writing a study.
+
+Config roles. Each model variant (model + quant, from `info`) has one preferred config: the setup to use, marked
+`preferred: "<why, and the evidence>"` in its yaml (usually the pick of an exploration study). Setups it beat move
+to `configs/archive/` with an `archived: "<why, what replaced it>"` note: they keep their name, versions and answers
+and still link to their model, for reference and traceability, but the queue refuses them and the dashboard hides
+them unless asked. Configs that are neither are `active` (a model with one setup, or not compared yet). `config.status`
+/ `status_note` mirror this; `evalkit lint` checks one preferred config per variant and a note on every archived one. Quality is judged on next-token distributions, not greedy answers (one
 rounding difference changes every word after it): each candidate reads the same fixed text and its top-k
 probabilities at 256 positions are compared with the reference's (mean KL divergence, share of the same top token;
 `kl_*` probe settings). A KL above `kl_max` marks the candidate DIFFER; `evalkit explore <study> --quality` measures

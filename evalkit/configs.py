@@ -41,12 +41,22 @@ def expand(x):
     return x
 
 
-def load_all(root: Path) -> dict:
+def load_all(root: Path, archived: bool = True) -> dict:
+    """Every config by name, with its role in c["status"]:
+    - preferred: the setup to use for its model variant (model + quant), chosen with the evidence its `preferred:`
+      note names (an exploration study, a comparison run);
+    - archived: configs/archive/<name>.yaml, kept with all its answers for reference and traceability, but not
+      queued or shown by default; its `archived:` note says why and what replaced it;
+    - active: everything else (models that have only one setup, or have not been compared yet)."""
     out = {}
-    for f in sorted((root / "configs").glob("*.yaml")):
-        c = yaml.safe_load(f.read_text())
-        c.setdefault("name", f.stem)
-        out[c["name"]] = c
+    for d, arch in ((root / "configs", False), (root / "configs" / "archive", True)):
+        if arch and not archived:
+            continue
+        for f in sorted(d.glob("*.yaml")):
+            c = yaml.safe_load(f.read_text())
+            c.setdefault("name", f.stem)
+            c["status"] = "archived" if arch else "preferred" if c.get("preferred") else "active"
+            out[c["name"]] = c
     return out
 
 

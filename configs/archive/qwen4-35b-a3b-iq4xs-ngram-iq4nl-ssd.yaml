@@ -1,4 +1,5 @@
 description: Qwen4-35B-A3B UD-IQ4_XS, IQ4_NL n-gram table read from SSD
+archived: "replaced by qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram (explore qwen4-35b-a3b run 1, 2026-12-14): same predictions, 4% slower, 10 GiB less RAM held. The setup to revive when the RAM is needed for something else"
 info: {model: qwen4-35b-a3b, quant: UD-IQ4_XS, variant: n-gram table IQ4_NL read from SSD}   # descriptive only, not part of the config's identity
 endpoint:
   type: llama-server

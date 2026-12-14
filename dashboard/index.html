@@ -287,7 +287,7 @@ function setBoard(h){const sc=[...document.querySelectorAll('#board div[style*="
  $("#board").innerHTML=h;document.querySelectorAll('#board div[style*="overflow:auto"]').forEach((e,i)=>{if(sc[i])[e.scrollLeft,e.scrollTop]=sc[i]})}
 /* answers are graded and saved one by one during a run, so the board refreshes itself every 15 s while it is open;
    it waits while a dropdown on it has focus so an open menu is not closed under the cursor */
-let boardBusy=false,boardGen=0;  /* boardGen: a load that a newer one overtook (suite switched meanwhile) draws nothing */
+let boardBusy=false,boardGen=0,showArch=false;  /* showArch: list archived configs (kept for reference) too */  /* boardGen: a load that a newer one overtook (suite switched meanwhile) draws nothing */
 async function refreshBoard(){if(tab!="board"||document.hidden||boardBusy||document.activeElement?.closest?.("#board select"))return;
  boardBusy=true;try{await loadBoard()}finally{boardBusy=false}}
 async function loadBoard(){const g=++boardGen,ss=await api("/api/suites");if(g!=boardGen)return;suite=suite||"__all";
@@ -296,13 +296,14 @@ async function loadBoard(){const g=++boardGen,ss=await api("/api/suites");if(g!=
  const d=await api("/api/leaderboard?suite="+encodeURIComponent(suite));if(g!=boardGen)return;
  if(d.error){setBoard(sel+`<p class="err">${esc(d.error)}</p>`);return}
  const desc=(ss.find(s=>s.name==suite)||{}).description||"";
+ const nArch=d.rows.filter(r=>r.status=="archived").length;d.rows=d.rows.filter(r=>showArch||r.status!="archived");
  const R=[...d.rows].sort((a,b)=>sortK=="config"?a.config.localeCompare(b.config):(b[sortK]??-1)-(a[sortK]??-1));
  const cols=[["config","config"],["score","score"],["pass","pass"],["wall","s/question"],["tps","tok/s"],["tokens","tokens/answer"],["vram","VRAM GiB"],["energy_j","J/answer"],["answers","answers"],["last","last"]];
- let h=`<div style="display:flex;gap:12px;align-items:center;margin-bottom:14px">${sel}<span class="muted">${esc(desc)}</span></div>
+ let h=`<div style="display:flex;gap:12px;align-items:center;margin-bottom:14px">${sel}<span class="muted">${esc(desc)}</span>${nArch?`<button id="arch" class="pill done" style="border:0;cursor:pointer;padding:6px 12px">${showArch?"Hide":"Show"} ${nArch} archived config${nArch>1?"s":""}</button>`:""}</div>
  <div class="grid g2">${card("Score",hbars(R.filter(r=>r.score!=null).sort((a,b)=>b.score-a.score).map(r=>({k:r.config,v:r.score})),{max:1,fmtv:pct,color:(i,it)=>col(it.v).replace("--h1","--green")}))}
  ${card("Quality vs speed"+xsel(),scatter(d.rows.filter(r=>r.score!=null).map(r=>({k:r.config,y:r.score,x:{time:r.wall,solved:r.score?r.wall/r.score:null,tokens:r.tokens,tps:r.tps}[xmetric]}))))}</div>
  ${card("Leaderboard",`<table><tr>${cols.map(([k,l])=>`<th data-k="${k}" class="${k=="config"?"":"n"}">${l}${sortK==k?" ▾":""}</th>`).join("")}<th>model</th></tr>
- ${R.map((r,i)=>`<tr><td><b>${i+1}.</b> ${esc(r.config)}${r.imported?' <span class="tag">imported</span>':r.imported_answers?` <span class="tag">${r.imported_answers} imported</span>`:""}</td><td class="n">${pct(r.score)}</td><td class="n">${pct(r.pass)}</td><td class="n">${dur(r.wall)}</td><td class="n">${fmt(r.tps,1)}</td>
+ ${R.map((r,i)=>`<tr><td><b>${i+1}.</b> ${esc(r.config)}${r.status=="preferred"?' <span class="tag" title="the preferred setup of this model variant">preferred</span>':r.status=="archived"?' <span class="tag" title="archived: kept for reference">archived</span>':""}${r.imported?' <span class="tag">imported</span>':r.imported_answers?` <span class="tag">${r.imported_answers} imported</span>`:""}</td><td class="n">${pct(r.score)}</td><td class="n">${pct(r.pass)}</td><td class="n">${dur(r.wall)}</td><td class="n">${fmt(r.tps,1)}</td>
  <td class="n">${fmt(r.tokens)}</td><td class="n">${r.vram?fmt(r.vram/1024,1):"–"}</td><td class="n">${fmt(r.energy_j)}</td><td class="n" style="color:${r.answers<r.expected?"var(--warn)":""}">${r.answers}/${r.expected}</td><td class="muted">${dt(r.last)}</td>
  <td class="muted">${esc([r.model,r.quant,r.engine].filter(Boolean).join(" · "))}</td></tr>`).join("")}</table>`,"margin-top:16px")}`;
  if(d.categories.length>1){const cs=Object.keys(d.heat);h+=card("Score by category",`<table class="heat"><tr><th>config</th>${d.categories.map(c=>`<th>${c}</th>`).join("")}</tr>
@@ -312,7 +313,8 @@ async function loadBoard(){const g=++boardGen,ss=await api("/api/suites");if(g!=
  ${d.tasks.map(t=>`<tr><td style="text-align:left">${esc(t.task_id)}</td><td>${pct(t.mean)}</td>${cfgs.map(c=>`<td style="background:${col(t.by[c])}">${pct(t.by[c])}</td>`).join("")}</tr>`).join("")}</table></div>`,"margin-top:16px");
  setBoard(h);$("#suitesel").onchange=e=>{suite=e.target.value;loadBoard()};
  document.querySelectorAll(".xsel").forEach(x=>x.onchange=e=>{xmetric=e.target.value;loadBoard()});
- document.querySelectorAll("#board th[data-k]").forEach(th=>th.onclick=()=>{sortK=th.dataset.k;loadBoard()})}
+ document.querySelectorAll("#board th[data-k]").forEach(th=>th.onclick=()=>{sortK=th.dataset.k;loadBoard()});
+ if($("#arch"))$("#arch").onclick=()=>{showArch=!showArch;loadBoard()}}
 
 /* ---- combined leaderboard ----
  A question counts only if every selected model has a graded answer to it (same task, same generation settings),
@@ -326,7 +328,7 @@ async function loadOverall(sel,g){const o=await api("/api/overall");if(g!=boardG
  if(autoS||!selS)selS=new Set(graded.map(s=>s.name));if(autoC||!selC)selC=bestSet();renderOverall(sel,graded)}
 /* the widest fair comparison: the set of models with the most (models x shared questions); every subset is tried
    up to 14 models, beyond that models with the least coverage are dropped first */
-function bestSet(){const cs=Object.keys(OV.configs),pool=OV.items.filter(i=>i.suites.some(s=>selS.has(s)));
+function bestSet(){const cs=Object.keys(OV.configs).filter(c=>OV.configs[c].status!="archived"),pool=OV.items.filter(i=>i.suites.some(s=>selS.has(s)));
  const val=sub=>sub.length<2?0:sub.length*pool.filter(i=>sub.every(c=>i.scores[c]!=null)).length;
  let best=cs,bv=val(cs);
  if(cs.length<=14){for(let m=1;m<1<<cs.length;m++){const sub=cs.filter((c,i)=>m>>i&1),v=val(sub);if(v>bv||(v==bv&&sub.length>best.length)){bv=v;best=sub}}}
@@ -356,7 +358,7 @@ function renderOverall(sel,graded){const cfgs=Object.keys(OV.configs).sort(),C_=
  h+=`<div class="grid g2">${card("Combined score",hbars(res.filter(r=>r.sc!=null).map(r=>({k:r.c,v:r.sc})),{max:1,fmtv:pct,color:(i,it)=>col(it.v).replace("--h1","--green")}))}
  ${card("Quality vs speed, on the shared questions"+xsel(),scatter(res.filter(r=>r.sc!=null).map(r=>({k:r.c,y:r.sc,x:{time:r.wall,solved:r.sc?r.wall/r.sc:null,tokens:r.tok,tps:OV.configs[r.c].tps}[xmetric]}))))}</div>`;
  h+=card("Combined leaderboard",`<table class="heat"><tr><th style="text-align:left">config</th><th>score</th>${cats.map(k=>`<th>${k}</th>`).join("")}<th>s/question</th><th>tokens/answer</th><th>tok/s</th><th title="questions with every rep graded / questions in the ticked suites">answered</th></tr>
- ${res.map((r,i)=>`<tr><td style="text-align:left"><b>${i+1}.</b> ${esc(r.c)}${OV.configs[r.c].imported?' <span class="tag">imported</span>':""}</td><td style="background:${col(r.sc)}"><b>${pct(r.sc)}</b></td>
+ ${res.map((r,i)=>`<tr><td style="text-align:left"><b>${i+1}.</b> ${esc(r.c)}${OV.configs[r.c].imported?' <span class="tag">imported</span>':""}${OV.configs[r.c].status=="preferred"?' <span class="tag" title="the preferred setup of this model variant">preferred</span>':OV.configs[r.c].status=="archived"?' <span class="tag" title="archived: kept for reference">archived</span>':""}</td><td style="background:${col(r.sc)}"><b>${pct(r.sc)}</b></td>
  ${cats.map(k=>`<td style="background:${col(r.catm[k])}">${pct(r.catm[k])}</td>`).join("")}<td>${dur(r.wall)}</td><td>${fmt(r.tok)}</td><td>${fmt(OV.configs[r.c].tps,1)}</td><td class="muted" title="${r.reps}/${needAll} answers graded (questions × reps)">${r.done}/${pool.length}</td></tr>`).join("")}</table>`,"margin-top:16px");
  h+=card("Coverage: share of each suite's answers (questions × reps) that are graded (tick to include)",`<div style="overflow:auto"><table class="heat"><tr><th style="text-align:left">model \\ suite</th>
  ${graded.map(s=>`<th><label title="${esc(s.description||"")}"><input type="checkbox" data-s="${s.name}" ${selS.has(s.name)?"checked":""}> ${s.name}</label></th>`).join("")}</tr>

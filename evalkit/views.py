@@ -16,7 +16,7 @@ SELECT c.id AS config_id, c.name AS config, cv.id AS current_version_id, cv.vers
        (SELECT COUNT(*) FROM config_version v WHERE v.config_id = c.id) AS versions,
        ci.quant, ci.variant, ci.engine, ci.engine_build, ci.context,
        m.model_id, m.model, m.family, m.developer, m.architecture, m.params_b, m.active_params_b, m.license,
-       c.created_at AS config_created_at
+       c.status AS config_status, c.status_note AS config_status_note, c.created_at AS config_created_at
 FROM config c
 LEFT JOIN config_version cv ON cv.id = (SELECT v.id FROM config_version v WHERE v.config_id = c.id
                                         ORDER BY COALESCE(v.is_current, 1) DESC, v.version DESC LIMIT 1)
@@ -28,7 +28,7 @@ SELECT cv.id AS config_version_id, cv.config_id, c.name AS config, cv.version AS
        ci.engine_build, ci.context, ci.imported, json_extract(cv.spec, '$.endpoint.type') AS endpoint_type,
        COALESCE(ci.sampling, json_extract(cv.spec, '$.sampling')) AS sampling, json_extract(cv.spec, '$.argv') AS argv,
        m.model_id, m.model, m.family, m.developer, m.architecture, m.params_b, m.active_params_b, m.license,
-       cv.created_at AS config_version_created_at
+       c.status AS config_status, cv.created_at AS config_version_created_at
 FROM config_version cv JOIN config c ON c.id = cv.config_id
 LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id LEFT JOIN dim_model m ON m.model_id = ci.model_id""",
     "dim_task": """

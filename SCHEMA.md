@@ -33,7 +33,7 @@ erDiagram
 | `fact_grade` | one grade | sample, grader + version, judge model, score, passed, details, `is_latest` |
 | `fact_run` | one run | suite version, config and config version, environment, duration, load time, samples (`samples_ok` still counted, `samples_replaced` superseded/invalid, `samples_failed` error), tokens, energy, VRAM peak |
 | `dim_model` | model | family, developer (+ country), architecture, total/active params, context, modalities, license |
-| `dim_config` | config (one per `configs/<name>.yaml`) | current version, number of versions, and the current version's model, quant, variant, engine + build, context |
+| `dim_config` | config (one per `configs/<name>.yaml`) | current version, number of versions, status (preferred / archived / active) and its note, and the current version's model, quant, variant, engine + build, context |
 | `dim_config_version` | one exact setup of a config (v1, v2 ...) | config, version, is_current, model, quant, variant, engine + build, context, sampling, argv, imported or not |
 | `dim_task` / `dim_task_version` | question / one version of it | category, title, old name (`aka`), prompt, reference answer, grader spec, harness |
 | `dim_suite_version` | exact question set | suite, version, description, reps, generation params, number of questions |

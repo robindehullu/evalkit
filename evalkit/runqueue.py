@@ -93,6 +93,9 @@ def add(suite, config, reps=None, notes=None, front=False, estimate=None):
     if suite not in names("suites"):
         raise ValueError(f"unknown suite {suite!r}")
     if config not in names("configs"):
+        if (ROOT / "configs" / "archive" / f"{config}.yaml").exists():
+            raise ValueError(f"config {config!r} is archived (configs/archive/): kept for reference only;"
+                             " move it back to configs/ to run it again")
         raise ValueError(f"unknown config {config!r}")
     if reps is not None and not (1 <= int(reps) <= 20):
         raise ValueError("reps must be 1-20")

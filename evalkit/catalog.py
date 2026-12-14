@@ -85,6 +85,8 @@ def sync_configs(con, root: Path):
         if h:
             con.execute("UPDATE config_version SET is_current = (hash = ?)"
                         " WHERE config_id = (SELECT id FROM config WHERE name = ?)", (h, name))
+        con.execute("UPDATE config SET status=?, status_note=? WHERE name=?",
+                    (c["status"], c.get("preferred") or c.get("archived"), name))
         for r in con.execute("SELECT cv.id, cv.spec FROM config_version cv JOIN config c ON c.id = cv.config_id"
                              " WHERE c.name=?", (name,)).fetchall():
             set_config_info(con, r["id"], c.get("info") or {}, json.loads(r["spec"]))

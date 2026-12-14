@@ -1,9 +1,12 @@
-description: Qwen4-35B-A3B UD-Q4_K_XL, IQ4_NL n-gram table in RAM
-info: {model: qwen4-35b-a3b, quant: UD-Q4_K_XL, variant: n-gram table IQ4_NL in RAM}   # descriptive only, not part of the config's identity
+description: Qwen4-35B-A3B UD-Q4_K_XL, IQ4_NL n-gram table in RAM, 4 GiB expert cache
+preferred: "explore qwen4-35b-a3b run 1, 2026-12-14: the 4 GiB expert cache makes it 16% faster (116 vs 98 tok/s) with predictions within rounding (KL 0.0006), at 37 GiB RAM held and 23.3 GB VRAM. Table on SSD + 4 GiB cache: 3% slower, 10 GiB less RAM. Q8_0 table: changes predictions (KL 0.010)"
+info: {model: qwen4-35b-a3b, quant: UD-Q4_K_XL, variant: n-gram table IQ4_NL in RAM + 4 GiB expert cache}   # descriptive only, not part of the config's identity
 endpoint:
   type: llama-server
   binary: ~/src/llama-serve/build/bin/llama-server
   model: ~/models/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
   port: 5910
-  args: ["--mmproj", "~/models/mmproj-Qwen4-35B-A3B-F16.gguf", "-c", "131072", "-ngl", "auto", "--parallel", "1", "--flash-attn", "auto", "--jinja", "--load-mode", "mmap", "--spec-type", "draft-mtp", "--spec-draft-n-max", "2", "--lazy-mode", "off"]
+  # 108k context and the vision projector on CPU (as for IQ4_XS), then a 4 GiB GPU cache for the experts that
+  # still sit in RAM: the exploration study's measured argv, in its order
+  args: ["--mmproj", "~/models/mmproj-Qwen4-35B-A3B-F16.gguf", "-c", "110592", "-ngl", "auto", "--parallel", "1", "--flash-attn", "auto", "--jinja", "--load-mode", "mmap", "--spec-type", "draft-mtp", "--spec-draft-n-max", "2", "--lazy-mode", "off", "--no-mmproj-offload", "--moe-cache-mib", "4096"]
 sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}
