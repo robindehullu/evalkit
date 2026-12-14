@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS explore_run (
 CREATE TABLE IF NOT EXISTS explore_candidate (   -- one combination of the study's options for one group
   id INTEGER PRIMARY KEY, explore_run_id INTEGER NOT NULL REFERENCES explore_run(id), grp TEXT NOT NULL,
   name TEXT NOT NULL, axes TEXT, is_reference INTEGER NOT NULL DEFAULT 0, base_config TEXT, hash TEXT, spec TEXT,
+  out_after_round INTEGER, out_reason TEXT,   -- racing: the round after which it stopped, and why
   UNIQUE(explore_run_id, grp, name)
 );
 CREATE TABLE IF NOT EXISTS explore_measure (     -- one probe of one candidate in one round
@@ -286,6 +287,7 @@ def config_hash(spec: dict) -> str:
 NEW_COLUMNS = {
     "run": [("suite_version_id", "INTEGER REFERENCES suite_version(id)"), ("collection", "TEXT")],
     "suite": [("kind", "TEXT NOT NULL DEFAULT 'suite'")],
+    "explore_candidate": [("out_after_round", "INTEGER"), ("out_reason", "TEXT")],   # racing (evalkit/explore.py)
     "sample": [("gpu_power_avg_w", "REAL"), ("gpu_power_peak_w", "REAL"), ("gpu_energy_j", "REAL"),
                ("gpu_temp_peak_c", "INTEGER"), ("gpu_util_avg_pct", "REAL"), ("gpu_clock_avg_mhz", "REAL"),
                ("cpu_util_avg_pct", "REAL"), ("ram_used_peak_mib", "INTEGER"),

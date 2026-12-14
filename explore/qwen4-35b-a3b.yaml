@@ -18,6 +18,11 @@ axes:
     4g: {set: {--moe-cache-mib: "4096"}}
 exclude:
   - {table: q8-ram, moe_cache: 4g}
+  # IQ4_XS keeps every expert on the GPU (since -c 110592 and the vision projector on CPU), so an expert cache has
+  # nothing to hold: round 1 on 2026-12-14 gave the same speed, VRAM and answers with 0, 2 and 4 GiB. Q4_K_XL is
+  # ~4 GB bigger, part of its experts sit in RAM, and the cache is what it is for there (+15% in the quick test).
+  - {group: iq4xs, moe_cache: 2g}
+  - {group: iq4xs, moe_cache: 4g}
 reference: {table: nl-ram, moe_cache: none}
 rounds: 2
 probe: {decode_tokens: 1024, long_tokens: 4096, reps: 2, depths: [4096, 16384, 32768, 65536], cold: true}

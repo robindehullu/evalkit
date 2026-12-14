@@ -15,7 +15,10 @@ compared only within their group. For each candidate, in every round:
      files, reclaimable), system RAM in use, model-file residency
 
 Rounds interleave the candidates (round 2 runs them in reverse order) so drift such as heat or other load does not
-favour one candidate. Greedy answers are compared with the group's reference candidate: options that only move
+favour one candidate. Studies race (`race: true`, the default): after each round, candidates that cannot win stop.
+A candidate that matches a simpler one (fewer options changed from the reference) on speed and RAM within noise,
+with the same answers, is a duplicate; one that another candidate beats on speed or RAM without losing on the other
+is dominated. Only the rest, the reference always among them, run the next round. Greedy answers are compared with the group's reference candidate: options that only move
 data (where a table lives, a cache) should give the same text; a candidate that changes answers is flagged, and
 speed alone cannot pick it (run a quality suite first).
 
@@ -36,8 +39,10 @@ explore/<name>.yaml
       none: {remove: [--moe-cache-mib]}
       2g: {set: {--moe-cache-mib: "2048"}}
   reference: {table: nl-ram, moe_cache: none}   # answers are compared with this candidate of each group
-  exclude: [{table: nl-ssd, moe_cache: 2g}]      # optional: combinations to skip
+  exclude: [{table: nl-ssd, moe_cache: 2g}]      # optional: combinations to skip; `group: iq4xs` in an entry
+                                                 # limits it to that group (an axis that matters for one size only)
   rounds: 2
+  race: true                    # default; false runs every candidate every round
   probe: {decode_tokens: 1024, long_tokens: 4096, reps: 2, depths: [4096, 16384, 32768], cold: true}
 
 Changes to a config's server arguments: `set` {flag: value} replaces the flag's value or adds the flag (value null
@@ -109,8 +114,9 @@ def candidates(study: dict, cfgs: dict) -> list[dict]:
     axes = study.get("axes") or {}
     names = list(axes)
     combos = [dict(zip(names, vals)) for vals in itertools.product(*(list(axes[a]) for a in names))] or [{}]
-    combos = [c for c in combos
-              if not any(all(str(c.get(k)) == str(v) for k, v in ex.items()) for ex in study.get("exclude") or [])]
+    def excluded(group, c):
+        return any(all(str({**c, "group": group}.get(k)) == str(v) for k, v in ex.items())
+                   for ex in study.get("exclude") or [])
     ref = {k: str(v) for k, v in (study.get("reference") or {}).items()}
     out = []
     for group, g in study["groups"].items():
@@ -120,7 +126,7 @@ def candidates(study: dict, cfgs: dict) -> list[dict]:
         ep = base["endpoint"]
         if ep.get("type") != "llama-server":
             raise ValueError(f"group {group}: base {g['base']} is not a llama-server config (evalkit must start it)")
-        for c in combos:
+        for c in (c for c in combos if not excluded(group, c)):
             cfg = json.loads(json.dumps(base))
             e = cfg["endpoint"]
             for ch in [g.get("change")] + [axes[a][v] for a, v in c.items()]:
@@ -382,9 +388,13 @@ def _ctx(spec):
 
 # ---------- a study ----------
 
-def study_hash(study, cands, root):
-    return db.sha({"study": {k: v for k, v in study.items() if k not in ("description", "name")},
-                   "argv": [(c["group"], c["name"], c["cfg"]["endpoint"]) for c in cands]})
+def study_hash(study, params):
+    """What makes measurements comparable: the probe settings and each group's base setup. Axes, exclusions,
+    rounds and racing are left out, so changing them continues the same run: candidates are matched by their
+    setup (config hash), so a measured setup is never run again under a new name, and setups no longer in the
+    study file are reported as dropped."""
+    return db.sha({"probe": params,
+                   "groups": {g: {"base": v["base"], "change": v.get("change")} for g, v in study["groups"].items()}})
 
 
 def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=False, notes=None):
@@ -397,7 +407,7 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     cands = candidates(study, configs.load_all(root))
     if only:
         cands = [c for c in cands if c["group"] in only or f"{c['group']}/{c['name']}" in only]
-    h = study_hash(study, cands, root)
+    h = study_hash(study, params)
     units = [(r, c) for r in range(1, rounds + 1) for c in (cands if r % 2 else cands[::-1])]
     print(f"study {name}: {len(cands)} candidates in {len({c['group'] for c in cands})} groups x {rounds} rounds "
           f"= {len(units)} server starts (~{eta_s(len(units)) // 60} min)", flush=True)
@@ -409,6 +419,14 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     prev = None if new else con.execute(
         "SELECT id FROM explore_run WHERE study=? AND study_hash=? AND status!='done' ORDER BY id DESC LIMIT 1",
         (name, h)).fetchone()
+    if not prev and not new:   # a run started before this hash rule (2026-12-14): same probe and groups
+        for r in con.execute("SELECT id, spec FROM explore_run WHERE study=? AND status!='done' ORDER BY id DESC",
+                             (name,)).fetchall():
+            old = json.loads(r["spec"])
+            if study_hash(old, old.get("probe") or {}) == h:
+                con.execute("UPDATE explore_run SET study_hash=? WHERE id=?", (h, r["id"]))
+                prev = r
+                break
     if prev:
         run_id = prev["id"]
         con.execute("UPDATE explore_run SET status='running', finished_at=NULL WHERE id=?", (run_id,))
@@ -425,23 +443,49 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     ids = {}
     for c in cands:
         spec = configs.resolve(con, c["cfg"])
-        row = con.execute("SELECT id FROM explore_candidate WHERE explore_run_id=? AND grp=? AND name=?",
-                          (run_id, c["group"], c["name"])).fetchone()
+        h_cfg = db.config_hash(spec)
+        # the same setup measured before in this run, maybe under another name (an axis was dropped or renamed)
+        row = con.execute("SELECT id, name FROM explore_candidate WHERE explore_run_id=? AND grp=? AND hash=?",
+                          (run_id, c["group"], h_cfg)).fetchone()
+        if not row:   # the name is taken by a different setup: that one leaves the study under a new name
+            con.execute("UPDATE explore_candidate SET name = name || '@' || id WHERE explore_run_id=? AND grp=?"
+                        " AND name=?", (run_id, c["group"], c["name"]))
+        if row and row["name"] != c["name"]:
+            print(f"  {c['group']}/{row['name']} is now called {c['name']}: its measurements are kept", flush=True)
+        if row:
+            con.execute("UPDATE explore_candidate SET name=?, axes=?, is_reference=? WHERE id=?",
+                        (c["name"], db.jdump(c["axes"]), c["is_reference"], row["id"]))
         ids[(c["group"], c["name"])] = (row["id"] if row else con.execute(
             "INSERT INTO explore_candidate(explore_run_id, grp, name, axes, is_reference, base_config, hash, spec)"
             " VALUES (?,?,?,?,?,?,?,?)", (run_id, c["group"], c["name"], db.jdump(c["axes"]), c["is_reference"],
-                                          study["groups"][c["group"]]["base"], db.config_hash(spec), db.jdump(spec))).lastrowid,
+                                          study["groups"][c["group"]]["base"], h_cfg, db.jdump(spec))).lastrowid,
                                         spec)
+    # setups measured earlier that the study file no longer has: kept in the report, out of the race and the pick
+    keep = [cid for cid, _ in ids.values()]
+    for r in con.execute(f"SELECT id, grp, name FROM explore_candidate WHERE explore_run_id=? AND out_after_round IS NULL"
+                         f" AND id NOT IN ({','.join('?' * len(keep))})", (run_id, *keep)).fetchall():
+        done = con.execute("SELECT MAX(round) FROM explore_measure WHERE candidate_id=? AND probe='end'",
+                           (r["id"],)).fetchone()[0] or 0
+        con.execute("UPDATE explore_candidate SET out_after_round=?, out_reason=?, is_reference=0 WHERE id=?",
+                    (done, "dropped from the study file", r["id"]))
+        print(f"  {r['grp']}/{r['name']}: dropped from the study file (its {done} round(s) stay in the report)", flush=True)
     con.commit()
     hold = os.environ.get("EVALKIT_QUEUE_FILE")
     status = "interrupted"
     failed_in_a_row = 0
+    race, raced = study.get("race", True), set()
     try:
         for i, (rnd, c) in enumerate(units, 1):
             cid, spec = ids[(c["group"], c["name"])]
+            if race and rnd > 1 and rnd not in raced:
+                eliminate(con, run_id, rnd - 1)   # once per round boundary; decisions are stored
+                raced.add(rnd)
             if con.execute("SELECT 1 FROM explore_measure WHERE candidate_id=? AND round=? AND probe='end'",
                            (cid, rnd)).fetchone():
                 continue   # done in an earlier, interrupted invocation (failed rounds are tried again)
+            out = con.execute("SELECT out_after_round FROM explore_candidate WHERE id=?", (cid,)).fetchone()[0]
+            if out is not None and out < rnd:
+                continue
             if hold and _queue_on_hold(hold):
                 print("queue on hold: stopping between candidates", flush=True)
                 con.execute("UPDATE explore_run SET status='interrupted' WHERE id=?", (run_id,))
@@ -477,7 +521,90 @@ def eta_s(units: int) -> int:
 
 # ---------- report ----------
 
-TIE = 0.03   # decode speeds within 3% count as equal: then the candidate holding less RAM of its own wins
+TIE = 0.03          # speeds within 3% count as equal: then the candidate holding less RAM wins
+RAM_TOL = 0.05      # RAM within 5% (and at least RAM_TOL_MIB) counts as equal
+RAM_TOL_MIB = 512
+
+
+def speed(r):
+    """One speed per candidate: the median of its short-answer and long-answer decode speeds."""
+    return _med([r["decode_tps"], r["long_tps"]])
+
+
+def _ram_eq(a, b):
+    return abs(a - b) <= max(RAM_TOL_MIB, RAM_TOL * max(a, b))
+
+
+def _faster(a, b):     # a clearly faster than b
+    return speed(a) > speed(b) * (1 + TIE)
+
+
+def _no_slower(a, b):  # a not clearly slower than b
+    return speed(a) >= speed(b) * (1 - TIE)
+
+
+def dominates(a, b) -> bool:
+    """a is at least as good as b on speed and RAM held, and clearly better on one of them."""
+    ra, rb = a["ram_held_mib"] or 0, b["ram_held_mib"] or 0
+    return _no_slower(a, b) and (ra <= rb or _ram_eq(ra, rb)) and (_faster(a, b) or (ra < rb and not _ram_eq(ra, rb)))
+
+
+def equivalent(a, b) -> bool:
+    return (_no_slower(a, b) and _no_slower(b, a) and _ram_eq(a["ram_held_mib"] or 0, b["ram_held_mib"] or 0)
+            and not a["changes_answers"] and not b["changes_answers"])
+
+
+def versus(a, b) -> str:
+    """How a compares with b, in words: '3.6% slower, 10.2 GiB less RAM held'."""
+    sa, sb = speed(a), speed(b)
+    sp = ("as fast within noise" if _no_slower(a, b) and _no_slower(b, a) else
+          f"{sa / sb - 1:.1%} faster" if sa > sb else f"{1 - sa / sb:.1%} slower")
+    ra, rb = a["ram_held_mib"] or 0, b["ram_held_mib"] or 0
+    ram = ("same RAM within noise" if _ram_eq(ra, rb) else
+           f"{(rb - ra) / 1024:.1f} GiB less RAM held" if ra < rb else f"{(ra - rb) / 1024:.1f} GiB more RAM held")
+    return f"{sp}, {ram}"
+
+
+def _changed_axes(r, ref):
+    return sum(1 for k, v in r["axes"].items() if ref and str(ref["axes"].get(k)) != str(v))
+
+
+def eliminate(con, run_id: int, after_round: int):
+    """Racing, after a round: duplicates and dominated candidates stop; failed ones stop. Stored in
+    explore_candidate.out_after_round / out_reason, so a resumed study keeps the same decisions."""
+    s = summary(con, run_id, max_round=after_round)
+    for g, gs in s["groups"].items():
+        rows = [r for r in gs["rows"] if r["out_after_round"] is None]
+        ref = next((r for r in gs["rows"] if r["is_reference"]), None)
+        out = {}
+        for r in rows:
+            if not r["rounds"] or not speed(r):
+                err = (r["errors"] or ["no complete round"])[-1]
+                out[r["candidate_id"]] = f"failed: {err[:160]}"
+        alive = [r for r in rows if r["candidate_id"] not in out]
+        # duplicates: keep the simplest (fewest options changed from the reference), then the earliest
+        alive.sort(key=lambda r: (not r["is_reference"], _changed_axes(r, ref), r["candidate_id"]))
+        kept = []
+        for r in alive:
+            twin = next((k for k in kept if equivalent(k, r)), None)
+            if twin and not r["is_reference"]:
+                out[r["candidate_id"]] = f"same as {twin['name']} (speed and RAM within noise, same answers)"
+            else:
+                kept.append(r)
+        # dominated: only candidates with the reference's answers can push others out
+        for r in kept:
+            if r["is_reference"]:
+                continue
+            by = next((k for k in kept if k is not r and not k["changes_answers"] and dominates(k, r)), None)
+            if by:
+                out[r["candidate_id"]] = f"beaten by {by['name']} ({versus(by, r)})"
+        for cid, why in out.items():
+            con.execute("UPDATE explore_candidate SET out_after_round=?, out_reason=? WHERE id=? AND out_after_round IS NULL",
+                        (after_round, why, cid))
+        left = [r["name"] for r in rows if r["candidate_id"] not in out]
+        if out:
+            print(f"race after round {after_round}, {g}: {len(out)} out, still running: {', '.join(left)}", flush=True)
+    con.commit()
 
 
 def _med(xs):
@@ -485,13 +612,15 @@ def _med(xs):
     return statistics.median(xs) if xs else None
 
 
-def summary(con, run_id: int) -> dict:
-    """Per group: one row per candidate with medians over rounds, its answers against the reference, and the pick."""
+def summary(con, run_id: int, max_round=None) -> dict:
+    """Per group: one row per candidate with medians over rounds (up to max_round), its answers against the
+    reference, whether it is still in the race, and the pick."""
     run = con.execute("SELECT * FROM explore_run WHERE id=?", (run_id,)).fetchone()
     cands = con.execute("SELECT * FROM explore_candidate WHERE explore_run_id=? ORDER BY id", (run_id,)).fetchall()
     groups = {}
     for c in cands:
-        ms = con.execute("SELECT * FROM explore_measure WHERE candidate_id=? ORDER BY round, id", (c["id"],)).fetchall()
+        ms = con.execute("SELECT * FROM explore_measure WHERE candidate_id=? AND round<=? ORDER BY round, id",
+                         (c["id"], max_round or 10**6)).fetchall()
         ok = [m for m in ms if m["status"] == "ok"]
         dec = [m for m in ok if m["probe"].startswith("decode:")]
         per_round = {}
@@ -506,6 +635,7 @@ def summary(con, run_id: int) -> dict:
         rounds_done = len({m["round"] for m in ends})
         row = {"candidate_id": c["id"], "name": c["name"], "axes": json.loads(c["axes"] or "{}"),
                "is_reference": c["is_reference"], "rounds": rounds_done,
+               "out_after_round": c["out_after_round"], "out_reason": c["out_reason"],
                "errors": [m["error"] for m in ms if m["status"] == "error"],
                "load_s": _med([m["load_s"] for m in loads]),
                "first_tps": _med([m["gen_tps"] for m in ok if m["probe"] == "first"]),
@@ -517,6 +647,9 @@ def summary(con, run_id: int) -> dict:
                "rss_anon_mib": max((m["rss_anon_mib"] or 0 for m in ends), default=None),
                "rss_file_mib": max((m["rss_file_mib"] or 0 for m in ends), default=None),
                "rss_peak_mib": max((m["rss_mib"] or 0 for m in ok), default=None),
+               # RAM the server holds after the probes: its own memory plus the mapped model files it keeps in
+               # memory (the n-gram table in RAM shows up here; read from SSD, it does not)
+               "ram_held_mib": max((m["rss_mib"] or 0 for m in ends), default=None),
                "ram_used_peak_mib": max((m["ram_used_mib"] or 0 for m in ok), default=None),
                "vram_mib": max((m["vram_mib"] or 0 for m in loads), default=None),
                "resident_end_mib": _med([m["resident_mib"] for m in ends]),
@@ -552,19 +685,30 @@ def summary(con, run_id: int) -> dict:
 
 
 def pick(rows):
-    """Fastest decode among complete candidates that give the reference's answers; within TIE, less own RAM."""
-    ok = [r for r in rows if r["rounds"] and r["decode_tps"] and not r["changes_answers"]]
+    """Fastest among complete candidates that give the reference's answers; within TIE, the one holding the least
+    RAM. Also the trade-offs: other candidates nobody beats on both speed and RAM (the Pareto front)."""
+    ok = [r for r in rows if r["rounds"] and speed(r) and not r["changes_answers"]
+          and not (r["out_reason"] or "").startswith(("same as", "dropped"))]   # duplicates add nothing; dropped
+    #                                                                            setups are no longer in question
     if not ok:
         return None
-    speed = lambda r: _med([r["decode_tps"], r["long_tps"]])
     best = max(speed(r) for r in ok)
     close = [r for r in ok if speed(r) >= best * (1 - TIE)]
-    win = min(close, key=lambda r: (r["rss_anon_mib"] or 0, -speed(r)))
-    why = f"decode {speed(win):.1f} tok/s"
+    win = min(close, key=lambda r: (r["ram_held_mib"] or 0, -speed(r)))
+    why = f"{speed(win):.1f} tok/s, holds {(win['ram_held_mib'] or 0) / 1024:.1f} GiB RAM"
     if len(close) > 1:
-        why += (f"; {len(close) - 1} other(s) within {TIE:.0%} of the fastest ({best:.1f}), this one holds the least"
-                f" RAM of its own ({win['rss_anon_mib']} MiB)")
-    return {"name": win["name"], "why": why}
+        why += f"; {len(close) - 1} other(s) within {TIE:.0%} of the fastest ({best:.1f}), this one holds the least RAM"
+    front = [r for r in ok if r is not win and not any(dominates(o, r) for o in ok if o is not r)
+             and not equivalent(r, win)]
+    alts = [f"{r['name']}: {versus(r, win)}" for r in front]
+    return {"name": win["name"], "why": why, "alternatives": alts}
+
+
+def _depth_label(rows, d):
+    """Column name of a prefill depth: the prompt length the server measured (the text is cut by characters, so
+    the nominal depth is only approximate: 3.6 characters a token undercounts the contract text, ~1.5x)."""
+    n = _med([(x["prefill"].get(d) or {}).get("prompt_tokens") for x in rows])
+    return f"pp@{round((n or d) / 1024)}k"
 
 
 def report(con, name: str, run_id=None, as_json=False):
@@ -585,8 +729,8 @@ def report(con, name: str, run_id=None, as_json=False):
         depths = sorted({d for x in rows for d in x["prefill"]})
         print(f"\n== {g}")
         hdr = ["candidate", "rounds", "load s", "decode tok/s", "per round", "long tok/s", "first tok/s",
-               *[f"pp@{d // 1024}k" for d in depths], "own RAM MiB", "mapped MiB", "files in RAM MiB", "VRAM MiB",
-               "answers"]
+               *[_depth_label(rows, d) for d in depths], "RAM held MiB", "own MiB", "files in RAM MiB", "VRAM MiB",
+               "answers", "race"]
         out = [hdr]
         for x in rows:
             ans = "reference" if x["is_reference"] else ("-" if not x["same_answers"] else
@@ -594,7 +738,9 @@ def report(con, name: str, run_id=None, as_json=False):
             out.append([x["name"], str(x["rounds"]), f(x["load_s"], 0), f(x["decode_tps"]),
                         "/".join(map(str, x["decode_rounds"])) or "-", f(x["long_tps"]), f(x["first_tps"]),
                         *[f((x["prefill"].get(d) or {}).get("prompt_tps"), 0) for d in depths],
-                        f(x["rss_anon_mib"]), f(x["rss_file_mib"]), f(x["resident_end_mib"], 0), f(x["vram_mib"]), ans])
+                        f(x["ram_held_mib"]), f(x["rss_anon_mib"]), f(x["resident_end_mib"], 0), f(x["vram_mib"]), ans,
+                        "dropped" if (x["out_reason"] or "").startswith("dropped") else
+                        f"out after r{x['out_after_round']}" if x["out_after_round"] else "in"])
         w = [max(len(r[i]) for r in out) for i in range(len(hdr))]
         for i, r in enumerate(out):
             print("  ".join(c.ljust(w[j]) if j == 0 else c.rjust(w[j]) for j, c in enumerate(r)))
@@ -603,8 +749,12 @@ def report(con, name: str, run_id=None, as_json=False):
         for x in rows:
             for e in dict.fromkeys(x["errors"]):
                 print(f"  {x['name']}: error: {e[:200]}")
+            if x["out_reason"]:
+                print(f"  {x['name']}: out after round {x['out_after_round']}: {x['out_reason']}")
         p = gs["pick"]
         print(f"pick: {p['name']} ({p['why']})" if p else "pick: none yet (no complete candidate with the reference's answers)")
+        for a in (p or {}).get("alternatives", []):
+            print(f"  trade-off: {a}")
         if gs["reference_stable"] is False:
             print("  note: the reference's own greedy answers changed between rounds, so answer differences are not"
                   " a reliable sign of a numerical change here")

@@ -64,10 +64,15 @@ A config answers "how good is this model, run this way"; a study answers "which 
 `evalkit explore <name>` starts each candidate from a cold page cache and measures load time, a first answer,
 greedy decode (speed prompts, a long answer), prompt processing at several depths, memory (RSS split into the
 process's own and mapped model files, page-cache residency of each model file, VRAM, the GPU/CPU weight split), in
-interleaved rounds so drift does not favour one candidate. Greedy answers are compared with the group's reference
+interleaved rounds so drift does not favour one candidate. Studies race: after each round, duplicates (same speed and
+RAM within noise, same answers) and candidates another beats on speed or RAM without losing on the other stop, so
+later rounds measure only the contenders. Exclusions can name a group, for an option that matters for one size
+only. A run is identified by its probe settings and group bases and candidates by their setup, so editing the axes
+of a running study keeps its measurements. What studies have taught us, and the traps in the measurements:
+`explore/LEARNINGS.md`; read it before writing a study. Greedy answers are compared with the group's reference
 candidate: options that only move data must give the same text; one that changes answers is flagged and cannot be
-picked on speed alone. `evalkit explore <name> --report` shows the table and a pick per group (fastest decode;
-within 3%, the one holding less RAM of its own). Results live in `explore_*` tables, never in `sample`, so
+picked on speed alone. `evalkit explore <name> --report` shows the table, a pick per group (fastest;
+within 3%, the one holding the least RAM) and the trade-offs against it. Results live in `explore_*` tables, never in `sample`, so
 candidates do not become configs or leaderboard rows; the pick is then written into the real config by hand (a new
 config version). A study is one queue item (`runqueue add -e <name>`), resumes where it stopped, and stops between
 candidates when the queue is put on hold. Details: `evalkit/explore.py`.
