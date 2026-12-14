@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>evalkit dashboard</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <script>/* dark by default; the choice is remembered in this browser */if(localStorage.getItem("evalkit-theme")=="light")document.documentElement.dataset.theme="light"</script>
 <style>
 /* Apple-style look: system font, light and dark mode, grouped cards, translucent header,
@@ -265,7 +266,7 @@ async function loadBoard(){const g=++boardGen,ss=await api("/api/suites");if(g!=
    models, so a model that starts running shows up once it shares questions with the others */
 let OV=null,selS=null,selC=null,autoS=true,autoC=true,weight="category";
 async function loadOverall(sel,g){const o=await api("/api/overall");if(g!=boardGen)return;OV=o;if(OV.error){setBoard(sel+`<p class="err">${esc(OV.error)}</p>`);return}
- const graded=OV.suites.filter(s=>OV.items.some(i=>i.suites.includes(s.name)));
+ const graded=OV.suites.filter(s=>OV.items.some(i=>i.suites.includes(s.name)&&Object.keys(i.scores).length));
  if(autoS||!selS)selS=new Set(graded.map(s=>s.name));if(autoC||!selC)selC=bestSet();renderOverall(sel,graded)}
 /* the widest fair comparison: the set of models with the most (models x shared questions); every subset is tried
    up to 14 models, beyond that models with the least coverage are dropped first */
@@ -276,28 +277,32 @@ function bestSet(){const cs=Object.keys(OV.configs),pool=OV.items.filter(i=>i.su
  else{const cov=c=>pool.filter(i=>i.scores[c]!=null).length;let cur=[...cs].sort((a,b)=>cov(b)-cov(a));
   while(cur.length>2){cur=cur.slice(0,-1);const v=val(cur);if(v>bv){bv=v;best=cur}}}
  return new Set(best)}
+/* a question needs as many graded reps as the most any ticked suite holding it asks for; questions no model has
+   run yet count too, so "answered" is against the whole of the ticked suites */
+const need=i=>Math.max(1,...i.suites.filter(s=>selS.has(s)).map(s=>i.reps[s]||1)),got=(i,c)=>(i.graded[c]||[]).filter(r=>r<=need(i)).length;
 function renderOverall(sel,graded){const cfgs=Object.keys(OV.configs).sort(),C_=[...selC].filter(c=>cfgs.includes(c));
- const pool=OV.items.filter(i=>i.suites.some(s=>selS.has(s))),common=pool.filter(i=>C_.every(c=>i.scores[c]!=null));
+ const pool=OV.items.filter(i=>i.suites.some(s=>selS.has(s))),common=C_.length?pool.filter(i=>C_.every(c=>i.scores[c]!=null)):[];
+ const nobody=pool.filter(i=>!Object.keys(i.scores).length).length,needAll=pool.reduce((a,i)=>a+need(i),0);
  const cats=[...new Set(common.map(i=>i.category))].sort();
  const res=C_.map(c=>{const by={};common.forEach(i=>(by[i.category]=by[i.category]||[]).push(i.scores[c]));
   const catm=Object.fromEntries(Object.entries(by).map(([k,v])=>[k,v.reduce((a,b)=>a+b,0)/v.length]));
   const sc=!common.length?null:weight=="category"?Object.values(catm).reduce((a,b)=>a+b,0)/Object.keys(catm).length:common.reduce((a,i)=>a+i.scores[c],0)/common.length;
   const n=common.length||1,wall=common.reduce((a,i)=>a+(i.wall[c]||0),0)/n,tok=common.reduce((a,i)=>a+(i.tokens[c]||0),0)/n;
-  return{c,sc,catm,wall,tok,own:pool.filter(i=>i.scores[c]!=null).length}}).sort((a,b)=>(b.sc??-1)-(a.sc??-1));
+  return{c,sc,catm,wall,tok,done:pool.filter(i=>got(i,c)>=need(i)).length,reps:pool.reduce((a,i)=>a+got(i,c),0)}}).sort((a,b)=>(b.sc??-1)-(a.sc??-1));
  const full=c=>[...selS].every(s=>(OV.coverage[c]||{})[s]>=1);
  let h=`<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px">${sel}
  <span class="muted">Weight:</span><select id="wsel"><option value="category" ${weight=="category"?"selected":""}>each category equal</option><option value="task" ${weight=="task"?"selected":""}>each question equal</option></select>
  <button id="dropinc" class="pill done" style="border:0;cursor:pointer;padding:6px 12px">Keep only models with every ticked suite complete</button>
  <button id="best" class="pill running" style="border:0;cursor:pointer;padding:6px 12px">Widest fair comparison</button>
  <button id="selall" class="pill done" style="border:0;cursor:pointer;padding:6px 12px">Tick all</button></div>
- <div class="card kpi" style="margin-bottom:16px"><div class="v">${C_.length} models · ${common.length} shared questions</div><div class="s">out of ${pool.length} questions in the ticked suites. Only questions every ticked model answered count, so the comparison is fair; untick models or suites to widen it.</div></div>`;
+ <div class="card kpi" style="margin-bottom:16px"><div class="v">${C_.length} models · ${common.length} shared questions</div><div class="s">out of ${pool.length} questions in the ticked suites${nobody?` (${nobody} not answered by any model yet)`:""}. Only questions every ticked model answered count, so the comparison is fair; untick models or suites to widen it.</div></div>`;
  if(!common.length)h+=`<p class="err">The ticked models share no graded questions. Untick models with low coverage or use the button above.</p>`;
  h+=`<div class="grid g2">${card("Combined score",hbars(res.filter(r=>r.sc!=null).map(r=>({k:r.c,v:r.sc})),{max:1,fmtv:pct,color:(i,it)=>col(it.v).replace("--h1","--green")}))}
  ${card("Quality vs speed, on the shared questions"+xsel(),scatter(res.filter(r=>r.sc!=null).map(r=>({k:r.c,y:r.sc,x:{time:r.wall,solved:r.sc?r.wall/r.sc:null,tokens:r.tok,tps:OV.configs[r.c].tps}[xmetric]}))))}</div>`;
- h+=card("Combined leaderboard",`<table class="heat"><tr><th style="text-align:left">config</th><th>score</th>${cats.map(k=>`<th>${k}</th>`).join("")}<th>s/question</th><th>tokens/answer</th><th>tok/s</th><th>answered</th></tr>
+ h+=card("Combined leaderboard",`<table class="heat"><tr><th style="text-align:left">config</th><th>score</th>${cats.map(k=>`<th>${k}</th>`).join("")}<th>s/question</th><th>tokens/answer</th><th>tok/s</th><th title="questions with every rep graded / questions in the ticked suites">answered</th></tr>
  ${res.map((r,i)=>`<tr><td style="text-align:left"><b>${i+1}.</b> ${esc(r.c)}${OV.configs[r.c].imported?' <span class="tag">imported</span>':""}</td><td style="background:${col(r.sc)}"><b>${pct(r.sc)}</b></td>
- ${cats.map(k=>`<td style="background:${col(r.catm[k])}">${pct(r.catm[k])}</td>`).join("")}<td>${dur(r.wall)}</td><td>${fmt(r.tok)}</td><td>${fmt(OV.configs[r.c].tps,1)}</td><td class="muted">${r.own}/${pool.length}</td></tr>`).join("")}</table>`,"margin-top:16px");
- h+=card("Coverage: share of each suite's questions with a graded answer (tick to include)",`<div style="overflow:auto"><table class="heat"><tr><th style="text-align:left">model \\ suite</th>
+ ${cats.map(k=>`<td style="background:${col(r.catm[k])}">${pct(r.catm[k])}</td>`).join("")}<td>${dur(r.wall)}</td><td>${fmt(r.tok)}</td><td>${fmt(OV.configs[r.c].tps,1)}</td><td class="muted" title="${r.reps}/${needAll} answers graded (questions × reps)">${r.done}/${pool.length}</td></tr>`).join("")}</table>`,"margin-top:16px");
+ h+=card("Coverage: share of each suite's answers (questions × reps) that are graded (tick to include)",`<div style="overflow:auto"><table class="heat"><tr><th style="text-align:left">model \\ suite</th>
  ${graded.map(s=>`<th><label title="${esc(s.description||"")}"><input type="checkbox" data-s="${s.name}" ${selS.has(s.name)?"checked":""}> ${s.name}</label></th>`).join("")}</tr>
  ${cfgs.map(c=>`<tr><td style="text-align:left"><label><input type="checkbox" data-c="${esc(c)}" ${selC.has(c)?"checked":""}> ${esc(c)}</label>${full(c)?"":' <span class="tag">incomplete</span>'}</td>
  ${graded.map(s=>{const v=(OV.coverage[c]||{})[s.name];return `<td style="background:${v==null?"var(--h0)":col(v)};opacity:${selS.has(s.name)&&selC.has(c)?1:.45}">${v==null?"–":pct(v)}</td>`}).join("")}</tr>`).join("")}</table></div>`,"margin-top:16px");

@@ -358,40 +358,54 @@ def usage():
     return {"days": day, "total": tot, "graders": graders, "per_config": per_config, "judge_waiting": waiting}
 
 
+def gradable(spec):
+    """False for tasks with only grader type none (speed tests): they never get a score, so they are not questions."""
+    g = (json.loads(spec) if spec else {}).get("grader")
+    return any(isinstance(x, dict) and x.get("type") not in (None, "none") for x in (g if isinstance(g, list) else [g]))
+
+
 def overall():
-    """Every graded benchmark item (task x generation settings, from every suite) with each config's mean score.
-    The page picks suites and configs and compares them on the items they all have."""
+    """Every gradable benchmark item (task x generation settings, from every suite) with each config's mean score and
+    which reps it has graded. Items no config has answered yet are listed too (no scores), so counts on the page run
+    against whole suites. The page picks suites and configs and compares them on the items they all have."""
+    tinfo = {r["task_id"]: (r["category"], gradable(r["spec"])) for r in rows(
+        "SELECT tv.task_id, t.category, tv.spec FROM task_version tv JOIN task t ON t.id = tv.task_id WHERE tv.is_current=1")}
     items, cov = {}, {}
-    cfg_tps = {}
-    for su in suites_list(leaves_only=True):
+    leaves = suites_list(leaves_only=True)
+    for su in leaves:
         sv, tids, ans = suite_answers(su["name"])
         if not sv:
             continue
-        for a in ans:
-            if a["score"] is None:
-                continue
-            key = f"{a['task_id']}@{sv['params_hash']}"
-            it = items.setdefault(key, {"key": key, "task_id": a["task_id"], "category": a["category"],
-                                        "suites": set(), "scores": {}, "wall": {}, "tokens": {}})
+        tids = {t for t in tids if tinfo.get(t, (None, True))[1]}
+        for t in tids:
+            key = f"{t}@{sv['params_hash']}"
+            it = items.setdefault(key, {"key": key, "task_id": t, "category": tinfo.get(t, (None,))[0],
+                                        "suites": set(), "reps": {}, "by": {}})
             it["suites"].add(su["name"])
-            it["scores"].setdefault(a["config"], []).append(a["score"])
-            it["wall"].setdefault(a["config"], []).append(a["wall_s"])
-            it["tokens"].setdefault(a["config"], []).append(a["gen_tokens"])
-            cfg_tps.setdefault(a["config"], []).append(a["gen_tps"])
-        total = len(tids)
+            it["reps"][su["name"]] = sv["reps"]
         done = {}
         for a in ans:
-            if a["score"] is not None:
-                done.setdefault(a["config"], set()).add(a["task_id"])
-        for c, ts in done.items():
-            cov.setdefault(c, {})[su["name"]] = len(ts) / total if total else 0
-    out = [{**it, "suites": sorted(it["suites"]), "scores": {c: mean(v) for c, v in it["scores"].items()},
-            "wall": {c: mean(v) for c, v in it["wall"].items()}, "tokens": {c: mean(v) for c, v in it["tokens"].items()}}
-           for it in items.values()]
+            if a["score"] is None or a["task_id"] not in tids:
+                continue
+            # one answer per config and rep: suites that share an item (quality-easy inside quality-all) list it once
+            items[f"{a['task_id']}@{sv['params_hash']}"]["by"].setdefault(a["config"], {})[a["rep"]] = a
+            done.setdefault(a["config"], set()).add((a["task_id"], a["rep"]))
+        total = len(tids) * sv["reps"]
+        for c, d in done.items():   # share of the suite's answers (questions x reps) that are graded
+            cov.setdefault(c, {})[su["name"]] = len(d) / total if total else 0
+    cfg_tps, out = {}, []
+    for it in items.values():
+        by = it.pop("by")
+        for c, reps in by.items():
+            cfg_tps.setdefault(c, []).extend(a["gen_tps"] for a in reps.values())
+        out.append({**it, "suites": sorted(it["suites"]),
+                    "scores": {c: mean([a["score"] for a in r.values()]) for c, r in by.items()},
+                    "graded": {c: sorted(r) for c, r in by.items()},
+                    "wall": {c: mean([a["wall_s"] for a in r.values()]) for c, r in by.items()},
+                    "tokens": {c: mean([a["gen_tokens"] for a in r.values()]) for c, r in by.items()}})
     info = {r["config"]: r for r in rows("SELECT config, model, developer, quant, imported FROM dim_config")}
-    return {"items": out, "coverage": cov, "suites": suites_list(leaves_only=True),
+    return {"items": out, "coverage": cov, "suites": leaves,
             "configs": {c: {**info.get(c, {}), "tps": mean(v)} for c, v in cfg_tps.items()}}
-
 
 ROUTES = {"/api/history": lambda q: history(float(q.get("minutes", ["10"])[0])), "/api/overall": lambda q: overall(),"/api/live": lambda q: live(), "/api/usage": lambda q: usage(), "/api/runs": lambda q: runs(),
           "/api/suites": lambda q: suites_list(),
@@ -430,6 +444,8 @@ class H(BaseHTTPRequestHandler):
                 body, ctype = (HERE / "index.html").read_bytes(), "text/html; charset=utf-8"
             elif u.path in ("/queue.js", "/icons.js"):
                 body, ctype = (HERE / u.path[1:]).read_bytes(), "text/javascript; charset=utf-8"
+            elif u.path in ("/favicon.svg", "/favicon.ico"):  # browsers ask for /favicon.ico on their own
+                body, ctype = (HERE / "favicon.svg").read_bytes(), "image/svg+xml"
             else:
                 self.send_error(404)
                 return
