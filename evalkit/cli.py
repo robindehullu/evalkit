@@ -57,7 +57,8 @@ def main(argv=None):
     jd.add_argument("-s", "--suite"); jd.add_argument("-c", "--config"); jd.add_argument("--limit", type=int)
     jd.add_argument("--model", default="claude-opus-5-5", help="the model doing the grading in Claude Code")
     jd.add_argument("--regrade", action="store_true", help="also export answers judged under older rules")
-    jd.add_argument("--fix", action="store_true", help="import as corrections (+fix version) of grades already imported")
+    jd.add_argument("--fix", action="store_true", help="import as corrections (+fix version) of grades already imported;"
+                    " only lines that differ from the answer's latest grade are added")
     sh = sp.add_parser("show"); sh.add_argument("sample_id", type=int)
     sp.add_parser("structured", help="answer-format enforcement: state of every answer, stale answers and rerun cost")
     ui = sp.add_parser("ui", help="browse the database with Datasette (read-only) on 127.0.0.1")
@@ -193,8 +194,10 @@ def main(argv=None):
                 sys.exit(f"judge {a.action} needs the batch folder")
             if a.action == "preview":
                 CC.preview(Path(a.batch)); return
-            n, errs = CC.import_(con, Path(a.batch), a.model, graders._insert, R, fix=a.fix)
-            print(f"imported {n} grades" + (f"; {len(errs)} errors:\n  " + "\n  ".join(errs) if errs else ""))
+            n, same, errs = CC.import_(con, Path(a.batch), a.model, graders._insert, R, fix=a.fix)
+            print(f"imported {n} grades"
+                  + (f", {same} {'unchanged left as they are' if a.fix else 'already imported, skipped'}" if same else "")
+                  + (f"; {len(errs)} errors:\n  " + "\n  ".join(errs) if errs else ""))
     elif a.cmd == "show":
         s, tv = graders._load(con, a.sample_id)
         print(f"task {tv['task_id']} v{tv['version']}  rep {s['rep']}  status {s['status']}  {s['gen_tokens']} tok "
