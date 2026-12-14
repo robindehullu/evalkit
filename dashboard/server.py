@@ -235,9 +235,10 @@ def suite_answers(suite, extra_cols=""):
     if not sv:
         return sv, tids, []
     q = (f"SELECT f.config_id, f.config, f.task_id, f.category, f.rep, f.score, f.passed, f.gen_tps, f.gen_tokens,"
-         f" f.vram_peak_mib, f.gpu_energy_j, f.wall_s, f.started_at, f.finish_reason {extra_cols} FROM fact_answer f"
-         f" JOIN task_version tv ON tv.id = f.task_version_id"
-         f" WHERE f.status='ok' AND f.params_hash=? AND f.rep<=? AND tv.is_current=1"
+         f" f.vram_peak_mib, f.gpu_energy_j, f.wall_s, f.started_at, f.finish_reason, f.imported {extra_cols}"
+         f" FROM fact_answer f JOIN task_version tv ON tv.id = f.task_version_id"
+         # is_newest: a config holding imported answers and new ones for the same question counts the newest only
+         f" WHERE f.status='ok' AND f.is_newest=1 AND f.params_hash=? AND f.rep<=? AND tv.is_current=1"
          f" AND f.task_id IN ({','.join('?' * len(tids))})")
     return sv, tids, rows(q, [sv["params_hash"], sv["reps"], *tids])
 
@@ -258,10 +259,13 @@ def leaderboard(suite):
     total = sv.get("expected") or len(tids) * sv["reps"]
     out = []
     for name, xs in by.items():
-        ci = info.get(xs[0]["config_id"], {})
+        # describe the config by a row of its own (not imported) when it has one
+        ci = next((info[x["config_id"]] for x in xs if not x["imported"] and x["config_id"] in info),
+                  info.get(xs[0]["config_id"], {}))
         graded = [x for x in xs if x["score"] is not None]
         out.append({"config": name, "model": ci.get("model"), "developer": ci.get("developer"), "quant": ci.get("quant"),
-                    "engine": ci.get("engine"), "imported": ci.get("imported"), "answers": len(xs), "expected": total,
+                    "engine": ci.get("engine"), "imported": int(all(x["imported"] for x in xs)),
+                    "imported_answers": sum(1 for x in xs if x["imported"]), "answers": len(xs), "expected": total,
                     "graded": len(graded), "score": mean([x["score"] for x in graded]),
                     "pass": mean([float(x["passed"]) for x in graded if x["passed"] is not None]),
                     "tps": mean([x["gen_tps"] for x in xs]), "wall": mean([x["wall_s"] for x in xs]), "tokens": mean([x["gen_tokens"] for x in xs]),
@@ -343,10 +347,10 @@ def live():
 def usage():
     day = rows("SELECT day, COUNT(*) AS answers, SUM(status='ok') AS ok, SUM(gen_tokens) AS gen_tokens,"
                " SUM(prompt_tokens) AS prompt_tokens, SUM(wall_s)/3600.0 AS gpu_hours, SUM(gpu_energy_j)/3.6e6 AS kwh,"
-               " SUM(config LIKE '%imported%') AS imported FROM fact_answer GROUP BY day ORDER BY day")
+               " SUM(imported) AS imported FROM fact_answer GROUP BY day ORDER BY day")
     tot = rows("SELECT COUNT(*) AS answers, SUM(gen_tokens) AS gen_tokens, SUM(prompt_tokens) AS prompt_tokens,"
                " SUM(wall_s)/3600.0 AS gpu_hours, SUM(gpu_energy_j)/3.6e6 AS kwh, COUNT(DISTINCT config) AS configs,"
-               " COUNT(DISTINCT task_id) AS tasks, SUM(config LIKE '%imported%') AS imported FROM fact_answer")[0]
+               " COUNT(DISTINCT task_id) AS tasks, SUM(imported) AS imported FROM fact_answer")[0]
     tot["runs"] = rows("SELECT COUNT(*) n FROM run")[0]["n"]
     tot["grades"] = rows("SELECT COUNT(*) n FROM grade")[0]["n"]
     graders = rows("SELECT grader, COUNT(*) AS n FROM grade GROUP BY grader ORDER BY n DESC")
@@ -403,7 +407,10 @@ def overall():
                     "graded": {c: sorted(r) for c, r in by.items()},
                     "wall": {c: mean([a["wall_s"] for a in r.values()]) for c, r in by.items()},
                     "tokens": {c: mean([a["gen_tokens"] for a in r.values()]) for c, r in by.items()}})
-    info = {r["config"]: r for r in rows("SELECT config, model, developer, quant, imported FROM dim_config")}
+    # a config name can have several rows (imported answers, older builds): imported only when every row is
+    info = {r["config"]: r for r in rows("SELECT config, MAX(model) AS model, MAX(developer) AS developer,"
+                                         " MAX(quant) AS quant, MIN(COALESCE(imported, 0)) AS imported,"
+                                         " MAX(COALESCE(imported, 0)) AS has_imported FROM dim_config GROUP BY config")}
     return {"items": out, "coverage": cov, "suites": leaves,
             "configs": {c: {**info.get(c, {}), "tps": mean(v)} for c, v in cfg_tps.items()}}
 
