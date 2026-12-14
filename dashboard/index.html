@@ -391,7 +391,7 @@ async function loadRuns(){const r=await api("/api/runs");if(r.error){$("#runs").
 /* ---- usage ---- */
 async function loadUsage(){const u=await api("/api/usage");if(u.error){$("#usage").innerHTML=`<p class="err">${esc(u.error)}</p>`;return}
  {const m={};for(const c of u.per_config){const o=m[cfgLabel(c.config)]||(m[cfgLabel(c.config)]={config:cfgLabel(c.config),answers:0,gen_tokens:0,hours:0,t:0,n:0});
-  o.answers+=c.answers||0;o.gen_tokens+=c.gen_tokens||0;o.hours+=c.hours||0;if(c.tps!=null){o.t+=c.tps*(c.answers||0);o.n+=c.answers||0}}
+  o.answers+=c.answers||0;o.gen_tokens+=c.gen_tokens||0;o.hours+=c.hours||0;if(c.tps!=null&&(CL[c.config]||{}).status!="archived"){o.t+=c.tps*(c.answers||0);o.n+=c.answers||0}}
   u.per_config=Object.values(m).map(o=>({...o,tps:o.n?o.t/o.n:null}))}
  const t=u.total,own=u.days.filter(d=>d.answers>d.imported);
  let h=`<div class="grid g4">${kpi("Answers",fmt(t.answers),`${fmt(t.imported)} imported · ${t.tasks} tasks · ${t.configs} configs`)}
@@ -402,9 +402,9 @@ async function loadUsage(){const u=await api("/api/usage");if(u.error){$("#usage
  ${card("Answers per day",vbars(u.days.map(d=>({k:dm(d.day),v:d.answers}))))}
  ${card("Generated tokens per day",vbars(u.days.map(d=>({k:dm(d.day),v:d.gen_tokens||0})),{yfmt:x=>fmt(x/1e3)+"k"}))}
  ${card("Model hours per day",line([{name:"hours",pts:u.days.map((d,i)=>[i,d.gpu_hours]),area:true}],{labels:u.days.map(d=>dm(d.day)),yfmt:x=>fmt(x,1)}))}
- ${card("Model time by model (h)",hbars([...u.per_config].sort((a,b)=>(b.hours||0)-(a.hours||0)).map(c=>({k:c.config,v:c.hours}))))}
- ${card("Average speed by model (tok/s)",hbars([...u.per_config].sort((a,b)=>(b.tps||0)-(a.tps||0)).map(c=>({k:c.config,v:c.tps})),{color:i=>C[1]}))}
- ${card("Tokens by model",hbars([...u.per_config].sort((a,b)=>(b.gen_tokens||0)-(a.gen_tokens||0)).map(c=>({k:c.config,v:c.gen_tokens})),{fmtv:x=>fmt(x/1e3)+"k",color:i=>C[2]}))}</div>`;
+ ${card("Model time by model (h, all setups)",hbars([...u.per_config].sort((a,b)=>(b.hours||0)-(a.hours||0)).map(c=>({k:c.config,v:c.hours}))))}
+ ${card("Average speed by model (tok/s, top config)",hbars([...u.per_config].sort((a,b)=>(b.tps||0)-(a.tps||0)).map(c=>({k:c.config,v:c.tps})),{color:i=>C[1]}))}
+ ${card("Tokens by model (all setups)",hbars([...u.per_config].sort((a,b)=>(b.gen_tokens||0)-(a.gen_tokens||0)).map(c=>({k:c.config,v:c.gen_tokens})),{fmtv:x=>fmt(x/1e3)+"k",color:i=>C[2]}))}</div>`;
  $("#usage").innerHTML=h}
 
 /* ---- day / night toggle ---- */
