@@ -225,11 +225,19 @@ async function loadLive(){const [d,hs]=await Promise.all([api("/api/live"),api("
 
 /* ---- leaderboards ---- */
 let suite=null,sortK="score";
-async function loadBoard(){const ss=await api("/api/suites");suite=suite||"__all";
+/* redraw the board but keep the scroll position of its wide tables (the page itself keeps its own) */
+function setBoard(h){const sc=[...document.querySelectorAll('#board div[style*="overflow:auto"]')].map(e=>[e.scrollLeft,e.scrollTop]);
+ $("#board").innerHTML=h;document.querySelectorAll('#board div[style*="overflow:auto"]').forEach((e,i)=>{if(sc[i])[e.scrollLeft,e.scrollTop]=sc[i]})}
+/* answers are graded and saved one by one during a run, so the board refreshes itself every 15 s while it is open;
+   it waits while a dropdown on it has focus so an open menu is not closed under the cursor */
+let boardBusy=false,boardGen=0;  /* boardGen: a load that a newer one overtook (suite switched meanwhile) draws nothing */
+async function refreshBoard(){if(tab!="board"||document.hidden||boardBusy||document.activeElement?.closest?.("#board select"))return;
+ boardBusy=true;try{await loadBoard()}finally{boardBusy=false}}
+async function loadBoard(){const g=++boardGen,ss=await api("/api/suites");if(g!=boardGen)return;suite=suite||"__all";
  const sel=`<select id="suitesel"><option value="__all" ${suite=="__all"?"selected":""}>★ All benchmarks combined</option>${ss.map(s=>`<option ${s.name==suite?"selected":""} value="${s.name}">${s.name} (${s.collection?`collection of ${s.collection.length} suites, ${s.n_tasks} tasks`:`${s.n_tasks} tasks × ${s.reps}`})</option>`).join("")}</select>`;
- if(suite=="__all")return loadOverall(sel);
- const d=await api("/api/leaderboard?suite="+encodeURIComponent(suite));
- if(d.error){$("#board").innerHTML=sel+`<p class="err">${esc(d.error)}</p>`;return}
+ if(suite=="__all")return loadOverall(sel,g);
+ const d=await api("/api/leaderboard?suite="+encodeURIComponent(suite));if(g!=boardGen)return;
+ if(d.error){setBoard(sel+`<p class="err">${esc(d.error)}</p>`);return}
  const desc=(ss.find(s=>s.name==suite)||{}).description||"";
  const R=[...d.rows].sort((a,b)=>sortK=="config"?a.config.localeCompare(b.config):(b[sortK]??-1)-(a[sortK]??-1));
  const cols=[["config","config"],["score","score"],["pass","pass"],["wall","s/question"],["tps","tok/s"],["tokens","tokens/answer"],["vram","VRAM GiB"],["energy_j","J/answer"],["answers","answers"],["last","last"]];
@@ -245,7 +253,7 @@ async function loadBoard(){const ss=await api("/api/suites");suite=suite||"__all
  const cfgs=d.rows.map(r=>r.config);
  h+=card("Per task (hardest first)",`<div style="overflow:auto"><table class="heat"><tr><th>task</th><th>mean</th>${cfgs.map(c=>`<th title="${esc(c)}">${esc(c.slice(0,14))}…</th>`).join("")}</tr>
  ${d.tasks.map(t=>`<tr><td style="text-align:left">${esc(t.task_id)}</td><td>${pct(t.mean)}</td>${cfgs.map(c=>`<td style="background:${col(t.by[c])}">${pct(t.by[c])}</td>`).join("")}</tr>`).join("")}</table></div>`,"margin-top:16px");
- $("#board").innerHTML=h;$("#suitesel").onchange=e=>{suite=e.target.value;loadBoard()};
+ setBoard(h);$("#suitesel").onchange=e=>{suite=e.target.value;loadBoard()};
  document.querySelectorAll(".xsel").forEach(x=>x.onchange=e=>{xmetric=e.target.value;loadBoard()});
  document.querySelectorAll("#board th[data-k]").forEach(th=>th.onclick=()=>{sortK=th.dataset.k;loadBoard()})}
 
@@ -253,10 +261,12 @@ async function loadBoard(){const ss=await api("/api/suites");suite=suite||"__all
  A question counts only if every selected model has a graded answer to it (same task, same generation settings),
  so no model is helped or hurt by what it has not run yet. Score = mean over categories (each category weighs the
  same, so 34 short tasks do not drown 14 hard ones) or plain mean over questions. */
-let OV=null,selS=null,selC=null,weight="category";
-async function loadOverall(sel){OV=await api("/api/overall");if(OV.error){$("#board").innerHTML=sel+`<p class="err">${esc(OV.error)}</p>`;return}
+/* autoS/autoC: until you tick or untick by hand, each refresh re-picks all graded suites and the widest fair set of
+   models, so a model that starts running shows up once it shares questions with the others */
+let OV=null,selS=null,selC=null,autoS=true,autoC=true,weight="category";
+async function loadOverall(sel,g){const o=await api("/api/overall");if(g!=boardGen)return;OV=o;if(OV.error){setBoard(sel+`<p class="err">${esc(OV.error)}</p>`);return}
  const graded=OV.suites.filter(s=>OV.items.some(i=>i.suites.includes(s.name)));
- if(!selS)selS=new Set(graded.map(s=>s.name));if(!selC)selC=bestSet();renderOverall(sel,graded)}
+ if(autoS||!selS)selS=new Set(graded.map(s=>s.name));if(autoC||!selC)selC=bestSet();renderOverall(sel,graded)}
 /* the widest fair comparison: the set of models with the most (models x shared questions); every subset is tried
    up to 14 models, beyond that models with the least coverage are dropped first */
 function bestSet(){const cs=Object.keys(OV.configs),pool=OV.items.filter(i=>i.suites.some(s=>selS.has(s)));
@@ -291,11 +301,11 @@ function renderOverall(sel,graded){const cfgs=Object.keys(OV.configs).sort(),C_=
  ${graded.map(s=>`<th><label title="${esc(s.description||"")}"><input type="checkbox" data-s="${s.name}" ${selS.has(s.name)?"checked":""}> ${s.name}</label></th>`).join("")}</tr>
  ${cfgs.map(c=>`<tr><td style="text-align:left"><label><input type="checkbox" data-c="${esc(c)}" ${selC.has(c)?"checked":""}> ${esc(c)}</label>${full(c)?"":' <span class="tag">incomplete</span>'}</td>
  ${graded.map(s=>{const v=(OV.coverage[c]||{})[s.name];return `<td style="background:${v==null?"var(--h0)":col(v)};opacity:${selS.has(s.name)&&selC.has(c)?1:.45}">${v==null?"–":pct(v)}</td>`}).join("")}</tr>`).join("")}</table></div>`,"margin-top:16px");
- $("#board").innerHTML=h;const rer=()=>renderOverall(sel,graded);
+ setBoard(h);const rer=()=>renderOverall(sel,graded);
  $("#suitesel").onchange=e=>{suite=e.target.value;loadBoard()};document.querySelectorAll(".xsel").forEach(x=>x.onchange=e=>{xmetric=e.target.value;rer()});$("#wsel").onchange=e=>{weight=e.target.value;rer()};
- $("#dropinc").onclick=()=>{selC=new Set(cfgs.filter(full));rer()};$("#best").onclick=()=>{selC=bestSet();rer()};$("#selall").onclick=()=>{selC=new Set(cfgs);selS=new Set(graded.map(s=>s.name));rer()};
- document.querySelectorAll("#board input[data-s]").forEach(x=>x.onchange=()=>{x.checked?selS.add(x.dataset.s):selS.delete(x.dataset.s);rer()});
- document.querySelectorAll("#board input[data-c]").forEach(x=>x.onchange=()=>{x.checked?selC.add(x.dataset.c):selC.delete(x.dataset.c);rer()})}
+ $("#dropinc").onclick=()=>{selC=new Set(cfgs.filter(full));autoC=false;rer()};$("#best").onclick=()=>{selC=bestSet();autoC=true;rer()};$("#selall").onclick=()=>{selC=new Set(cfgs);selS=new Set(graded.map(s=>s.name));autoC=false;autoS=true;rer()};
+ document.querySelectorAll("#board input[data-s]").forEach(x=>x.onchange=()=>{x.checked?selS.add(x.dataset.s):selS.delete(x.dataset.s);autoS=false;rer()});
+ document.querySelectorAll("#board input[data-c]").forEach(x=>x.onchange=()=>{x.checked?selC.add(x.dataset.c):selC.delete(x.dataset.c);autoC=false;rer()})}
 
 /* ---- runs ---- */
 async function loadRuns(){const r=await api("/api/runs");if(r.error){$("#runs").innerHTML=`<p class="err">${esc(r.error)}</p>`;return}
@@ -329,6 +339,7 @@ const themeBtn=$("#theme"),paintTheme=()=>{const l=document.documentElement.data
 themeBtn.onclick=()=>{const r=document.documentElement,l=r.dataset.theme!="light";r.classList.add("themefade");if(l)r.dataset.theme="light";else delete r.dataset.theme;localStorage.setItem("evalkit-theme",l?"light":"dark");paintTheme();setTimeout(()=>r.classList.remove("themefade"),350)};
 const LOAD={live:loadLive,board:loadBoard,runs:loadRuns,usage:loadUsage};
 show();setInterval(()=>{$("#stamp").textContent="updated "+new Date().toLocaleTimeString("en-GB");if(tab=="live")loadLive();else if(tab=="runs")loadRuns()},5000);
+setInterval(refreshBoard,15000);
 </script>
 <script src="/icons.js"></script><script src="/queue.js"></script><!-- Lucide icons: dashboard/icons.js; Queue tab: dashboard/queue.js -->
 </body></html>
