@@ -327,20 +327,26 @@ def runs(limit=200):
 def live():
     act = [r for r in runs(30) if r["state"] == "running"]
     for r in act:
-        sv, tids, ans = suite_answers(r["suite"], ", f.sample_id, f.run_id, f.status, f.gpu_power_avg_w")
+        sv, tids, ans = suite_answers(r["suite"], ", f.sample_id, f.run_id, f.status, f.gpu_power_avg_w, f.structured")
         # a resumed run reuses the answers earlier runs left: show them as if it were one continuous run
         kept = [a for a in ans if a["config_id"] == r["config_id"]]
         own = rows("SELECT sample_id, run_id, task_id, rep, status, gen_tokens, gen_tps, wall_s, score, passed,"
-                   " started_at, gpu_power_avg_w FROM fact_answer WHERE run_id=?", (r["run_id"],))
+                   " started_at, gpu_power_avg_w, structured FROM fact_answer WHERE run_id=?", (r["run_id"],))
         seen = {a["sample_id"] for a in kept}
         allx = kept + [a for a in own if a["sample_id"] not in seen]   # this run's errors too, as before
         allx.sort(key=lambda a: a["started_at"] or 0, reverse=True)
         graded = [a["score"] for a in kept if a["score"] is not None]
-        r["progress"] = {"done": len(kept), "total": (sv.get("expected") or len(tids) * sv["reps"]) if sv else 0,
-                         "reused": sum(1 for a in kept if a["run_id"] != r["run_id"]),
+        # a stale answer (answer format now enforced, evalkit/structured.py) still counts in scores until replaced,
+        # but it is not done: this run regenerates it (runner.run puts it in todo), the old row becomes 'superseded'
+        for a in allx:
+            a["stale"] = a.get("structured") == "stale"
+        n_stale = sum(1 for a in kept if a["stale"])
+        r["progress"] = {"done": len(kept) - n_stale, "total": (sv.get("expected") or len(tids) * sv["reps"]) if sv else 0,
+                         "reused": sum(1 for a in kept if a["run_id"] != r["run_id"] and not a["stale"]),
+                         "stale": n_stale,
                          "score": mean(graded), "last": allx[0]["started_at"] if allx else None}
         r["recent"] = [{k: a.get(k) for k in ("run_id", "task_id", "rep", "status", "gen_tokens", "gen_tps", "wall_s",
-                                              "score", "passed", "started_at", "gpu_power_avg_w")} for a in allx[:15]]
+                                              "score", "passed", "started_at", "gpu_power_avg_w", "stale")} for a in allx[:15]]
         r["eta"] = run_eta(r)
     return {"active": act, "machine": machine()}
 

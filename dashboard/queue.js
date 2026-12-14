@@ -68,10 +68,10 @@ function runBody(a){if(!a)return `<div class="empty">Starting: no answers yet.</
  const p=a.progress,f=p.total?Math.min(1,p.done/p.total):0,
   sc=x=>x.status!="ok"?"var(--bad)":x.score==null?"var(--muted)":x.score>=1?"var(--good)":x.score>0?"var(--warn)":"var(--bad)";
  return `<div class="bar" style="height:10px"><i style="width:${100*f}%;background:var(--good)"></i></div>
- <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers for ${esc(a.suite)}${runPart(a)}${p.reused?` (${p.reused} from earlier runs)`:""} · run #${a.run_id} · last answer ${ago(p.last)}</div>
+ <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers for ${esc(a.suite)}${runPart(a)}${earlier(p)} · run #${a.run_id} · last answer ${ago(p.last)}</div>
  ${runStats(a)}
  <table style="margin-top:12px;table-layout:fixed"><tr><th style="width:auto">last answers</th><th class="n" style="width:58px">tok/s</th><th class="n" style="width:52px">time</th><th class="n" style="width:56px">score</th><th class="n" style="width:68px">when</th></tr>
- ${a.recent.slice(0,5).map(x=>`<tr${x.run_id!=a.run_id?` style="opacity:.6" title="Answered by run #${x.run_id}; this run reuses it"`:""}><td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(x.task_id)} · rep ${x.rep} · ${fmt(x.gen_tokens)} tokens">${esc(x.task_id)}${x.rep>1?` <span class="muted">rep ${x.rep}</span>`:""}</td><td class="n">${fmt(x.gen_tps,1)}</td><td class="n">${dur(x.wall_s)}</td>
+ ${a.recent.slice(0,5).map(x=>`<tr${rowAttr(x,a)}><td style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(x.task_id)} · rep ${x.rep} · ${fmt(x.gen_tokens)} tokens${x.stale?" · stale: regenerated in this run":""}">${x.stale?staleTag.trim()+" ":""}${esc(x.task_id)}${x.rep>1?` <span class="muted">rep ${x.rep}</span>`:""}</td><td class="n">${fmt(x.gen_tps,1)}</td><td class="n">${dur(x.wall_s)}</td>
   <td class="n" style="color:${sc(x)}">${x.status!="ok"?"error":pct(x.score)}</td><td class="n muted">${ago(x.started_at)}</td></tr>`).join("")}</table>
  ${a.recent.length>5||p.done>5?`<div class="tag" style="margin-top:8px"><a href="#live">All recent answers and machine stats on Live →</a></div>`:""}`}
 async function loadQueue(){if(!$("#qform")){$("#queue").innerHTML=`<div id="qstatus"></div><div class="grid g2" style="margin-top:16px"><div id="qform"></div><div id="qnow"></div></div><div id="qnext"></div><div id="qpaused"></div><div id="qdone"></div><div id="qhist"></div>`}
