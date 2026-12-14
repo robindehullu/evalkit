@@ -76,7 +76,10 @@ Config roles. Each model variant (model + quant, from `info`) has one preferred 
 to `configs/archive/` with an `archived: "<why, what replaced it>"` note: they keep their name, versions and answers
 and still link to their model, for reference and traceability, but the queue refuses them and the dashboard hides
 them unless asked. Configs that are neither are `active` (a model with one setup, or not compared yet). `config.status`
-/ `status_note` mirror this; `evalkit lint` checks one preferred config per variant and a note on every archived one. Quality is judged on next-token distributions, not greedy answers (one
+/ `status_note` mirror this. Leaderboards show a config as its model variant (`configs.display_name`: model, quant
+and `info.mode` for real variations such as thinking on/off, e.g. "Qwen4-35B-A3B IQ4_XS"), never by its setup
+details; `evalkit lint` checks that each variant has one config that is not archived (its top config) and a note on
+every archived one. Configs with a `test:` note (the stub server) run but never show. Quality is judged on next-token distributions, not greedy answers (one
 rounding difference changes every word after it): each candidate reads the same fixed text and its top-k
 probabilities at 256 positions are compared with the reference's (mean KL divergence, share of the same top token;
 `kl_*` probe settings). A KL above `kl_max` marks the candidate DIFFER; `evalkit explore <study> --quality` measures

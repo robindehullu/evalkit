@@ -50,17 +50,19 @@ def check(root: Path) -> list[str]:
             errs.append(f"suite {name}: lowercase words joined by '-', naming the content")
         if not s.get("description"):
             errs.append(f"suite {name}: needs a description")
-    preferred = {}
+    shown, models = {}, configs.load_models(root)
     for name, c in configs.load_all(root).items():
         if c["status"] == "archived" and not isinstance(c.get("archived"), str):
             errs.append(f"config {name}: archived, needs an `archived:` note (why, and which config replaced it)")
         if c["status"] == "preferred":
             if not isinstance(c.get("preferred"), str):
                 errs.append(f"config {name}: `preferred:` is a note (why, and the evidence), not a flag")
-            v = ((c.get("info") or {}).get("model"), (c.get("info") or {}).get("quant"))
-            if v in preferred:
-                errs.append(f"config {name}: {preferred[v]} is already the preferred config of {v[0]} {v[1]}")
-            preferred[v] = name
+        if c["status"] in ("preferred", "active"):   # one config per model variant on the leaderboards
+            v = configs.display_name(c, models)
+            if v in shown:
+                errs.append(f"config {name}: {shown[v]} already shows as {v!r}: archive the one that is not the top"
+                            " setup (configs/archive/, with a note), or set info.mode if they are different variations")
+            shown[v] = name
         if not NAME.match(name) or HISTORY.search(name):
             errs.append(f"config {name}: lowercase words joined by '-', naming model, size, quant, variant")
         if not c.get("description"):

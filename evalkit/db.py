@@ -57,8 +57,9 @@ CREATE TABLE IF NOT EXISTS config (        -- one per config (configs/<name>.yam
   id          INTEGER PRIMARY KEY,
   name        TEXT NOT NULL UNIQUE,
   created_at  REAL NOT NULL,
-  status      TEXT,                      -- preferred / archived / active (the yaml's place and notes, catalog.sync_configs)
-  status_note TEXT                       -- its `preferred:` or `archived:` note: why, and the evidence
+  status      TEXT,                      -- preferred / archived / test / active (the yaml's place and notes, catalog.sync_configs)
+  status_note TEXT,                      -- its `preferred:` or `archived:` note: why, and the evidence
+  label       TEXT                       -- how it is shown: its model variant (configs.display_name)
 );
 
 CREATE TABLE IF NOT EXISTS config_version (   -- one exact setup of a config: what answers are made with
@@ -292,7 +293,8 @@ NEW_COLUMNS = {
     "suite": [("kind", "TEXT NOT NULL DEFAULT 'suite'")],
     "explore_candidate": [("out_after_round", "INTEGER"), ("out_reason", "TEXT"),   # racing (evalkit/explore.py)
                           ("stage", "INTEGER"), ("rationale", "TEXT")],              # planned studies (explore_plan.py)
-    "config": [("status", "TEXT"), ("status_note", "TEXT")],   # preferred / archived / active, see configs.load_all
+    "config": [("status", "TEXT"), ("status_note", "TEXT"),   # preferred / archived / test / active, see configs.load_all
+               ("label", "TEXT")],                              # configs.display_name: the model variant
     "sample": [("gpu_power_avg_w", "REAL"), ("gpu_power_peak_w", "REAL"), ("gpu_energy_j", "REAL"),
                ("gpu_temp_peak_c", "INTEGER"), ("gpu_util_avg_pct", "REAL"), ("gpu_clock_avg_mhz", "REAL"),
                ("cpu_util_avg_pct", "REAL"), ("ram_used_peak_mib", "INTEGER"),

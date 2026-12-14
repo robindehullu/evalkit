@@ -263,7 +263,7 @@ def leaderboard(suite):
         ci = next((info[x["config_version_id"]] for x in xs if not x["imported"] and x["config_version_id"] in info),
                   info.get(xs[0]["config_version_id"], {}))
         graded = [x for x in xs if x["score"] is not None]
-        out.append({"config": name, "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"), "quant": ci.get("quant"),
+        out.append({"config": name, "label": ci.get("config_label") or name, "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"), "quant": ci.get("quant"),
                     "engine": ci.get("engine"), "imported": int(all(x["imported"] for x in xs)),
                     "imported_answers": sum(1 for x in xs if x["imported"]), "answers": len(xs), "expected": total,
                     "graded": len(graded), "score": mean([x["score"] for x in graded]),
@@ -440,7 +440,7 @@ def overall():
     # a config can have several versions (imported answers, older setups): imported only when every version is
     info = {r["config"]: r for r in rows("SELECT config, MAX(model) AS model, MAX(developer) AS developer,"
                                          " MAX(quant) AS quant, MIN(COALESCE(imported, 0)) AS imported,"
-                                         " MAX(COALESCE(imported, 0)) AS has_imported, MAX(config_status) AS status"
+                                         " MAX(COALESCE(imported, 0)) AS has_imported, MAX(config_status) AS status, MAX(config_label) AS label"
                                          " FROM dim_config_version GROUP BY config")}
     return {"items": out, "coverage": cov, "suites": leaves,
             "configs": {c: {**info.get(c, {}), "tps": mean(v)} for c, v in cfg_tps.items()}}

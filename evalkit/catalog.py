@@ -75,6 +75,7 @@ def set_config_info(con, config_version_id, info: dict, spec: dict | None):
 def sync_configs(con, root: Path):
     """For every config yaml: which of its versions is current, and config_version_info for each version (a config
     and its versions get their rows when they first run)."""
+    models = configs.load_models(root)
     for name, c in configs.load_all(root).items():
         # which version is current: the one the yaml resolves to now. Answers of older versions go stale
         # (db.stale_sql); a version that has not run yet has no row, so then every older row is 0.
@@ -85,8 +86,9 @@ def sync_configs(con, root: Path):
         if h:
             con.execute("UPDATE config_version SET is_current = (hash = ?)"
                         " WHERE config_id = (SELECT id FROM config WHERE name = ?)", (h, name))
-        con.execute("UPDATE config SET status=?, status_note=? WHERE name=?",
-                    (c["status"], c.get("preferred") or c.get("archived"), name))
+        con.execute("UPDATE config SET status=?, status_note=?, label=? WHERE name=?",
+                    (c["status"], c.get("preferred") or c.get("archived") or c.get("test"),
+                     configs.display_name(c, models), name))
         for r in con.execute("SELECT cv.id, cv.spec FROM config_version cv JOIN config c ON c.id = cv.config_id"
                              " WHERE c.name=?", (name,)).fetchall():
             set_config_info(con, r["id"], c.get("info") or {}, json.loads(r["spec"]))

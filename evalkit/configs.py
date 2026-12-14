@@ -41,13 +41,50 @@ def expand(x):
     return x
 
 
+def load_models(root: Path) -> dict:
+    p = root / "models.yaml"
+    return ((yaml.safe_load(p.read_text()) or {}).get("models") or {}) if p.exists() else {}
+
+
+def model_display(key: str, models: dict | None = None) -> str:
+    """How a model is shown: models.yaml `display`, else its key with sizes and short acronyms in capitals
+    (qwen4-35b-a3b -> Qwen4-35B-A3B, prelude-9b-sft-v0.2 -> Prelude-9B-SFT-v0.2)."""
+    m = (models or {}).get(key) or {}
+    if m.get("display"):
+        return m["display"]
+    out = []
+    for t in str(key).split("-"):
+        if re.fullmatch(r"a?\d+(\.\d+)?[bmk]", t):
+            t = t.upper()
+        elif not re.fullmatch(r"v\d.*", t):
+            t = t.upper() if t.isalpha() and len(t) <= 3 else t[:1].upper() + t[1:]
+        out.append(t)
+    return "-".join(out)
+
+
+def display_name(cfg: dict, models: dict | None = None) -> str:
+    """A config as people read it: its model variant, i.e. model, quant and mode (Qwen4-35B-A3B IQ4_XS,
+    Prelude-9B-SFT-v0.2 Q8_0 · thinking off). How it is run (where a table lives, a cache, the server) is left out:
+    a variant shows its top config. `info.label` overrides it."""
+    info = cfg.get("info") or {}
+    if info.get("label"):
+        return str(info["label"])
+    if not info.get("model"):
+        return cfg["name"]
+    quant = str(info.get("quant") or "").removeprefix("UD-")
+    name = " ".join(x for x in (model_display(info["model"], models), quant) if x)
+    return name + (f" · {info['mode']}" if info.get("mode") else "")
+
+
 def load_all(root: Path, archived: bool = True) -> dict:
     """Every config by name, with its role in c["status"]:
     - preferred: the setup to use for its model variant (model + quant), chosen with the evidence its `preferred:`
       note names (an exploration study, a comparison run);
     - archived: configs/archive/<name>.yaml, kept with all its answers for reference and traceability, but not
       queued or shown by default; its `archived:` note says why and what replaced it;
-    - active: everything else (models that have only one setup, or have not been compared yet)."""
+    - test: evalkit's own test setups (`test:` note): runnable, never on the leaderboards;
+    - active: everything else (models that have only one setup, or have not been compared yet).
+    A model variant (display_name) has one config that is not archived or test: its top config."""
     out = {}
     for d, arch in ((root / "configs", False), (root / "configs" / "archive", True)):
         if arch and not archived:
@@ -55,7 +92,8 @@ def load_all(root: Path, archived: bool = True) -> dict:
         for f in sorted(d.glob("*.yaml")):
             c = yaml.safe_load(f.read_text())
             c.setdefault("name", f.stem)
-            c["status"] = "archived" if arch else "preferred" if c.get("preferred") else "active"
+            c["status"] = ("archived" if arch else "test" if c.get("test") else
+                           "preferred" if c.get("preferred") else "active")
             out[c["name"]] = c
     return out
 

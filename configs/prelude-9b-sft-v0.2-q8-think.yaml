@@ -1,5 +1,5 @@
 description: OpenEuroLLM Prelude 9B, experimental SFT v0.2 (thinking on), Q8_0 converted locally (bench/prelude/convert_prelude.py)
-info: {model: prelude-9b-sft-v0.2, quant: Q8_0, variant: thinking on}   # descriptive only, not part of the config's identity
+info: {model: prelude-9b-sft-v0.2, quant: Q8_0, variant: thinking on, mode: thinking on}   # descriptive only, not part of the config's identity
 endpoint:
   type: llama-server
   binary: ~/src/llama-serve/build/bin/llama-server
