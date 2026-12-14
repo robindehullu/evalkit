@@ -66,6 +66,14 @@ tr:last-child td{border-bottom:0}
 th{color:var(--muted);font-weight:500;font-size:12px;cursor:pointer;user-select:none}th:hover{color:var(--text)}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 tr:hover td{background:var(--hover)}
+/* recent answers: a task with several reps has its name on its own row, a line under it running down its reps */
+.one{display:flex;gap:6px;align-items:center}.one>span:first-child{overflow:hidden;text-overflow:ellipsis;min-width:0}
+tr.grp td{border-bottom:0;padding-bottom:3px;white-space:normal;overflow-wrap:anywhere}
+tr.rep td{padding-top:4px;padding-bottom:4px;border-bottom:0}
+tr.rep:has(+tr:not(.rep)) td{border-bottom:.5px solid var(--line);padding-bottom:8px}
+td.branch{position:relative;padding-left:28px}
+td.branch::before{content:"";position:absolute;left:14px;top:0;bottom:0;border-left:1.5px solid var(--muted);opacity:.5}
+tr.rep:has(+tr:not(.rep)) td.branch::before,tr.rep:last-child td.branch::before{bottom:8px}
 .pill{padding:2px 9px;border-radius:99px;font-size:11px;font-weight:600;letter-spacing:.01em}
 .running{background:rgba(52,199,89,.16);color:var(--good)}.done{background:rgba(0,122,255,.12);color:var(--accent)}
 .stalled,.failed,.interrupted{background:rgba(255,59,48,.14);color:var(--bad)}
@@ -207,6 +215,12 @@ const staleTag=`<span class="pill stale" title="Stale: answered before its answe
    only whole tasks, until there are at least min rows */
 function byTask(list,min=Infinity){const g=new Map();for(const x of list){if(!g.has(x.task_id))g.set(x.task_id,[]);g.get(x.task_id).push(x)}
  const out=[];for(const reps of g.values()){if(out.length>=min)break;out.push(...reps.sort((a,b)=>a.rep-b.rep))}return out}
+/* rows for byTask(list). A task with one rep is one row; with several, the task name gets its own row and each rep
+   a row under it, led by its number. cells(x) gives the other columns, tip(x) an optional tooltip of the first. */
+function repRows(list,a,cols,cells,tip){const n={};for(const x of list)n[x.task_id]=(n[x.task_id]||0)+1;
+ return list.map((x,i)=>{const t=tip?` title="${tip(x)}"`:"",stale=x.stale?staleTag:"";
+  if(n[x.task_id]==1)return `<tr${rowAttr(x,a)}><td${t}><div class="one"><span>${esc(x.task_id)}${x.rep>1?` <span class="muted">#${x.rep}</span>`:""}</span>${stale}</div></td>${cells(x)}</tr>`;
+  return (list[i-1]?.task_id!==x.task_id?`<tr class="grp"><td colspan="${cols}">${esc(x.task_id)}</td></tr>`:"")+`<tr class="rep"${rowAttr(x,a)}><td class="branch"${t}>#${x.rep} ${stale}</td>${cells(x)}</tr>`}).join("")}
 function earlier(p){const a=[p.reused?`${p.reused} reused from earlier runs`:"",p.stale?`<span style="color:var(--warn)">${p.stale} stale, regenerated in this run</span>`:""].filter(Boolean);return a.length?` (${a.join(", ")})`:""}
 function rowAttr(x,r){return x.stale?` style="opacity:.75" title="Answered by run #${x.run_id} but stale (answer format now enforced): this run regenerates it"`:x.run_id!=r.run_id?` style="opacity:.6" title="Answered by run #${x.run_id}; this run reuses it"`:""}
 let range=10,procsOpen=false;  /* minutes shown in the machine history chart */
@@ -249,9 +263,9 @@ async function loadLive(){const [d,hs]=await Promise.all([api("/api/live"),api("
   <div style="display:flex;gap:24px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><div class="bar" style="height:14px"><i style="width:${100*f}%;background:var(--good)"></i></div>
   <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers for ${esc(r.suite)}${runPart(r)}${earlier(p)} · run #${r.run_id} started ${ago(r.started_at)} · last answer ${ago(p.last)}</div></div></div>
   ${runStats(r)}
-  <table style="margin-top:10px"><tr><th>task</th><th class="n">rep</th><th class="n">tokens</th><th class="n">tok/s</th><th class="n">time</th><th class="n">power</th><th class="n">score</th><th>when</th></tr>
-  ${byTask(r.recent).map(x=>`<tr${rowAttr(x,r)}><td>${x.stale?staleTag:""}${esc(x.task_id)}</td><td class="n">#${x.rep}</td><td class="n">${fmt(x.gen_tokens)}</td><td class="n">${fmt(x.gen_tps,1)}</td><td class="n">${dur(x.wall_s)}</td><td class="n">${x.gpu_power_avg_w?fmt(x.gpu_power_avg_w)+" W":"–"}</td>
-  <td class="n" style="color:${x.score==null?"":x.score>=1?"var(--good)":x.score>0?"var(--warn)":"var(--bad)"}">${x.status!="ok"?"error":pct(x.score)}</td><td class="muted">${ago(x.started_at)}${x.run_id!=r.run_id?` · run #${x.run_id}`:""}</td></tr>`).join("")}</table></div>`}
+  <table style="margin-top:10px"><tr><th>task</th><th class="n">tokens</th><th class="n">tok/s</th><th class="n">time</th><th class="n">power</th><th class="n">score</th><th>when</th></tr>
+  ${repRows(byTask(r.recent),r,7,x=>`<td class="n">${fmt(x.gen_tokens)}</td><td class="n">${fmt(x.gen_tps,1)}</td><td class="n">${dur(x.wall_s)}</td><td class="n">${x.gpu_power_avg_w?fmt(x.gpu_power_avg_w)+" W":"–"}</td>
+  <td class="n" style="color:${x.score==null?"":x.score>=1?"var(--good)":x.score>0?"var(--warn)":"var(--bad)"}">${x.status!="ok"?"error":pct(x.score)}</td><td class="muted">${ago(x.started_at)}${x.run_id!=r.run_id?` · run #${x.run_id}`:""}</td>`)}</table></div>`}
  h+=procs;
  if(m.log)h+=card(`Latest queue run log: ${esc(m.log.file)} (updated ${dur(m.log.age_s)} ago)`,`<pre data-keep="log">${esc(m.log.steps.join("\n"))}\n…\n${esc(m.log.tail.join("\n"))}</pre>`,"margin-top:16px");
  /* keep scroll positions across the 5 s refresh; logs follow the newest line unless you scrolled up */
