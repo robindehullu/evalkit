@@ -11,8 +11,8 @@ SCHEMA.md (tables and views) and NAMING.md (names) before changing behaviour. Th
 .venv/bin/evalkit lint                           # naming and spec checks
 .venv/bin/evalkit run -s <suite> -c <config> --dry-run
 .venv/bin/python -m evalkit.runqueue list         # the queue; every real run goes through it
-.venv/bin/python -m pytest -q tests              # tests (temporary databases only)
-.venv/bin/python tools/selftest_<name>.py         # older script checks
+.venv/bin/python -m pytest -q tests -m 'not slow' # tests (temporary databases only)
+.venv/bin/python -m pytest -q tests -m slow       # the real-run queue tests (~45 s)
 ```
 
 Query the database read-only: `sqlite3 -readonly data/evalkit.sqlite`, or from Python where the CLI is missing:

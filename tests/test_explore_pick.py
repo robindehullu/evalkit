@@ -233,18 +233,7 @@ def test_a_study_runs_two_rounds_unless_it_says_otherwise():
     assert explore.estimate_starts(study(axes={"kv": {"a": None, "b": None}}), CFGS) == 4
 
 
-def test_a_planned_study_is_estimated_from_the_options_it_considers():
-    # the reference, two levels of each option considered, and two combinations, per group and round
-    s = study(consider=["a", "b"], rounds=1, groups={"g1": {"base": "base"}, "g2": {"base": "base"}})
-    assert explore.estimate_starts(s, CFGS) == (1 + 2 * 2 + 2) * 2
-
-
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="#6 of RECON-2026-12-15: `consider: all` is counted as len('all') == 3 options")
-def test_consider_all_is_not_counted_as_a_list_of_three():
-    all_options = explore.estimate_starts(study(consider="all", rounds=1), CFGS)
-    three_options = explore.estimate_starts(study(consider=["a", "b", "c"], rounds=1), CFGS)
-    assert all_options != three_options
+# planned studies (#6) are covered in test_specs_bugs.py, with an option catalogue under a temporary root
 
 
 def test_a_server_start_costs_four_minutes_in_the_eta():

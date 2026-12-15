@@ -1,29 +1,30 @@
 #!/usr/bin/env python3
-"""Compare evalkit's grades with the original round-1 grades on the same answers (per task, disagreements listed)."""
-import json
-import sys
+"""Compare evalkit's primary grades with the original November grades on the same answers (disagreements listed).
+
+Reads the database read-only through the views (`answer_state`, `v_primary_grade`), so it never migrates it."""
+import os
+import sqlite3
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-from evalkit import db, report  # noqa: E402
-
-con = db.connect(ROOT / "data" / "evalkit.sqlite")
-rows = con.execute("""SELECT s.id, tv.task_id, c.name cfg, s.rep, g.passed legacy FROM sample s
-    JOIN task_version tv ON tv.id=s.task_version_id
-    JOIN config_version cv ON cv.id = s.config_version_id JOIN config c ON c.id = cv.config_id
-    JOIN grade g ON g.sample_id=s.id AND g.grader='original_grade' WHERE s.status='ok'""").fetchall()
-prim = report.primary_grades(con, [r["id"] for r in rows])
+ROOT = Path(os.environ.get("EVALKIT_ROOT") or Path(__file__).resolve().parent.parent)
+con = sqlite3.connect(f"file:{ROOT / 'data' / 'evalkit.sqlite'}?mode=ro", uri=True)
+con.row_factory = sqlite3.Row
+rows = con.execute("""
+    SELECT a.sample_id id, a.task_id, a.config cfg, a.rep, legacy.passed legacy,
+           p.passed, p.grader, g.details
+    FROM answer_state a
+    JOIN grade legacy ON legacy.sample_id = a.sample_id AND legacy.grader = 'original_grade'
+    LEFT JOIN v_primary_grade p ON p.sample_id = a.sample_id
+    LEFT JOIN v_grade_latest g ON g.sample_id = a.sample_id AND g.grader = p.grader
+    WHERE a.valid""").fetchall()
 agree = dis = missing = 0
 for r in rows:
-    p = prim.get(r["id"])
-    if p is None or p["passed"] is None or r["legacy"] is None:
+    if r["passed"] is None or r["legacy"] is None:
         missing += 1
-        continue
-    if bool(p["passed"]) == bool(r["legacy"]):
+    elif bool(r["passed"]) == bool(r["legacy"]):
         agree += 1
     else:
         dis += 1
         print(f"DIFF #{r['id']} {r['task_id']:16} {r['cfg']:28} rep{r['rep']} legacy={bool(r['legacy'])} "
-              f"evalkit={bool(p['passed'])} ({p['grader']}) {(p['details'] or '')[:110]}")
+              f"evalkit={bool(r['passed'])} ({r['grader']}) {(r['details'] or '')[:110]}")
 print(f"agree {agree}, disagree {dis}, not comparable {missing} (no grade yet on one side)")

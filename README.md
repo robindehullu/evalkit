@@ -207,7 +207,7 @@ stale answers. Details: `evalkit/structured.py`.
 ## The November head-to-head in evalkit
 
 - `core-skills` (was round 1): 34 tasks generated from `~/bench/llm-eval/h2h.py` by `tools/history/h2h_round1.py`.
-  `tools/selftest_core_skills.py` checks the graders; `tools/agreement.py` compares evalkit's grades with the
+  `tests/test_core_skills_graders.py` checks the graders; `tools/agreement.py` compares evalkit's grades with the
   original ones. Text-only models run `core-skills-text`.
 - `hard-coding-32k`, `hard-coding-oneshot-64k`, `hard-coding-64k` (were rounds 2 and 3): harness tasks that run the
   original scripts in `harnesses/h2h/` (patches in `PATCHES.md`), ported by `tools/port_hard_coding.py`.

@@ -54,7 +54,7 @@ def record(**kw):
 
 def test_a_finished_record_is_an_ok_answer():
     row = runner.harness_row(record())
-    assert (row["status"], row["error"], row["content"]) == ("ok", None, "final message")
+    assert (row["status"], row["error_kind"], row["content"]) == ("ok", None, "final message")
     assert (row["gen_tokens"], row["prompt_tokens"], row["finish_reason"]) == (200, 1000, "end_turn")
 
 
@@ -94,7 +94,7 @@ def test_the_record_is_kept_in_extra_without_its_content():
                                   "http 500: server fell over", "http 503: busy"])
 def test_a_lost_server_is_an_error_whatever_the_results_say(stop):
     row = runner.harness_row(record(stop=stop))
-    assert row["status"] == "error" and row["error"] == stop
+    assert row["status"] == "error" and row["error_detail"] == stop and row["error_kind"] in ("server_down", "harness")
 
 
 def test_an_http_4xx_before_the_model_worked_is_an_error():
@@ -106,4 +106,5 @@ def test_an_http_4xx_before_the_model_worked_is_an_error():
 
 def test_an_http_4xx_after_the_model_worked_is_the_models_own_end():
     row = runner.harness_row(record(stop="http 400: context full"))
-    assert (row["status"], row["error"], row["finish_reason"]) == ("ok", None, "http 400: context full")
+    assert (row["status"], row["error_kind"], row["error_detail"], row["finish_reason"]) == (
+        "ok", None, None, "http 400: context full")

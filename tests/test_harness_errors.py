@@ -77,10 +77,4 @@ def test_how_a_lost_server_is_stored(turns, then, status, trouble):
     assert runner.harness_row(rec)["status"] == status
 
 
-@pytest.mark.parametrize("turns, then, status, trouble", CASES)
-def test_which_lost_servers_stop_a_run(turns, then, status, trouble):
-    names = getattr(runner, "SERVER_TROUBLE", None)
-    if names is None:
-        pytest.skip("runner.SERVER_TROUBLE is gone: the run stops on a typed error instead; test that where it lives")
-    row = runner.harness_row(record(turns, then))
-    assert any(t in (row["error"] or "") for t in names) == trouble
+# Which failures stop a run is tested in test_ledger_errors.py, with the failure harness.run reports.
