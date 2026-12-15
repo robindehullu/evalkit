@@ -267,7 +267,7 @@ wave write the same files. A wave starts from the previous wave's integration br
 | Wave | Sessions (model) | Status |
 |---|---|---|
 | 1 | 4.2 + 4.1 ledger with #7, #8 (Opus) · 4.9 tests (Sonnet) · 4.6 specs with #6, #11 (Sonnet) | **done**, on `wave1-integration` |
-| 2 | 4.4 → 4.3 lifecycle and versioning (Opus) · 4.8 dashboard (Sonnet) | next |
+| 2 | 4.4 → 4.3 lifecycle and versioning (Opus) · 4.8 dashboard (Sonnet) | **running**: 4.4 and 4.8 started; 4.3 after 4.4's review |
 | 3 | 4.7 paths and hardware (Sonnet) · `golden` → `answer`/`reference`, all 51 task versions unchanged (Opus) | after wave 2 |
 | 4 | 4.5 the queue owns the GPU (Opus) | after wave 3 |
 
@@ -311,3 +311,14 @@ that may not be graded.
 time (4.4); broad `except Exception` in `explore.py` and `catalog.sync_configs` (4.4/4.5); `suites.py` repeating
 the suite schema (4.4).
 
+### Wave 2 (running, `wave2-integration` from `wave1-integration` at `305a4a7`)
+
+| Session | Branch | Files it owns |
+|---|---|---|
+| Lifecycle, 4.4 (Opus) | `claude/lifecycle-…` | `evalkit/` except `graders/`, `tests/conftest.py`, existing tests it must adapt, `tests/test_lifecycle_*`, README, DESIGN, SCHEMA, CLAUDE.md (Commands, Safety), `tools/` scripts that call `db.connect` |
+| Dashboard, 4.8 (Sonnet) | `claude/dashboard-…` | `dashboard/`, `tests/test_dashboard_*` |
+
+Decided in the briefs: the queue worker runs `evalkit sync` explicitly before each item, while a manual `run` refuses
+when a sync is due. The run preview reads the `to_run` view; 4.4 exposes a sync-due function that the orchestrator
+wires into the preview at integration. The dashboard's doc changes are applied at integration. 4.3 (versioning,
+`evalkit/graders/`, `cc_judge.pending`) starts after 4.4 is reviewed and builds on its migrations.
