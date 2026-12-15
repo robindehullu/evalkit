@@ -1,0 +1,392 @@
+"""Numbered migrations: `evalkit migrate` is the only code that changes the shape of the database.
+
+Each step has a number, the schema version it brings the database to. `migrate` applies the steps above the
+database's `meta.schema_version` in order, and writes each step's number when that step is done; `db.connect` refuses
+a database whose version is not `LATEST`. Every step is idempotent and checks the state it changes (does the column
+exist, are rows still in the old shape), never a date or a marker of its own: run twice, the second run changes
+nothing.
+
+Steps before 5 were not numbered: the code of that time ran all of them on every connect and wrote its version
+number whatever it had done. So a stamp below 5 says little, and a database stamped 4 or lower runs step 4 again
+(it only adds what is missing). From 5 on, the stamp is written by the step that did the work.
+
+Adding a migration (the next one is 6):
+  @step(6, "what it changes, in a few words")
+  def _something(con):
+      if <the state is already there>:   # checked by state: a column, a table, rows in the old shape
+          return {}
+      con.execute("ALTER TABLE ...")
+      return {"rows changed": n}
+`migrate` runs it inside one transaction (BEGIN IMMEDIATE ... COMMIT, the version written in it), so a failure
+leaves the database at the version before. A step that has to manage its own transaction (PRAGMA foreign_keys,
+which SQLite only changes outside one) passes own_transaction=True and writes its version itself (stamp). Then
+document the new shape in SCHEMA.md, and add a test that runs the step on a database at the version before.
+
+No step runs while a run is unfinished: code from before the step could still be writing the old shape
+(UnfinishedRuns; crashed runs can be named in EVALKIT_MIGRATE_IGNORE_RUNS).
+"""
+import json
+import os
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from . import db
+
+TRUSTED_FROM = 5   # stamps below this were written by code that ran every step on every connect
+IGNORE_RUNS = "EVALKIT_MIGRATE_IGNORE_RUNS"   # run ids the migration may leave unfinished (crashed runs)
+
+
+@dataclass(frozen=True)
+class Step:
+    version: int
+    title: str
+    apply: Callable
+    own_transaction: bool = False
+
+
+STEPS: dict[int, Step] = {}
+
+
+def step(version: int, title: str, own_transaction: bool = False):
+    def register(fn):
+        assert version not in STEPS, f"two migration steps numbered {version}"
+        STEPS[version] = Step(version, title, fn, own_transaction)
+        return fn
+    return register
+
+
+class UnfinishedRuns(RuntimeError):
+    """A migration would run while runs are unfinished: code from before it may still be writing."""
+
+    def __init__(self, run_ids, version=None):
+        self.run_ids = run_ids
+        ids = ",".join(map(str, run_ids))
+        super().__init__(
+            f"runs {ids} are unfinished (status running): the database moves to schema {version or LATEST} only when"
+            f" no run is going, because a run on older evalkit code would keep writing the old shape. Let them"
+            f" finish or stop them. If they crashed and will never finish, run this once with {IGNORE_RUNS}={ids}.")
+
+
+def refuse_while_running(con, version=None):
+    """UnfinishedRuns when a run is unfinished, except the ones named in EVALKIT_MIGRATE_IGNORE_RUNS."""
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'run'").fetchone():
+        return
+    running = [r[0] for r in con.execute("SELECT id FROM run WHERE status = 'running' ORDER BY id")]
+    allowed = {int(x) for x in os.environ.get(IGNORE_RUNS, "").replace(",", " ").split()}
+    if [r for r in running if r not in allowed]:
+        raise UnfinishedRuns(running, version)
+
+
+def stamp(con, version: int):
+    con.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+    con.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (str(version),))
+
+
+def pending(con) -> list[Step]:
+    """The steps `migrate` would apply, in order."""
+    have = db.schema_version(con)
+    first = have + 1 if have >= TRUSTED_FROM else 0
+    return [STEPS[v] for v in sorted(STEPS) if v >= first]
+
+
+def migrate(con, log=print) -> list[tuple[int, dict]]:
+    """Apply the pending steps, then refresh what the code defines and the database stores: the codes
+    (db.seed_codes) and the views (views.create_views), each only when it differs. A database already up to date
+    is not written. Returns [(version, {what: rows changed})]."""
+    from . import views
+    steps = pending(con)
+    if steps:
+        refuse_while_running(con)
+    done = []
+    for s in steps:
+        if s.own_transaction:
+            n = s.apply(con) or {}
+            if db.schema_version(con) < s.version:   # the state was already there: nothing to do but the stamp
+                stamp(con, s.version)
+                con.commit()
+        else:
+            con.commit()
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                n = s.apply(con) or {}
+                stamp(con, s.version)
+                con.execute("COMMIT")
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+        done.append((s.version, n))
+        changed = {k: v for k, v in n.items() if v}
+        log(f"schema {s.version}: {s.title}" + (f" ({', '.join(f'{k} {v}' for k, v in changed.items())})" if changed else ""))
+    if db.codes_missing(con):
+        db.seed_codes(con)
+    if not views.stored_current(con):
+        views.create_views(con)
+        log("views refreshed")
+    con.commit()
+    return done
+
+
+def migrated(path: Path, log=lambda *a: None):
+    """A connection for writing (db.connect) to the database at path, created and migrated first when needed. For
+    `evalkit migrate`, new databases and tests."""
+    con = db.open_raw(path)
+    try:
+        migrate(con, log)
+    finally:
+        con.close()
+    return db.connect(path)
+
+
+def status(path: Path) -> dict:
+    """{version, latest, pending: [(version, title)]} of the database at path, read-only; nothing is applied."""
+    if not path.exists():
+        return {"version": 0, "latest": LATEST, "pending": [(s.version, s.title) for s in STEPS.values()]}
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        return {"version": db.schema_version(con), "latest": LATEST,
+                "pending": [(s.version, s.title) for s in pending(con)]}
+    finally:
+        con.close()
+
+
+def _statements(sql: str):
+    """The statements of a script, one by one (executescript would commit the transaction they belong to)."""
+    buf = ""
+    for line in sql.splitlines(keepends=True):
+        buf += line
+        if sqlite3.complete_statement(buf):
+            yield buf.strip()
+            buf = ""
+    assert not buf.strip(), f"incomplete statement: {buf[:200]}"
+
+
+# ---------- step 4: the tables, columns and hashes of schema 4 ----------
+
+# columns added to tables after they first shipped
+NEW_COLUMNS = {
+    "run": [("suite_version_id", "INTEGER REFERENCES suite_version(id)"), ("collection", "TEXT"),
+            ("foreign_vram_mib", "INTEGER"),    # VRAM outside llama-server at run start, see runner.foreign_vram
+            ("evalkit_dirty", "INTEGER"), ("evalkit_diff_sha", "TEXT")],   # uncommitted code, see code_state.py
+    "explore_run": [("evalkit_dirty", "INTEGER"), ("evalkit_diff_sha", "TEXT")],
+    "suite": [("kind", "TEXT NOT NULL DEFAULT 'suite'")],
+    "explore_candidate": [("out_after_round", "INTEGER"), ("out_reason", "TEXT"),   # racing (evalkit/explore.py)
+                          ("stage", "INTEGER"), ("rationale", "TEXT")],              # planned studies (explore_plan.py)
+    "config": [("status", "TEXT"), ("status_note", "TEXT"),   # preferred / archived / test / active, see configs.load_all
+               ("label", "TEXT")],                              # configs.display_name: the model variant
+    "sample": [("gpu_power_avg_w", "REAL"), ("gpu_power_peak_w", "REAL"), ("gpu_energy_j", "REAL"),
+               ("gpu_temp_peak_c", "INTEGER"), ("gpu_util_avg_pct", "REAL"), ("gpu_clock_avg_mhz", "REAL"),
+               ("cpu_util_avg_pct", "REAL"), ("ram_used_peak_mib", "INTEGER"),
+               ("structured", "TEXT")],   # answer-format enforcement state, see evalkit/structured.py
+}
+# The hash rules of task and config versions changed three times. Each change rehashed the stored rows once and left
+# its key in meta; a database that lacks one of them still has rows hashed by an older rule.
+HASH_RULES = {"hash_rules_v2": ("task_version", "config_version"),   # names left out of both identities
+              "hash_rules_v3": ("task_version",),                    # grader settings left out
+              "hash_rules_v4": ("task_version",)}                    # the prompt as rendered, not as written down
+
+
+@step(4, "the tables, columns and hashes of schema 4", own_transaction=True)
+def _schema_4(con):
+    split_config_versions(con)
+    con.commit()
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        for sql in _statements(db.SCHEMA):
+            con.execute(sql)
+        added = 0
+        for table, cols in NEW_COLUMNS.items():
+            have = {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}
+            for name, typ in cols:
+                if name not in have:
+                    con.execute(f"ALTER TABLE {table} ADD COLUMN {name} {typ}")
+                    added += 1
+        db.seed_codes(con)
+        rehashed = rehash(con)
+        stamp(con, 4)
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    return {k: v for k, v in (("columns added", added), ("rows rehashed", rehashed)) if v}
+
+
+def rehash(con) -> int:
+    """Stored task and config versions hashed by the current rules (tasks.content_hash, db.config_hash), when a hash
+    rule change has not reached them (HASH_RULES). Rows that now hash the same keep the plain hash on the current or
+    newest one; the others get -superseded-<id>. A database without versions has nothing to rehash."""
+    from .tasks import content_hash
+    done = {r[0] for r in con.execute("SELECT key FROM meta")}
+    missing = [k for k in HASH_RULES if k not in done]
+    if not missing or not con.execute("SELECT 1 FROM task_version UNION ALL SELECT 1 FROM config_version").fetchone():
+        return 0
+    tables = {t for k in missing for t in HASH_RULES[k]}
+    n = 0
+    for table, col, fn, order in (("task_version", "files", content_hash, "is_current DESC, id DESC"),
+                                  ("config_version", "spec", db.config_hash, "id DESC")):
+        if table not in tables:
+            continue
+        rows = con.execute(f"SELECT id, {col}, hash FROM {table} ORDER BY {order}").fetchall()
+        con.execute(f"UPDATE {table} SET hash = 'migrating-' || id")
+        seen = set()
+        for r in rows:
+            h = fn(json.loads(r[col]))
+            new = h if h not in seen else f"{h}-superseded-{r['id']}"
+            con.execute(f"UPDATE {table} SET hash=? WHERE id=?", (new, r["id"]))
+            n += new != r["hash"]
+            seen.add(h)
+    con.executemany("INSERT INTO meta VALUES (?, ?)", [(k, time.strftime("%Y-%m-%d")) for k in missing])
+    return n
+
+
+def split_config_versions(con):
+    """`config` used to hold one row per exact setup, several rows sharing a config name. Now `config` is one row per
+    config and `config_version` one row per setup of it (v1, v2 ... in the order they first ran). The old rows keep
+    their ids as config_version ids, so every answer and run still points at the setup that made it. Checked by
+    state: only a `config` table with a `hash` column is in the old layout."""
+    cols = {r[1] for r in con.execute("PRAGMA table_info(config)")}
+    if "hash" not in cols:   # new database, or already split
+        return
+    con.commit()
+    con.execute("PRAGMA foreign_keys=OFF")   # only takes effect outside a transaction
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        for (view,) in con.execute("SELECT name FROM sqlite_master WHERE type='view'").fetchall():
+            con.execute(f"DROP VIEW {view}")   # they name the old tables; migrate makes them again
+        # renaming the table makes SQLite point the references in sample, run and config_info at the new name
+        con.execute("ALTER TABLE config RENAME TO config_version")
+        con.execute("ALTER TABLE sample RENAME COLUMN config_id TO config_version_id")
+        con.execute("ALTER TABLE run RENAME COLUMN config_id TO config_version_id")
+        con.execute("ALTER TABLE config_info RENAME TO config_version_info")
+        con.execute("ALTER TABLE config_version_info RENAME COLUMN config_id TO config_version_id")
+        con.execute("CREATE TABLE config (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at REAL NOT NULL)")
+        con.execute("INSERT INTO config(name, created_at) SELECT name, MIN(created_at) FROM config_version"
+                    " GROUP BY name ORDER BY MIN(created_at), MIN(id)")
+        con.execute("ALTER TABLE config_version ADD COLUMN config_id INTEGER REFERENCES config(id)")
+        con.execute("ALTER TABLE config_version ADD COLUMN version INTEGER")
+        if "is_current" not in cols:
+            con.execute("ALTER TABLE config_version ADD COLUMN is_current INTEGER")
+        con.execute("UPDATE config_version SET config_id = (SELECT c.id FROM config c WHERE c.name = config_version.name)")
+        con.execute("UPDATE config_version SET version = (SELECT COUNT(*) FROM config_version v"
+                    " WHERE v.name = config_version.name AND (v.created_at < config_version.created_at"
+                    " OR (v.created_at = config_version.created_at AND v.id <= config_version.id)))")
+        con.execute("ALTER TABLE config_version DROP COLUMN name")
+        con.execute("CREATE UNIQUE INDEX ux_config_version ON config_version(config_id, version)")
+        con.execute("INSERT OR REPLACE INTO meta VALUES ('config_versions', ?)", (time.strftime("%Y-%m-%d"),))
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    finally:
+        con.execute("PRAGMA foreign_keys=ON")
+    bad = con.execute("PRAGMA foreign_key_check").fetchall()
+    if bad:
+        raise RuntimeError(f"config split left broken references: {[tuple(b) for b in bad[:5]]}")
+
+
+# ---------- step 5: answer states in their own columns ----------
+
+# How answers were marked before they had columns for it (sample.status and the text in sample.error). Only
+# migrate_answer_state reads these (and db.legacy_error_kind its own list).
+LEGACY_INVALID = {"rep>1 ran with the rep-1 seed (fixed in evalkit 2026-12-13)": "seed_reused",
+                  "request lacked the config's sampling params (runner bug, fixed 2026-12-13)": "sampling_missing"}
+LEGACY_SUPERSEDED = "superseded by sample "   # + "<id>: <why>"
+NEW_OK_INDEX = ("CREATE UNIQUE INDEX ux_sample_ok ON sample(task_version_id, config_version_id, params_hash, rep)"
+                " WHERE status = 'ok' AND superseded_by IS NULL AND invalid_code IS NULL")
+# the answer-state columns of schema 5
+ANSWER_STATE_COLUMNS = (("error_kind", "TEXT REFERENCES error_kind(kind)"),
+                        ("superseded_by", "INTEGER REFERENCES sample(id)"), ("superseded_note", "TEXT"),
+                        ("invalid_code", "TEXT REFERENCES invalid_reason(code)"), ("invalid_note", "TEXT"))
+# sample.status is ok or error; a trigger refuses anything else (code from before schema 5 wrote 'superseded' and
+# 'invalid'). A CHECK cannot be added to an existing table without rebuilding it.
+STATUS_GUARD = "\n".join(
+    f"CREATE TRIGGER IF NOT EXISTS sample_status_{name} BEFORE {op} ON sample"
+    f" WHEN NEW.status NOT IN ('ok', 'error') BEGIN SELECT RAISE(ABORT, 'sample.status is ok or error"
+    f" (replaced: superseded_by, set aside: invalid_code)'); END;"
+    for name, op in (("insert", "INSERT"), ("update", "UPDATE OF status")))
+
+
+def answer_state_pending(con) -> bool:
+    """Is the database in the shape from before schema 5 (or part of it)? Checked by state, not by a marker."""
+    cols = {r["name"] for r in con.execute("PRAGMA table_info(sample)")}
+    if not cols:   # no answers table at all: step 4 makes it first
+        return False
+    if "error" in cols or any(c not in cols for c, _ in ANSWER_STATE_COLUMNS):
+        return True
+    index = con.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'ux_sample_ok'").fetchone()
+    triggers = con.execute("SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND name LIKE"
+                           " 'sample_status_%'").fetchone()[0]
+    old = con.execute("SELECT 1 FROM sample WHERE status NOT IN ('ok', 'error') OR (status = 'error' AND"
+                      " error_kind IS NULL) LIMIT 1").fetchone()
+    return bool(not index or "superseded_by" not in index[0] or triggers < 2 or old)
+
+
+@step(5, "answer states in their own columns", own_transaction=True)
+def migrate_answer_state(con) -> dict:
+    """Schema 5: answer states move out of sample.status and the text in sample.error (now error_detail) into
+    their own columns. Status 'superseded' + "superseded by sample N: why" becomes status ok + superseded_by N +
+    superseded_note (the note, kept); status 'invalid' + its reason becomes ok + invalid_code + invalid_note (the
+    reason); an error gets its error_kind. A trigger then refuses any other status.
+
+    All of it, schema changes and data, is one transaction that writes schema_version 5 last: a failure leaves the
+    database as it was, readable by the code from before. Refuses to start while a run is unfinished
+    (UnfinishedRuns). Does nothing on a database already in the new shape. Returns {what: rows changed}."""
+    if not answer_state_pending(con):
+        return {}
+    refuse_while_running(con, 5)
+    con.commit()
+    n = {}
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        con.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+        con.execute("CREATE TABLE IF NOT EXISTS invalid_reason (code TEXT PRIMARY KEY, meaning TEXT NOT NULL)")
+        con.execute("CREATE TABLE IF NOT EXISTS error_kind (kind TEXT PRIMARY KEY, meaning TEXT NOT NULL)")
+        db.seed_codes(con)
+        cols = {r["name"] for r in con.execute("PRAGMA table_info(sample)")}
+        if "error" in cols and "error_detail" not in cols:   # sample.error held three kinds of text
+            con.execute("ALTER TABLE sample RENAME COLUMN error TO error_detail")
+        for name, typ in ANSWER_STATE_COLUMNS:
+            if name not in cols:
+                con.execute(f"ALTER TABLE sample ADD COLUMN {name} {typ}")
+        # the unique slot of counting answers no longer holds replaced or set-aside ones
+        con.execute("DROP INDEX IF EXISTS ux_sample_ok")
+        con.execute(NEW_OK_INDEX)
+        rows = con.execute("SELECT id, error_detail FROM sample WHERE status = 'superseded'").fetchall()
+        by = {}
+        for r in rows:
+            note = r["error_detail"] or ""
+            head = note[len(LEGACY_SUPERSEDED):].split(":", 1)[0]
+            if not note.startswith(LEGACY_SUPERSEDED) or not head.isdigit():
+                raise RuntimeError(f"sample {r['id']} is superseded but its note does not name the answer that "
+                                   f"replaced it: {note!r}")
+            by[r["id"]] = (int(head), note)
+        con.executemany("UPDATE sample SET status = 'ok', superseded_by = ?, superseded_note = ?, error_detail = NULL"
+                        " WHERE id = ?", [(new, note, sid) for sid, (new, note) in by.items()])
+        n["superseded"] = len(by)
+        rows = con.execute("SELECT id, error_detail FROM sample WHERE status = 'invalid'").fetchall()
+        unknown = sorted({r["error_detail"] for r in rows} - set(LEGACY_INVALID))
+        if unknown:
+            raise RuntimeError(f"invalid answers with a reason that has no invalid_code: {unknown}")
+        con.executemany("UPDATE sample SET status = 'ok', invalid_code = ?, invalid_note = error_detail,"
+                        " error_detail = NULL WHERE id = ?", [(LEGACY_INVALID[r["error_detail"]], r["id"]) for r in rows])
+        n["invalid"] = len(rows)
+        rows = con.execute("SELECT id, error_detail FROM sample WHERE status = 'error' AND error_kind IS NULL").fetchall()
+        con.executemany("UPDATE sample SET error_kind = ? WHERE id = ?",
+                        [(db.legacy_error_kind(r["error_detail"] or ""), r["id"]) for r in rows])
+        n["error"] = len(rows)
+        other = con.execute("SELECT DISTINCT status FROM sample WHERE status NOT IN ('ok', 'error')").fetchall()
+        if other:
+            raise RuntimeError(f"sample.status values this migration does not know: {[r[0] for r in other]}")
+        for sql in STATUS_GUARD.splitlines():
+            con.execute(sql)
+        stamp(con, 5)
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    return n
+
+
+LATEST = max(STEPS)

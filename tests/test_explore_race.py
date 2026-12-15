@@ -4,12 +4,12 @@ import json
 
 import pytest
 
-from evalkit import db, explore
+from evalkit import explore, migrations
 
 
 @pytest.fixture
 def con(tmp_path):
-    return db.connect(tmp_path / "e.sqlite")
+    return migrations.migrated(tmp_path / "e.sqlite")
 
 
 @pytest.fixture

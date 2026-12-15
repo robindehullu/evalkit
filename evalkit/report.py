@@ -19,7 +19,7 @@ def fmt(x, nd=2):
 
 def report(con, suite, config_names=None, by=None, all_versions=False, title=None, root=None):
     """suite: one resolved suite, or a list of them (a collection's parts; title = the collection). The suites are
-    those the database last synced (every run syncs); what each config can take is read from the config yamls under
+    those the database last synced (`evalkit sync`); what each config can take is read from the config yamls under
     root (default: evalkit's root, cli.root) as they are now."""
     if root is None:
         from .cli import root as evalkit_root

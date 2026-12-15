@@ -1,7 +1,7 @@
 """Runs and studies record which evalkit code made them, including uncommitted changes."""
 import subprocess
 
-from evalkit import db
+from evalkit import migrations
 from evalkit.code_state import code_state
 
 
@@ -58,7 +58,7 @@ def test_outside_git_nothing_is_known(tmp_path):
 
 
 def test_run_and_study_tables_have_the_columns(tmp_path):
-    con = db.connect(tmp_path / "e.sqlite")
+    con = migrations.migrated(tmp_path / "e.sqlite")
     for table in ("run", "explore_run"):
         cols = {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}
         assert {"evalkit_dirty", "evalkit_diff_sha"} <= cols

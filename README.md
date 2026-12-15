@@ -9,6 +9,8 @@ Tables, query views and example SQL: [SCHEMA.md](SCHEMA.md). Naming rules: [NAMI
 ```bash
 cd ~/bench/evalkit
 uv sync --extra judge --extra ui        # once
+.venv/bin/evalkit migrate                              # after pulling new code: bring the database to its schema
+.venv/bin/evalkit sync                                 # after editing tasks, suites, configs or models.yaml
 .venv/bin/evalkit list suites
 .venv/bin/evalkit run -s speed-memory -c qwen4-35b-a3b-q4kxl-ngram-iq4nl-ssd
 .venv/bin/evalkit run -s quality-easy -c gemma-4-26b          # starts llama-swap if it is down (config `service:`)
@@ -22,6 +24,27 @@ uv sync --extra judge --extra ui        # once
 Which way of running a model is fastest on this machine (table in RAM or on SSD, cache sizes, flags) is an
 exploration study, not a set of extra configs: `explore/<name>.yaml`, run with `evalkit explore <name>` or queued
 with `python -m evalkit.runqueue add -e <name>`, read with `evalkit explore <name> --report` (DESIGN.md).
+
+## The database: migrate, sync, read
+
+Three steps, each explicit:
+
+- **`evalkit migrate`** brings `data/evalkit.sqlite` to the schema the code needs: numbered steps in
+  `evalkit/migrations.py`, each run once and recorded in `meta.schema_version`. Back up the database first
+  (`sqlite3 data/evalkit.sqlite ".backup data/evalkit-before-<what>-<date>.sqlite"`). It refuses while a run is
+  unfinished. `evalkit migrate --status` shows the version and the pending steps and changes nothing. Every other
+  command refuses a database whose schema is behind the code (and says to run `evalkit migrate`); a new database is
+  made by `evalkit migrate` too. After pulling code with a new step, migrate before the queue's next item and before
+  the dashboard reads again.
+- **`evalkit sync`** reads the repo (tasks, suites, configs, `models.yaml`, harnesses, the model files' and server
+  binaries' dates) into the database: new task and suite versions, config info, answer-format states. It checks
+  every file against its schema first (`evalkit/specs.py`) and writes nothing when one is broken. It remembers a
+  fingerprint of what it read and does nothing when nothing changed; `--force` syncs anyway. `evalkit run` refuses
+  to start while a sync is due; `evalkit run --sync` syncs first, and the run queue always runs items that way, so
+  a queued run uses the files as they are when it starts (its log shows the sync).
+- **Reading changes nothing.** `lint`, `list`, `report`, `show`, `structured`, `judge status`/`export`/`preview`,
+  `ui`, `grade --dry-run`, `run --dry-run`, `explore --report`/`--dry-run`/`--survey` and the time estimates open the
+  database read-only. A dry run while a sync is due says so and shows the numbers as the database has them.
 
 ## Adding a task
 
@@ -126,8 +149,8 @@ problem at once:
   is never silently skipped as "its condition does not hold". When a fact is not known for a setup (no `-c` in the
   base config, so no `context`), the plan says so for that option.
 
-`evalkit sync` and every run load the configs through the same check, so a broken config file stops them with its
-problems listed.
+`evalkit sync` loads every file through the same check, so a broken file stops it with its problems listed (a run
+that is due a sync refuses to start, so it cannot run on a broken file either).
 
 ## Rules
 
@@ -203,7 +226,9 @@ already in the right format, so the grammar would not have changed it), `capped`
 the grammar would not have changed either), `unenforced` (config cannot enforce) or **`stale`** (made before
 enforcement and breaks the format). Stale answers still count until replaced, and `evalkit report` shows how many are
 in each row (out of date). Any run of a suite that contains a stale answer reruns it with the grammar; the old answer
-stays in the database, pointing at the answer that replaced it (`sample.superseded_by`). `evalkit structured` lists the stale answers and the rerun time; the collection
+stays in the database, pointing at the answer that replaced it (`sample.superseded_by`). A run stores each new
+answer's state; `evalkit sync` marks the rest. `evalkit structured` reports the states, the stale answers and the
+rerun time, and changes nothing (it says when a sync is due, since the states may then be behind); the collection
 `exact-answers` holds every constrained task, so `evalkit run -s exact-answers -c <config>` reruns exactly a config's
 stale answers. Details: `evalkit/structured.py`.
 

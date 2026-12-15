@@ -1,0 +1,207 @@
+"""`evalkit sync` runs on demand and is cached by file hash; a run refuses to start while a sync is due, and
+`evalkit run --sync` (what the queue runs) syncs first. Spec checks happen at sync time; task metadata comes from the
+task.yaml files alone. On the fixture history (tests/test_ledger_fixture.py) against a stub server."""
+import contextlib
+import io
+import os
+import time
+
+import pytest
+import yaml
+
+from evalkit import catalog, cli, configs, migrations, runner, specs, structured, sync, tasks
+from test_ledger_errors import stub
+from test_ledger_fixture import build
+from test_ledger_rules import point_alpha_at, reply
+
+QUIET = dict(log=lambda *a: None)
+
+
+@pytest.fixture
+def synced(tmp_path):
+    root, path = build(tmp_path)
+    con = migrations.migrated(path)
+    sync.run(con, root, **QUIET)
+    yield root, con
+    con.close()
+
+
+def edit_yaml(f, **changes):
+    data = yaml.safe_load(f.read_text())
+    data.update(changes)
+    f.write_text(yaml.safe_dump(data))
+
+
+def test_a_sync_is_due_when_a_file_it_reads_changes(synced):
+    root, con = synced
+    assert sync.due(con, root) == []
+    edit_yaml(root / "configs" / "beta.yaml", description="edited")
+    assert sync.due(con, root) == ["configs"]
+    edit_yaml(root / "tasks" / "math" / "add" / "task.yaml", title="Adding")
+    assert sync.due(con, root) == ["tasks", "configs"]
+    assert sync.run(con, root, **QUIET) == ["tasks", "configs"]
+    assert sync.due(con, root) == []
+
+
+def test_a_rebuilt_server_or_replaced_model_file_makes_a_sync_due(synced, tmp_path):
+    root, con = synced
+    model, binary = tmp_path / "m.gguf", tmp_path / "llama-server"
+    model.write_bytes(b"gguf")
+    binary.write_text("#!/bin/sh\necho version: 1\n")
+    (root / "configs" / "local.yaml").write_text(yaml.safe_dump(
+        {"endpoint": {"type": "llama-server", "binary": str(binary), "model": str(model)}}))
+    sync.run(con, root, **QUIET)
+    t = time.time() + 10
+    os.utime(binary, (t, t))
+    assert sync.due(con, root) == ["machine"]
+
+
+def test_sync_when_nothing_changed_does_nothing(synced, monkeypatch):
+    root, con = synced
+    monkeypatch.setattr(tasks, "sync", lambda *a, **k: pytest.fail("synced again"))
+    lines = []
+    assert sync.run(con, root, log=lines.append) == []
+    assert lines == ["sync: up to date"]
+
+
+def test_a_run_refuses_to_start_while_a_sync_is_due(synced):
+    root, con = synced
+    runs = con.execute("SELECT COUNT(*) FROM run").fetchone()[0]
+    edit_yaml(root / "configs" / "alpha.yaml", sampling={"temperature": 0.9})
+    with pytest.raises(sync.SyncDue, match="configs changed.*evalkit sync"):
+        runner.run(con, root, "extra", "alpha", auto_grade=False)
+    assert con.execute("SELECT COUNT(*) FROM run").fetchone()[0] == runs
+    # a dry run says so and shows the numbers as the database has them
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        runner.run(con, root, "extra", "alpha", dry_run=True)
+    assert "a sync is due (configs changed)" in out.getvalue() and "to run" in out.getvalue()
+
+
+def test_run_with_sync_syncs_first_then_runs(synced, monkeypatch, capsys):
+    root, con = synced
+    httpd = stub(lambda n: reply("ANSWER: 4"))
+    point_alpha_at(root, httpd.server_port)   # edited while the item waited in the queue
+    monkeypatch.setenv("EVALKIT_ROOT", str(root))
+    try:
+        cli.main(["run", "-s", "extra", "-c", "alpha", "--sync", "--no-grade"])
+    finally:
+        httpd.shutdown()
+    out = capsys.readouterr().out
+    assert out.index("sync: configs changed") < out.index("suite extra:")
+    assert sync.due(con, root) == []
+    # the runner stored each answer's answer-format state as a sync marks it: marking changes nothing
+    before = dict(con.execute("SELECT id, structured FROM sample"))
+    structured.mark(con, root, quiet=True)
+    assert dict(con.execute("SELECT id, structured FROM sample")) == before
+
+
+def test_without_sync_the_cli_says_what_to_do(synced, monkeypatch):
+    root, con = synced
+    edit_yaml(root / "suites" / "extra.yaml", reps=2)
+    monkeypatch.setenv("EVALKIT_ROOT", str(root))
+    with pytest.raises(SystemExit, match="suites changed since the last sync.*evalkit sync"):
+        cli.main(["run", "-s", "extra", "-c", "alpha"])
+
+
+def test_a_broken_file_stops_the_sync_before_it_writes(synced):
+    root, con = synced
+    (root / "explore").mkdir()
+    (root / "explore" / "s.yaml").write_text(yaml.safe_dump({"groups": {"g": {"base": "alpha"}}, "axes": {}}))
+    edit_yaml(root / "configs" / "beta.yaml", description="edited")
+    before = sync.stored(con)
+    with pytest.raises(specs.SpecError, match="explore/s.yaml|study s"):
+        sync.run(con, root, **QUIET)
+    assert sync.stored(con) == before and sync.due(con, root) == ["configs"]
+    (root / "explore" / "s.yaml").unlink()
+    edit_yaml(root / "tasks" / "math" / "add" / "task.yaml", graders=[{"type": "exact"}])   # a typo of `grader`
+    with pytest.raises(specs.SpecError, match="unknown key `graders`"):
+        sync.run(con, root, **QUIET)
+
+
+def test_the_task_index_reads_task_yaml_only(tmp_path):
+    folder = tmp_path / "tasks" / "math" / "q"
+    folder.mkdir(parents=True)
+    (folder / "task.yaml").write_text(yaml.safe_dump({"id": "math.q", "grader": {"type": "exact"},
+                                                       "prompt_file": "prompt.md"}))
+    # no prompt.md: discover() has to read it, index() does not
+    assert [t["task_id"] for t in tasks.index(tmp_path)] == ["math.q"]
+    with pytest.raises(FileNotFoundError):
+        tasks.discover(tmp_path)
+
+
+def test_a_run_reads_no_task_folder_in_full(synced, monkeypatch):
+    root, con = synced
+    monkeypatch.setattr(tasks, "discover", lambda *a, **k: pytest.fail("read every task folder"))
+    monkeypatch.setattr(tasks, "load_folder", lambda *a, **k: pytest.fail("read a task folder"))
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        runner.run(con, root, "core", "alpha", dry_run=True)
+    assert "to run" in out.getvalue()
+
+
+def test_a_missing_model_file_leaves_the_config_versions_and_a_bug_crashes(synced, monkeypatch):
+    root, con = synced
+    (root / "configs" / "gone.yaml").write_text(yaml.safe_dump(
+        {"endpoint": {"type": "llama-server", "binary": "/none/llama-server", "model": "/none/m.gguf"}}))
+    lines = []
+    catalog.sync_configs(con, root, log=lines.append)
+    assert any("config gone: FileNotFoundError" in l for l in lines)
+
+    def bug(con, cfg, store=True):
+        raise KeyError("endpoint")
+    monkeypatch.setattr(configs, "resolve", bug)
+    with pytest.raises(KeyError):
+        catalog.sync_configs(con, root, **QUIET)
+
+
+# ---------- explore: a failed server or request is data, a bug crashes ----------
+
+@pytest.fixture
+def candidate(tmp_path, monkeypatch):
+    from evalkit import explore
+    con = migrations.migrated(tmp_path / "e.sqlite")
+    con.execute("INSERT INTO explore_run(id, study, study_hash, spec, started_at, status) "
+                "VALUES (1, 's', 'h', '{}', 0, 'running')")
+    con.execute("INSERT INTO explore_candidate(id, explore_run_id, grp, name) VALUES (1, 1, 'g', 'c')")
+    con.commit()
+
+    class Sampler:
+        def __init__(self, pid): pass
+        def start(self): pass
+        def stop(self): pass
+        def columns(self): return dict.fromkeys(("vram_peak_mib", "rss_peak_mib", "ram_used_peak_mib", "gpu_power_avg_w"))
+    monkeypatch.setattr(runner, "Sampler", Sampler)
+    yield explore, con
+    con.close()
+
+
+def test_a_failed_probe_is_an_error_row_and_a_bug_crashes(candidate):
+    explore, con = candidate
+
+    class Srv:
+        pid = None
+        def __init__(self, fail): self.fail = fail
+        def chat(self, body, timeout): raise self.fail
+    params = {"seed": 0}
+    row = explore.Probe(con, Srv(runner.ServerUnavailable("connection refused")), {}, 1, 1, params).ask("first", "hi", 8)
+    assert row["status"] == "error" and row["error"].startswith("ServerUnavailable")
+    with pytest.raises(KeyError):
+        explore.Probe(con, Srv(KeyError("choices")), {}, 1, 1, params).ask("first", "hi", 8)
+    assert con.execute("SELECT COUNT(*) FROM explore_measure").fetchone()[0] == 1
+
+
+def test_a_busy_port_blocks_the_candidate_without_matching_text(candidate, tmp_path, monkeypatch):
+    explore, con = candidate
+
+    def server(fail):
+        def start(spec, logs):
+            raise fail
+        return start
+    monkeypatch.setattr(runner, "Server", server(runner.PortBusy("something else serves the port")))
+    assert explore.run_candidate(con, tmp_path, {}, 1, 1, {"cold": False}, "c") == "blocked"
+    monkeypatch.setattr(runner, "Server", server(runner.ServerStartError("already listens")))   # the old text
+    assert explore.run_candidate(con, tmp_path, {}, 1, 1, {"cold": False}, "c") == "error"
+    monkeypatch.setattr(runner, "Server", server(TypeError("a bug")))
+    with pytest.raises(TypeError):
+        explore.run_candidate(con, tmp_path, {}, 1, 1, {"cold": False}, "c")

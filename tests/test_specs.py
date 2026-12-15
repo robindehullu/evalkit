@@ -93,10 +93,6 @@ def test_a_bad_task_spec_fails(spec):
 
 # ---------- suites ----------
 
-def test_suite_schema_and_suites_py_agree_on_the_keys():
-    assert set(specs.SUITE.fields) == suites.SUITE_KEYS and set(specs.COLLECTION.fields) == suites.COLLECTION_KEYS
-
-
 @pytest.mark.parametrize("spec", [{"description": "d"}, {"description": "d", "tasks": ["math.a"], "reps": "2"},
                                   {"description": "d", "tasks": ["math.a"], "params": {"max_token": 5}},
                                   {"description": "d", "tasks": []}, {"collection": ["a"]},

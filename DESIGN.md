@@ -129,6 +129,17 @@ definitions; the reasons:
   a half-done migration, or a run on older code writing into the new shape, would leave a database neither version
   of the code can read. The codes columns hold (`error_kind`, `invalid_reason`) are tables, not CHECKs, so they can
   grow without rebuilding `sample`.
+- Opening the database, changing its schema and reading the repo into it are three separate steps (`db.connect`,
+  `evalkit migrate`, `evalkit sync`), because each used to happen as a side effect of the others: every command that
+  opened the database migrated it and rewrote the views, and every run read every task folder and synced. A dry run
+  or a report then changed the database, and a run could start on a yaml edited a minute earlier without anyone
+  saying so. Now `db.connect` only opens (read-only for reading commands, which get the views of the code that runs
+  them as temporary views); a command that writes refuses a schema that is behind; `run` refuses while a sync is
+  due. A migration step is checked by the state it creates and stamps its number, so a database at any older
+  version reaches the newest and a second `migrate` changes nothing.
+- The run queue syncs inside each item (`evalkit run --sync`), not as a separate step of the worker: the worker
+  holds the queue lock while it starts an item, a sync that hashes a new model file can take minutes, and a separate
+  step would be a state pause and cancel would have to know about. The item's log shows what the sync did.
 - A reader that does not sync reads what each config can take from the yamls as they are now
   (`views.with_yaml_support`), so a yaml edited since the last sync, or a database just migrated, shows the right
   n/a and the right work left.
@@ -143,9 +154,10 @@ definitions; the reasons:
 
 ## Commands
 ```
-evalkit sync                       # load tasks/suites/configs, register new task versions
+evalkit migrate [--status]         # bring the database to this code's schema (numbered steps)
+evalkit sync [--force]             # load tasks/suites/configs, register new task versions (when anything changed)
 evalkit list tasks|suites|configs
-evalkit run -s SUITE -c CONFIG [--reps N] [--dry-run]
+evalkit run -s SUITE -c CONFIG [--reps N] [--dry-run] [--sync]
 evalkit grade [--judge] [--batch] [--suite S]     # grade samples missing a current-version grade
 evalkit regrade --grader NAME [--suite S]          # force a new grade row with the current grader
 evalkit human [--suite S]

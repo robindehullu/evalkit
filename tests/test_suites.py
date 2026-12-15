@@ -1,7 +1,8 @@
 """Suites list their tasks by id; how they run (reps, params, grading) belongs to the suite."""
 import pytest
+import yaml
 
-from evalkit import suites
+from evalkit import specs, suites
 from evalkit.db import sha
 
 TASKS = [{"task_id": t, "labels": []} for t in ("math.a", "math.b", "coding.c")]
@@ -25,9 +26,13 @@ def test_a_task_listed_twice_is_an_error():
 
 
 @pytest.mark.parametrize("old", [{"select": {"labels_any": ["math"]}}, {"include": ["y"]}, {"exclude": {"ids": []}}])
-def test_label_selection_and_include_are_refused(old):
-    with pytest.raises(ValueError, match="tasks:"):
-        suites.resolve("x", {"x": {"tasks": ["math.a"], **old}, "y": {"tasks": ["math.b"]}}, TASKS)
+def test_label_selection_and_include_are_refused(tmp_path, old):
+    """load_all checks every suite file against its schema (specs.SUITE): suites.py does not repeat it."""
+    (tmp_path / "suites").mkdir()
+    (tmp_path / "suites" / "x.yaml").write_text(yaml.safe_dump({"description": "x", "tasks": ["math.a"], **old}))
+    with pytest.raises(specs.SpecError, match="tasks:"):
+        suites.load_all(tmp_path)
+    assert "x" in suites.load_all(tmp_path, check=False)   # lint reads them unchecked and lists the problems
 
 
 def test_graded_suite_params_are_unchanged_so_earlier_answers_keep_counting():

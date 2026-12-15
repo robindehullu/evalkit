@@ -59,8 +59,8 @@ def queue_root(tmp_path, monkeypatch):
     configs `a` and `b` need the same model server (one `command`, two sampling temperatures), `o` another, `x` an
     llama-swap style endpoint; `old` is archived. Studies: `grid`."""
     from evalkit import runqueue
-    for name in ("s1", "s2", "ok", "bad", "held", "slow"):
-        write_yaml(tmp_path / "suites" / f"{name}.yaml", {"description": name, "tasks": []})
+    for name in ("s1", "s2", "ok", "bad", "held", "slow"):   # a task of the repo: run_root links tasks/ in
+        write_yaml(tmp_path / "suites" / f"{name}.yaml", {"description": name, "tasks": ["math.divisible_3_or_5_not_7"]})
     server = {"type": "command", "command": STUB_COMMAND, "port": 5998}
     write_yaml(tmp_path / "configs" / "a.yaml", {"endpoint": server, "sampling": {"temperature": 0.1}})
     write_yaml(tmp_path / "configs" / "b.yaml", {"endpoint": server, "sampling": {"temperature": 0.7}})
@@ -69,7 +69,7 @@ def queue_root(tmp_path, monkeypatch):
     write_yaml(tmp_path / "configs" / "base.yaml", {"endpoint": {"type": "llama-server", "binary": "/none/llama-server",
                                                                  "model": "/none/m.gguf", "args": ["-c", "8192"]}})
     write_yaml(tmp_path / "configs" / "archive" / "old.yaml", {"endpoint": server, "archived": "replaced by a"})
-    write_yaml(tmp_path / "explore" / "grid.yaml", {"groups": {"g": {"base": "base"}},
+    write_yaml(tmp_path / "explore" / "grid.yaml", {"description": "a grid", "groups": {"g": {"base": "base"}},
                                                     "axes": {"kv": {"f16": None, "q8": {"add": ["-ctk", "q8_0"]}}}})
     (tmp_path / "data").mkdir()
     monkeypatch.setattr(runqueue, "ROOT", tmp_path)

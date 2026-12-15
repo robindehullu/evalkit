@@ -8,6 +8,11 @@ the golden script or the question creates a new version. How the prompt is writt
 or in prompt_file, with the ANSWER line spelled out or asked for by `answer_format: answer_line`. Naming metadata
 (id, title, labels, difficulty, description, aka) is left out too: renaming or relabelling a task keeps its version
 and all its results (see NAMING.md). A task whose folder is deleted is retired: none of its versions is current.
+
+Two ways to read the folders: index() reads only each task.yaml (id, title, labels, the spec), for what needs to know
+which tasks exist (suites, lists, reports); discover() reads every file, renders the prompt and hashes it, for
+`evalkit sync` and lint. Both check task.yaml against its schema (specs.check_task). A run reads its prompts from the
+task versions in the database.
 """
 import json
 import subprocess
@@ -17,6 +22,7 @@ from pathlib import Path
 
 import yaml
 
+from . import specs
 from .db import jdump, sha
 
 ANSWER_SUFFIX = ("\n\nThink it through, then end your reply with a final line in exactly this form:\n"
@@ -29,7 +35,6 @@ META = ("id", "title", "labels", "difficulty", "description", "aka")
 
 
 PROMPT_KEYS = ("prompt", "prompt_file", "answer_format")   # replaced by the rendered prompt in the hash
-REQUIRED = ("id", "grader")
 
 
 class TaskError(Exception):
@@ -100,11 +105,16 @@ def _golden(folder: Path, spec: dict):
         raise TaskError(f"{folder}: golden_script must print JSON on its last line ({e})")
 
 
-def load_folder(folder: Path, root: Path) -> dict:
+def read_spec(folder: Path, root: Path, check=True) -> dict:
+    """task.yaml of a task folder. check: against its schema (specs.check_task); SpecError lists every problem."""
     spec = yaml.safe_load((folder / "task.yaml").read_text())
-    for k in REQUIRED:
-        if k not in spec:
-            raise TaskError(f"{folder}/task.yaml: missing '{k}'")
+    if check:
+        specs.raise_if(specs.check_task(spec, f"{folder.relative_to(root)}/task.yaml"))
+    return spec
+
+
+def load_folder(folder: Path, root: Path, check=True) -> dict:
+    spec = read_spec(folder, root, check)
     try:
         prompt = render_prompt(spec, lambda name: (folder / name).read_text())
     except TaskError as e:
@@ -117,29 +127,49 @@ def load_folder(folder: Path, root: Path) -> dict:
                 raise TaskError(f"{folder}/task.yaml: harness file pattern {pat} matches nothing")
             for p in hits:
                 files["harness:" + str(p.relative_to(root))] = p.read_text()
-    return {
-        "task_id": spec["id"], "path": str(folder.relative_to(root)), "title": spec.get("title"),
-        "labels": sorted(spec.get("labels", [])), "difficulty": spec.get("difficulty"),
-        "spec": spec, "prompt": prompt, "system": spec.get("system"), "files": files,
-        "hash": content_hash(files), "folder": folder,
-    }
+    return {**_meta(spec, folder, root), "prompt": prompt, "system": spec.get("system"), "files": files,
+            "hash": content_hash(files), "folder": folder}
 
 
-def discover(root: Path) -> list[dict]:
-    tasks, seen = [], {}
+def _meta(spec: dict, folder: Path, root: Path) -> dict:
+    return {"task_id": spec["id"], "path": str(folder.relative_to(root)), "title": spec.get("title"),
+            "labels": sorted(spec.get("labels", [])), "difficulty": spec.get("difficulty"), "spec": spec}
+
+
+def _each(root: Path, read, check) -> list[dict]:
+    """read(folder) for every task folder, in path order. Spec errors of all folders are collected into one
+    SpecError, so one command lists every broken task.yaml; a repeated id is a TaskError."""
+    tasks, seen, errs = [], {}, []
     for f in sorted((root / "tasks").rglob("task.yaml")):
-        t = load_folder(f.parent, root)
+        try:
+            t = read(f.parent)
+        except specs.SpecError as e:
+            errs += str(e).splitlines()
+            continue
         if t["task_id"] in seen:
             raise TaskError(f"duplicate task id {t['task_id']}: {seen[t['task_id']]} and {t['path']}")
         seen[t["task_id"]] = t["path"]
         tasks.append(t)
+    specs.raise_if(errs)
     return tasks
 
 
-def sync(con, root: Path) -> dict:
-    """Register new task versions. Returns {task_id: task_version_id} of the current versions."""
+def index(root: Path, check=True) -> list[dict]:
+    """Every task's metadata (task_id, path, title, labels, difficulty, spec) from its task.yaml alone: no prompt
+    files, images or harness files are read and nothing is hashed."""
+    return _each(root, lambda folder: _meta(read_spec(folder, root, check), folder, root), check)
+
+
+def discover(root: Path, check=True) -> list[dict]:
+    """Every task in full: metadata, rendered prompt, files and version hash (for sync and lint)."""
+    return _each(root, lambda folder: load_folder(folder, root, check), check)
+
+
+def sync(con, root: Path, all_tasks: list[dict] | None = None) -> dict:
+    """Register new task versions (all_tasks: discover(root), when the caller has it already). Returns
+    {task_id: task_version_id} of the current versions."""
     current, new, renamed = {}, [], []
-    for t in discover(root):
+    for t in all_tasks if all_tasks is not None else discover(root):
         row = con.execute("SELECT id, task_id FROM task_version WHERE hash=?", (t["hash"],)).fetchone()
         if row:
             tv_id = row["id"]
@@ -176,3 +206,8 @@ def sync(con, root: Path) -> dict:
     if new:
         print("new task versions:", ", ".join(new))
     return current
+
+
+def current_versions(con) -> dict:
+    """{task_id: task_version_id} of the current task versions, as the last sync left them."""
+    return dict(con.execute("SELECT task_id, id FROM task_version WHERE is_current = 1").fetchall())

@@ -4,7 +4,7 @@ import shutil
 
 import yaml
 
-from evalkit import catalog, db, tasks
+from evalkit import catalog, db, migrations, tasks
 
 SUFFIX = tasks.ANSWER_SUFFIX
 
@@ -51,7 +51,7 @@ def test_a_different_question_is_a_new_version(tmp_path):
 def test_sync_retires_a_deleted_task(tmp_path):
     write_task(tmp_path, "math.kept", prompt="Kept?")
     gone = write_task(tmp_path, "math.gone", prompt="Gone?")
-    con = db.connect(tmp_path / "data" / "evalkit.sqlite")
+    con = migrations.migrated(tmp_path / "data" / "evalkit.sqlite")
     tasks.sync(con, tmp_path); catalog.sync_tasks(con, tmp_path, tasks.discover(tmp_path))
     shutil.rmtree(gone)
     tasks.sync(con, tmp_path); catalog.sync_tasks(con, tmp_path, tasks.discover(tmp_path))
@@ -62,12 +62,13 @@ def test_sync_retires_a_deleted_task(tmp_path):
 
 
 def test_rehash_moves_stored_versions_to_the_current_rule(tmp_path):
-    con = db.connect(tmp_path / "evalkit.sqlite")
+    con = migrations.migrated(tmp_path / "evalkit.sqlite")
     files = {"task.yaml": yaml.safe_dump({"id": "math.q", "grader": {"type": "exact"}, "prompt": "How many?" + SUFFIX})}
     con.execute("INSERT INTO task_version(task_id, version, hash, path, labels, spec, prompt, files, created_at)"
                 " VALUES ('math.q', 1, 'old-rule', 'tasks/math/q', '[]', '{}', '', ?, 0)", (json.dumps(files),))
     con.execute("DELETE FROM meta WHERE key LIKE 'hash_rules_%'")
+    con.execute("UPDATE meta SET value = '4' WHERE key = 'schema_version'")   # as the database was before schema 5
     con.commit()
-    db.migrate(con)
+    migrations.migrate(con, log=lambda *a: None)
     (h,) = con.execute("SELECT hash FROM task_version").fetchone()
     assert h == tasks.content_hash(files)

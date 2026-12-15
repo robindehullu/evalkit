@@ -8,7 +8,9 @@ configs.py, runner.py, explore.py, explore_plan.py, suites.py, tasks.py): a new 
 change that starts reading it.
 
 Which files get checked, and when: `evalkit lint` checks all of them (tasks, suites, configs, studies and the option
-catalogue); configs.load_all checks every config it loads, so a bad config stops `evalkit sync` and every run.
+catalogue) and lists every problem. The loaders check what they load: tasks.index/discover every task.yaml,
+suites.load_all every suite, configs.load_all every config, explore.load_all every study and the catalogue. `evalkit
+sync` loads all four, so a broken file stops the sync (and with it the queue's next run) before anything is written.
 """
 import ast
 import difflib
@@ -294,8 +296,14 @@ COLLECTION = Obj({"name": Str(), "description": Str(), "aka": Str(), "collection
                  required=("description", "collection"))
 
 
+GONE = ("select", "include", "exclude")   # how suites chose their tasks before they listed them
+
+
 def check_suite(spec, where="suite") -> list[str]:
-    return run(COLLECTION if isinstance(spec, dict) and "collection" in spec else SUITE, spec, where)
+    errs = run(COLLECTION if isinstance(spec, dict) and "collection" in spec else SUITE, spec, where)
+    if isinstance(spec, dict) and any(k in spec for k in GONE):
+        errs.append(f"{where}: a suite lists its task ids under tasks: (select, include and exclude are gone)")
+    return errs
 
 
 # ---------- configs ----------

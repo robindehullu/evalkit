@@ -10,6 +10,8 @@ For a change too big for one session, follow WORKING.md (waves of parallel sessi
 
 ```bash
 .venv/bin/evalkit lint                           # naming and spec checks
+.venv/bin/evalkit migrate --status                # schema version and pending steps (changes nothing)
+.venv/bin/evalkit sync                            # read the repo into the database (when anything changed)
 .venv/bin/evalkit run -s <suite> -c <config> --dry-run
 .venv/bin/python -m evalkit.runqueue list         # the queue; every real run goes through it
 .venv/bin/python -m pytest -q tests -m 'not slow' # tests (temporary databases only)
@@ -17,16 +19,17 @@ For a change too big for one session, follow WORKING.md (waves of parallel sessi
 ```
 
 Query the database read-only: `sqlite3 -readonly data/evalkit.sqlite`, or from Python where the CLI is missing:
-`sqlite3.connect("file:data/evalkit.sqlite?mode=ro", uri=True)`. Don't use `db.connect()` for a quick look: it
-migrates and rewrites the views.
+`sqlite3.connect("file:data/evalkit.sqlite?mode=ro", uri=True)`, or `db.connect(path, readonly=True)` for the views.
 
 ## Safety: the machine is shared with running work
 
 - The queue may be running a model right now. Never start, stop or restart llama-server, llama-swap, a kept
   server or the queue worker without asking. That includes `evalkit explore … --survey`, which stops a kept server
   and runs llama-fit-params.
-- Every `evalkit` command that opens the database migrates it. Back up `data/evalkit.sqlite` before running new
-  schema code against it.
+- Only `evalkit migrate` changes the schema; every other command refuses a database that is behind. Back up
+  `data/evalkit.sqlite` before you run `evalkit migrate`, and ask first: the queue may be running. Until it has run
+  on new schema code, the queue's runs and the dashboard's estimates refuse the old database, so say so when you
+  land such code.
 - Results are append-only. Never edit rows by hand or with a one-off script. Corrections go through evalkit
   commands that record what changed and why.
 - Before queueing or starting a run, run `git status`. Runs record only `git rev-parse HEAD`, so a run made with

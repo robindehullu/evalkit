@@ -25,24 +25,31 @@ suites/<name>.yaml
 
 Each member runs with its own reps and params, so its answers are shared with every other suite or collection
 that contains it.
+
+The schema of both files is SUITE and COLLECTION in evalkit/specs.py; load_all checks every file against it.
 """
 from pathlib import Path
 
 import yaml
 
+from . import specs
 from .db import sha
 
 DEFAULT_PARAMS = {"max_tokens": 8192, "seed": 42, "reasoning_effort": None, "sampling": {}}
-SUITE_KEYS = {"name", "description", "aka", "tasks", "reps", "params", "grade"}
-COLLECTION_KEYS = {"name", "description", "aka", "collection"}
 
 
-def load_all(root: Path) -> dict:
-    out = {}
+def load_all(root: Path, check=True) -> dict:
+    """Every suite and collection by name. check: every file against its schema (specs.check_suite); SpecError lists
+    the problems of all files."""
+    out, errs = {}, []
     for f in sorted((root / "suites").glob("*.yaml")):
         s = yaml.safe_load(f.read_text())
-        s.setdefault("name", f.stem)
-        out[s["name"]] = s
+        if check:
+            errs += specs.check_suite(s, str(f.relative_to(root)))
+        if isinstance(s, dict):
+            s.setdefault("name", f.stem)
+            out[s["name"]] = s
+    specs.raise_if(errs)
     return out
 
 
@@ -73,10 +80,6 @@ def resolve(name: str, suites: dict, tasks: list[dict]) -> dict:
     if is_collection(name, suites):
         raise ValueError(f"{name} is a collection; use suites.parts() (members: {', '.join(members(name, suites))})")
     s = suites[name]
-    extra = set(s) - SUITE_KEYS
-    if extra:
-        raise ValueError(f"suite {name}: unknown keys {sorted(extra)}; a suite lists its task ids under tasks:"
-                         " (select, include and exclude are gone)")
     listed = list(s.get("tasks") or [])
     twice = sorted({t for t in listed if listed.count(t) > 1})
     if twice:

@@ -9,7 +9,9 @@ worker can all change it). One worker process runs the waiting items in order:
   .venv/bin/python -m evalkit.runqueue list | remove ID | cancel ID | pause [ID] | resume [ID]
 
 Every run goes through this queue: there are no queue scripts any more. Each item runs
-`evalkit run -s SUITE -c CONFIG` with its output appended to data/logs/queue-item-<id>.log.
+`evalkit run -s SUITE -c CONFIG --sync` with its output appended to data/logs/queue-item-<id>.log: `--sync` syncs
+the database with the repo first when a sync is due (and before each suite of a collection), and the log shows it, so
+a yaml edited while the item waited does not make the run refuse to start.
 
 Pausing an item (pause ID) holds it: a waiting item is skipped, a running one gets Ctrl-C. evalkit then marks
 that database run interrupted, stops the model server and keeps the answers it already has; only the answer
@@ -328,7 +330,7 @@ def work(poll=3):
                 if nxt.get("kind") == "explore":
                     cmd = [str(EVALKIT), "explore", nxt["study"]]
                 else:
-                    cmd = [str(EVALKIT), "run", "-s", nxt["suite"], "-c", nxt["config"], "--keep-server"]
+                    cmd = [str(EVALKIT), "run", "-s", nxt["suite"], "-c", nxt["config"], "--keep-server", "--sync"]
                 if nxt.get("reps"):
                     cmd += ["--reps", str(nxt["reps"])]
                 cmd += ["--notes", f"queue item {nxt['id']}" + (f": {nxt['notes']}" if nxt.get("notes") else "")]

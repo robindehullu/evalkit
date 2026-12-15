@@ -55,6 +55,7 @@ removes it), `remove` [flags] drops flags with their value, `add` [...] appends 
 file.
 """
 import ctypes
+import http.client
 import itertools
 import json
 import math
@@ -70,7 +71,7 @@ from pathlib import Path
 
 import yaml
 
-from . import code_state, configs, db, explore_plan, runner, server_args
+from . import code_state, configs, db, explore_plan, runner, server_args, specs
 
 HELD_RC = 75   # same as the CLI: the queue was put on hold, stop between candidate rounds
 MAX_FAILED = 3  # candidate rounds failing one after another: something is wrong beyond one candidate, stop
@@ -78,13 +79,31 @@ MAX_FAILED = 3  # candidate rounds failing one after another: something is wrong
 
 # ---------- study files ----------
 
-def load_all(root: Path) -> dict:
+def load_all(root: Path, check=True) -> dict:
+    """Every study by name. check: the option catalogue and every study against their schemas (spec_errors);
+    SpecError lists the problems of all files."""
     out = {}
     for f in sorted((root / "explore").glob("*.yaml")):
         s = yaml.safe_load(f.read_text())
         s.setdefault("name", f.stem)
         out[s["name"]] = s
+    if check:
+        specs.raise_if(spec_errors(root, out, configs.load_all(root)))
     return out
+
+
+def spec_errors(root: Path, studies: dict, cfgs: dict | None) -> list[str]:
+    """The option catalogue (explore/options/llama-server.yaml) and the studies against their schemas
+    (explore_plan.check_catalogue, check_study). cfgs: configs.load_all, or None when a config file is broken: the
+    groups' base configs are not checked then."""
+    errs, cat = [], None
+    if (root / "explore" / "options" / "llama-server.yaml").exists():
+        cat = explore_plan.catalogue(root)
+        errs = explore_plan.check_catalogue(cat)
+        cat = None if errs else cat   # studies are checked against the options only when those are sound
+    for study in studies.values():
+        errs += explore_plan.check_study(study, cat, cfgs)
+    return errs
 
 
 PROBE = {"kl_positions": 256, "kl_top": 20, "kl_max": 0.003, "decode_tokens": 1024, "long_tokens": 4096, "reps": 2, "depths": [4096, 16384, 32768], "cold": True,
@@ -264,18 +283,31 @@ def long_text(root: Path) -> str:
 # 1e-3 and up (Q8_0 vs BF16 ~1e-3, a 4-bit quant ~1e-2).
 
 KL_WARMUP = 32   # tokens of context before the first measured position
+# What makes a probe an error row instead of a crash: the server failed the request or answered something evalkit
+# cannot read (runner.AnswerError). Anything else is a bug and crashes.
+PROBE_ERRORS = (runner.AnswerError,)
+# What makes a candidate round "failed" (it stops racing) instead of a crash: its server would not start, its
+# requests failed (two in a row end the round: ServerDown), or reading its process state failed.
+CANDIDATE_ERRORS = (runner.ServerStartError, runner.ServerDown, runner.AnswerError, OSError)
 
 
 def _post_json(url, body, timeout=120):
+    """POST body, the JSON reply. A failed request raises its runner.AnswerError (runner.answer_error)."""
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as f:
-        return json.loads(f.read())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as f:
+            return json.loads(f.read())
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        raise (runner.answer_error(e) or runner.RequestRefused(f"{type(e).__name__}: {e}")) from e
 
 
 def distributions(srv, root, positions, top, seed=0) -> dict:
     base = srv.base
     text = long_text(root)[: (positions + KL_WARMUP) * 8]
-    toks = _post_json(base + "/tokenize", {"content": text, "add_special": True})["tokens"]
+    r = _post_json(base + "/tokenize", {"content": text, "add_special": True})
+    if not isinstance(r, dict) or "tokens" not in r:
+        raise runner.RequestRefused(f"/tokenize answered without tokens: {db.jdump(r)[:200]}")
+    toks = r["tokens"]
     if toks and isinstance(toks[0], dict):
         toks = [t["id"] for t in toks]
     toks = toks[: KL_WARMUP + positions]
@@ -283,7 +315,10 @@ def distributions(srv, root, positions, top, seed=0) -> dict:
     for k in range(KL_WARMUP, len(toks)):
         r = _post_json(base + "/completion", {"prompt": toks[:k], "n_predict": 1, "n_probs": top, "temperature": 0.0,
                                               "seed": seed, "cache_prompt": True, "return_tokens": False})
-        tl = r["completion_probabilities"][0]["top_logprobs"]
+        try:
+            tl = r["completion_probabilities"][0]["top_logprobs"]
+        except (KeyError, IndexError, TypeError):
+            raise runner.RequestRefused(f"the reply has no top_logprobs: {db.jdump(r)[:200]}") from None
         ids.append([t["id"] for t in tl])
         lps.append([round(t["logprob"], 5) for t in tl])
     return {"warmup": KL_WARMUP, "tokens": toks[KL_WARMUP:], "ids": ids, "logprobs": lps}
@@ -322,7 +357,7 @@ def measure_dist(pr, srv, root, params):
         pr.store({"probe": "dist", "rep": 1, "status": "ok", "started_at": t0, "wall_s": round(time.time() - t0, 1),
                   "prompt_tokens": len(d["ids"]), "extra": d})
         print(f"    dist: {len(d['ids'])} positions in {time.time() - t0:.0f}s", flush=True)
-    except Exception as e:
+    except PROBE_ERRORS as e:
         pr.store({"probe": "dist", "rep": 1, "status": "error", "started_at": t0, "wall_s": round(time.time() - t0, 1),
                   "error": f"{type(e).__name__}: {e}"[:2000]})
         print(f"    dist: failed: {type(e).__name__}: {e}"[:300], flush=True)
@@ -350,13 +385,16 @@ class Probe:
         row = {"probe": probe, "rep": rep, "started_at": t0}
         try:
             r = self.srv.chat(self.body(prompt, max_tokens, cache_prompt), timeout=1800)
-            msg, tm = r["choices"][0]["message"], r.get("timings", {})
+            try:
+                msg, tm = r["choices"][0]["message"], r.get("timings", {})
+            except (KeyError, IndexError, TypeError):
+                raise runner.RequestRefused(f"the reply has no message: {db.jdump(r)[:200]}") from None
             content, reasoning = runner.split_think(msg.get("content"), msg.get("reasoning_content"))
             row.update(status="ok", prompt_tokens=tm.get("prompt_n"), prompt_tps=tm.get("prompt_per_second"),
                        gen_tokens=tm.get("predicted_n"), gen_tps=tm.get("predicted_per_second"),
                        draft_n=tm.get("draft_n"), draft_accepted=tm.get("draft_n_accepted"),
                        text=((reasoning or "") + "\n</think>\n" + (content or "")) if reasoning else (content or ""))
-        except Exception as e:
+        except runner.AnswerError as e:
             row.update(status="error", error=f"{type(e).__name__}: {e}"[:2000])
         finally:
             sampler.stop()
@@ -431,14 +469,12 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label):
             snap = snapshot(srv, spec)
             pr.store({"probe": "end", "rep": 1, "status": "ok", "started_at": time.time(), **snap})
         return "ok"
-    except (KeyboardInterrupt, SystemExit):
-        raise
-    except Exception as e:
+    except CANDIDATE_ERRORS as e:
         print(f"  {label} round {rnd}: failed: {type(e).__name__}: {e}", flush=True)
         (pr or Probe(con, None, spec, cand_id, rnd, params)).store(
             {"probe": "load" if pr is None else "abort", "rep": 1, "status": "error", "started_at": t0,
              "error": f"{type(e).__name__}: {e}"[:2000], "wall_s": round(time.time() - t0, 1)})
-        return "blocked" if "already listens" in str(e) else "error"
+        return "blocked" if isinstance(e, runner.PortBusy) else "error"
 
 
 def _ctx(spec):
@@ -690,11 +726,9 @@ def quality(con, root: Path, name: str, run_id=None):
                 pr = Probe(con, srv, spec, c["id"], 0, params)
                 pr.store = (lambda row, _s=pr.store, _r=rep: _s({**row, "rep": _r}))
                 measure_dist(pr, srv, root, params)
-        except (KeyboardInterrupt, SystemExit):
-            raise
-        except Exception as e:
+        except CANDIDATE_ERRORS as e:
             print(f"  failed: {type(e).__name__}: {e}"[:300], flush=True)
-            if "already listens" in str(e):
+            if isinstance(e, runner.PortBusy):
                 break
     return run_id
 
