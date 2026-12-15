@@ -1,0 +1,108 @@
+"""The rules the views own (evalkit/views.py), and the runner writing answer states into their own columns. Runs on
+the fixture history (tests/test_ledger_fixture.py) against a stub server: no GPU, no live database."""
+import json
+
+import pytest
+import yaml
+
+from evalkit import catalog, db, runner
+from test_ledger_errors import stub
+from test_ledger_fixture import build
+
+
+@pytest.fixture
+def history(tmp_path):
+    root, path = build(tmp_path)
+    con = db.connect(path)
+    catalog.sync_all(con, root)
+    yield root, con
+    con.close()
+
+
+def point_alpha_at(root, port):
+    cfg = root / "configs" / "alpha.yaml"
+    c = yaml.safe_load(cfg.read_text())
+    c["endpoint"]["url"] = f"http://127.0.0.1:{port}/v1"
+    cfg.write_text(yaml.safe_dump(c))
+
+
+def reply(text):
+    return (200, {"choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}],
+                  "timings": {"prompt_n": 10, "predicted_n": 5, "predicted_per_second": 50.0}})
+
+
+def test_grading_states(history):
+    _, con = history
+    g = dict(con.execute("SELECT sample_id, grading FROM fact_answer"))
+    assert {s for s, x in g.items() if x == "awaiting_judge"} == {10, 13, 26, 42}
+    assert {s for s, x in g.items() if x == "not_graded"} == {17, 32}   # speed suite (grade: false), grader none
+    assert {s for s, x in g.items() if x is None} == {8, 16, 30}        # errors
+    assert set(g.values()) == {"graded", "awaiting_judge", "not_graded", None}
+
+
+def test_pass_follows_each_graders_rule(history):
+    _, con = history
+    con.execute("INSERT INTO grade(sample_id, grader, grader_version, score, passed, created_at)"
+                " VALUES (24, 'human', 'v1', 0.5, NULL, 1)")
+    rows = con.execute("SELECT grader, score, passed FROM fact_grade").fetchall()
+    for r in rows:
+        if r["grader"] in ("exact", "regex"):
+            assert r["passed"] == (r["score"] >= 1)
+        elif r["grader"] == "human":
+            assert r["passed"] == 1   # half_score: 0.5 passes
+    stored = dict(con.execute("SELECT g.id, g.passed FROM grade g WHERE g.grader IN ('judge', 'original_grade')"))
+    assert {r["grade_id"]: r["passed"] for r in con.execute(
+        "SELECT grade_id, passed FROM fact_grade WHERE grader IN ('judge', 'original_grade')")} == stored
+
+
+def test_na_comes_from_the_configs_input_and_the_question(history):
+    _, con = history
+    na = {(r["config"], r["task_id"]): (r["na"], r["na_kind"]) for r in con.execute("SELECT * FROM config_task_na")}
+    assert na == {("alpha", "long_context.doc"): ("prompt does not fit in its 4k context", "long_context"),
+                  ("alpha", "vision.count"): ("no vision", "vision"),
+                  ("gamma", "vision.count"): ("no vision", "vision")}
+    # the same rule marks the stored answers: alpha's imported answer to vision.count is n/a and does not count
+    a = con.execute("SELECT na, counts FROM fact_answer WHERE sample_id = 1").fetchone()
+    assert (a["na"], a["counts"]) == ("no vision", 0)
+
+
+def test_a_run_classifies_errors_and_stops_when_the_server_is_down(history):
+    root, con = history
+    replies = {1: (400, {"error": {"type": "exceed_context_size_error", "message": "too long"}})}
+    httpd = stub(lambda n: replies.get(n, (500, {"error": {"message": "cannot load the model"}})))
+    point_alpha_at(root, httpd.server_port)
+    try:
+        with pytest.raises(runner.ServerDown):
+            runner.run(con, root, "extra", "alpha", reps=4, auto_grade=False)
+    finally:
+        httpd.shutdown()
+    run = con.execute("SELECT id, status FROM run ORDER BY id DESC LIMIT 1").fetchone()
+    assert run["status"] == "failed"
+    rows = con.execute("SELECT status, error_kind, error_detail FROM sample WHERE run_id = ? ORDER BY id",
+                       (run["id"],)).fetchall()
+    assert [(r["status"], r["error_kind"]) for r in rows] == [
+        ("error", "token_limit"), ("error", "server_down"), ("error", "server_down"), ("error", "server_down")]
+    assert "cannot load the model" in rows[-1]["error_detail"]
+
+
+def test_a_rerun_supersedes_the_answers_it_replaces(history):
+    root, con = history
+    httpd = stub(lambda n: reply("ANSWER: 4"))
+    point_alpha_at(root, httpd.server_port)   # a new version of the config: its answers are run again
+    try:
+        runner.run(con, root, "core", "alpha", auto_grade=False)
+    finally:
+        httpd.shutdown()
+    new_run = con.execute("SELECT MAX(id) FROM run").fetchone()[0]
+    s = {r["id"]: dict(r) for r in con.execute("SELECT id, run_id, task_version_id, rep, superseded_by FROM sample")}
+    new = {(r["task_version_id"], r["rep"]): i for i, r in s.items() if r["run_id"] == new_run}
+    assert len(new) == 10
+    # alpha v3's answers (and the one in the old answer format) now point at the answers that replaced them
+    for old in (5, 7, 10, 11, 12, 13, 15):
+        assert s[old]["superseded_by"] == new[(s[old]["task_version_id"], s[old]["rep"])], old
+    assert s[2]["superseded_by"] is None    # imported answers stay as they are
+    assert con.execute("SELECT COUNT(*) FROM to_run WHERE config = 'alpha' AND suite = 'core'").fetchone()[0] == 0
+    lb = con.execute("SELECT answers, out_of_date FROM leaderboard WHERE scope = 'core' AND config = 'alpha'").fetchone()
+    assert (lb["answers"], lb["out_of_date"]) == (10, 0)
+    spec = json.loads(con.execute("SELECT suite_spec FROM run WHERE id = ?", (new_run,)).fetchone()[0])
+    assert sorted(spec["skipped"]) == ["long_context.doc", "vision.count"]

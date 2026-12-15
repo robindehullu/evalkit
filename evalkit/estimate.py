@@ -24,17 +24,16 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import mean, median
 
-from . import suites, tasks
-from .support import Support
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "data" / "evalkit.sqlite"
 TTL = 20   # seconds the task list and the answer history are cached (the dashboard asks every 5 s)
 
-HIST = """SELECT s.run_id, tv.task_id, s.params_hash, c.name AS config, s.started_at, s.wall_s,
+# every valid answer with a time (the views own which answers are valid)
+HIST = """SELECT a.run_id, a.task_id, a.params_hash, a.config, s.started_at, s.wall_s,
   s.prompt_tokens, s.gen_tokens, s.prompt_tps, s.gen_tps
-  FROM sample s JOIN config_version cv ON cv.id = s.config_version_id JOIN config c ON c.id = cv.config_id JOIN task_version tv ON tv.id = s.task_version_id
-  WHERE s.status = 'ok' AND s.wall_s > 0"""
+  FROM answer_state a JOIN sample s ON s.id = a.sample_id
+  WHERE a.valid AND s.wall_s > 0"""
 
 
 def connect():
@@ -131,47 +130,41 @@ def times(con, before=None):
     return make() if before else _cached(("times",), make)
 
 
-def _catalog():
-    return _cached(("catalog",), lambda: (suites.load_all(ROOT), tasks.discover(ROOT)))
-
-
 def plan(name, config, *, con=None, busy_since=None, load=True):
-    """Answers a run of suite or collection `name` with `config` still has to make, and how long they take.
+    """Answers a run of suite or collection `name` with `config` still has to make, and how long they take. What is
+    still to run comes from the to_run view, for the suites as the database last synced them (every run syncs).
 
     busy_since: the run is going and its current answer started then (seconds since the epoch); that answer's
     elapsed time is taken off. load: add the model load time (False when the model is already loaded)."""
     con = con or connect()
-    defs, all_tasks = _catalog()
-    hashes = {t["task_id"]: t["hash"] for t in all_tasks}
-    tv = dict(con.execute("SELECT hash, id FROM task_version").fetchall())
-    row = con.execute("SELECT cv.id FROM config_version cv JOIN config c ON c.id = cv.config_id"
-                      " LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id WHERE c.name = ?"
-                      " AND COALESCE(ci.imported, 0) = 0 ORDER BY COALESCE(cv.is_current, 1) DESC, cv.version DESC LIMIT 1",
-                      (config,)).fetchone()
-    have = set()
-    if row:   # what the runner reuses: ok answers of the current version of the config that are not stale
-        have = {tuple(x) for x in con.execute(
-            "SELECT task_version_id, params_hash, rep FROM sample WHERE config_version_id = ? AND status = 'ok'"
-            " AND COALESCE(structured, '') <> 'stale'", (row["id"],)).fetchall()}
+    slots = defaultdict(list)
+    for r in con.execute(
+            "SELECT m.suite, sl.task_version_id, sl.task_id, sl.params_hash, sl.rep,"
+            " json_extract(sv.params, '$.max_tokens') AS max_tokens, (tr.rep IS NOT NULL) AS todo"
+            " FROM dim_scope_member m JOIN suite_version sv ON sv.id = m.suite_version_id"
+            " JOIN suite_version_slot sl ON sl.suite_version_id = m.suite_version_id"
+            " LEFT JOIN (SELECT * FROM to_run WHERE config = ?) tr ON tr.suite_version_id = sl.suite_version_id"
+            "  AND tr.task_version_id = sl.task_version_id AND tr.rep = sl.rep"
+            " WHERE m.scope = ? AND NOT EXISTS (SELECT 1 FROM config_task_na n WHERE n.config = ?"
+            "  AND n.task_id = sl.task_id)"
+            " ORDER BY m.position, sl.rep, sl.task_id", (config, name, config)):   # the runner's order: rep 1 first
+        slots[r["suite"]].append(r)
+    members = [r["suite"] for r in con.execute("SELECT suite FROM dim_scope_member WHERE scope = ? ORDER BY position",
+                                               (name,))]
     T = times(con)
-    sup = _cached(("support",), lambda: Support(con, ROOT))
     seen, parts, basis = set(), [], defaultdict(int)
-    for p in suites.parts(name, defs, all_tasks):
-        ph, mt = p["params_hash"], (p.get("params") or {}).get("max_tokens")
+    for suite in members:
         todo, reused = [], 0
-        for rep in range(1, p["reps"] + 1):   # the runner's order: every task of rep 1 first
-            for tid in sorted(p["task_ids"]):
-                if sup.why_not(config, tid):   # the runner does not ask it
-                    continue
-                k = (tv.get(hashes.get(tid)) or tid, ph, rep)
-                if k in have or k in seen:   # done, or made earlier in this collection
-                    reused += 1
-                    continue
-                seen.add(k)
-                s, rule = T.answer(config, tid, ph, mt)
-                basis[rule] += 1
-                todo.append(s)
-        parts.append({"suite": p["name"], "to_run": len(todo), "reused": reused,
+        for r in slots[suite]:
+            k = (r["task_version_id"], r["params_hash"], r["rep"])
+            if not r["todo"] or k in seen:   # done, or made earlier in this collection
+                reused += 1
+                continue
+            seen.add(k)
+            s, rule = T.answer(config, r["task_id"], r["params_hash"], r["max_tokens"])
+            basis[rule] += 1
+            todo.append(s)
+        parts.append({"suite": suite, "to_run": len(todo), "reused": reused,
                       "eta_s": sum(s for s in todo if s) if any(todo) else (0 if not todo else None), "_todo": todo})
     if busy_since:   # the answer in progress: count only what is left of it
         for p in parts:
@@ -204,14 +197,15 @@ def backtest(con=None):
     runs = con.execute("SELECT r.id, r.suite, c.name AS config, r.started_at, COUNT(s.id) AS n, SUM(s.wall_s) AS wall"
                        " FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id JOIN sample s ON s.run_id = r.id"
                        " LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id"
-                       " WHERE r.status IN ('done', 'interrupted') AND COALESCE(ci.imported, 0) = 0 AND s.status = 'ok'"
+                       " JOIN answer_state a ON a.sample_id = s.id"
+                       " WHERE r.status IN ('done', 'interrupted') AND COALESCE(ci.imported, 0) = 0 AND a.valid"
                        " GROUP BY r.id HAVING n >= 3 ORDER BY r.started_at").fetchall()
     print(f"{'run':>4} {'suite':24} {'config':44} {'n':>3} {'actual':>8} {'new':>8} {'old':>8}  rules")
     errs_new, errs_old = [], []
     for r in runs:
         T = times(con, before=r["started_at"])
-        rows = con.execute("SELECT tv.task_id, s.params_hash, s.wall_s FROM sample s JOIN task_version tv"
-                           " ON tv.id = s.task_version_id WHERE s.run_id = ? AND s.status = 'ok'", (r["id"],)).fetchall()
+        rows = con.execute("SELECT a.task_id, a.params_hash, s.wall_s FROM answer_state a JOIN sample s"
+                           " ON s.id = a.sample_id WHERE a.run_id = ? AND a.valid", (r["id"],)).fetchall()
         est, rules = 0.0, defaultdict(int)
         for x in rows:
             s, rule = T.answer(r["config"], x["task_id"], x["params_hash"])

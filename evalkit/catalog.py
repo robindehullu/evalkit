@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from . import configs, suites, tasks
+from . import configs, suites, support, tasks
 from .db import config_hash, jdump, sha
 
 CATEGORY_TEXT = {
@@ -46,7 +46,7 @@ def sync_models(con, root: Path):
     for cfg_name, info in (data.get("imported_configs") or {}).items():
         for r in con.execute("SELECT cv.id FROM config_version cv JOIN config c ON c.id = cv.config_id WHERE c.name=?",
                              (cfg_name,)).fetchall():
-            set_config_info(con, r["id"], {**info, "engine": "imported"}, None)
+            set_config_info(con, r["id"], {**info, "engine": "imported"}, None, data.get("models") or {})
 
 
 IMPORTED_ENDPOINTS = ("legacy", "imported")   # rows of answers imported from elsewhere (no exact spec, cannot rerun)
@@ -61,8 +61,9 @@ def served_builds(con, config_version_id) -> str | None:
     return ", ".join(fps) or None
 
 
-def set_config_info(con, config_version_id, info: dict, spec: dict | None):
-    """config_version_info of one config version: model, quant, engine and build, context, sampling, imported."""
+def set_config_info(con, config_version_id, info: dict, spec: dict | None, models: dict):
+    """config_version_info of one config version: model, quant, engine and build, context (support.py's rule),
+    sampling, imported. models: models.yaml `models`."""
     m = con.execute("SELECT id FROM model WHERE name=?", (info.get("model"),)).fetchone()
     server = (spec or {}).get("server") or {}
     ep = (spec or {}).get("endpoint") or {}
@@ -73,10 +74,7 @@ def set_config_info(con, config_version_id, info: dict, spec: dict | None):
         build = served_builds(con, config_version_id)
     # sampling the request sends; when it sends none, the server's own defaults (info.sampling, e.g. llama-swap cmd)
     sampling = (spec or {}).get("sampling") or info.get("sampling")
-    ctx = None
-    args = [str(a) for a in ep.get("args", [])]
-    if "-c" in args:
-        ctx = int(args[args.index("-c") + 1])
+    ctx = support.config_support({"info": info, "endpoint": ep}, models)["context"]
     con.execute("INSERT INTO config_version_info(config_version_id, model_id, quant, variant, engine, engine_build, context,"
                 " sampling, imported) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(config_version_id) DO UPDATE SET"
                 " model_id=excluded.model_id, quant=excluded.quant, variant=excluded.variant, engine=excluded.engine,"
@@ -84,21 +82,31 @@ def set_config_info(con, config_version_id, info: dict, spec: dict | None):
                 " context=COALESCE(excluded.context, config_version_info.context), sampling=excluded.sampling,"
                 " imported=excluded.imported",
                 (config_version_id, m["id"] if m else None, info.get("quant"), info.get("variant"), engine, build,
-                 info.get("context") or ctx, jdump(sampling) if sampling or spec else None,
+                 ctx, jdump(sampling) if sampling or spec else None,
                  int(bool(info.get("imported")) or info.get("engine") == "imported")))
 
 
+def set_config_support(con, name: str, cfg: dict, models: dict):
+    """config_support of one config yaml: whether it takes images, and its context (evalkit/support.py)."""
+    sup = support.config_support(cfg, models)
+    con.execute("INSERT INTO config_support(name, vision, context) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET"
+                " vision=excluded.vision, context=excluded.context", (name, int(sup["vision"]), sup["context"]))
+
+
 def sync_configs(con, root: Path):
-    """For every config yaml: which of its versions is current, and config_version_info for each version (a config
-    and its versions get their rows when they first run).
+    """For every config yaml: what it can take (config_support), which of its versions is current, and
+    config_version_info for each version (a config and its versions get their rows when they first run).
 
     Answers imported from elsewhere are filed under the config that reproduces their setup: their versions belong
     to that config, keep their own spec (endpoint type legacy/imported) and get the yaml's `info`, overridden by its
     `imported` block (what differed then, e.g. the llama.cpp build), with imported=1."""
     models = configs.load_models(root)
-    for name, c in configs.load_all(root).items():
-        # which version is current: the one the yaml resolves to now. Answers of older versions go stale
-        # (db.stale_sql); a version that has not run yet has no row, so then every older row is 0.
+    yamls = configs.load_all(root)
+    con.execute(f"DELETE FROM config_support WHERE name NOT IN ({','.join('?' * len(yamls))})", list(yamls))
+    for name, c in yamls.items():
+        set_config_support(con, name, c, models)
+        # which version is current: the one the yaml resolves to now. Answers of older versions are out of date
+        # (fact_answer.outdated_config); a version that has not run yet has no row, so then every older row is 0.
         try:
             h = config_hash(configs.resolve(con, c))
         except Exception:   # model file or server binary missing: leave the versions as they were
@@ -114,9 +122,9 @@ def sync_configs(con, root: Path):
             spec = json.loads(r["spec"])
             if (spec.get("endpoint") or {}).get("type") in IMPORTED_ENDPOINTS:
                 set_config_info(con, r["id"], {**(c.get("info") or {}), **(c.get("imported") or {}), "imported": True},
-                                None)
+                                None, models)
             else:
-                set_config_info(con, r["id"], c.get("info") or {}, spec)
+                set_config_info(con, r["id"], c.get("info") or {}, spec, models)
 
 
 def sync_tasks(con, root: Path, all_tasks: list[dict]):

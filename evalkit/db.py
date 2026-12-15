@@ -5,7 +5,19 @@ import sqlite3
 import time
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5   # 5: answer states in their own columns (migrate_answer_state)
+
+# sample.error_kind: why an answer failed (runner.AnswerError and its subclasses raise them)
+ERROR_KINDS = ("server_down",   # the server is down, refused the connection, dropped it or answered HTTP 5xx
+               "timeout",       # no reply within the task's time limit
+               "token_limit",   # the server refused the request: prompt and reply do not fit in its context
+               "harness",       # an external harness (harnesses/) ended the task with an error of its own
+               "request")       # the server refused this request (HTTP 4xx) or sent a reply evalkit cannot read
+INVALID_REASONS = {   # sample.invalid_code -> what was wrong with the answers set aside
+    "seed_reused": "rep>1 ran with the rep-1 seed (runner bug, fixed in evalkit 2026-12-13)",
+    "sampling_missing": "the request lacked the config's sampling params (runner bug, fixed 2026-12-13)",
+}
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
@@ -97,6 +109,9 @@ CREATE TABLE IF NOT EXISTS run (
   server_log     TEXT                    -- path of the server log, if evalkit started the server
 );
 
+CREATE TABLE IF NOT EXISTS invalid_reason (   -- why answers were set aside (sample.invalid_code)
+  code TEXT PRIMARY KEY, meaning TEXT NOT NULL);
+
 CREATE TABLE IF NOT EXISTS sample (
   id              INTEGER PRIMARY KEY,
   run_id          INTEGER NOT NULL REFERENCES run(id),
@@ -105,8 +120,12 @@ CREATE TABLE IF NOT EXISTS sample (
   params_hash     TEXT NOT NULL,
   params          TEXT NOT NULL,          -- generation params JSON
   rep             INTEGER NOT NULL,       -- 1-based
-  status          TEXT NOT NULL,          -- ok | error | invalid | superseded (a rerun replaced this stale answer)
-  error           TEXT,
+  status          TEXT NOT NULL,          -- ok (the model answered) | error (it did not: error_kind)
+  error_kind      TEXT CHECK (error_kind IN (ERROR_KINDS)),
+  error_detail    TEXT,                   -- what went wrong, for people
+  superseded_by   INTEGER REFERENCES sample(id),   -- the answer that replaced this one (a rerun)
+  invalid_code    TEXT REFERENCES invalid_reason(code),   -- set aside: made wrongly, never counted
+  invalid_note    TEXT,
   request         TEXT NOT NULL,          -- JSON body sent
   response        TEXT,                   -- raw JSON response
   content         TEXT,                   -- final answer text
@@ -124,7 +143,8 @@ CREATE TABLE IF NOT EXISTS sample (
   rss_peak_mib    INTEGER,
   extra           TEXT                    -- JSON for anything else
 );
-CREATE UNIQUE INDEX IF NOT EXISTS ux_sample_ok ON sample(task_version_id, config_version_id, params_hash, rep) WHERE status = 'ok';
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sample_ok ON sample(task_version_id, config_version_id, params_hash, rep)
+  WHERE status = 'ok' AND superseded_by IS NULL AND invalid_code IS NULL;
 CREATE INDEX IF NOT EXISTS ix_sample_run ON sample(run_id);
 
 CREATE TABLE IF NOT EXISTS grade (
@@ -164,6 +184,8 @@ CREATE TABLE IF NOT EXISTS model (
 CREATE TABLE IF NOT EXISTS config_version_info (  -- what a config version is, beside its exact spec
   config_version_id INTEGER PRIMARY KEY REFERENCES config_version(id), model_id INTEGER REFERENCES model(id), quant TEXT,
   variant TEXT, engine TEXT, engine_build TEXT, context INTEGER, sampling TEXT, imported INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS config_support (      -- what each config yaml can take (evalkit/support.py), by sync
+  name TEXT PRIMARY KEY, vision INTEGER NOT NULL, context INTEGER);   -- context: tokens, NULL = unknown
 CREATE TABLE IF NOT EXISTS category (name TEXT PRIMARY KEY, description TEXT);
 CREATE TABLE IF NOT EXISTS task (
   id TEXT PRIMARY KEY, category TEXT REFERENCES category(name), title TEXT, aka TEXT, path TEXT,
@@ -183,24 +205,11 @@ CREATE TABLE IF NOT EXISTS suite_version_task (
   suite_version_id INTEGER NOT NULL REFERENCES suite_version(id),
   task_version_id INTEGER NOT NULL REFERENCES task_version(id), PRIMARY KEY (suite_version_id, task_version_id));
 
-CREATE VIEW IF NOT EXISTS v_grade_latest AS
-SELECT g.* FROM grade g
-WHERE g.id = (SELECT g2.id FROM grade g2 WHERE g2.sample_id = g.sample_id AND g2.grader = g.grader
-              ORDER BY g2.created_at DESC, g2.id DESC LIMIT 1);
-
-CREATE VIEW IF NOT EXISTS v_sample AS
-SELECT s.id AS sample_id, s.run_id, s.rep, s.status, s.params_hash,
-       tv.task_id, tv.version AS task_version, tv.is_current, tv.labels, tv.difficulty,
-       c.name AS config, c.id AS config_id, cv.id AS config_version_id, cv.version AS config_version,
-       s.wall_s, s.prompt_tokens, s.gen_tokens, s.prompt_tps, s.gen_tps, s.draft_n, s.draft_accepted,
-       s.vram_peak_mib, s.rss_peak_mib, s.finish_reason,
-       g.grader, g.score, g.passed, g.judge_model
-FROM sample s
-JOIN task_version tv ON tv.id = s.task_version_id
-JOIN config_version cv ON cv.id = s.config_version_id
-JOIN config c ON c.id = cv.config_id
-LEFT JOIN v_grade_latest g ON g.sample_id = s.id;
 """
+
+
+def _kinds_sql() -> str:
+    return ", ".join(f"'{k}'" for k in ERROR_KINDS)
 
 
 def jdump(x):
@@ -222,7 +231,7 @@ def connect(path: Path) -> sqlite3.Connection:
     con.execute("PRAGMA journal_mode=WAL")
     split_config_versions(con)   # before SCHEMA: its tables and indexes assume configs and their versions apart
     con.execute("PRAGMA foreign_keys=ON")
-    con.executescript(SCHEMA)
+    con.executescript(SCHEMA.replace("ERROR_KINDS", _kinds_sql()))
     con.execute("INSERT OR REPLACE INTO meta VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
     con.commit()
     migrate(con)
@@ -274,15 +283,6 @@ def split_config_versions(con):
         raise RuntimeError(f"config split left broken references: {[tuple(b) for b in bad[:5]]}")
 
 
-def stale_sql(s="s", cv="cv", ci="ci") -> str:
-    """SQL for 'this ok answer is stale': it still counts until a rerun replaces it (the old row then becomes
-    'superseded'). Stale = made without the now enforced answer format (structured.py), or made by an older
-    version of its config (the yaml now resolves to another setup); imported answers are never stale this way.
-    s = sample, cv = its config_version, ci = its config_version_info."""
-    return (f"(COALESCE({s}.structured, '') = 'stale'"
-            f" OR (COALESCE({cv}.is_current, 1) = 0 AND COALESCE({ci}.imported, 0) = 0))")
-
-
 def config_hash(spec: dict) -> str:
     """A config's identity is its setup, not its name (renaming keeps its results)."""
     return sha({k: v for k, v in spec.items() if k not in ("name", "description")})
@@ -301,18 +301,27 @@ NEW_COLUMNS = {
     "sample": [("gpu_power_avg_w", "REAL"), ("gpu_power_peak_w", "REAL"), ("gpu_energy_j", "REAL"),
                ("gpu_temp_peak_c", "INTEGER"), ("gpu_util_avg_pct", "REAL"), ("gpu_clock_avg_mhz", "REAL"),
                ("cpu_util_avg_pct", "REAL"), ("ram_used_peak_mib", "INTEGER"),
-               ("structured", "TEXT")],   # answer-format enforcement state, see evalkit/structured.py
+               ("structured", "TEXT"),    # answer-format enforcement state, see evalkit/structured.py
+               ("error_kind", f"TEXT CHECK (error_kind IN ({_kinds_sql()}))"),
+               ("superseded_by", "INTEGER REFERENCES sample(id)"),
+               ("invalid_code", "TEXT REFERENCES invalid_reason(code)"), ("invalid_note", "TEXT")],
 }
 
 
+
 def migrate(con):
-    """Bring stored data to the current rules: new columns; names are not part of task or config identity."""
+    """Bring stored data to the current rules: new columns, answer states in their own columns; names are not part of
+    task or config identity."""
+    have = {r["name"] for r in con.execute("PRAGMA table_info(sample)")}
+    if "error" in have and "error_detail" not in have:   # sample.error held three kinds of text: see migrate_answer_state
+        con.execute("ALTER TABLE sample RENAME COLUMN error TO error_detail")
     for table, cols in NEW_COLUMNS.items():
         have = {r["name"] for r in con.execute(f"PRAGMA table_info({table})")}
         for name, typ in cols:
             if name not in have:
                 con.execute(f"ALTER TABLE {table} ADD COLUMN {name} {typ}")
     con.commit()
+    migrate_answer_state(con)
     from .views import create_views
     create_views(con)
     done = {r["key"] for r in con.execute("SELECT key FROM meta")}
@@ -336,6 +345,78 @@ def migrate(con):
                 seen.add(h)
         con.execute("INSERT INTO meta VALUES (?, ?)", (key, time.strftime("%Y-%m-%d")))
         con.commit()
+
+
+# How answers were marked before they had columns for it (sample.status and the text in sample.error). Only
+# migrate_answer_state reads these, to move old rows into the columns.
+LEGACY_INVALID = {"rep>1 ran with the rep-1 seed (fixed in evalkit 2026-12-13)": "seed_reused",
+                  "request lacked the config's sampling params (runner bug, fixed 2026-12-13)": "sampling_missing"}
+LEGACY_SUPERSEDED = "superseded by sample "   # + "<id>: <why>"
+LEGACY_SERVER_DOWN = ("HTTP 5", "HTTP Error 5", "URLError", "Connection refused", "RemoteDisconnected",
+                      "ConnectionResetError", "server exited", "http 5", "<urlopen error",
+                      "Remote end closed connection", "Connection reset")
+NEW_OK_INDEX = ("CREATE UNIQUE INDEX ux_sample_ok ON sample(task_version_id, config_version_id, params_hash, rep)"
+                " WHERE status = 'ok' AND superseded_by IS NULL AND invalid_code IS NULL")
+
+
+def legacy_error_kind(text: str) -> str:
+    """The error_kind of an error stored as text only (before error_kind existed)."""
+    if any(t in text for t in LEGACY_SERVER_DOWN):
+        return "server_down"
+    if "timed out" in text:
+        return "timeout"
+    return "request"
+
+
+def migrate_answer_state(con) -> dict:
+    """Move answer states out of sample.status and the text in sample.error (now error_detail) into their columns:
+    status 'superseded' + "superseded by sample N: ..." becomes status ok + superseded_by N; status 'invalid' +
+    its reason becomes status ok + invalid_code (+ the reason as invalid_note); an error gets its error_kind.
+    Checked by state: does nothing when no row is in the old shape. Returns {what: rows changed}."""
+    con.executemany("INSERT OR IGNORE INTO invalid_reason(code, meaning) VALUES (?, ?)", INVALID_REASONS.items())
+    con.commit()
+    index = con.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'ux_sample_ok'").fetchone()
+    old = con.execute("SELECT COUNT(*) FROM sample WHERE status NOT IN ('ok', 'error')"
+                      " OR (status = 'error' AND error_kind IS NULL)").fetchone()[0]
+    if not old and index and "superseded_by" in index[0]:
+        return {}
+    n = {}
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        # the unique slot of counting answers no longer holds replaced or set-aside ones
+        con.execute("DROP INDEX IF EXISTS ux_sample_ok")
+        con.execute(NEW_OK_INDEX)
+        rows = con.execute("SELECT id, error_detail FROM sample WHERE status = 'superseded'").fetchall()
+        by = {}
+        for r in rows:
+            note = r["error_detail"] or ""
+            head = note[len(LEGACY_SUPERSEDED):].split(":", 1)[0]
+            if not note.startswith(LEGACY_SUPERSEDED) or not head.isdigit():
+                raise RuntimeError(f"sample {r['id']} is superseded but its note does not name the answer that "
+                                   f"replaced it: {note!r}")
+            by[r["id"]] = int(head)
+        con.executemany("UPDATE sample SET status = 'ok', superseded_by = ?, error_detail = NULL WHERE id = ?",
+                        [(new, sid) for sid, new in by.items()])
+        n["superseded"] = len(by)
+        rows = con.execute("SELECT id, error_detail FROM sample WHERE status = 'invalid'").fetchall()
+        unknown = sorted({r["error_detail"] for r in rows} - set(LEGACY_INVALID))
+        if unknown:
+            raise RuntimeError(f"invalid answers with a reason that has no invalid_code: {unknown}")
+        con.executemany("UPDATE sample SET status = 'ok', invalid_code = ?, invalid_note = error_detail,"
+                        " error_detail = NULL WHERE id = ?", [(LEGACY_INVALID[r["error_detail"]], r["id"]) for r in rows])
+        n["invalid"] = len(rows)
+        rows = con.execute("SELECT id, error_detail FROM sample WHERE status = 'error' AND error_kind IS NULL").fetchall()
+        con.executemany("UPDATE sample SET error_kind = ? WHERE id = ?",
+                        [(legacy_error_kind(r["error_detail"] or ""), r["id"]) for r in rows])
+        n["error"] = len(rows)
+        other = con.execute("SELECT DISTINCT status FROM sample WHERE status NOT IN ('ok', 'error')").fetchall()
+        if other:
+            raise RuntimeError(f"sample.status values this migration does not know: {[r[0] for r in other]}")
+        con.execute("COMMIT")
+    except BaseException:
+        con.execute("ROLLBACK")
+        raise
+    return n
 
 
 def upsert_config_version(con, name: str, spec: dict) -> int:

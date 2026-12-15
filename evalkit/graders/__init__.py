@@ -16,6 +16,16 @@ REGISTRY = {
     "contains": deterministic.contains, "python_tests": pycode.python_tests, "check": checkfn.check,
     "harness_cases": cases.harness_cases,
 }
+# What each grader is, and when its grade counts as passed. The views (evalkit/views.py) read these: they are the only
+# definition of a grader's kind (dim_grader) and of `passed` (fact_answer, fact_grade).
+KIND = {**{name: "automatic" for name in REGISTRY}, "judge": "judge", "human": "human",
+        "original_grade": "imported",   # the grade an imported answer came with
+        "none": None}                   # not graded (speed probes)
+PASS_RULE = {**{name: "full_score" for name in REGISTRY},   # every test, pattern, case or check met
+             "judge": "verdict",           # its pass bar (the rubric's items), not the score
+             "original_grade": "verdict",  # as the import recorded it
+             "human": "half_score"}
+PASS_SQL = {"full_score": "{score} >= 1", "half_score": "{score} >= 0.5", "verdict": "{passed}"}
 _SRC = {name: db.sha(inspect.getsource(inspect.getmodule(fn)))[:12] for name, fn in REGISTRY.items()}
 
 
@@ -54,10 +64,12 @@ def _load(con, sid):
 
 
 def grade_sample(con, sid, include_judge=False, force=False, only=None) -> str | None:
-    """Run the task's deterministic graders on one sample (judge graders go through grade_many)."""
-    s, tv = _load(con, sid)
-    if s["status"] != "ok":
+    """Run the task's deterministic graders on one sample (judge graders go through grade_many). Only a valid
+    answer is graded (views.valid_answers)."""
+    from .. import views
+    if not views.valid_answers(con, [sid]):
         return None
+    s, tv = _load(con, sid)
     out = []
     golden = json.loads(tv["golden"]) if tv["golden"] else None
     for gspec in specs_of(tv, s):
@@ -77,12 +89,11 @@ def grade_sample(con, sid, include_judge=False, force=False, only=None) -> str |
 
 
 def pending(con, sample_ids, grader_type, judge_opts=None):
-    """Sample ids among sample_ids that lack a grade of grader_type at its current version."""
+    """Valid answers among sample_ids (views.valid_answers) that lack a grade of grader_type at its current version."""
+    from .. import views
     todo = []
-    for sid in sample_ids:
+    for sid in views.valid_answers(con, sample_ids):
         s, tv = _load(con, sid)
-        if s["status"] != "ok":
-            continue
         for gspec in specs_of(tv, s):
             if gspec["type"] != grader_type:
                 continue
@@ -111,11 +122,12 @@ def grade_many(con, sample_ids, judge=False, batch=False, judge_opts=None, force
 
 
 def pending_all(con, sample_ids, judge_opts=None):
+    """Every judge grader of the valid answers among sample_ids (views.valid_answers), judged before or not."""
+    from .. import views
     out = []
-    for sid in sample_ids:
+    for sid in views.valid_answers(con, sample_ids):
         s, tv = _load(con, sid)
-        if s["status"] == "ok":
-            out += [(sid, g, version_of(g, judge_opts)) for g in specs_of(tv, s) if g["type"] == "judge"]
+        out += [(sid, g, version_of(g, judge_opts)) for g in specs_of(tv, s) if g["type"] == "judge"]
     return out
 
 
