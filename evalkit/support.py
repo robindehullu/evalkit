@@ -14,7 +14,7 @@ Nothing here is part of a task or config version, so it never makes an answer st
 import json
 from pathlib import Path
 
-from . import configs
+from . import configs, server_args
 
 CHARS_PER_TOKEN = 2.35     # the contract prompts: 59,841 characters = 24.5k tokens, 106,338 = 45.2k (2026-12)
 REPLY_ROOM = 1000          # tokens that must be left for an answer
@@ -38,8 +38,8 @@ def config_support(cfg: dict, models: dict) -> dict:
     args = [str(a) for a in ep.get("args") or []]
     vision = "image" in (m.get("modalities") or ["text"]) and info.get("vision") is not False
     if ep.get("type") == "llama-server":
-        vision = vision and any(a in ("--mmproj", "-mm") for a in args)
-    ctx = next((int(args[i + 1]) for i, a in enumerate(args[:-1]) if a in ("-c", "--ctx-size")), 0)
+        vision = vision and server_args.has(args, "--mmproj")
+    ctx = int(server_args.get(args, "-c") or 0)
     sizes = [x for x in (ctx or info.get("context"), m.get("context_max")) if x]
     return {"vision": vision, "context": min(sizes) if sizes else None}
 

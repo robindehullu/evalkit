@@ -248,6 +248,8 @@ def cancel(iid):
 
 def retry(iid):
     x = _find(read(), iid)
+    if x.get("kind") == "explore":
+        return add_explore(x["study"], x.get("notes"))
     return add(x["suite"], x["config"], x.get("reps"), x.get("notes"))
 
 

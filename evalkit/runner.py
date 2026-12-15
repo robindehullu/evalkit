@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import configs, db, graders, structured, suites, tasks
+from . import code_state, configs, db, graders, structured, suites, tasks
 from .support import Support
 
 
@@ -422,13 +422,15 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
         return None
 
     env_id = configs.environment_id(con)
-    commit = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
-                            capture_output=True, text=True).stdout.strip() or None
+    code = code_state.code_state()
+    if code["dirty"]:
+        print(f"warning: evalkit's code has uncommitted changes; this run records commit {code['commit']}"
+              f" + changes {code['diff_sha'][:12]}", flush=True)
     run_id = con.execute(
         "INSERT INTO run(suite, suite_spec, suite_version_id, collection, config_version_id, environment_id, params_hash,"
-        " argv, evalkit_commit, started_at, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        " argv, evalkit_commit, evalkit_dirty, evalkit_diff_sha, started_at, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (suite_name, db.jdump({**suite, "reps": reps, **({"skipped": skipped} if skipped else {})}), suite_version_id, collection, config_version_id, env_id, ph,
-         db.jdump(sys.argv), commit, time.time(), notes)).lastrowid
+         db.jdump(sys.argv), code["commit"], code["dirty"], code["diff_sha"], time.time(), notes)).lastrowid
     con.commit()
     foreign, holders = foreign_vram()
     con.execute("UPDATE run SET foreign_vram_mib=? WHERE id=?", (foreign, run_id))

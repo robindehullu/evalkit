@@ -67,7 +67,7 @@ and the next run of their suites makes them again.
      (`context_length`) or code. Don't copy `-c` from another config. If the model was trained or fine-tuned on
      shorter text than that limit, say so in a comment; it is no reason to set a lower context.
    - **Stop before it costs speed.** The context cache uses VRAM, so check that no weights or experts move to system
-     RAM (for Qwen4 IQ4_XS, 110,592 fits and 131,072 did not). The dry run in step 3 shows this without loading the
+     RAM (for Qwen4 IQ4_XS, 110,592 fits and 131,072 did not). The survey in step 3 shows this without loading the
      model. If even 65,536 does not fit, let the study try the vision projector on the CPU and a q8 KV cache.
    - **If it stays below 65,536**, write the reason and the suites it cannot run in a comment in the yaml (FLUNG:
      16,384, its training length).
@@ -82,8 +82,9 @@ and the next run of their suites makes them again.
    rounds: 2
    ```
 
-   `evalkit explore <model> --dry-run` shows what fits on the GPU, the size of the context cache (KV), and which
-   options are worth trying and why. Use it to settle `-c`: raise it while the plan still says "everything fits".
+   `evalkit explore <model> --survey` shows what fits on the GPU, the size of the context cache (KV), and which
+   options are worth trying and why. It stops a kept server and runs llama-fit-params, so use it while the GPU is
+   free. Use it to settle `-c`: raise it while the plan still says "everything fits".
    - **Only the reference left in a group?** Then there is nothing to compare: leave that group out, and skip the
      study if no group is left.
    - **Model-specific options** that are not in `explore/options/llama-server.yaml` (another table file, a draft

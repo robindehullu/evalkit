@@ -70,7 +70,7 @@ from pathlib import Path
 
 import yaml
 
-from . import configs, db, explore_plan, runner
+from . import code_state, configs, db, explore_plan, runner, server_args
 
 HELD_RC = 75   # same as the CLI: the queue was put on hold, stop between candidate rounds
 MAX_FAILED = 3  # candidate rounds failing one after another: something is wrong beyond one candidate, stop
@@ -92,26 +92,13 @@ PROBE = {"kl_positions": 256, "kl_top": 20, "kl_max": 0.003, "decode_tokens": 10
 
 
 def apply_change(args: list, ch: dict | None) -> list:
-    """Server arguments after one change (see the module docstring)."""
+    """Server arguments after one change (see the module docstring). Flags match in any spelling (-c, --ctx-size)."""
     args = [str(a) for a in args]
     ch = ch or {}
-
-    def drop(flag):
-        while flag in args:
-            i = args.index(flag)
-            has_value = i + 1 < len(args) and not args[i + 1].startswith("--") and not re.fullmatch(r"-[a-zA-Z]+", args[i + 1])
-            del args[i:i + 1 + has_value]
-
     for flag in ch.get("remove", []):
-        drop(str(flag))
+        args = server_args.drop(args, str(flag))
     for flag, value in (ch.get("set") or {}).items():
-        flag = str(flag)
-        if value is None:
-            drop(flag)
-        elif flag in args:
-            args[args.index(flag) + 1] = str(value)
-        else:
-            args += [flag, str(value)]
+        args = server_args.drop(args, str(flag)) if value is None else server_args.put(args, str(flag), value)
     args += [str(a) for a in ch.get("add", [])]
     return args
 
@@ -455,14 +442,10 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label):
 
 
 def _ctx(spec):
-    a = [str(x) for x in spec["endpoint"].get("args", [])]
-    for f in ("-c", "--ctx-size"):
-        if f in a:
-            try:
-                return int(a[a.index(f) + 1])
-            except (ValueError, IndexError):
-                pass
-    return None
+    try:
+        return int(server_args.get(spec["endpoint"].get("args", []), "-c") or 0) or None
+    except ValueError:
+        return None
 
 
 # ---------- a study ----------
@@ -476,7 +459,9 @@ def study_hash(study, params):
                    "groups": {g: {"base": v["base"], "change": v.get("change")} for g, v in study["groups"].items()}})
 
 
-def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=False, notes=None):
+def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=False, survey=False, notes=None):
+    """Run or continue a study. dry_run: show the candidates and change nothing. survey (with dry_run): for a
+    planned study, make the survey (stops a kept server, runs llama-fit-params) to show the plan; writes nothing."""
     studies = load_all(root)
     if name not in studies:
         raise KeyError(f"unknown study {name}; known: {', '.join(studies) or 'none (explore/*.yaml)'}")
@@ -500,9 +485,15 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     facts = plan_notes = None
     if planned:   # decide what to try from the facts, measured once per run (a resumed run keeps its plan)
         facts = json.loads(prev["spec"]).get("facts") if prev else None
+        if facts is None and dry_run and not survey:   # the survey needs the GPU to itself
+            consider = study["consider"] if isinstance(study["consider"], str) else ", ".join(study["consider"])
+            print(f"study {name}: planned (considers {consider}) in groups {', '.join(study['groups'])}; the"
+                  " candidates come from a survey of the GPU and the model files, which a dry run does not make."
+                  f" `evalkit explore {name} --survey` makes it and shows the plan (it stops a kept server and runs"
+                  " llama-fit-params: use it when the GPU is free)", flush=True)
+            return None
         if facts is None:
-            if hasattr(runner, "stop_kept"):
-                runner.stop_kept(root / "data")   # a kept server holds VRAM the survey would count
+            runner.stop_kept(root / "data")   # a kept server holds VRAM the survey would count
             facts = explore_plan.survey(study, cfgs, root)
         p = explore_plan.plan(study, cfgs, facts, root)
         cands, plan_notes = p["candidates"], p["notes"]
@@ -526,14 +517,16 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         con.execute("UPDATE explore_run SET status='running', finished_at=NULL WHERE id=?", (run_id,))
         print(f"continuing exploration run {run_id}", flush=True)
     else:
-        commit = subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
-                                capture_output=True, text=True).stdout.strip() or None
+        code = code_state.code_state()
+        if code["dirty"]:
+            print(f"warning: evalkit's code has uncommitted changes; this study records commit {code['commit']}"
+                  f" + changes {code['diff_sha'][:12]}", flush=True)
         spec = {**study, "probe": params, **({"facts": facts, "plan": plan_notes} if planned else {})}
         run_id = con.execute(
-            "INSERT INTO explore_run(study, study_hash, spec, environment_id, evalkit_commit, argv, notes, started_at,"
-            " status, rounds) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (name, h, db.jdump(spec), configs.environment_id(con), commit, db.jdump(sys.argv),
-             notes, time.time(), "running", rounds)).lastrowid
+            "INSERT INTO explore_run(study, study_hash, spec, environment_id, evalkit_commit, evalkit_dirty,"
+            " evalkit_diff_sha, argv, notes, started_at, status, rounds) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (name, h, db.jdump(spec), configs.environment_id(con), code["commit"], code["dirty"], code["diff_sha"],
+             db.jdump(sys.argv), notes, time.time(), "running", rounds)).lastrowid
     con.commit()
     status = "interrupted"
     try:

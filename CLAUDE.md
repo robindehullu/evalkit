@@ -22,8 +22,8 @@ migrates and rewrites the views.
 ## Safety: the machine is shared with running work
 
 - The queue may be running a model right now. Never start, stop or restart llama-server, llama-swap, a kept
-  server or the queue worker without asking. That includes `evalkit explore … --dry-run`, which currently stops a
-  kept server.
+  server or the queue worker without asking. That includes `evalkit explore … --survey`, which stops a kept server
+  and runs llama-fit-params.
 - Every `evalkit` command that opens the database migrates it. Back up `data/evalkit.sqlite` before running new
   schema code against it.
 - Results are append-only. Never edit rows by hand or with a one-off script. Corrections go through evalkit

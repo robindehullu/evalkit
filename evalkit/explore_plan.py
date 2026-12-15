@@ -39,6 +39,8 @@ from pathlib import Path
 
 import yaml
 
+from . import server_args
+
 
 def is_planned(study: dict) -> bool:
     return "consider" in study
@@ -92,14 +94,6 @@ def fit_estimate(binary: str, model: str, args: list, extra=()) -> dict | None:
     return res if "gpu_model" in res else None
 
 
-def _arg(args, *flags):
-    a = [str(x) for x in args]
-    for f in flags:
-        if f in a and a.index(f) + 1 < len(a):
-            return a[a.index(f) + 1]
-    return None
-
-
 def _gpu():
     total = int(subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
                                capture_output=True, text=True, timeout=30).stdout.split()[0])
@@ -142,16 +136,16 @@ def survey(study: dict, cfgs: dict, root: Path) -> dict:
             raise RuntimeError("llama-fit-params is missing next to the server binary: ninja -C build llama-fit-params")
         cpu_moe = fit_estimate(e["binary"], e["model"], args, ["--n-cpu-moe", "999"]) or est
         kv8 = fit_estimate(e["binary"], e["model"], explore.apply_change(args, {"set": {"-ctk": "q8_0", "-ctv": "q8_0"}})) or est
-        mmproj = _arg(args, "--mmproj", "-mm")
+        mmproj = server_args.get(args, "--mmproj")
         mmproj_mib = Path(os.path.expanduser(mmproj)).stat().st_size // 2**20 if mmproj else 0
-        mmproj_on_gpu = bool(mmproj) and "--no-mmproj-offload" not in args
-        margin = int(_arg(args, "-fitt", "--fit-target") or sv.get("fit_margin_mib", 1024))
+        mmproj_on_gpu = bool(mmproj) and not server_args.has(args, "--no-mmproj-offload")
+        margin = int(server_args.get(args, "--fit-target") or sv.get("fit_margin_mib", 1024))
         usable = total - margin - other - int(sv.get("gpu_overhead_mib", 0))
         need = est["gpu_model"] + est["gpu_ctx"] + est["gpu_compute"] + \
             ((mmproj_mib + int(sv.get("mmproj_compute_mib", 0))) if mmproj_on_gpu else 0)
         spill = need - usable if need - usable >= int(sv.get("spill_noise_mib", 0)) else 0
-        context = int(_arg(args, "-c", "--ctx-size") or 0) or None
-        has_table = "--lazy-mode" in args
+        context = int(server_args.get(args, "-c") or 0) or None
+        has_table = server_args.has(args, "--lazy-mode")
         f = {"gpu_total_mib": total, "gpu_other_mib": other, "gpu_servers_ignored_mib": servers,
              "gpu_usable_mib": usable, "gpu_need_mib": need, "spill_mib": spill, "spill_raw_mib": need - usable,
              "experts_mib": max(0, est["gpu_model"] - cpu_moe["gpu_model"]),

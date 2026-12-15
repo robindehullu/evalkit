@@ -13,6 +13,14 @@ def root() -> Path:
     return r
 
 
+def datasette_argv(db_path: Path, port: int) -> list[str]:
+    """`evalkit ui`: Datasette on the database, served as a normal file so new results show up while it is open."""
+    import shutil
+    ds = shutil.which("datasette") or str(Path(sys.executable).parent / "datasette")
+    return [ds, "serve", str(db_path), "--host", "127.0.0.1", "--port", str(port),
+            "--setting", "max_returned_rows", "5000"]
+
+
 def con_():
     return db.connect(root() / "data" / "evalkit.sqlite")
 
@@ -79,7 +87,11 @@ def main(argv=None):
     ex.add_argument("--run", type=int, help="with --report: this exploration run instead of the newest")
     ex.add_argument("--rounds", type=int); ex.add_argument("--only", nargs="+", help="groups or group/candidate")
     ex.add_argument("--new", action="store_true", help="start a new exploration run instead of continuing one")
-    ex.add_argument("--dry-run", action="store_true"); ex.add_argument("--notes")
+    ex.add_argument("--dry-run", action="store_true", help="show the candidates; changes nothing")
+    ex.add_argument("--survey", action="store_true",
+                    help="planned study: survey the GPU and model files and show the plan, then stop (stops a kept"
+                         " server and runs llama-fit-params: use it when the GPU is free); writes nothing")
+    ex.add_argument("--notes")
     ex.add_argument("--quality", action="store_true",
                     help="measure the quality check (next-token distributions) for candidates of a run that lack it")
     sp.add_parser("structured", help="answer-format enforcement: state of every answer, stale answers and rerun cost")
@@ -203,11 +215,9 @@ def main(argv=None):
         report.report(con, suites.parts(a.suite, defs, tasks.discover(R)), a.config, a.by, a.all_versions,
                       title=a.suite if suites.is_collection(a.suite, defs) else None)
     elif a.cmd == "ui":
-        import shutil
-        ds = shutil.which("datasette") or str(Path(sys.executable).parent / "datasette")
         print(f"Datasette on http://127.0.0.1:{a.port}  (from another machine: ssh -L {a.port}:127.0.0.1:{a.port} desktop)")
-        os.execv(ds, [ds, "serve", str(R / "data" / "evalkit.sqlite"), "-i", "--host", "127.0.0.1",
-                      "--port", str(a.port), "--setting", "max_returned_rows", "5000"])
+        argv = datasette_argv(R / "data" / "evalkit.sqlite", a.port)
+        os.execv(argv[0], argv)
     elif a.cmd == "judge":
         from .graders import cc_judge as CC
         ids = suite_samples(con, a.suite, a.config) if a.suite else all_samples(con)
@@ -249,8 +259,9 @@ def main(argv=None):
         if a.quality:
             explore.report(con, a.study, explore.quality(con, R, a.study, a.run))
             return
-        explore.run(con, R, a.study, rounds=a.rounds, only=a.only, new=a.new, dry_run=a.dry_run, notes=a.notes)
-        if not a.dry_run:
+        explore.run(con, R, a.study, rounds=a.rounds, only=a.only, new=a.new, dry_run=a.dry_run or a.survey,
+                    survey=a.survey, notes=a.notes)
+        if not (a.dry_run or a.survey):
             explore.report(con, a.study)
     elif a.cmd == "show":
         s, tv = graders._load(con, a.sample_id)

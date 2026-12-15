@@ -99,7 +99,7 @@ then keeps only the options whose condition in the catalogue (`explore/options/l
 does, what it trades, when it can matter, whether it only moves data, changes rounding, changes the weights or gives
 up a capability) holds, sizes their levels from the facts, and records why for every option kept or skipped. Stage 1
 tries each kept option alone against the reference; stage 2 combines only the options that helped on their own.
-Racing prunes within each stage. `--dry-run` shows the plan; the facts and the plan are stored with the run. Greedy answers are compared with the group's reference
+Racing prunes within each stage. `--survey` shows the plan without running it (`--dry-run` changes nothing, so it cannot make the survey); the facts and the plan are stored with the run. Greedy answers are compared with the group's reference
 candidate: options that only move data must give the same text; one that changes answers is flagged and cannot be
 picked on speed alone. `evalkit explore <name> --report` shows the table, a pick per group (fastest;
 within 3%, the one holding the least RAM) and the trade-offs against it. Results live in `explore_*` tables, never in `sample`, so
@@ -122,5 +122,5 @@ evalkit regrade --grader NAME [--suite S]          # force a new grade row with 
 evalkit human [--suite S]
 evalkit report -s SUITE [-c CONFIG ...] [--by label|task]
 evalkit show SAMPLE_ID
-evalkit explore [STUDY] [--report] [--rounds N] [--only GROUP[/CANDIDATE]] [--new] [--dry-run]
+evalkit explore [STUDY] [--report] [--rounds N] [--only GROUP[/CANDIDATE]] [--new] [--dry-run] [--survey]
 ```
