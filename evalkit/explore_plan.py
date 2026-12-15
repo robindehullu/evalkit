@@ -13,6 +13,11 @@ start the planner:
   4. stage 2, after stage 1's rounds: combinations of only the options that helped on their own (faster, or less RAM
      held, with the reference's quality); options that did nothing are never combined.
 
+An option's `when` is an expression over the facts (FACTS, plus what `_vars` derives: min_context, ram_budget_mib,
+...). A name that is not one is a specs.SpecError, never "the condition does not hold"; a fact that is None for a setup
+(no -c in the base config) skips the option with that said. `evalkit lint` checks every study and the catalogue
+(evalkit/specs.py).
+
 Racing (explore.eliminate) prunes within each stage as in grid studies. The facts and the plan are stored with the
 run (explore_run.spec), so a resumed study keeps its plan; `evalkit explore NAME --dry-run` shows it.
 
@@ -39,7 +44,7 @@ from pathlib import Path
 
 import yaml
 
-from . import server_args
+from . import server_args, specs
 
 
 def is_planned(study: dict) -> bool:
@@ -48,6 +53,31 @@ def is_planned(study: dict) -> bool:
 
 def catalogue(root: Path) -> dict:
     return yaml.safe_load((root / "explore" / "options" / "llama-server.yaml").read_text())
+
+
+# What an option's `when`, `sizes`, `why`, `why_not` and `trades` can use: the facts `survey` measures per group, and
+# what `_vars` derives from them and from the study's own settings.
+FACTS = frozenset({
+    "gpu_total_mib", "gpu_other_mib", "gpu_servers_ignored_mib", "gpu_usable_mib", "gpu_need_mib", "spill_mib",
+    "spill_raw_mib", "experts_mib", "kv_mib", "kv_q8_saving_mib", "context", "kv_mib_per_token", "has_table",
+    "table_mib", "mmproj_mib", "mmproj_on_gpu", "ram_total_mib", "ram_available_mib", "estimate"})
+DERIVED = frozenset({"min_context", "ram_budget_mib", "spill_gib", "table_mib_gib", "kv_mib_per_4k"})
+VARS = FACTS | DERIVED
+
+
+def check_catalogue(cat: dict) -> list[str]:
+    return specs.check_catalogue(cat, VARS)
+
+
+def check_study(study: dict, cat: dict | None = None, cfgs: dict | None = None) -> list[str]:
+    return specs.check_study(study, names=VARS, catalogue=cat, configs=cfgs, where=f"study {study.get('name')}")
+
+
+def stage1_candidates(study: dict, cat: dict) -> int:
+    """Most candidates one group can have in stage 1, before the survey says which options apply: the reference and
+    every level (listed or sized) of every option the study considers."""
+    opts = specs.merged_options(cat, study)
+    return 1 + sum(specs.levels_of(opts[k]) for k in specs.considered(study, opts))
 
 
 # ---------- survey ----------
@@ -155,11 +185,39 @@ def survey(study: dict, cfgs: dict, root: Path) -> dict:
              "mmproj_mib": mmproj_mib, "mmproj_on_gpu": mmproj_on_gpu,
              "ram_total_mib": mem.get("MemTotal"), "ram_available_mib": mem.get("MemAvailable"),
              "estimate": est}
+        if set(f) != FACTS:
+            raise RuntimeError(f"survey facts differ from explore_plan.FACTS: {sorted(set(f) ^ FACTS)}")
         facts[group] = f
     return facts
 
 
 # ---------- plan ----------
+
+class UnknownFact(Exception):
+    """A condition needed a fact that is not known for this setup (e.g. `context` when the config sets no -c)."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.name = name
+
+
+class _Unknown:
+    """The value of a fact that could not be measured: any use of it in a condition raises UnknownFact (so
+    `spill_mib > 0 and context > 4096` is still False when nothing spills, whatever `context` is)."""
+
+    def __init__(self, name):
+        self.name = name
+
+    def _raise(self, *_):
+        raise UnknownFact(self.name)
+
+    __bool__ = __eq__ = __ne__ = __lt__ = __le__ = __gt__ = __ge__ = _raise
+    __add__ = __radd__ = __sub__ = __rsub__ = __mul__ = __rmul__ = __truediv__ = __rtruediv__ = __neg__ = _raise
+    __hash__ = None
+
+    def __str__(self):
+        return "unknown"
+
 
 def _vars(study, facts):
     v = dict(facts)
@@ -167,18 +225,18 @@ def _vars(study, facts):
              ram_budget_mib=(study["ram_budget_gib"] * 1024) if study.get("ram_budget_gib") else None,
              spill_gib=round(facts["spill_mib"] / 1024, 1), table_mib_gib=round(facts["table_mib"] / 1024, 1),
              kv_mib_per_4k=round((facts.get("kv_mib_per_token") or 0) * 4096))
-    return v
+    return {k: (_Unknown(k) if x is None else x) for k, x in v.items()}
 
 
 def _eval(expr, v):
-    return eval(str(expr), {"__builtins__": {}, "ceil": math.ceil, "floor": math.floor, "min": min, "max": max}, v)
+    """An option expression over the vars `v`. An unknown name is a SpecError: studies are checked by `evalkit lint`
+    before they run."""
+    code = specs.expression(expr, set(v))
+    return eval(code, {"__builtins__": {}, "ceil": math.ceil, "floor": math.floor, "min": min, "max": max}, v)
 
 
 def _fmt(text, v):
-    try:
-        return str(text).format(**v)
-    except (KeyError, ValueError, IndexError):
-        return str(text)
+    return str(text).format(**v)
 
 
 def _fill(obj, v):
@@ -207,12 +265,8 @@ def plan(study: dict, cfgs: dict, facts: dict, root: Path) -> dict:
     """Stage-1 candidates and, per group, a note for every option considered: kept (with why) or skipped."""
     from . import explore
     cat = catalogue(root)
-    opts = {k: dict(v) for k, v in (cat.get("options") or {}).items()}
-    for k, extra in (study.get("options") or {}).items():
-        opts[k] = {**opts.get(k, {}), **extra}
-    consider = study.get("consider")
-    if consider in (None, "all"):
-        consider = [k for k, o in opts.items() if o.get("kind") not in ("weights", "capability")]
+    opts = specs.merged_options(cat, study)
+    consider = specs.considered(study, opts)
     cands, notes = [], {}
     for group in study["groups"]:
         base = explore.group_base(study, cfgs, group)
@@ -225,11 +279,13 @@ def plan(study: dict, cfgs: dict, facts: dict, root: Path) -> dict:
             if opt is None:
                 raise KeyError(f"option {name} is not in explore/options/llama-server.yaml nor in the study's `options`")
             try:
-                applies = bool(_eval(opt.get("when", "True"), v))
-            except (TypeError, NameError):
-                applies = False
+                applies, unknown = bool(_eval(opt.get("when", "True"), v)), None
+            except UnknownFact as e:
+                applies, unknown = False, e.name
             if not applies:
-                gnotes.append({"option": name, "kept": False, "why": _fmt(opt.get("why_not", "its condition does not hold"), v)})
+                gnotes.append({"option": name, "kept": False,
+                               "why": f"{unknown} is not known for this setup" if unknown else
+                               _fmt(opt.get("why_not", "its condition does not hold"), v)})
                 continue
             levels = option_levels(name, opt, v)
             if not levels:

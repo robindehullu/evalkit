@@ -567,14 +567,20 @@ def group_base(study, cfgs, group) -> dict:
     return base
 
 
-def estimate_starts(study, cfgs) -> int:
-    """Server starts before racing: a grid study's candidates x rounds; for a planned study an upper bound (the
-    reference and two levels of every option considered, per group, plus a few combinations), as the plan needs the
-    survey."""
+STAGE2_ESTIMATE = 2   # combinations a planned study's stage 2 is assumed to try per group (at most 8 are ever tried)
+
+
+def estimate_starts(study, cfgs, root: Path | None = None) -> int:
+    """Server starts before racing: a grid study's candidates x rounds; for a planned study an upper bound, as the
+    plan needs the survey: per group the reference and every level of every option the study considers (read from
+    the option catalogue under `root`), plus a few stage-2 combinations."""
+    rounds = study.get("rounds", 2)
     if explore_plan.is_planned(study):
-        per_group = 1 + 2 * len(study.get("consider") or []) + 2
-        return per_group * len(study["groups"]) * study.get("rounds", 2)
-    return len(candidates(study, cfgs)) * study.get("rounds", 2)
+        if root is None:
+            raise ValueError("estimating a planned study needs the repo root, to read its option catalogue")
+        per_group = explore_plan.stage1_candidates(study, explore_plan.catalogue(root)) + STAGE2_ESTIMATE
+        return per_group * len(study["groups"]) * rounds
+    return len(candidates(study, cfgs)) * rounds
 
 
 def _register(con, run_id, study, cands, stage, drop=True):

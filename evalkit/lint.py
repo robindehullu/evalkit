@@ -1,10 +1,9 @@
-"""evalkit lint: check names against NAMING.md, and that every question exists once and is used by a suite."""
+"""evalkit lint: check every task, suite, config and study file against its schema (evalkit/specs.py), names against
+NAMING.md, and that every question exists once and is used by a suite."""
 import re
 from pathlib import Path
 
-import yaml
-
-from . import configs, suites, tasks
+from . import configs, explore, explore_plan, specs, suites, tasks
 
 CATEGORIES = {"math", "reasoning", "coding", "instructions", "honesty", "vision", "writing", "knowledge", "agent",
               "hard_coding", "long_context"}
@@ -19,6 +18,7 @@ def check(root: Path) -> list[str]:
     all_tasks, defs = tasks.discover(root), suites.load_all(root)
     asked = {}
     for t in all_tasks:
+        errs += specs.check_task(t["spec"], f"task {t['task_id']}")
         key = (t["prompt"].strip(), t["system"])
         if key in asked:
             errs.append(f"task {t['task_id']}: asks the same as {asked[key]}; a suite that needs it lists that task")
@@ -57,13 +57,12 @@ def check(root: Path) -> list[str]:
         if cat not in t["labels"]:
             errs.append(f"task {tid}: labels should include its category {cat}")
     for name, s in defs.items():
-        if "collection" in s:
+        schema_errs = specs.check_suite(s, f"suite {name}")
+        errs += schema_errs
+        if "collection" in s and not schema_errs:
             bad = [m for m in s["collection"] if m not in defs]
             if bad:
                 errs.append(f"collection {name}: unknown members {bad}")
-            elif set(s) - {"collection", "description", "aka", "name"}:
-                errs.append(f"collection {name}: only collection, description and aka are allowed "
-                            f"(members keep their own reps and params)")
             else:
                 try:
                     suites.members(name, defs)
@@ -71,17 +70,23 @@ def check(root: Path) -> list[str]:
                     errs.append(str(e))
         if not NAME.match(name) or HISTORY.search(name):
             errs.append(f"suite {name}: lowercase words joined by '-', naming the content")
-        if not s.get("description"):
-            errs.append(f"suite {name}: needs a description")
-    shown, models = {}, configs.load_models(root)
-    for name, c in configs.load_all(root).items():
+    errs += _config_and_study_errors(root)
+    return errs
+
+
+def _config_and_study_errors(root: Path) -> list[str]:
+    errs, shown, models = [], {}, configs.load_models(root)
+    try:
+        cfgs = configs.load_all(root)
+    except specs.SpecError as e:   # load_all checked every file against its schema; these are all the problems
+        errs += str(e).splitlines()
+        cfgs = None
+    errs += _study_errors(root, cfgs)
+    for name, c in (cfgs or {}).items():
         if c["status"] == "archived" and not isinstance(c.get("archived"), str):
             errs.append(f"config {name}: archived, needs an `archived:` note (why, and which config replaced it)")
         if "service" in c and not (isinstance(c["service"], str) and (c.get("endpoint") or {}).get("type") == "openai"):
             errs.append(f"config {name}: `service:` is the name of a systemd user service, for openai endpoints only")
-        if c["status"] == "preferred":
-            if not isinstance(c.get("preferred"), str):
-                errs.append(f"config {name}: `preferred:` is a note (why, and the evidence), not a flag")
         if c["status"] in ("preferred", "active"):   # one config per model variant on the leaderboards
             v = configs.display_name(c, models)
             if v in shown:
@@ -90,6 +95,19 @@ def check(root: Path) -> list[str]:
             shown[v] = name
         if not NAME.match(name) or HISTORY.search(name):
             errs.append(f"config {name}: lowercase words joined by '-', naming model, size, quant, variant")
-        if not c.get("description"):
-            errs.append(f"config {name}: needs a description")
+    return errs
+
+
+def _study_errors(root: Path, cfgs: dict | None) -> list[str]:
+    """The option catalogue and every study. `cfgs` is None when a config file is broken: the groups' base configs
+    are not checked then."""
+    errs, cat = [], None
+    if (root / "explore" / "options" / "llama-server.yaml").exists():
+        cat = explore_plan.catalogue(root)
+        errs = explore_plan.check_catalogue(cat)
+        cat = None if errs else cat   # studies are checked against the options only when those are sound
+    for name, study in explore.load_all(root).items():
+        errs += explore_plan.check_study(study, cat, cfgs)
+        if not NAME.match(name) or HISTORY.search(name):
+            errs.append(f"study {name}: lowercase words joined by '-', naming the model and the question")
     return errs

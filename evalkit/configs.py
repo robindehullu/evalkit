@@ -1,4 +1,6 @@
 """Configs (how answers are produced) and environment capture (what machine produced them).
+The schema of a config file is `CONFIG` in evalkit/specs.py: unknown keys and wrong types are errors, checked when
+the files are loaded and by `evalkit lint`.
 
 configs/<name>.yaml
   name: qwen4-xs-nl-ram
@@ -28,7 +30,7 @@ from pathlib import Path
 
 import yaml
 
-from . import db
+from . import db, specs
 
 HOME = Path.home()
 
@@ -86,17 +88,23 @@ def load_all(root: Path, archived: bool = True) -> dict:
       queued or shown by default; its `archived:` note says why and what replaced it;
     - test: evalkit's own test setups (`test:` note): runnable, never on the leaderboards;
     - active: everything else (models that have only one setup, or have not been compared yet).
-    A model variant (display_name) has one config that is not archived or test: its top config."""
-    out = {}
+    A model variant (display_name) has one config that is not archived or test: its top config.
+    Every file is checked against its schema (evalkit/specs.py); specs.SpecError lists all the problems."""
+    out, errs = {}, []
     for d, arch in ((root / "configs", False), (root / "configs" / "archive", True)):
         if arch and not archived:
             continue
         for f in sorted(d.glob("*.yaml")):
             c = yaml.safe_load(f.read_text())
+            bad = specs.check_config(c, f"{f.relative_to(root)}", stem=f.stem)
+            errs += bad
+            if bad:
+                continue
             c.setdefault("name", f.stem)
             c["status"] = ("archived" if arch else "test" if c.get("test") else
                            "preferred" if c.get("preferred") else "active")
             out[c["name"]] = c
+    specs.raise_if(errs)   # every file is checked first, so one run lists all the problems
     return out
 
 

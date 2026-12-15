@@ -1,0 +1,551 @@
+"""Schemas for the yaml files evalkit reads: task, suite, config and study (and the option catalogue the planned
+studies read). One small validator, no dependency: a schema says which keys a file may have, of which type, and
+which are required. Unknown keys are errors, with a hint when the key looks like a typo.
+
+Every `check_*` function returns a list of messages ("where: what is wrong"); an empty list means the file is valid.
+`raise_if(messages)` raises SpecError with all of them. The schemas describe what the code reads (graders/,
+configs.py, runner.py, explore.py, explore_plan.py, suites.py, tasks.py): a new key goes into its schema in the same
+change that starts reading it.
+
+Which files get checked, and when: `evalkit lint` checks all of them (tasks, suites, configs, studies and the option
+catalogue); configs.load_all checks every config it loads, so a bad config stops `evalkit sync` and every run.
+"""
+import ast
+import difflib
+import re
+import string
+
+
+class SpecError(ValueError):
+    """A yaml file does not match its schema. The message lists every problem."""
+
+
+# ---------- the validator ----------
+
+def _kind(v) -> str:
+    return {dict: "a mapping", list: "a list", str: "text", bool: "a yes/no value", int: "a whole number",
+            float: "a number", type(None): "empty"}.get(type(v), type(v).__name__)
+
+
+class Node:
+    def check(self, v, where: str, errs: list):
+        raise NotImplementedError
+
+
+class Any(Node):
+    def check(self, v, where, errs):
+        pass
+
+
+class Str(Node):
+    def __init__(self, nonempty=True, pattern: str | None = None):
+        self.nonempty, self.pattern = nonempty, pattern
+
+    def check(self, v, where, errs):
+        if not isinstance(v, str):
+            errs.append(f"{where}: must be text, is {_kind(v)}" + (" (quote it)" if isinstance(v, (bool, int, float)) else ""))
+        elif self.nonempty and not v.strip():
+            errs.append(f"{where}: must not be empty")
+        elif self.pattern and not re.fullmatch(self.pattern, v):
+            errs.append(f"{where}: {v!r} does not match {self.pattern}")
+
+
+class Num(Node):
+    def __init__(self, min=None, min_open=False, integer=False):
+        self.min, self.min_open, self.integer = min, min_open, integer
+
+    def check(self, v, where, errs):
+        if isinstance(v, bool) or not isinstance(v, int if self.integer else (int, float)):
+            errs.append(f"{where}: must be {'a whole number' if self.integer else 'a number'}, is {_kind(v)}")
+        elif self.min is not None and (v <= self.min if self.min_open else v < self.min):
+            errs.append(f"{where}: must be {'above' if self.min_open else 'at least'} {self.min}, is {v}")
+
+
+def Int(min=None):
+    return Num(min=min, integer=True)
+
+
+class Bool(Node):
+    def check(self, v, where, errs):
+        if not isinstance(v, bool):
+            errs.append(f"{where}: must be true or false, is {_kind(v)}")
+
+
+class Enum(Node):
+    def __init__(self, *values):
+        self.values = values
+
+    def check(self, v, where, errs):
+        if not any(v == x and type(v) is type(x) for x in self.values):
+            errs.append(f"{where}: must be one of {', '.join(map(str, self.values))}; is {v!r}")
+
+
+class Null(Node):
+    def check(self, v, where, errs):
+        if v is not None:
+            errs.append(f"{where}: must be empty, is {_kind(v)}")
+
+
+class Either(Node):
+    """The first alternative that accepts the value; when none does, `expected` says what was expected."""
+
+    def __init__(self, *alts, expected: str):
+        self.alts, self.expected = alts, expected
+
+    def check(self, v, where, errs):
+        tries = []
+        for a in self.alts:
+            e = []
+            a.check(v, where, e)
+            if not e:
+                return
+            tries.append(e)
+        # the alternative that fits the value's shape gives the most useful message
+        errs.extend(next((e for a, e in zip(self.alts, tries) if _fits(a, v)), [f"{where}: must be {self.expected}, is {_kind(v)}"]))
+
+
+def _fits(node, v) -> bool:
+    return (isinstance(node, Obj) and isinstance(v, dict)) or (isinstance(node, List) and isinstance(v, list))
+
+
+class List(Node):
+    def __init__(self, item: Node, min=0):
+        self.item, self.min = item, min
+
+    def check(self, v, where, errs):
+        if not isinstance(v, list):
+            errs.append(f"{where}: must be a list, is {_kind(v)}")
+            return
+        if len(v) < self.min:
+            errs.append(f"{where}: needs at least {self.min} item(s)")
+        for i, x in enumerate(v):
+            self.item.check(x, f"{where}[{i}]", errs)
+
+
+def _key_text(k, where, errs) -> bool:
+    if not isinstance(k, str):
+        errs.append(f"{where}: key {k!r} is {_kind(k)}, not text (yaml reads on/off/yes/no and numbers as values: quote the key)")
+        return False
+    return True
+
+
+class Map(Node):
+    """A mapping with free keys (names chosen by the file) and one schema for the values."""
+
+    def __init__(self, value: Node, min=0, keys: Node | None = None):
+        self.value, self.min, self.keys = value, min, keys
+
+    def check(self, v, where, errs):
+        if not isinstance(v, dict):
+            errs.append(f"{where}: must be a mapping, is {_kind(v)}")
+            return
+        if len(v) < self.min:
+            errs.append(f"{where}: needs at least {self.min} entr{'y' if self.min == 1 else 'ies'}")
+        for k, x in v.items():
+            if _key_text(k, where, errs):
+                if self.keys:
+                    self.keys.check(k, f"{where}: key {k!r}", errs)
+                self.value.check(x, f"{where}.{k}", errs)
+
+
+class Obj(Node):
+    """A mapping with known keys. Unknown keys are errors."""
+
+    def __init__(self, fields: dict, required=(), extra_check=None):
+        self.fields, self.required, self.extra_check = fields, tuple(required), extra_check
+
+    def check(self, v, where, errs):
+        if not isinstance(v, dict):
+            errs.append(f"{where}: must be a mapping, is {_kind(v)}")
+            return
+        for k in self.required:
+            if k not in v:
+                errs.append(f"{where}: missing `{k}`")
+        for k, x in v.items():
+            if not _key_text(k, where, errs):
+                continue
+            if k not in self.fields:
+                near = difflib.get_close_matches(k, self.fields, n=1)
+                errs.append(f"{where}: unknown key `{k}`" + (f" (did you mean `{near[0]}`?)" if near else
+                                                            f"; known: {', '.join(self.fields)}"))
+            else:
+                self.fields[k].check(x, f"{where}.{k}", errs)
+        if self.extra_check:
+            self.extra_check(v, where, errs)
+
+
+def _one_of(*keys, required=True):
+    """Obj.extra_check: exactly one of `keys` (at most one when not required)."""
+    def f(v, where, errs):
+        n = [k for k in keys if k in v]
+        if len(n) > 1:
+            errs.append(f"{where}: give only one of {', '.join(f'`{k}`' for k in keys)}")
+        elif not n and required:
+            errs.append(f"{where}: needs one of {', '.join(f'`{k}`' for k in keys)}")
+    return f
+
+
+def _all(*checks):
+    def f(v, where, errs):
+        for c in checks:
+            c(v, where, errs)
+    return f
+
+
+def run(schema: Node, value, where: str) -> list[str]:
+    errs: list[str] = []
+    schema.check(value, where, errs)
+    return errs
+
+
+def raise_if(errs: list[str]):
+    if errs:
+        raise SpecError("\n".join(errs))
+
+
+# ---------- graders ----------
+
+FIELD = Enum("answer", "content")   # which part of the reply the grader reads (graders/deterministic.py answer_of)
+_TEXTS = List(Str(), min=1)
+
+
+def _contains(v, where, errs):
+    """`all` (every text must appear: score = share found) or `any` (one is enough): exactly one, and not empty.
+    An empty list has no meaning and made the grade function divide by zero."""
+    _one_of("all", "any")(v, where, errs)
+
+
+def _regex(v, where, errs):
+    _one_of("pattern", "patterns")(v, where, errs)
+    for p in ([v["pattern"]] if "pattern" in v else v.get("patterns") or []):
+        if isinstance(p, str):
+            try:
+                re.compile(p)
+            except re.error as e:
+                errs.append(f"{where}: pattern {p!r} is not a regular expression ({e})")
+
+
+GRADERS = {
+    "exact": Obj({"type": Any(), "field": FIELD}),
+    "numeric": Obj({"type": Any(), "field": FIELD, "tol_abs": Num(min=0), "tol_rel": Num(min=0)}),
+    "regex": Obj({"type": Any(), "field": FIELD, "pattern": Str(), "patterns": _TEXTS}, extra_check=_regex),
+    "contains": Obj({"type": Any(), "field": FIELD, "all": _TEXTS, "any": _TEXTS}, extra_check=_contains),
+    "python_tests": Obj({"type": Any(), "tests": Str(), "allow_imports": List(Str()), "timeout_s": Num(min=0, min_open=True),
+                         "per_test_s": Num(min=0, min_open=True), "mem_mb": Int(min=1)}),
+    "check": Obj({"type": Any(), "file": Str(), "field": FIELD}),
+    "harness_cases": Obj({"type": Any()}),
+    "judge": Obj({"type": Any(), "rubric": Str(), "reference": Bool(), "show_reasoning": Bool()}),
+    "human": Obj({"type": Any()}),
+    "none": Obj({"type": Any()}),
+    "original_grade": Obj({"type": Any()}),
+}
+
+
+def check_grader(spec, where="grader") -> list[str]:
+    """One grader spec ({type: ..., options}) against the options its type reads."""
+    if not isinstance(spec, dict) or "type" not in spec:
+        return [f"{where}: must be a mapping with a `type` (one of {', '.join(GRADERS)})"]
+    if spec["type"] not in GRADERS:
+        near = difflib.get_close_matches(str(spec["type"]), GRADERS, n=1)
+        return [f"{where}: unknown grader type {spec['type']!r}" + (f" (did you mean `{near[0]}`?)" if near else
+                                                                   f"; known: {', '.join(GRADERS)}")]
+    return run(GRADERS[spec["type"]], spec, f"{where} ({spec['type']})")
+
+
+def check_graders(spec, where="grader") -> list[str]:
+    """A task's `grader:`: one spec or a non-empty list of specs."""
+    if isinstance(spec, list):
+        if not spec:
+            return [f"{where}: needs at least one grader"]
+        return [e for i, g in enumerate(spec) for e in check_grader(g, f"{where}[{i}]")]
+    return check_grader(spec, where)
+
+
+# ---------- task.yaml ----------
+
+TASK = Obj({
+    "id": Str(), "title": Str(), "labels": List(Str()), "difficulty": Str(), "description": Str(), "aka": Str(),
+    "prompt": Str(), "prompt_file": Str(), "system": Str(), "answer_format": Enum("answer_line"),
+    "golden": Any(), "golden_script": Str(),
+    "image": Str(), "limits": Obj({"max_tokens": Int(min=1), "timeout_s": Num(min=0, min_open=True)}),
+    "harness": Obj({"module": Str(), "task": Str(), "files": List(Str())}, required=("module", "task")),
+    "grader": Any(),
+}, required=("id", "grader"), extra_check=_all(_one_of("prompt", "prompt_file"), _one_of("golden", "golden_script", required=False)))
+
+
+def check_task(spec, where="task") -> list[str]:
+    errs = run(TASK, spec, where)
+    if isinstance(spec, dict) and "grader" in spec:
+        errs += check_graders(spec["grader"], f"{where}.grader")
+    return errs
+
+
+# ---------- suites ----------
+
+_SAMPLING = Map(Num())
+SUITE = Obj({
+    "name": Str(), "description": Str(), "aka": Str(), "reps": Int(min=1), "grade": Bool(),
+    "tasks": List(Str(), min=1),
+    "params": Obj({"max_tokens": Int(min=1), "seed": Int(), "seed_step": Int(), "harness_overrides": Map(Any()),
+                   "reasoning_effort": Either(Null(), Str(), expected="text or empty"),
+                   "sampling": _SAMPLING}),
+}, required=("description", "tasks"))
+COLLECTION = Obj({"name": Str(), "description": Str(), "aka": Str(), "collection": List(Str(), min=1)},
+                 required=("description", "collection"))
+
+
+def check_suite(spec, where="suite") -> list[str]:
+    return run(COLLECTION if isinstance(spec, dict) and "collection" in spec else SUITE, spec, where)
+
+
+# ---------- configs ----------
+
+_ARG = Either(Str(nonempty=False), Num(), expected="text or a number")   # llama-server arguments; a yes/no is a mistake
+_INFO = {"model": Str(), "quant": Str(), "variant": Str(), "mode": Str(), "engine": Str(), "engine_build": Str(),
+         "context": Int(min=1), "sampling": _SAMPLING, "label": Str(), "vision": Bool()}
+_ENDPOINT = {
+    "llama-server": Obj({"type": Any(), "binary": Str(), "model": Str(), "args": List(_ARG), "port": Int(min=1),
+                         "load_timeout": Num(min=0, min_open=True)}, required=("type", "binary", "model")),
+    "openai": Obj({"type": Any(), "url": Str(), "model": Str()}, required=("type", "url")),
+    "command": Obj({"type": Any(), "command": List(Str(), min=1), "port": Int(min=1), "hash_files": List(Str()),
+                    "load_timeout": Num(min=0, min_open=True)}, required=("type", "command")),
+}
+
+
+def _endpoint(v, where, errs):
+    if not isinstance(v, dict):
+        errs.append(f"{where}: must be a mapping, is {_kind(v)}")
+    elif v.get("type") not in _ENDPOINT:
+        errs.append(f"{where}: `type` must be one of {', '.join(_ENDPOINT)}; is {v.get('type')!r}")
+    else:
+        _ENDPOINT[v["type"]].check(v, f"{where} ({v['type']})", errs)
+
+
+class _EndpointNode(Node):
+    def check(self, v, where, errs):
+        _endpoint(v, where, errs)
+
+
+CONFIG = Obj({
+    "name": Str(), "description": Str(), "info": Obj(_INFO), "imported": Obj(_INFO), "endpoint": _EndpointNode(),
+    "service": Str(), "sampling": _SAMPLING, "request_extra": Map(Any()), "structured_output": Bool(),
+    "preferred": Str(), "archived": Str(), "test": Str(),
+}, required=("endpoint",))
+
+
+def check_config(spec, where="config", stem=None) -> list[str]:
+    """A config yaml. `stem`: the file's name without .yaml, which a `name:` in the file must repeat."""
+    errs = run(CONFIG, spec, where)
+    if stem and isinstance(spec, dict) and spec.get("name") not in (None, stem):
+        errs.append(f"{where}: `name` is {spec['name']!r} but the file is {stem}.yaml; drop `name` or make them match")
+    return errs
+
+
+# ---------- studies and the option catalogue ----------
+
+FUNCTIONS = {"ceil", "floor", "min", "max"}   # what `when` and `sizes` expressions may call (explore_plan._eval)
+_CONSTANTS = {"True", "False", "None"}
+_OPS = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not, ast.USub, ast.UAdd, ast.BinOp, ast.Add, ast.Sub,
+        ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow, ast.Compare, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt,
+        ast.GtE, ast.Is, ast.IsNot, ast.IfExp, ast.Constant, ast.Load)
+
+
+def expression(expr, names) -> "code":
+    """Compile a `when` or `sizes` expression of an option. Only arithmetic, comparisons, and/or/not, the functions
+    ceil, floor, min and max, and the names in `names` (the facts a survey measures and the study's own settings) are
+    allowed: a name that is not one of them is a SpecError, not a condition that quietly does not hold."""
+    try:
+        tree = ast.parse(str(expr).strip(), mode="eval")
+    except SyntaxError as e:
+        raise SpecError(f"{expr!r} is not an expression ({e.msg})") from None
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name):
+            if n.id not in names and n.id not in FUNCTIONS and n.id not in _CONSTANTS:
+                near = difflib.get_close_matches(n.id, sorted(names), n=1)
+                raise SpecError(f"{expr!r}: unknown name `{n.id}`" + (f" (did you mean `{near[0]}`?)" if near else
+                                                                    f"; known: {', '.join(sorted(names))}"))
+        elif isinstance(n, ast.Call):
+            if not (isinstance(n.func, ast.Name) and n.func.id in FUNCTIONS and not n.keywords):
+                raise SpecError(f"{expr!r}: only {', '.join(sorted(FUNCTIONS))} can be called")
+        elif not isinstance(n, _OPS):
+            raise SpecError(f"{expr!r}: `{type(n).__name__}` is not allowed in a condition")
+    return compile(tree, "<option>", "eval")
+
+
+def _fields(text) -> set:
+    """The {names} of a format string; ValueError when the braces are unbalanced."""
+    return {f.split(".")[0].split("[")[0] for _, f, _, _ in string.Formatter().parse(text) if f}
+
+
+def _dynamic(items, names, where, errs):
+    """`when` / `sizes` expressions and format strings, against the names that exist when they are evaluated."""
+    for kind, text in items:
+        if not isinstance(text, str):
+            continue
+        try:
+            if kind == "expr":
+                expression(text, names)
+            else:
+                unknown = sorted(_fields(text) - set(names))
+                if unknown:
+                    errs.append(f"{where}: {text!r} uses {', '.join('{' + u + '}' for u in unknown)}, unknown here; known: "
+                                f"{', '.join(sorted(names))}")
+        except (SpecError, ValueError) as e:
+            errs.append(f"{where}: {e}")
+
+
+_SCALAR = Either(Str(nonempty=False), Num(), expected="text or a number (quote on/off/yes/no)")
+_FLAG = Str(pattern=r"-.*")
+CHANGE = Obj({"set": Map(Either(_SCALAR, Null(), expected="text, a number or empty (empty removes the flag)"), keys=_FLAG),
+              "remove": List(_FLAG), "add": List(_SCALAR), "model": Str()})
+_LEVELS = Map(Either(CHANGE, Null(), expected="a change"))
+OPTION_FIELDS = {
+    "does": Str(), "kind": Enum("data", "numerics", "weights", "capability"), "trades": Str(), "when": Str(),
+    "why": Str(), "why_not": Str(), "levels": _LEVELS, "sizes": List(Str(), min=1), "round_to": Int(min=1),
+    "round_down": Bool(), "name": Str(), "change": CHANGE,
+}
+OPTION_PATCH = Obj(OPTION_FIELDS)   # a study's `options:` entry adds to or overrides the catalogue's option of that name
+OPTION = Obj(OPTION_FIELDS, required=("does", "kind"),
+             extra_check=lambda v, where, errs: ("sizes" in v and "change" not in v) and errs.append(
+                 f"{where}: `sizes` needs `change` (the change of one size, with {{value}}, {{gib}} or {{k}} in it)"))
+LEVEL_VARS = {"value", "gib", "k"}   # what a sized level's name and change can use (explore_plan.option_levels)
+
+CATALOGUE = Obj({
+    "survey": Obj({"gpu_overhead_mib": Int(min=0), "mmproj_compute_mib": Int(min=0), "fit_margin_mib": Int(min=0),
+                   "spill_noise_mib": Int(min=0)}),
+    "options": Map(OPTION, min=1),
+}, required=("options",))
+
+PROBE = Obj({"kl_positions": Int(min=0), "kl_top": Int(min=1), "kl_max": Num(min=0, min_open=True),
+             "decode_tokens": Int(min=1), "long_tokens": Int(min=1), "reps": Int(min=1), "depths": List(Int(min=1)),
+             "cold": Bool(), "reasoning_effort": Either(Null(), Str(), expected="text or empty"), "seed": Int()})
+STUDY = Obj({
+    "name": Str(), "description": Str(), "rounds": Int(min=1), "race": Bool(), "probe": PROBE,
+    "groups": Map(Obj({"base": Str(), "change": CHANGE}, required=("base",)), min=1),
+    # a grid study
+    "axes": Map(Map(Either(CHANGE, Null(), expected="a change"), min=1), min=1), "reference": Map(Str()),
+    "exclude": List(Map(Str(), min=1)),
+    # a planned study
+    "consider": Either(Enum("all"), List(Str(), min=1), expected="`all` or a list of option names"),
+    "options": Map(OPTION_PATCH), "min_context": Int(min=1), "ram_budget_gib": Num(min=0, min_open=True),
+}, required=("description", "groups"))
+GRID_ONLY, PLANNED_ONLY = ("axes", "reference", "exclude"), ("options", "min_context", "ram_budget_gib")
+
+
+def levels_of(opt) -> int:
+    """Upper bound of the levels one option can have: its listed levels and its sizes."""
+    return len(opt.get("levels") or {}) + len(opt.get("sizes") or [])
+
+
+def check_catalogue(cat, names, where="options catalogue") -> list[str]:
+    """The option catalogue (explore/options/llama-server.yaml). `names`: the facts and settings its conditions may use."""
+    errs = run(CATALOGUE, cat, where)
+    if errs or not isinstance(cat, dict):
+        return errs
+    for name, opt in cat["options"].items():
+        errs += _check_option(opt, names, f"{where}.options.{name}")
+    return errs
+
+
+def _check_option(opt, names, where) -> list[str]:
+    errs: list[str] = []
+    _dynamic([("expr", opt.get("when")), *(("expr", s) for s in opt.get("sizes") or []),
+              *(("text", opt.get(k)) for k in ("why", "why_not", "trades"))], names, where, errs)
+    _dynamic([("text", opt.get("name")), *(("text", t) for t in _strings(opt.get("change")))], LEVEL_VARS, where, errs)
+    return errs
+
+
+def _strings(x):
+    if isinstance(x, dict):
+        for k, v in x.items():
+            yield from _strings(k)
+            yield from _strings(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _strings(v)
+    elif isinstance(x, str):
+        yield x
+
+
+def check_study(study, *, names, catalogue=None, configs=None, where="study") -> list[str]:
+    """A study file. `names`: what its option conditions may use. With `catalogue` (the parsed option catalogue) the
+    options a planned study considers are checked to exist; with `configs` (configs.load_all) every group's base
+    config must exist and be one evalkit starts itself."""
+    errs = run(STUDY, study, where)
+    if errs or not isinstance(study, dict):
+        return errs
+    planned = "consider" in study
+    if planned and "axes" in study:
+        errs.append(f"{where}: a study lists `axes` (a grid) or `consider` (planned), not both")
+    if not planned and "axes" not in study:
+        return errs + [f"{where}: needs `axes` (a grid) or `consider` (planned)"]
+    for k in (PLANNED_ONLY if not planned else GRID_ONLY):
+        if k in study:
+            errs.append(f"{where}: `{k}` is for {'planned' if k in PLANNED_ONLY else 'grid'} studies only")
+    if planned:
+        errs += _check_planned(study, names, catalogue, where)
+    else:
+        errs += _check_grid(study, where)
+    for g, grp in study["groups"].items():
+        if configs is not None:
+            base = (configs or {}).get(grp.get("base"))
+            if base is None:
+                errs.append(f"{where}.groups.{g}: base config {grp.get('base')!r} does not exist")
+            elif (base.get("endpoint") or {}).get("type") != "llama-server":
+                errs.append(f"{where}.groups.{g}: base config {grp['base']} is not a llama-server config"
+                            " (evalkit must start it)")
+    return errs
+
+
+def _check_grid(study, where) -> list[str]:
+    errs, axes, groups = [], study["axes"], study["groups"]
+    for ax in axes:
+        if ax == "group":
+            errs.append(f"{where}.axes: an axis cannot be called `group` (`exclude` uses that key for the group)")
+    levels = {a: set(lv) for a, lv in axes.items()}
+    for a, lv in (study.get("reference") or {}).items():
+        if a not in axes:
+            errs.append(f"{where}.reference: unknown axis `{a}`; axes: {', '.join(axes)}")
+        elif lv not in levels[a]:
+            errs.append(f"{where}.reference.{a}: unknown level {lv!r}; levels: {', '.join(levels[a])}")
+    for i, ex in enumerate(study.get("exclude") or []):
+        for a, lv in ex.items():
+            if a == "group":
+                if lv not in groups:
+                    errs.append(f"{where}.exclude[{i}]: unknown group {lv!r}; groups: {', '.join(groups)}")
+            elif a not in axes:
+                errs.append(f"{where}.exclude[{i}]: unknown axis `{a}`; axes: {', '.join(axes)}")
+            elif lv not in levels[a]:
+                errs.append(f"{where}.exclude[{i}].{a}: unknown level {lv!r}; levels: {', '.join(levels[a])}")
+    return errs
+
+
+def merged_options(catalogue: dict | None, study: dict) -> dict:
+    """The options a study can use: the catalogue's, each with the study's additions (`options:`) laid over it."""
+    opts = {k: dict(v) for k, v in ((catalogue or {}).get("options") or {}).items()}
+    for k, extra in (study.get("options") or {}).items():
+        opts[k] = {**opts.get(k, {}), **extra}
+    return opts
+
+
+def considered(study: dict, opts: dict) -> list[str]:
+    """The options a planned study considers: its list, or for `consider: all` every option that does not change the
+    weights or give up a capability (those only when listed)."""
+    if study["consider"] == "all":
+        return [k for k, o in opts.items() if o.get("kind") not in ("weights", "capability")]
+    return list(study["consider"])
+
+
+def _check_planned(study, names, catalogue, where) -> list[str]:
+    errs = []
+    opts = merged_options(catalogue, study)
+    for k, patch in (study.get("options") or {}).items():
+        errs += _check_option(patch, names, f"{where}.options.{k}")
+        if catalogue is not None:   # the option as the planner will see it: the catalogue's, with these additions
+            errs += run(OPTION, opts[k], f"{where}.options.{k}")
+    if catalogue is not None and study["consider"] != "all":
+        for k in study["consider"]:
+            if k not in opts:
+                errs.append(f"{where}.consider: option `{k}` is not in the options catalogue nor in the study's `options`;"
+                            f" known: {', '.join(opts)}")
+    return errs
