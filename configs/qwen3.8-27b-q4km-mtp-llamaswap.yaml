@@ -1,3 +1,14 @@
-description: Qwen3.8-27B via llama-swap
-info: {model: qwen3.8-27b, quant: Q4_K_M, variant: mtp draft, engine: llama.cpp via llama-swap}   # descriptive only, not part of the config's identity
+description: Qwen3.8-27B via llama-swap (see ~/llm/config.yaml)
+# descriptive only, not part of the config's identity. The llama-swap entry qwen3.8-27b is unchanged since
+# 2026-11-06 (backups in ~/llm/config.yaml.bak-*); the request sends no sampling, so the server's cmd-line values
+# apply. engine_build comes from the answers.
+info:
+  {model: qwen3.8-27b, quant: UD-Q4_K_M, variant: "mtp draft (n-max 2), KV cache q8_0, vision projector loaded",
+   engine: llama.cpp via llama-swap, context: 65536,
+   sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}}
+# answers imported from the November 2026 head-to-head (~/bench/llm-eval, rounds 1-3, 2026-11-06 to 2026-11-08):
+# same llama-swap entry, same GGUF files, same harness sampling (none sent); only the llama.cpp build differs
+# (~/src/llama-serve at tag v0.9.0 then, b13171 since 2026-12-13)
+imported: {engine_build: "v0.9.0 (cd959bae9)"}
 endpoint: {type: openai, url: "http://127.0.0.1:8080/v1", model: qwen3.8-27b}
+service: llama-swap.service   # started by evalkit when it is down; not part of the config's identity

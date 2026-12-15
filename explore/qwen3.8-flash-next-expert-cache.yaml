@@ -1,0 +1,19 @@
+description: >-
+  Qwen3.8-Flash-Next Q2_0: how big should the GPU cache for the experts that sit in RAM (--moe-cache-mib) be? The
+  pilot (1 round, 1 rep) gave 46.4 tok/s without a cache, 60.8 with 1 GiB and 68.2 with 2 GiB, still rising, KL about
+  0.001 (limit 0.003), VRAM unchanged at ~23.1 GB. This study measures 2, 3, 4 and 6 GiB against no cache, two rounds
+  of two reps each, every candidate in both rounds (no racing), so the curve and the noise are both visible. Sizes
+  that do not fit in VRAM fail to load and show as such. Same probe settings as the pilot except reps.
+groups:
+  flashnext: {base: qwen3.8-flash-next-gsq-rco-q2-llama-server}
+axes:
+  moe_cache:
+    none: {remove: [--moe-cache-mib]}
+    2g: {set: {--moe-cache-mib: "2048"}}
+    3g: {set: {--moe-cache-mib: "3072"}}
+    4g: {set: {--moe-cache-mib: "4096"}}
+    6g: {set: {--moe-cache-mib: "6144"}}
+reference: {moe_cache: none}
+rounds: 2
+race: false
+probe: {decode_tokens: 1024, long_tokens: 4096, reps: 2, depths: [4096, 16384, 32768], cold: true}

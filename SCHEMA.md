@@ -29,7 +29,7 @@ erDiagram
 
 | View | Grain | Holds |
 |---|---|---|
-| `fact_answer` | one model answer (a sample) | ids of every dimension, status, tokens, tok/s, wall time, draft acceptance, VRAM/RSS/RAM peaks, CPU %, GPU power avg/peak, GPU energy (J) and J/token, GPU temp peak, GPU util and clock, the primary grade (score, passed, grader), answer text and reasoning |
+| `fact_answer` | one model answer (a sample) | ids of every dimension, `imported`, `is_newest`, status, tokens, tok/s, wall time, draft acceptance, VRAM/RSS/RAM peaks, CPU %, GPU power avg/peak, GPU energy (J) and J/token, GPU temp peak, GPU util and clock, the primary grade (score, passed, grader), answer text and reasoning |
 | `fact_grade` | one grade | sample, grader + version, judge model, score, passed, details, `is_latest` |
 | `fact_run` | one run | suite version, config and config version, environment, duration, load time, samples (`samples_ok` still counted, `samples_replaced` superseded/invalid, `samples_failed` error), tokens, energy, VRAM peak |
 | `dim_model` | model | family, developer (+ country), architecture, total/active params, context, modalities, license |

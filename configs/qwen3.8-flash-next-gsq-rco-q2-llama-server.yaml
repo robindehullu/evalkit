@@ -1,0 +1,10 @@
+description: Qwen3.8-Flash-Next (ISTA-DASLab GSQ-RCO Q2_0 GGUF, 66 GB, experts split GPU/RAM), started directly as llama-server (no llama-swap) so exploration studies can change its flags; same flags as the llama-swap entry, no draft, no vision
+info: {model: qwen3.8-flash-next, quant: GSQ-RCO Q2_0, variant: "no draft, experts split GPU/RAM (-ngl auto), KV cache q8_0, started directly as llama-server", mode: direct llama-server, engine: llama.cpp, context: 65536}   # descriptive only, not part of the config identity
+endpoint:
+  type: llama-server
+  binary: ~/src/llama-serve/build/bin/llama-server
+  model: ~/models/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf
+  port: 5910
+  # the llama-swap entry qwen3.8-flash-next, argument for argument (its macro adds --host/--port, -ngl 999 which -ngl auto overrides, --parallel 1, --flash-attn auto, --jinja); -ngl auto lets --fit put the experts that do not fit in RAM
+  args: ["-ngl", "auto", "--parallel", "1", "--flash-attn", "auto", "--jinja", "-lm", "none", "--lazy-mode", "off", "-c", "65536", "--cache-type-k", "q8_0", "--cache-type-v", "q8_0"]
+sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}

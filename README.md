@@ -11,7 +11,7 @@ cd ~/bench/evalkit
 uv sync --extra judge --extra ui        # once
 .venv/bin/evalkit list suites
 .venv/bin/evalkit run -s speed-memory -c qwen4-35b-a3b-q4kxl-ngram-iq4nl-ssd
-.venv/bin/evalkit run -s quality-easy -c gemma-4-26b          # llama-swap configs need `systemctl --user start llama-swap`
+.venv/bin/evalkit run -s quality-easy -c gemma-4-26b          # starts llama-swap if it is down (config `service:`)
 .venv/bin/evalkit judge status                         # answers waiting for an LLM judge
 .venv/bin/evalkit judge export [-s SUITE]              # blind batch -> data/judge/<batch>/items.md (graded in Claude Code)
 .venv/bin/evalkit judge import data/judge/<batch> --model claude-opus-5-5
@@ -40,6 +40,65 @@ grader: {type: exact}      # exact | numeric | regex | contains | python_tests |
 
 Then `evalkit sync`. Editing any file in the folder makes a new task version; old results stay attached to the old one.
 
+## Adding a model
+
+Two parts: first explore how to run the model best on this machine, then benchmark that one setup. Finish part 1
+before any suite runs: a later change to the setup makes a new config version, all earlier answers count as stale,
+and the next run of their suites makes them again.
+
+### Part 1: explore
+
+1. **Write the base config.** Add the model to `models.yaml`, with its real `context_max` and `modalities` (they decide
+   which questions are n/a, see below), and write one `configs/<name>.yaml` per size or quant (fields:
+   `evalkit/configs.py`; names: NAMING.md). Use a `type: llama-server` endpoint where possible: a study
+   cannot start llama-swap (`openai`) or `command` configs. For those, set the context (step 2) and go to part 2.
+2. **Set the context window** (`-c`) as high as the model and the GPU allow, so it can run as many benchmark tasks
+   as possible:
+   - **Aim for 110,592 tokens or more.** Then every single-reply task gets its full reply budget. The largest is
+     `long_context.contract_recall_harder`: a prompt of about 45k plus up to 64k of reply.
+   - **65,536 is the minimum for all suites.** The hard-coding suites ask for replies of up to 64,000 tokens. At this
+     size `contract_recall_harder` has only about 20k left for its reply.
+   - **Find the model's own limit** in its `config.json` (`max_position_embeddings`), GGUF metadata
+     (`context_length`) or code. Don't copy `-c` from another config. If the model was trained or fine-tuned on
+     shorter text than that limit, say so in a comment; it is no reason to set a lower context.
+   - **Stop before it costs speed.** The context cache uses VRAM, so check that no weights or experts move to system
+     RAM (for Qwen4 IQ4_XS, 110,592 fits and 131,072 did not). The dry run in step 3 shows this without loading the
+     model. If even 65,536 does not fit, let the study try the vision projector on the CPU and a q8 KV cache.
+   - **If it stays below 65,536**, write the reason and the suites it cannot run in a comment in the yaml (FLUNG:
+     16,384, its training length).
+3. **Write a planned study and look at its plan.** Read `explore/LEARNINGS.md` first, then make
+   `explore/<model>.yaml`, with one group per size or quant:
+
+   ```yaml
+   description: "<model>: fastest way to run it here"
+   groups:
+     q8: {base: <config name>}
+   consider: all      # every option that does not change the weights or shorten the context
+   rounds: 2
+   ```
+
+   `evalkit explore <model> --dry-run` shows what fits on the GPU, the size of the context cache (KV), and which
+   options are worth trying and why. Use it to settle `-c`: raise it while the plan still says "everything fits".
+   - **Only the reference left in a group?** Then there is nothing to compare: leave that group out, and skip the
+     study if no group is left.
+   - **Model-specific options** that are not in `explore/options/llama-server.yaml` (another table file, a draft
+     model) go in the study's `options:` block, or in the catalogue when other models can use them too.
+4. **Run it and read the report.** `python -m evalkit.runqueue add -e <model>`, later
+   `evalkit explore <model> --report`. Each server start takes about 4 minutes. The report gives a pick per group: the
+   fastest, or within 3% the one holding the least RAM. A candidate marked `DIFFER` changes the model's predictions
+   and needs a quality suite before it can be chosen.
+5. **Write the pick into the base config by hand**, with a `preferred: "<why, and the evidence>"` note. Don't make a
+   config per candidate: results stay in the `explore_*` tables. Add what the study taught to `explore/LEARNINGS.md`.
+
+How studies work: DESIGN.md, "Exploration studies".
+
+### Part 2: benchmark
+
+1. Run `evalkit lint`, then `evalkit run -s everything -c <name> --dry-run` (text-only models: `everything-text`).
+2. Queue it: `python -m evalkit.runqueue add -s everything -c <name>`. Check the first answers in
+   `data/logs/queue-item-<id>.log`, then VRAM with `nvidia-smi`.
+3. Grade the answers that wait for a judge (`evalkit judge status`).
+
 ## Rules
 
 - Keep generation `params` identical across a suite family (pipeline-check < quality-easy < quality-all) so larger suites reuse samples.
@@ -66,6 +125,21 @@ with the collection) and reports them pooled; `evalkit report -s <collection> --
 Because members keep their params, every answer is shared by all suites and collections that contain it, so a new
 collection costs nothing to report on and only runs what is missing. `evalkit list suites` shows both kinds.
 Use `include` only to build a block from other blocks with the same params.
+
+## Questions a model cannot take (n/a)
+
+Some setups have no vision or too little context. Those questions are **n/a** for them: left out of their score,
+pass rate and answer count in the dashboard and `evalkit report`, and still counted for every model that can take them
+(`evalkit/support.py`). `evalkit run` does not ask them: it lists them in its log as "not asked" and keeps them in the
+run's `suite_spec.skipped`. Worked out from the repo, nothing to set per task:
+
+- vision: the task has an `image:`; the model needs `modalities: [text, image]` in `models.yaml`, and a `llama-server`
+  config `--mmproj`. For a llama-swap entry without a projector while the model has vision, set `info: {vision: false}`.
+- long context: the prompt alone must fit the config's context (`-c`, `info.context`, the model's `context_max`).
+  Running out of context while answering is a real result and stays scored.
+
+The combined leaderboard's **Compare** menu picks the questions and models: everything each model supports (default),
+only questions every model supports, only models that support everything, vision, or long context.
 
 ## Structured output (enforced answer lines)
 
@@ -94,4 +168,9 @@ stale answers. Details: `evalkit/structured.py`.
   original ones. Text-only models run `core-skills-text`.
 - `hard-coding-32k`, `hard-coding-oneshot-64k`, `hard-coding-64k` (were rounds 2 and 3): harness tasks that run the
   original scripts in `harnesses/h2h/` (patches in `PATCHES.md`), ported by `tools/port_hard_coding.py`.
-- The original answers are configs `<model>-imported-2026-11`, with their grades as grader `original_grade`.
+- The original answers live under the llama-swap configs that reproduce their setup (`gemma-4-26b-a4b-q4km-mtp-llamaswap`,
+  `qwen3.8-27b-q4km-mtp-llamaswap`, `nemotron-3.5-bolt-74b-a9b-24gb-dflash-llamaswap`,
+  `qwen3.8-flash-next-gsq-rco-q2-llamaswap`) as separate rows with `imported = 1` and their own llama.cpp build
+  (v0.9.0; the `imported:` block of each config yaml), with their grades as grader `original_grade`. Until
+  2026-12-14 they were configs `<model>-imported-2026-11` (`tools/merge_imported_2026_12.py`). New runs never reuse
+  them; where both exist, reports and the dashboard count the newest answer (`fact_answer.is_newest`).

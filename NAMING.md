@@ -24,7 +24,7 @@ Every name in evalkit should say what the thing is, so someone who never saw the
 - subject: what is asked, 2-6 words: `semver_compare`, `fake_premise_list_fastsort`, `fix_inventory_orders`.
 - Labels: the category, plus one set label naming the task collection the task belongs to
   (`core-skills`, `quality`, `speed`, `hard-coding`). Suites select by labels.
-- Two tasks that ask the same question in different wording: the later one ends in `_copy`.
+- Each question exists once. A suite that needs it, also with other settings, references it; never copy it.
 
 ## Suites
 
@@ -38,7 +38,9 @@ Small blocks are named `<group>-<part>` (`core-math`, `core-honesty`); collectio
 
 `<model>-<size>[-<variant>]-<weights quant>[-<serving details>]`, most important first:
 `qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram`, `prelude-9b-sft-v0.2-q8-think`, `gemma-4-26b-a4b-q4km-mtp-llamaswap`.
-Answers imported from elsewhere: `<model>-imported-<yyyy-mm>`.
+Answers imported from elsewhere go under the config that reproduces their setup (same model files, server entry and
+sampling), with what differed recorded in that config's `imported:` block; their rows are marked imported. Only when
+no such config exists: `<model>-imported-<yyyy-mm>`, described under `imported_configs` in `models.yaml`.
 
 ## Graders
 

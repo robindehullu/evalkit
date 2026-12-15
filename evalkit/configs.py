@@ -14,6 +14,8 @@ configs/<name>.yaml
     type: openai                        # already running server (llama-swap, vLLM, remote)
     url: http://127.0.0.1:8080/v1
     model: gemma-4-26b
+  service: llama-swap.service           # openai endpoints only: systemd user service behind the endpoint; evalkit
+                                        # starts it when the endpoint does not answer. Not part of the identity.
   sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}
   structured_output: false              # optional opt-out: answer lines are enforced by grammar by default on
                                         # llama.cpp endpoints (llama-server, openai); see evalkit/structured.py

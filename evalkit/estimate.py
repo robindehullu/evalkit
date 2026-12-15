@@ -25,6 +25,7 @@ from pathlib import Path
 from statistics import mean, median
 
 from . import suites, tasks
+from .support import Support
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "data" / "evalkit.sqlite"
@@ -153,12 +154,15 @@ def plan(name, config, *, con=None, busy_since=None, load=True):
             "SELECT task_version_id, params_hash, rep FROM sample WHERE config_version_id = ? AND status = 'ok'"
             " AND COALESCE(structured, '') <> 'stale'", (row["id"],)).fetchall()}
     T = times(con)
+    sup = _cached(("support",), lambda: Support(con, ROOT))
     seen, parts, basis = set(), [], defaultdict(int)
     for p in suites.parts(name, defs, all_tasks):
         ph, mt = p["params_hash"], (p.get("params") or {}).get("max_tokens")
         todo, reused = [], 0
         for rep in range(1, p["reps"] + 1):   # the runner's order: every task of rep 1 first
             for tid in sorted(p["task_ids"]):
+                if sup.why_not(config, tid):   # the runner does not ask it
+                    continue
                 k = (tv.get(hashes.get(tid)) or tid, ph, rep)
                 if k in have or k in seen:   # done, or made earlier in this collection
                     reused += 1

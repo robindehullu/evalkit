@@ -92,6 +92,20 @@ pre{background:var(--code);border-radius:12px;padding:12px 14px;overflow:auto;fo
 .tag{font-size:12px;color:var(--muted)}
 svg text{fill:var(--muted);font:11px -apple-system,BlinkMacSystemFont,system-ui,sans-serif}.err{color:var(--bad)}
 .procs{margin-top:12px;color:var(--muted);font-size:12px}.procs summary{cursor:pointer;width:max-content}.procs summary:hover{color:var(--text)}.procs pre{margin-top:8px}
+.nosup{display:inline-block;font-size:11px;font-weight:500;line-height:1.5;padding:0 7px;border-radius:99px;border:1px dashed var(--muted);color:var(--muted);white-space:nowrap;cursor:help}
+table.heat td.na{color:var(--muted);cursor:help;background:repeating-linear-gradient(135deg,var(--h0) 0 4px,transparent 4px 8px)}
+/* leaderboard tables: .hs scrolls sideways with the first column (model or task) pinned; .mdl = rank or tick box, name,
+   and the labels on their own line under the name, wrapped to its width so they never widen the column */
+.hs{overflow:auto}
+.hs th:first-child,.hs td:first-child{position:sticky;left:0;z-index:1;text-align:left;background:var(--panel);border-radius:0}
+.hs .heat th:first-child,.hs .heat td:first-child{box-shadow:0 0 0 2px var(--panel)}  /* covers the gaps between rows */
+.hs tr:hover td:first-child{background:linear-gradient(var(--hover),var(--hover)),var(--panel)}
+.mdl{display:grid;grid-template-columns:auto 1fr;column-gap:6px;align-items:baseline}.mdl label{display:contents;cursor:pointer}
+.ic{display:inline-flex;align-items:center;gap:2px;color:var(--muted);cursor:help;font-size:11px;line-height:1}.ic svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+/* an incomplete entry: dashed edge on its name cell and a dimmed score, no text */
+.hs tr.inc td:first-child{background-image:repeating-linear-gradient(180deg,var(--warn) 0 4px,transparent 4px 8px);background-size:3px 100%;background-repeat:no-repeat}.hs tr.inc td:not(:first-child){opacity:.6}
+.labs{grid-column:2;width:0;min-width:100%;display:flex;flex-wrap:wrap;gap:2px 6px;margin-top:2px;line-height:1.5}.labs:empty{display:none}.labs .tag{font-size:11px}
+@media (max-width:700px){.hs td:first-child{white-space:normal;overflow-wrap:anywhere;min-width:130px;max-width:42vw}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media (prefers-reduced-transparency:reduce){header{background:var(--bg);-webkit-backdrop-filter:none;backdrop-filter:none}}
 @media (prefers-contrast:more){:root{--line:currentColor}.card{outline:1px solid var(--line)}}
@@ -107,6 +121,20 @@ const $=s=>document.querySelector(s), api=p=>fetch(p).then(r=>r.json());
 let CL={};const loadLabels=()=>api("/api/labels").then(x=>{if(x&&!x.error)CL=x}).catch(()=>{});
 const cfgLabel=c=>(CL[c]||{}).label||c,
  cfgHtml=c=>`<span title="config ${esc(c)}">${esc(cfgLabel(c))}</span>${(CL[c]||{}).status=="archived"?' <span class="tag" title="an archived setup of this model variant, kept for reference">archived</span>':""}`;
+/* what a setup cannot take as input (evalkit/support.py): shown as a tag at its name and as n/a, never as a score */
+const IC={archived:'<rect x="2" y="3" width="12" height="3" rx="1"/><path d="M3 6v7h10V6M6.5 9h3"/>',
+ imported:'<path d="M8 2v8M5 7l3 3 3-3M2.5 11v2.5h11V11"/>',
+ vision:'<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 13.5l11-11"/>',
+ long_context:'<path d="M2 4h12M2 7h12M2 10h7"/><path d="M2.5 14.5l11-11"/>'},
+ ic=(k,tip,n="")=>`<span class="ic" title="${esc(tip)}" aria-label="${esc(tip)}"><svg viewBox="0 0 16 16">${IC[k]}</svg>${n}</span>`,
+ NOSUP={vision:"no vision",long_context:"no long context"},
+ supTags=m=>Object.entries(m||{}).map(([k,w])=>" "+ic(IC[k]?k:"vision",`${NOSUP[k]||k} (${w}): these questions are n/a for this model and not part of its score`)).join(""),
+ archTag=()=>" "+ic("archived","archived: kept for reference"),
+ impTag=(imp,n)=>imp?" "+ic("imported","imported from another run"):n?" "+ic("imported",`${n} imported answers`,n):"",
+ /* a model in a leaderboard table: lead (rank or tick box) and name on one line, its labels under the name */
+ mdl=(lead,c,name,labs)=>`<div class="mdl"><label>${lead}<span title="config ${esc(c)}">${esc(name)}</span></label><div class="labs">${labs.trim()}</div></div>`,
+ naCell=w=>`<td class="na" title="Not supported (${esc(w)}): not part of this model's score">n/a</td>`,
+ DAG="† ",dagNote=l=>l.length?`<div class="tag" style="margin-top:8px">† scored without the questions it cannot take: ${l.map(esc).join("; ")}</div>`:"";
 const C=["#0a84ff","#30d158","#ff9f0a","#ff453a","#bf5af2","#64d2ff","#ff375f","#a2845e","#8e8e93","#ffd60a"];
 const fmt=(x,d=0)=>x==null||isNaN(x)?"–":Number(x).toLocaleString(undefined,{maximumFractionDigits:d,minimumFractionDigits:d});
 const pct=x=>x==null?"–":fmt(100*x,0)+"%", ago=t=>{if(!t)return"–";const s=Date.now()/1000-t;return s<90?fmt(s)+"s ago":s<5400?fmt(s/60)+"m ago":s<172800?fmt(s/3600,1)+"h ago":fmt(s/86400)+"d ago"};
@@ -221,6 +249,7 @@ const runAns=x=>{const rep=x.samples_replaced||0,bad=x.samples_failed||0;
  return `<td class="n" title="${x.samples_ok} still counted${rep?`, ${rep} replaced by a later rerun or set aside`:""}${bad?`, ${bad} failed`:""}">${x.samples-bad}/${x.samples}${rep?` <span class="muted">· ${rep} replaced</span>`:""}${bad?` <span style="color:var(--bad)">· ${bad} failed</span>`:""}</td>`};
 /* answers of earlier runs in a running run: reused as they are, or stale (answer format now enforced,
    evalkit/structured.py) and regenerated by this run. Shared with queue.js. */
+const toRun=x=>x.status=="pending"||x.status=="running";  /* a rep this run has no answer for yet: an empty row */
 const staleTag=`<span class="pill stale" title="Stale: answered before its answer format was enforced. This run regenerates it; the old answer is kept as superseded.">stale</span> `;
 /* recent answers with the reps of a task together (#1 first), the most recently answered task on top;
    only whole tasks, until there are at least min rows */
@@ -268,14 +297,21 @@ async function loadLive(){const [d,hs]=await Promise.all([api("/api/live"),api("
  </div>`;
  const procs=`<details id="procs" class="procs" ${procsOpen?"open":""}><summary>${m.procs.length?`${m.procs.length} evalkit and model-server process${m.procs.length==1?"":"es"}`:"no evalkit or model server running"}</summary>
  <pre data-keep="procs">${esc(m.procs.join("\n"))}</pre></details>`;
- if(!d.active.length)h+=`<div class="card" style="margin-top:12px"><h3>Active runs</h3><span class="muted">Nothing is running.</span></div>`;
+ const EX=d.explorations||[];
+ if(!d.active.length&&!EX.length)h+=`<div class="card" style="margin-top:12px"><h3>Active runs</h3><span class="muted">Nothing is running.</span></div>`;
+ for(const e of EX){const f=e.starts_total?Math.min(1,e.starts_done/e.starts_total):0,l=e.last;
+  h+=`<div class="card" style="margin-top:12px"><h3>Running: exploration · ${esc(e.study)}</h3>
+  <div class="bar" style="height:14px"><i style="width:${100*f}%;background:var(--good)"></i></div>
+  <div class="tag" style="margin-top:6px">${e.starts_done} of ${e.starts_total} server starts (${e.candidates} candidates${e.dropped?`, ${e.dropped} dropped`:""} x ${e.rounds} rounds; later stages may add more) · exploration #${e.id} started ${ago(e.started_at)}${l?` · last probe ${ago(l.started_at)}`:""}</div>
+  ${l?`<div class="tag" style="margin-top:6px">now: ${esc(l.grp)}/${esc(l.name)}, round ${l.round}, ${esc(l.probe)}${l.gen_tps?` · ${fmt(l.gen_tps,1)} tok/s`:""}</div>`:""}
+  ${e.notes?`<div class="muted" style="margin-top:6px">${esc(e.notes)}</div>`:""}</div>`}
  for(const r of d.active){const p=r.progress,f=p.total?p.done/p.total:0;
   h+=`<div class="card" style="margin-top:12px"><h3>Running: ${esc(r.suite)} · ${cfgHtml(r.config)}</h3>
   <div style="display:flex;gap:24px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px"><div class="bar" style="height:14px"><i style="width:${100*f}%;background:var(--good)"></i></div>
   <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers for ${esc(r.suite)}${runPart(r)}${earlier(p)} · run #${r.run_id} started ${ago(r.started_at)} · last answer ${ago(p.last)}</div></div></div>
   ${runStats(r)}
   <table style="margin-top:10px"><tr><th>task</th><th class="n">tokens</th><th class="n">tok/s</th><th class="n">time</th><th class="n">power</th><th class="n">score</th><th>when</th></tr>
-  ${repRows(byTask(r.recent),r,7,x=>`<td class="n">${fmt(x.gen_tokens)}</td><td class="n">${fmt(x.gen_tps,1)}</td><td class="n">${dur(x.wall_s)}</td><td class="n">${x.gpu_power_avg_w?fmt(x.gpu_power_avg_w)+" W":"–"}</td>
+  ${repRows(byTask(r.recent),r,7,x=>toRun(x)?`<td></td>`.repeat(5)+`<td class="muted">${x.status=="running"?"running now":""}</td>`:`<td class="n">${fmt(x.gen_tokens)}</td><td class="n">${fmt(x.gen_tps,1)}</td><td class="n">${dur(x.wall_s)}</td><td class="n">${x.gpu_power_avg_w?fmt(x.gpu_power_avg_w)+" W":"–"}</td>
   <td class="n" style="color:${x.score==null?"":x.score>=1?"var(--good)":x.score>0?"var(--warn)":"var(--bad)"}">${x.status!="ok"?"error":pct(x.score)}</td><td class="muted">${ago(x.started_at)}${x.run_id!=r.run_id?` · run #${x.run_id}`:""}</td>`)}</table></div>`}
  h+=procs;
  if(m.log)h+=card(`Latest queue run log: ${esc(m.log.file)} (updated ${dur(m.log.age_s)} ago)`,`<pre data-keep="log">${esc(m.log.steps.join("\n"))}\n…\n${esc(m.log.tail.join("\n"))}</pre>`,"margin-top:16px");
@@ -287,8 +323,8 @@ async function loadLive(){const [d,hs]=await Promise.all([api("/api/live"),api("
 /* ---- leaderboards ---- */
 let suite=null,sortK="score";
 /* redraw the board but keep the scroll position of its wide tables (the page itself keeps its own) */
-function setBoard(h){const sc=[...document.querySelectorAll('#board div[style*="overflow:auto"]')].map(e=>[e.scrollLeft,e.scrollTop]);
- $("#board").innerHTML=h;document.querySelectorAll('#board div[style*="overflow:auto"]').forEach((e,i)=>{if(sc[i])[e.scrollLeft,e.scrollTop]=sc[i]})}
+function setBoard(h){const sc=[...document.querySelectorAll('#board .hs')].map(e=>[e.scrollLeft,e.scrollTop]);
+ $("#board").innerHTML=h;document.querySelectorAll('#board .hs').forEach((e,i)=>{if(sc[i])[e.scrollLeft,e.scrollTop]=sc[i]})}
 /* answers are graded and saved one by one during a run, so the board refreshes itself every 15 s while it is open;
    it waits while a dropdown on it has focus so an open menu is not closed under the cursor */
 let boardBusy=false,boardGen=0,showArch=false;  /* showArch: list archived configs (kept for reference) too */  /* boardGen: a load that a newer one overtook (suite switched meanwhile) draws nothing */
@@ -298,44 +334,60 @@ async function loadBoard(){const g=++boardGen,ss=await api("/api/suites");if(g!=
  const sel=`<select id="suitesel"><option value="__all" ${suite=="__all"?"selected":""}>★ All benchmarks combined</option>${ss.map(s=>`<option ${s.name==suite?"selected":""} value="${s.name}">${s.name} (${s.collection?`collection of ${s.collection.length} suites, ${s.n_tasks} tasks`:`${s.n_tasks} tasks × ${s.reps}`})</option>`).join("")}</select>`;
  if(suite=="__all")return loadOverall(sel,g);
  const d=await api("/api/leaderboard?suite="+encodeURIComponent(suite));if(g!=boardGen)return;
- if(d.error){setBoard(sel+`<p class="err">${esc(d.error)}</p>`);return}
+ if(d.error){setBoard(sel+`<p class="err">${esc(d.error)}</p>`);return}d.na=d.na||{};
  const desc=(ss.find(s=>s.name==suite)||{}).description||"";
  const nArch=d.rows.filter(r=>r.status=="archived").length;d.rows=d.rows.filter(r=>r.status!="test"&&(showArch||r.status!="archived"));
  const LB=Object.fromEntries(d.rows.map(r=>[r.config,r.label||r.config])),vis=new Set(d.rows.map(r=>r.config));
  const R=[...d.rows].sort((a,b)=>sortK=="config"?a.config.localeCompare(b.config):(b[sortK]??-1)-(a[sortK]??-1));
+ const dag=r=>Object.keys(d.na[r.config]||{}).length?DAG:"",naNote=dagNote(R.filter(dag).map(r=>`${LB[r.config]} (${[...new Set(Object.values(d.na[r.config]))].join(", ")})`));
+ const cannot=Object.keys(d.na).filter(c=>!vis.has(c)&&Object.keys(d.na[c]).length>=d.n_tasks&&!["test","archived"].includes((CL[c]||{status:"test"}).status));
  const cols=[["config","model"],["score","score"],["pass","pass"],["wall","s/question"],["tps","tok/s"],["tokens","tokens/answer"],["vram","VRAM GiB"],["energy_j","J/answer"],["answers","answers"],["last","last"]];
  let h=`<div style="display:flex;gap:12px;align-items:center;margin-bottom:14px">${sel}<span class="muted">${esc(desc)}</span>${nArch?`<button id="arch" class="pill done" style="border:0;cursor:pointer;padding:6px 12px">${showArch?"Hide":"Show"} ${nArch} archived config${nArch>1?"s":""}</button>`:""}</div>
- <div class="grid g2">${card("Score",hbars(R.filter(r=>r.score!=null).sort((a,b)=>b.score-a.score).map(r=>({k:LB[r.config],v:r.score})),{max:1,fmtv:pct,color:(i,it)=>col(it.v).replace("--h1","--green")}))}
+ ${cannot.length?`<p class="muted" style="margin:-4px 0 14px">Not listed, cannot take this suite: ${cannot.map(c=>`${esc(cfgLabel(c))} (${esc(Object.values(d.na[c])[0])})`).join(" · ")}</p>`:""}
+ <div class="grid g2">${card("Score",hbars(R.filter(r=>r.score!=null).sort((a,b)=>b.score-a.score).map(r=>({k:dag(r)+LB[r.config],v:r.score})),{max:1,fmtv:pct,color:(i,it)=>col(it.v).replace("--h1","--green")})+naNote)}
  ${card("Quality vs speed"+xsel(),scatter(d.rows.filter(r=>r.score!=null).map(r=>({k:LB[r.config],y:r.score,x:{time:r.wall,solved:r.score?r.wall/r.score:null,tokens:r.tokens,tps:r.tps}[xmetric]}))))}</div>
- ${card("Leaderboard",`<table><tr>${cols.map(([k,l])=>`<th data-k="${k}" class="${k=="config"?"":"n"}">${l}${sortK==k?" ▾":""}</th>`).join("")}<th>engine</th></tr>
- ${R.map((r,i)=>`<tr><td><b>${i+1}.</b> <span title="config ${esc(r.config)}">${esc(LB[r.config])}</span>${r.status=="archived"?' <span class="tag" title="archived: kept for reference">archived</span>':""}${r.imported?' <span class="tag">imported</span>':r.imported_answers?` <span class="tag">${r.imported_answers} imported</span>`:""}</td><td class="n">${pct(r.score)}</td><td class="n">${pct(r.pass)}</td><td class="n">${dur(r.wall)}</td><td class="n">${fmt(r.tps,1)}</td>
+ ${card("Leaderboard",`<div class="hs"><table><tr>${cols.map(([k,l])=>`<th data-k="${k}" class="${k=="config"?"":"n"}">${l}${sortK==k?" ▾":""}</th>`).join("")}<th>engine</th></tr>
+ ${R.map((r,i)=>`<tr><td>${mdl(`<b>${i+1}.</b>`,r.config,LB[r.config],`${r.status=="archived"?archTag():""}${supTags(r.missing)}${impTag(r.imported,r.imported_answers)}`)}</td><td class="n">${pct(r.score)}</td><td class="n">${pct(r.pass)}</td><td class="n">${dur(r.wall)}</td><td class="n">${fmt(r.tps,1)}</td>
  <td class="n">${fmt(r.tokens)}</td><td class="n">${r.vram?fmt(r.vram/1024,1):"–"}</td><td class="n">${fmt(r.energy_j)}</td><td class="n" style="color:${r.answers<r.expected?"var(--warn)":""}">${r.answers}/${r.expected}</td><td class="muted">${dt(r.last)}</td>
- <td class="muted">${esc(r.engine||"")}</td></tr>`).join("")}</table>`,"margin-top:16px")}`;
- if(d.categories.length>1){const cs=Object.keys(d.heat).filter(c=>vis.has(c));h+=card("Score by category",`<table class="heat"><tr><th>model</th>${d.categories.map(c=>`<th>${c}</th>`).join("")}</tr>
-  ${cs.map(c=>`<tr><td style="text-align:left">${esc(LB[c])}</td>${d.categories.map(k=>{const v=d.heat[c][k];return `<td style="background:${col(v)}">${pct(v)}</td>`}).join("")}</tr>`).join("")}</table>`,"margin-top:16px")}
+ <td class="muted">${esc(r.engine||"")}</td></tr>`).join("")}</table></div>`,"margin-top:16px")}`;
+ if(d.categories.length>1){const cs=Object.keys(d.heat).filter(c=>vis.has(c));h+=card("Score by category",`<div class="hs"><table class="heat"><tr><th>model</th>${d.categories.map(c=>`<th>${c}</th>`).join("")}</tr>
+  ${cs.map(c=>`<tr><td style="text-align:left">${esc(LB[c])}</td>${d.categories.map(k=>{const v=d.heat[c][k],w=v==null&&Object.entries(d.na[c]||{}).find(([t])=>d.task_categories[t]==k);return w?naCell(w[1]):`<td style="background:${col(v)}">${pct(v)}</td>`}).join("")}</tr>`).join("")}</table></div>`,"margin-top:16px")}
  const cfgs=d.rows.map(r=>r.config);
- h+=card("Per task (hardest first)",`<div style="overflow:auto"><table class="heat"><tr><th>task</th><th>mean</th>${cfgs.map(c=>`<th title="config ${esc(c)}">${esc(LB[c])}</th>`).join("")}</tr>
- ${d.tasks.map(t=>`<tr><td style="text-align:left">${esc(t.task_id)}</td><td>${pct(t.mean)}</td>${cfgs.map(c=>`<td style="background:${col(t.by[c])}">${pct(t.by[c])}</td>`).join("")}</tr>`).join("")}</table></div>`,"margin-top:16px");
+ h+=card("Per task (hardest first)",`<div class="hs"><table class="heat"><tr><th>task</th><th>mean</th>${cfgs.map(c=>`<th title="config ${esc(c)}">${esc(LB[c])}</th>`).join("")}</tr>
+ ${d.tasks.map(t=>`<tr><td style="text-align:left">${esc(t.task_id)}</td><td>${pct(t.mean)}</td>${cfgs.map(c=>(d.na[c]||{})[t.task_id]?naCell(d.na[c][t.task_id]):`<td style="background:${col(t.by[c])}">${pct(t.by[c])}</td>`).join("")}</tr>`).join("")}</table></div>`,"margin-top:16px");
  setBoard(h);$("#suitesel").onchange=e=>{suite=e.target.value;loadBoard()};
  document.querySelectorAll(".xsel").forEach(x=>x.onchange=e=>{xmetric=e.target.value;loadBoard()});
  document.querySelectorAll("#board th[data-k]").forEach(th=>th.onclick=()=>{sortK=th.dataset.k;loadBoard()});
  if($("#arch"))$("#arch").onclick=()=>{showArch=!showArch;loadBoard()}}
 
 /* ---- combined leaderboard ----
- A question counts only if every selected model has a graded answer to it (same task, same generation settings),
- so no model is helped or hurt by what it has not run yet. Score = mean over categories (each category weighs the
+ A question counts only if every selected model that can take it has a graded answer to it (same task, same
+ generation settings), so no model is helped or hurt by what it has not run yet. A question a model cannot take (an
+ image without vision, a prompt larger than its context) is n/a for that model only: it leaves that model's score and
+ still counts for the others. The view picks which questions and models are compared. Score = mean over categories (each category weighs the
  same, so 34 short tasks do not drown 14 hard ones) or plain mean over questions. */
 /* autoS/autoC: until you tick or untick by hand, each refresh re-picks all graded suites and the widest fair set of
    models, so a model that starts running shows up once it shares questions with the others */
-let OV=null,selS=null,selC=null,autoS=true,autoC=true,weight="category";
-async function loadOverall(sel,g){const o=await api("/api/overall");if(g!=boardGen)return;OV=o;if(OV.error){setBoard(sel+`<p class="err">${esc(OV.error)}</p>`);return}
+let OV=null,selS=null,selC=null,autoS=true,autoC=true,weight="category",view="all";
+const VIEWS={all:["All questions each model supports","Every model is scored on all shared questions it can take; what it cannot take is n/a and not in its score. Scores of models marked † cover fewer questions: for a strictly equal comparison pick “Only questions every model supports”."],
+ core:["Only questions every model supports","Without vision and long-context questions, so all models are scored on exactly the same questions."],
+ full:["Only models that support everything","Models without vision or long context are left out; the rest are scored on all questions."],
+ vision:["Vision","Only questions with an image, only models that can see."],
+ long_context:["Long context","Only questions with a very long prompt, only models whose context fits them."]};
+const can=(i,c)=>!(i.na||{})[c],kindView=()=>view=="vision"||view=="long_context",
+ inView=i=>view=="core"?!i.kinds.length:kindView()?i.kinds.includes(view):true,
+ canView=c=>{const m=OV.configs[c].missing||{};return view=="full"?!Object.keys(m).length:kindView()?!m[view]:true},
+ ovPool=()=>OV.items.filter(i=>inView(i)&&i.suites.some(s=>selS.has(s))),
+ /* answered by every one of these models that can take it, and by at least one */
+ sharedBy=(i,cs)=>{let n=0;for(const c of cs){if(i.scores[c]!=null)n++;else if(can(i,c))return 0}return n};
+async function loadOverall(sel,g){const o=await api("/api/overall");if(g!=boardGen)return;OV=o;if(OV.error){setBoard(sel+`<p class="err">${esc(OV.error)}</p>`);return}OV.items.forEach(i=>i.kinds=i.kinds||[]);
  const graded=OV.suites.filter(s=>OV.items.some(i=>i.suites.includes(s.name)&&Object.keys(i.scores).length));
  if(autoS||!selS)selS=new Set(graded.map(s=>s.name));if(autoC||!selC)selC=bestSet();renderOverall(sel,graded)}
-/* the widest fair comparison: the set of models with the most (models x shared questions); every subset is tried
+/* the widest fair comparison: the set of models with the most scores on shared questions (models x questions); every subset is tried
    up to 14 models, beyond that models with the least coverage are dropped first */
-const OL=c=>(OV.configs[c]||{}).label||c,shown=c=>OV.configs[c].status!="test"&&(showArch||OV.configs[c].status!="archived");
-function bestSet(){const cs=Object.keys(OV.configs).filter(c=>OV.configs[c].status!="archived"&&OV.configs[c].status!="test"),pool=OV.items.filter(i=>i.suites.some(s=>selS.has(s)));
- const val=sub=>sub.length<2?0:sub.length*pool.filter(i=>sub.every(c=>i.scores[c]!=null)).length;
+const OL=c=>(OV.configs[c]||{}).label||c,shown=c=>canView(c)&&OV.configs[c].status!="test"&&(showArch||OV.configs[c].status!="archived");
+function bestSet(){const cs=Object.keys(OV.configs).filter(c=>canView(c)&&OV.configs[c].status!="archived"&&OV.configs[c].status!="test"),pool=ovPool();
+ const val=sub=>sub.length<2?0:pool.reduce((a,i)=>a+sharedBy(i,sub),0);
  let best=cs,bv=val(cs);
  if(cs.length<=14){for(let m=1;m<1<<cs.length;m++){const sub=cs.filter((c,i)=>m>>i&1),v=val(sub);if(v>bv||(v==bv&&sub.length>best.length)){bv=v;best=sub}}}
  else{const cov=c=>pool.filter(i=>i.scores[c]!=null).length;let cur=[...cs].sort((a,b)=>cov(b)-cov(a));
@@ -346,33 +398,35 @@ function bestSet(){const cs=Object.keys(OV.configs).filter(c=>OV.configs[c].stat
 const need=i=>Math.max(1,...i.suites.filter(s=>selS.has(s)).map(s=>i.reps[s]||1)),got=(i,c)=>(i.graded[c]||[]).filter(r=>r<=need(i)).length;
 function renderOverall(sel,graded){const cfgs=Object.keys(OV.configs).filter(shown).sort((a,b)=>OL(a).localeCompare(OL(b))),
  nArch=Object.keys(OV.configs).filter(c=>OV.configs[c].status=="archived").length,C_=[...selC].filter(c=>cfgs.includes(c));
- const pool=OV.items.filter(i=>i.suites.some(s=>selS.has(s))),common=C_.length?pool.filter(i=>C_.every(c=>i.scores[c]!=null)):[];
- const nobody=pool.filter(i=>!Object.keys(i.scores).length).length,needAll=pool.reduce((a,i)=>a+need(i),0);
+ const pool=ovPool(),common=pool.filter(i=>sharedBy(i,C_));
+ const nobody=pool.filter(i=>!Object.keys(i.scores).length).length,naWhy=(c,k)=>(common.find(i=>i.category==k&&!can(i,c))||{na:{}}).na[c];
  const cats=[...new Set(common.map(i=>i.category))].sort();
- const res=C_.map(c=>{const by={};common.forEach(i=>(by[i.category]=by[i.category]||[]).push(i.scores[c]));
+ const res=C_.map(c=>{const by={},mine=common.filter(i=>can(i,c)),own=pool.filter(i=>can(i,c));mine.forEach(i=>(by[i.category]=by[i.category]||[]).push(i.scores[c]));
   const catm=Object.fromEntries(Object.entries(by).map(([k,v])=>[k,v.reduce((a,b)=>a+b,0)/v.length]));
-  const sc=!common.length?null:weight=="category"?Object.values(catm).reduce((a,b)=>a+b,0)/Object.keys(catm).length:common.reduce((a,i)=>a+i.scores[c],0)/common.length;
-  const n=common.length||1,wall=common.reduce((a,i)=>a+(i.wall[c]||0),0)/n,tok=common.reduce((a,i)=>a+(i.tokens[c]||0),0)/n;
-  return{c,sc,catm,wall,tok,done:pool.filter(i=>got(i,c)>=need(i)).length,reps:pool.reduce((a,i)=>a+got(i,c),0)}}).sort((a,b)=>(b.sc??-1)-(a.sc??-1));
- const full=c=>[...selS].every(s=>(OV.coverage[c]||{})[s]>=1);
+  const sc=!mine.length?null:weight=="category"?Object.values(catm).reduce((a,b)=>a+b,0)/Object.keys(catm).length:mine.reduce((a,i)=>a+i.scores[c],0)/mine.length;
+  const n=mine.length||1,wall=mine.reduce((a,i)=>a+(i.wall[c]||0),0)/n,tok=mine.reduce((a,i)=>a+(i.tokens[c]||0),0)/n;
+  return{c,sc,catm,wall,tok,n:mine.length,of:own.length,needAll:own.reduce((a,i)=>a+need(i),0),done:own.filter(i=>got(i,c)>=need(i)).length,reps:own.reduce((a,i)=>a+got(i,c),0)}}).sort((a,b)=>(b.sc??-1)-(a.sc??-1));
+ const covOf=(c,s)=>(OV.coverage[c]||{})[s],full=c=>[...selS].every(s=>covOf(c,s)=="na"||covOf(c,s)>=1);
+ const dag=r=>r.n<common.length?DAG:"",naNote=dagNote(res.filter(r=>r.sc!=null&&dag(r)).map(r=>`${OL(r.c)}: ${r.n} of ${common.length} questions (${[...new Set(common.filter(i=>!can(i,r.c)).map(i=>i.na[r.c]))].join(", ")})`));
  let h=`<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px">${sel}
+ <span class="muted">Compare:</span><select id="viewsel">${Object.entries(VIEWS).map(([k,[l,d]])=>`<option value="${k}" title="${esc(d)}" ${k==view?"selected":""}>${l}</option>`).join("")}</select>
  <span class="muted">Weight:</span><select id="wsel"><option value="category" ${weight=="category"?"selected":""}>each category equal</option><option value="task" ${weight=="task"?"selected":""}>each question equal</option></select>
  <button id="dropinc" class="pill done" style="border:0;cursor:pointer;padding:6px 12px">Keep only models with every ticked suite complete</button>
  <button id="best" class="pill running" style="border:0;cursor:pointer;padding:6px 12px">Widest fair comparison</button>
  <button id="selall" class="pill done" style="border:0;cursor:pointer;padding:6px 12px">Tick all</button>${nArch?`<button id="arch2" class="pill done" style="border:0;cursor:pointer;padding:6px 12px">${showArch?"Hide":"Show"} ${nArch} archived config${nArch>1?"s":""}</button>`:""}</div>
- <div class="card kpi" style="margin-bottom:16px"><div class="v">${C_.length} models · ${common.length} shared questions</div><div class="s">out of ${pool.length} questions in the ticked suites${nobody?` (${nobody} not answered by any model yet)`:""}. Only questions every ticked model answered count, so the comparison is fair; untick models or suites to widen it.</div></div>`;
+ <div class="card kpi" style="margin-bottom:16px"><div class="v">${C_.length} models · ${common.length} shared questions</div><div class="s">out of ${pool.length} questions in the ticked suites${nobody?` (${nobody} not answered by any model yet)`:""}. ${VIEWS[view][1]} A question counts once every ticked model that supports it has answered it; untick models or suites to widen the comparison.</div></div>`;
  if(!common.length)h+=`<p class="err">The ticked models share no graded questions. Untick models with low coverage or use the button above.</p>`;
- h+=`<div class="grid g2">${card("Combined score",hbars(res.filter(r=>r.sc!=null).map(r=>({k:OL(r.c),v:r.sc})),{max:1,fmtv:pct,color:(i,it)=>col(it.v).replace("--h1","--green")}))}
+ h+=`<div class="grid g2">${card("Combined score",hbars(res.filter(r=>r.sc!=null).map(r=>({k:dag(r)+OL(r.c),v:r.sc})),{max:1,fmtv:pct,color:(i,it)=>col(it.v).replace("--h1","--green")})+naNote)}
  ${card("Quality vs speed, on the shared questions"+xsel(),scatter(res.filter(r=>r.sc!=null).map(r=>({k:OL(r.c),y:r.sc,x:{time:r.wall,solved:r.sc?r.wall/r.sc:null,tokens:r.tok,tps:OV.configs[r.c].tps}[xmetric]}))))}</div>`;
- h+=card("Combined leaderboard",`<table class="heat"><tr><th style="text-align:left">config</th><th>score</th>${cats.map(k=>`<th>${k}</th>`).join("")}<th>s/question</th><th>tokens/answer</th><th>tok/s</th><th title="questions with every rep graded / questions in the ticked suites">answered</th></tr>
- ${res.map((r,i)=>`<tr><td style="text-align:left"><b>${i+1}.</b> <span title="config ${esc(r.c)}">${esc(OL(r.c))}</span>${OV.configs[r.c].imported?' <span class="tag">imported</span>':""}${OV.configs[r.c].status=="archived"?' <span class="tag" title="archived: kept for reference">archived</span>':""}</td><td style="background:${col(r.sc)}"><b>${pct(r.sc)}</b></td>
- ${cats.map(k=>`<td style="background:${col(r.catm[k])}">${pct(r.catm[k])}</td>`).join("")}<td>${dur(r.wall)}</td><td>${fmt(r.tok)}</td><td>${fmt(OV.configs[r.c].tps,1)}</td><td class="muted" title="${r.reps}/${needAll} answers graded (questions × reps)">${r.done}/${pool.length}</td></tr>`).join("")}</table>`,"margin-top:16px");
- h+=card("Coverage: share of each suite's answers (questions × reps) that are graded (tick to include)",`<div style="overflow:auto"><table class="heat"><tr><th style="text-align:left">model \\ suite</th>
+ h+=card("Combined leaderboard",`<div class="hs"><table class="heat"><tr><th style="text-align:left">config</th><th>score</th>${cats.map(k=>`<th>${k}</th>`).join("")}<th>s/question</th><th>tokens/answer</th><th>tok/s</th><th title="questions with every rep graded / questions it supports in the ticked suites">answered</th></tr>
+ ${res.map((r,i)=>`<tr><td style="text-align:left">${mdl(`<b>${i+1}.</b>`,r.c,OL(r.c),`${supTags(OV.configs[r.c].missing)}${impTag(OV.configs[r.c].imported)}${OV.configs[r.c].status=="archived"?archTag():""}`)}</td><td style="background:${col(r.sc)}"><b>${pct(r.sc)}</b></td>
+ ${cats.map(k=>r.catm[k]==null&&naWhy(r.c,k)?naCell(naWhy(r.c,k)):`<td style="background:${col(r.catm[k])}">${pct(r.catm[k])}</td>`).join("")}<td>${dur(r.wall)}</td><td>${fmt(r.tok)}</td><td>${fmt(OV.configs[r.c].tps,1)}</td><td class="muted" title="${r.reps}/${r.needAll} answers graded (questions × reps)${r.of<pool.length?`; ${pool.length-r.of} more questions are n/a for this model`:""}">${r.done}/${r.of}</td></tr>`).join("")}</table></div>`,"margin-top:16px");
+ h+=card("Coverage: share of each suite's answers (questions × reps) that are graded (tick to include)",`<div class="hs"><table class="heat"><tr><th style="text-align:left">model \\ suite</th>
  ${graded.map(s=>`<th><label title="${esc(s.description||"")}"><input type="checkbox" data-s="${s.name}" ${selS.has(s.name)?"checked":""}> ${s.name}</label></th>`).join("")}</tr>
- ${cfgs.map(c=>`<tr><td style="text-align:left"><label><input type="checkbox" data-c="${esc(c)}" ${selC.has(c)?"checked":""}> <span title="config ${esc(c)}">${esc(OL(c))}</span></label>${full(c)?"":' <span class="tag">incomplete</span>'}</td>
- ${graded.map(s=>{const v=(OV.coverage[c]||{})[s.name];return `<td style="background:${v==null?"var(--h0)":col(v)};opacity:${selS.has(s.name)&&selC.has(c)?1:.45}">${v==null?"–":pct(v)}</td>`}).join("")}</tr>`).join("")}</table></div>`,"margin-top:16px");
+ ${cfgs.map(c=>`<tr${full(c)?"":' class="inc" title="incomplete: not every selected suite is fully answered for this model"'}><td style="text-align:left">${mdl(`<input type="checkbox" data-c="${esc(c)}" ${selC.has(c)?"checked":""}>`,c,OL(c),`${supTags(OV.configs[c].missing)}`)}</td>
+ ${graded.map(s=>{const v=covOf(c,s.name);return v=="na"?naCell("none of this suite's questions fit this model"):`<td style="background:${v==null?"var(--h0)":col(v)};opacity:${selS.has(s.name)&&selC.has(c)?1:.45}">${v==null?"–":pct(v)}</td>`}).join("")}</tr>`).join("")}</table></div>`,"margin-top:16px");
  setBoard(h);const rer=()=>renderOverall(sel,graded);
- $("#suitesel").onchange=e=>{suite=e.target.value;loadBoard()};document.querySelectorAll(".xsel").forEach(x=>x.onchange=e=>{xmetric=e.target.value;rer()});$("#wsel").onchange=e=>{weight=e.target.value;rer()};
+ $("#suitesel").onchange=e=>{suite=e.target.value;loadBoard()};document.querySelectorAll(".xsel").forEach(x=>x.onchange=e=>{xmetric=e.target.value;rer()});$("#wsel").onchange=e=>{weight=e.target.value;rer()};$("#viewsel").onchange=e=>{view=e.target.value;if(autoC)selC=bestSet();rer()};
  $("#dropinc").onclick=()=>{selC=new Set(cfgs.filter(full));autoC=false;rer()};$("#best").onclick=()=>{selC=bestSet();autoC=true;rer()};if($("#arch2"))$("#arch2").onclick=()=>{showArch=!showArch;rer()};$("#selall").onclick=()=>{selC=new Set(cfgs);selS=new Set(graded.map(s=>s.name));autoC=false;autoS=true;rer()};
  document.querySelectorAll("#board input[data-s]").forEach(x=>x.onchange=()=>{x.checked?selS.add(x.dataset.s):selS.delete(x.dataset.s);autoS=false;rer()});
  document.querySelectorAll("#board input[data-c]").forEach(x=>x.onchange=()=>{x.checked?selC.add(x.dataset.c):selC.delete(x.dataset.c);autoC=false;rer()})}

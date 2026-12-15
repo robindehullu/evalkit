@@ -27,6 +27,16 @@ def all_samples(con):
     return [r["id"] for r in con.execute("SELECT id FROM sample WHERE status='ok'")]
 
 
+HELD_RC = 75   # exit code of a queued run that stopped between suites because the queue was put on hold
+
+
+def _queue_on_hold(path):
+    try:
+        return bool(json.loads(Path(path).read_text()).get("paused"))
+    except (OSError, ValueError):
+        return False
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="evalkit")
     sp = p.add_subparsers(dest="cmd", required=True)
@@ -37,6 +47,9 @@ def main(argv=None):
     r = sp.add_parser("run"); r.add_argument("-s", "--suite", required=True); r.add_argument("-c", "--config", required=True)
     r.add_argument("--reps", type=int); r.add_argument("--dry-run", action="store_true"); r.add_argument("--notes")
     r.add_argument("--no-grade", action="store_true")
+    r.add_argument("--keep-server", action="store_true",
+                   help="leave the model server running after a clean run, for a next run with the same server "
+                        "command (the queue does this; any other run stops it)")
     g = sp.add_parser("grade", help="grade samples that lack a grade at the current grader version")
     g.add_argument("-s", "--suite"); g.add_argument("-c", "--config")
     g.add_argument("--judge", action="store_true", help="also run Claude judge graders (costs money)")
@@ -126,11 +139,26 @@ def main(argv=None):
     elif a.cmd == "run":
         defs = suites.load_all(R)
         coll = a.suite if suites.is_collection(a.suite, defs) else None
-        for m in suites.members(a.suite, defs):   # a plain suite is its own only member
-            if coll:
-                print(f"--- collection {coll}: {m}", flush=True)
-            runner.run(con, R, m, a.config, reps=a.reps, dry_run=a.dry_run, notes=a.notes,
-                       auto_grade=not a.no_grade, collection=coll)
+        ms = suites.members(a.suite, defs)   # a plain suite is its own only member
+        hold = os.environ.get("EVALKIT_QUEUE_FILE")   # set by the queue worker
+        try:
+            for i, m in enumerate(ms):
+                if i and hold and not a.dry_run and _queue_on_hold(hold):
+                    # the queue was put on hold: stop between suites; the worker puts this item back in line,
+                    # and its next run reuses the answers so far and continues with this suite
+                    print(f"queue on hold: stopping before {m}", flush=True)
+                    sys.exit(HELD_RC)
+                if coll:
+                    print(f"--- collection {coll}: {m}", flush=True)
+                # the members of a collection share one model server: it is loaded once, not once per suite
+                runner.run(con, R, m, a.config, reps=a.reps, dry_run=a.dry_run, notes=a.notes,
+                           auto_grade=not a.no_grade, collection=coll, keep=a.keep_server or i < len(ms) - 1)
+        except runner.ServerDown as e:
+            print(f"stopped: {e}", flush=True)
+            sys.exit(3)
+        finally:
+            if not a.keep_server and not a.dry_run:
+                runner.stop_kept(R / "data")
         if not a.dry_run:
             report.report(con, suites.parts(a.suite, defs, tasks.discover(R)), [a.config], title=coll)
     elif a.cmd in ("grade", "regrade"):

@@ -243,6 +243,12 @@ def suite_answers(suite, extra_cols=""):
     return sv, tids, rows(q, [sv["params_hash"], sv["reps"], *tids])
 
 
+def support():
+    """What each config can take (evalkit/support.py): questions it cannot are n/a, not a score."""
+    with con() as c:
+        return Support(c, ROOT)
+
+
 def mean(xs):
     xs = [x for x in xs if x is not None]
     return sum(xs) / len(xs) if xs else None
@@ -253,10 +259,18 @@ def leaderboard(suite):
     if not sv:
         return {"error": f"unknown suite {suite}"}
     info = {r["config_version_id"]: r for r in rows("SELECT * FROM dim_config_version")}
+    sup = support()
+    ans = [a for a in ans if not sup.why_not(a["config"], a["task_id"])]   # n/a: never part of a score
+    cols = collections()
+    asked = [(t, s["reps"]) for m in dict.fromkeys(leaf_suites(suite, cols)) for s, ts in [suite_set(m)] if s for t in ts]
+    na = {}   # config -> {task: why it cannot take it}, for every config that could be on a leaderboard
+    for c in sup.configs:
+        d = {t: w for t in dict.fromkeys(tids) if (w := sup.why_not(c, t))}
+        if d:
+            na[c] = d
     by = {}
     for a in ans:
         by.setdefault(a["config"], []).append(a)
-    total = sv.get("expected") or len(tids) * sv["reps"]
     out = []
     for name, xs in by.items():
         # describe the config by a version of its own (not imported) when it has one
@@ -265,7 +279,8 @@ def leaderboard(suite):
         graded = [x for x in xs if x["score"] is not None]
         out.append({"config": name, "label": ci.get("config_label") or name, "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"), "quant": ci.get("quant"),
                     "engine": ci.get("engine"), "imported": int(all(x["imported"] for x in xs)),
-                    "imported_answers": sum(1 for x in xs if x["imported"]), "answers": len(xs), "expected": total,
+                    "imported_answers": sum(1 for x in xs if x["imported"]), "answers": len(xs),
+                    "expected": sum(r for t, r in asked if t not in na.get(name, {})), "missing": sup.missing(name),
                     "graded": len(graded), "score": mean([x["score"] for x in graded]),
                     "pass": mean([float(x["passed"]) for x in graded if x["passed"] is not None]),
                     "tps": mean([x["gen_tps"] for x in xs]), "wall": mean([x["wall_s"] for x in xs]), "tokens": mean([x["gen_tokens"] for x in xs]),
@@ -286,7 +301,8 @@ def leaderboard(suite):
     hardest = sorted(({"task_id": t, "mean": mean([mean(v) for v in d.values()]),
                        "by": {c: mean(v) for c, v in d.items()}} for t, d in tasks_.items()), key=lambda r: r["mean"])
     return {"suite": suite, "suite_version": sv["version"], "reps": sv["reps"], "n_tasks": len(tids),
-            "rows": out, "categories": cats, "heat": heat, "tasks": hardest}
+            "rows": out, "categories": cats, "heat": heat, "tasks": hardest, "na": na,
+            "task_categories": {r["id"]: r["category"] for r in rows("SELECT id, category FROM task")}}
 
 
 def suites_list(leaves_only=False):
@@ -342,7 +358,10 @@ def live():
         for a in allx:
             a["stale"] = a.get("structured") == "stale"
         n_stale = sum(1 for a in kept if a["stale"])
-        r["progress"] = {"done": len(kept) - n_stale, "total": (sv.get("expected") or len(tids) * sv["reps"]) if sv else 0,
+        spec = rows("SELECT suite_spec, params_hash FROM run WHERE id=?", (r["run_id"],))[0]
+        suite = json.loads(spec["suite_spec"])
+        skipped = suite.get("skipped") or {}   # questions the config cannot take: the runner did not ask them
+        r["progress"] = {"done": len(kept) - n_stale, "total": (sv.get("expected") or sum(t not in skipped for t in tids) * sv["reps"]) if sv else 0,
                          "reused": sum(1 for a in kept if a["run_id"] != r["run_id"] and not a["stale"]),
                          "stale": n_stale,
                          "score": mean(graded), "last": allx[0]["started_at"] if allx else None}
@@ -350,15 +369,60 @@ def live():
         tasks = {}
         for a in allx:
             tasks.setdefault(a["task_id"], []).append(a)
+        # reps still to run get an empty row, so every task shows all its reps. Same "done" rule and order as
+        # runner.run: all tasks of rep 1 first, a stale answer is redone, an error is not retried in this run
+        have = rows("SELECT tv.task_id, s.rep, s.status, s.structured, s.run_id FROM sample s"
+                    " JOIN task_version tv ON tv.id = s.task_version_id"
+                    " WHERE tv.is_current=1 AND s.config_version_id=? AND s.params_hash=?",
+                    (r["config_version_id"], spec["params_hash"]))
+        ok = {(a["task_id"], a["rep"]) for a in have if a["status"] == "ok"}
+        fresh = {(a["task_id"], a["rep"]) for a in have if a["status"] == "ok" and a["structured"] != "stale"}
+        failed = {(a["task_id"], a["rep"]) for a in have if a["run_id"] == r["run_id"] and a["status"] != "ok"}
+        every = [(rep, t) for rep in range(1, suite["reps"] + 1) for t in suite["task_ids"] if t not in skipped]
+        nxt = min((k for k in every if (k[1], k[0]) not in fresh | failed), default=None)
+        for rep, t in every:
+            if (t, rep) not in ok | failed:
+                tasks.setdefault(t, []).append({"task_id": t, "rep": rep, "run_id": r["run_id"],
+                                                "status": "running" if (rep, t) == nxt else "pending"})
+        order = list(tasks)
+        if nxt:   # the task being worked on goes on top, also when none of its reps has an answer yet
+            order.sort(key=lambda t: t != nxt[1])
         recent = []
-        for reps in tasks.values():
+        for t in order:
             if len(recent) >= 15:
                 break
-            recent += sorted(reps, key=lambda a: a["rep"])
+            if any(a["status"] != "pending" for a in tasks[t]):   # not the tasks that have not started
+                recent += sorted(tasks[t], key=lambda a: a["rep"])
         r["recent"] = [{k: a.get(k) for k in ("run_id", "task_id", "rep", "status", "gen_tokens", "gen_tps", "wall_s",
                                               "score", "passed", "started_at", "gpu_power_avg_w", "stale")} for a in recent]
         r["eta"] = run_eta(r)
-    return {"active": act, "machine": machine()}
+    return {"active": act, "explorations": explorations(), "machine": machine()}
+
+
+def explorations():
+    """Exploration studies (evalkit/explore.py) being run now. They are not in fact_run, so live() lists them apart.
+    Running = marked running in the database and an `evalkit explore` process exists (not a --report)."""
+    out = subprocess.run(["pgrep", "-af", "evalkit explore "], capture_output=True, text=True).stdout.splitlines()
+    alive = any("--report" not in l and "pgrep" not in l for l in out)
+    res = []
+    for r in rows("SELECT id, study, rounds, notes, started_at FROM explore_run WHERE status='running'"
+                  " ORDER BY id DESC LIMIT 3"):
+        c = rows("SELECT COUNT(*) AS n, SUM(out_after_round IS NOT NULL) AS out FROM explore_candidate"
+                 " WHERE explore_run_id=?", (r["id"],))[0]
+        done = rows("SELECT COUNT(*) AS n FROM (SELECT DISTINCT m.candidate_id, m.round FROM explore_measure m"
+                    " JOIN explore_candidate c ON c.id = m.candidate_id WHERE c.explore_run_id=? AND m.probe='end')",
+                    (r["id"],))[0]["n"]
+        last = rows("SELECT c.grp, c.name, m.round, m.probe, m.started_at, m.gen_tps FROM explore_measure m"
+                    " JOIN explore_candidate c ON c.id = m.candidate_id WHERE c.explore_run_id=?"
+                    " ORDER BY m.started_at DESC LIMIT 1", (r["id"],))
+        last = last[0] if last else None
+        fresh = time.time() - ((last or {}).get("started_at") or r["started_at"]) < 4 * 3600
+        if not (alive and fresh):
+            continue
+        r.update(candidates=c["n"], dropped=c["out"] or 0, starts_done=done,
+                 starts_total=c["n"] * (r["rounds"] or 1), last=last)
+        res.append(r)
+    return res
 
 
 def run_eta(r):
@@ -405,6 +469,7 @@ def overall():
     tinfo = {r["task_id"]: (r["category"], gradable(r["spec"])) for r in rows(
         "SELECT tv.task_id, t.category, tv.spec FROM task_version tv JOIN task t ON t.id = tv.task_id WHERE tv.is_current=1")}
     items, cov = {}, {}
+    sup = support()
     leaves = suites_list(leaves_only=True)
     for su in leaves:
         sv, tids, ans = suite_answers(su["name"])
@@ -414,19 +479,23 @@ def overall():
         for t in tids:
             key = f"{t}@{sv['params_hash']}"
             it = items.setdefault(key, {"key": key, "task_id": t, "category": tinfo.get(t, (None,))[0],
-                                        "suites": set(), "reps": {}, "by": {}})
+                                        "suites": set(), "reps": {}, "by": {}, "kinds": sup.kinds(t),
+                                        "na": {c: w for c in sup.configs if (w := sup.why_not(c, t))}})
             it["suites"].add(su["name"])
             it["reps"][su["name"]] = sv["reps"]
         done = {}
         for a in ans:
-            if a["score"] is None or a["task_id"] not in tids:
+            if a["score"] is None or a["task_id"] not in tids or sup.why_not(a["config"], a["task_id"]):
                 continue
             # one answer per config and rep: suites that share an item (quality-easy inside quality-all) list it once
             items[f"{a['task_id']}@{sv['params_hash']}"]["by"].setdefault(a["config"], {})[a["rep"]] = a
             done.setdefault(a["config"], set()).add((a["task_id"], a["rep"]))
-        total = len(tids) * sv["reps"]
-        for c, d in done.items():   # share of the suite's answers (questions x reps) that are graded
-            cov.setdefault(c, {})[su["name"]] = len(d) / total if total else 0
+        for c in {*done, *sup.configs}:   # share of the answers (questions x reps) it can give that are graded
+            total = sum(1 for t in tids if not sup.why_not(c, t)) * sv["reps"]
+            if tids and not total:
+                cov.setdefault(c, {})[su["name"]] = "na"   # it can take none of this suite's questions
+            elif c in done:
+                cov.setdefault(c, {})[su["name"]] = len(done[c]) / total
     cfg_tps, out = {}, []
     for it in items.values():
         by = it.pop("by")
@@ -443,7 +512,7 @@ def overall():
                                          " MAX(COALESCE(imported, 0)) AS has_imported, MAX(config_status) AS status, MAX(config_label) AS label"
                                          " FROM dim_config_version GROUP BY config")}
     return {"items": out, "coverage": cov, "suites": leaves,
-            "configs": {c: {**info.get(c, {}), "tps": mean(v)} for c, v in cfg_tps.items()}}
+            "configs": {c: {**info.get(c, {}), "tps": mean(v), "missing": sup.missing(c)} for c, v in cfg_tps.items()}}
 
 def labels():
     """config name -> how it is shown (its model variant, configs.display_name) and its status, for every page."""
@@ -460,6 +529,7 @@ ROUTES = {"/api/history": lambda q: history(float(q.get("minutes", ["10"])[0])),
 
 
 import queue_api  # noqa: E402  (run management)
+from evalkit.support import Support  # noqa: E402
 from evalkit import estimate as est  # noqa: E402  (time estimates; queue_api puts evalkit on sys.path)
 
 

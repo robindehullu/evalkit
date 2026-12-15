@@ -11,16 +11,25 @@ models:
   qwen4-35b-a3b:
     {family: Qwen4, developer: Alibaba Qwen, architecture: moe, params_b: 35, active_params_b: 3,
      modalities: [text, image], source: "Qwen4-35B-A3B GGUF (unsloth UD quants), see ~/llm/models*.txt"}
+  # context_max and license below: from the GGUF metadata (context_length, general.license), read 2026-12-14
   qwen3.8-27b:
-    {family: Qwen3.8, developer: Alibaba Qwen, architecture: dense, params_b: 27, modalities: [text, image]}
+    {family: Qwen3.8, developer: Alibaba Qwen, architecture: dense, params_b: 27, context_max: 262144,
+     modalities: [text, image], license: apache-2.0,
+     source: "unsloth/Qwen3.8-27B-GGUF UD-Q4_K_M + MTP head Q4_0 + mmproj F16 (base Qwen/Qwen3.8-27B), sha256 in ~/llm/models.txt"}
   qwen3.8-flash-next:
-    {family: Qwen3.8, developer: Alibaba Qwen, notes: "only in the imported November round 3 (6 of 10 answers)"}
+    {family: Qwen3.8, developer: Alibaba Qwen, architecture: moe, context_max: 262144,
+     license: apache-2.0,
+     source: "ISTA-DASLab GSQ-RCO Q2_0 GGUF, 2 shards, 66 GB (base Qwen/Qwen3.8-Flash-Next), sha256 in ~/models/flashnext-q2.sha256",
+     notes: "512 experts, 10 active (GGUF); size_label 512x56B, so total/active parameter counts are not confirmed"}
   gemma-4-26b-a4b:
-    {family: Gemma 4, developer: Google DeepMind, architecture: moe, params_b: 26, active_params_b: 4,
-     modalities: [text, image]}
+    {family: Gemma 4, developer: Google DeepMind, architecture: moe, params_b: 26,
+     active_params_b: 4, context_max: 262144, modalities: [text, image], license: apache-2.0,
+     source: "unsloth/gemma-4-26B-A4B-it-GGUF UD-Q4_K_M + MTP head + mmproj F16 (base google/gemma-4-26B-A4B-it), sha256 in ~/llm/models.txt"}
   nemotron-3.5-bolt-74b-a9b:
-    {family: Nemotron 3.5, developer: NVIDIA, architecture: moe, params_b: 74, active_params_b: 9,
-     modalities: [text, image], notes: "served as the 24GB GGUF"}
+    {family: Nemotron 3.5, developer: NVIDIA, architecture: moe, params_b: 74, active_params_b: 9, context_max: 262144,
+     modalities: [text, image],
+     source: "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF + mmproj (sha256 in ~/llm/models.txt) + LiLiCorr dflash draft",
+     notes: "served as the 24GB GGUF"}
   prelude-9b-sft-v0.2:
     {family: Prelude, developer: OpenEuroLLM, architecture: dense (Qwen3 architecture), params_b: 9,
      source: "HF revision 5daebfa0c217444383ddb6403cfd80612e3f4ab8, converted locally to GGUF Q8_0",
@@ -31,9 +40,6 @@ models:
   stub:
     {family: test stub, developer: evalkit, notes: tests/fake_server.py}
 
-# configs without a yaml file (answers imported from elsewhere)
-imported_configs:
-  gemma-4-26b-a4b-imported-2026-11: {model: gemma-4-26b-a4b, quant: Q4_K_M, variant: mtp draft}
-  nemotron-3.5-bolt-imported-2026-11: {model: nemotron-3.5-bolt-74b-a9b, quant: 24GB, variant: dflash draft}
-  qwen3.8-27b-imported-2026-11: {model: qwen3.8-27b, quant: Q4_K_M, variant: mtp draft}
-  qwen3.8-flash-next-imported-2026-11: {model: qwen3.8-flash-next}
+# Answers imported from elsewhere are filed under the config that reproduces their setup: see the `imported:` block
+# in configs/*.yaml (since 2026-12-14, tools/merge_imported_2026_12.py). Imported answers with no such config would
+# be listed here instead, as `imported_configs: {<model>-imported-<yyyy-mm>: {model: ..., quant: ..., variant: ...}}`.

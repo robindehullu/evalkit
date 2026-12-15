@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Stub OpenAI-compatible server for testing evalkit without a GPU: python3 tests/fake_server.py [port]"""
-import json, sys
+"""Stub OpenAI-compatible server for testing evalkit without a GPU: python3 tests/fake_server.py [port | --port N]"""
+import json, os, sys, time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 CODE = '''Here is a solution.
@@ -34,6 +34,7 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         self._send({"status": "ok"})
     def do_POST(self):
+        time.sleep(float(os.environ.get("FAKE_SERVER_DELAY", 0)))   # lets a test pause a run mid-way
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         text = answer(body["messages"][-1]["content"])
         n = len(text.split())
@@ -43,4 +44,7 @@ class H(BaseHTTPRequestHandler):
                     "timings": {"prompt_n": 50, "predicted_n": n, "prompt_per_second": 1000.0,
                                 "predicted_per_second": 100.0, "draft_n": 10, "draft_n_accepted": 7}})
 
-HTTPServer(("127.0.0.1", int(sys.argv[1]) if len(sys.argv) > 1 else 5999), H).serve_forever()
+# port: first argument, or --port N (how evalkit starts a `command` endpoint)
+a = sys.argv[1:]
+port = int(a[a.index("--port") + 1]) if "--port" in a else int(a[0]) if a else 5999
+HTTPServer(("127.0.0.1", port), H).serve_forever()

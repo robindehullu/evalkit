@@ -1,0 +1,15 @@
+description: >-
+  Qwen3.8-Flash-Next Q2_0 pilot: does a GPU cache for the experts that sit in RAM (--moe-cache-mib) speed up decoding
+  here? About 44 GB of the 66 GB model runs from RAM, and on Qwen4 Q4_K_XL a 2 GiB cache gave +12%. VRAM is nearly
+  full (23.1 of 24.5 GB with q8_0 KV at 65K context), so the sizes are small. One round, probes up to ~48k tokens
+  (the context is 65536; the nominal depths run about 1.5x long).
+groups:
+  flashnext: {base: qwen3.8-flash-next-gsq-rco-q2-llama-server}
+axes:
+  moe_cache:
+    none: {remove: [--moe-cache-mib]}
+    1g: {set: {--moe-cache-mib: "1024"}}
+    2g: {set: {--moe-cache-mib: "2048"}}
+reference: {moe_cache: none}
+rounds: 1
+probe: {decode_tokens: 1024, long_tokens: 4096, reps: 1, depths: [4096, 16384, 32768], cold: true}

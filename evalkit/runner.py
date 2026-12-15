@@ -1,4 +1,5 @@
 """Generate samples: suite x config x reps. Resumable: existing ok samples are skipped."""
+import contextlib
 import json
 import os
 import signal
@@ -11,6 +12,7 @@ import urllib.request
 from pathlib import Path
 
 from . import configs, db, graders, structured, suites, tasks
+from .support import Support
 
 
 class Sampler(threading.Thread):
@@ -83,10 +85,66 @@ class Sampler(threading.Thread):
                     gpu_util_avg_pct=avg("util"), gpu_clock_avg_mhz=avg("clock"))
 
 
+class ServerHTTPError(Exception):
+    """An HTTP error answer, with the start of the server's own explanation (llama-swap: why a model would not
+    start), which urllib's HTTPError leaves out of its message."""
+
+
 def _post(url, body, timeout):
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as f:
-        return json.loads(f.read())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as f:
+            return json.loads(f.read())
+    except urllib.error.HTTPError as e:
+        try:
+            detail = " ".join(e.read()[:300].decode(errors="replace").split())
+        except OSError:
+            detail = ""
+        raise ServerHTTPError(f"HTTP {e.code} {e.reason}" + (f": {detail}" if detail else "")) from None
+
+
+# Errors that mean the server is down or cannot load the model, not that one question went wrong. A run stops after
+# this many in a row: on 2026-12-14 llama-swap could not start Nemotron (out of VRAM) and three queue items each
+# stored every answer as an HTTP 500 and still ended "done".
+SERVER_TROUBLE = ("HTTP 5", "HTTP Error 5", "URLError", "Connection refused", "RemoteDisconnected",
+                  "ConnectionResetError", "server exited",
+                  # the same errors as the agent harness words them (its `stop`: "http 500: ...", "error: <message>")
+                  "http 5", "<urlopen error", "Remote end closed connection", "Connection reset")
+MAX_SERVER_ERRORS = 3
+
+
+class ServerDown(RuntimeError):
+    """Several answers in a row failed with a server error: the run stops (status failed) instead of going on."""
+
+
+def gpu_processes():
+    """(total used MiB, [(pid, type, name, MiB)]) from nvidia-smi, graphics processes included; (None, []) without
+    nvidia-smi."""
+    import re
+    try:
+        total = int(subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                                   capture_output=True, text=True, timeout=15).stdout.split()[0])
+        table = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=15).stdout
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return None, []
+    procs = [(int(pid), typ, name.rsplit("/", 1)[-1], int(mib)) for pid, typ, name, mib in
+             re.findall(r"\|\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(C\+G|C|G)\s+(.+?)\s+(\d+)MiB\s*\|", table)]
+    return total, procs
+
+
+FOREIGN_VRAM_WARN = 300   # MiB; headless, only the driver's own ~25 MiB is left outside llama-server
+
+
+def foreign_vram():
+    """VRAM held by everything except llama-server processes (desktop session, browsers, other tools, driver), and
+    who holds it. Measured at run start: it decides whether a big model fits, and runs with a desktop session up
+    are not comparable on speed and VRAM with headless ones."""
+    total, procs = gpu_processes()
+    if total is None:
+        return None, []
+    others = [(n, m) for _, _, n, m in procs if "llama-server" not in n]
+    mine = sum(m for _, _, n, m in procs if "llama-server" in n)
+    return total - mine, sorted(others, key=lambda x: -x[1])
 
 
 MANAGED = ("llama-server", "command")   # endpoint types evalkit starts and stops itself
@@ -120,22 +178,124 @@ def free_llama_swap(url=LLAMA_SWAP, timeout=180) -> list[str]:
     return models
 
 
-class Server:
-    """Starts llama-server for a config (or points at an existing OpenAI-compatible endpoint)."""
+def ensure_service(unit, url, timeout=60):
+    """Start the systemd user service a config's endpoint needs (config `service:`, e.g. llama-swap.service) and
+    wait until the endpoint answers. Does nothing when it already answers. The service is left running afterwards,
+    and whether it starts at boot is not changed. (2026-12-15: llama-swap was not running after a reboot and four
+    queue items failed with "Connection refused".)"""
+    def answers():
+        try:
+            with urllib.request.urlopen(url.rstrip("/") + "/models", timeout=5):
+                return True
+        except urllib.error.HTTPError:
+            return True   # something is listening; the run reports what is wrong with it
+        except (urllib.error.URLError, OSError):
+            return False
+    if answers():
+        return
+    print(f"{url} does not answer: starting {unit}", flush=True)
+    env = {"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}", **os.environ}   # systemctl --user needs it
+    r = subprocess.run(["systemctl", "--user", "start", unit], capture_output=True, text=True, timeout=120, env=env)
+    if r.returncode:
+        raise RuntimeError(f"could not start {unit}: {(r.stderr or r.stdout).strip()}")
+    t0 = time.time()
+    while not answers():
+        if time.time() - t0 > timeout:
+            raise RuntimeError(f"{unit} was started but {url} does not answer after {timeout}s; "
+                               f"see journalctl --user -u {unit}")
+        time.sleep(1)
 
-    def __init__(self, spec: dict, logdir: Path):
+
+KEPT = "kept-server.json"   # in data/: the server a --keep-server run left running for the next run
+_procs = {}                 # servers started by this process, so stopping one also reaps it
+
+
+def _stop_pid(pid, wait=60):
+    """Stop a server's process group: SIGTERM, then SIGKILL after `wait` seconds."""
+    p = _procs.pop(pid, None)
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except (OSError, TypeError):
+        return
+    if p:
+        try:
+            p.wait(wait)
+        except subprocess.TimeoutExpired:
+            os.killpg(pid, signal.SIGKILL)
+        return
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        try:
+            os.killpg(pid, 0)
+        except OSError:
+            return
+        time.sleep(.5)
+    with contextlib.suppress(OSError):
+        os.killpg(pid, signal.SIGKILL)
+
+
+def kept(datadir: Path):
+    """The server a --keep-server run left running ({pid, argv, config, log, since}), or None."""
+    try:
+        k = json.loads((Path(datadir) / KEPT).read_text())
+        os.killpg(k["pid"], 0)
+        return k
+    except (OSError, ValueError, KeyError, TypeError):
+        (Path(datadir) / KEPT).unlink(missing_ok=True)
+        return None
+
+
+def stop_kept(datadir: Path):
+    """Stop the server a --keep-server run left running, if there is one. Returns its config name."""
+    k = kept(datadir)
+    if not k:
+        return None
+    (Path(datadir) / KEPT).unlink(missing_ok=True)
+    print(f"stopping the server kept for {k.get('config')} (pid {k['pid']})", flush=True)
+    _stop_pid(k["pid"])
+    return k.get("config")
+
+
+class Server:
+    """Starts llama-server for a config (or points at an existing OpenAI-compatible endpoint).
+
+    keep=True leaves a server evalkit started running when the run ends without an error, and notes it in
+    data/kept-server.json. The next run whose server command (argv) is identical takes it over instead of loading
+    the model again; any other run stops it first. A run that fails or is interrupted always stops its server.
+
+    service: the systemd user service behind an existing endpoint (config `service:`), started when it is down."""
+
+    def __init__(self, spec: dict, logdir: Path, keep=False, service=None):
+        self.service = service
         self.spec, self.ep, self.proc, self.log, self.load_s = spec, spec["endpoint"], None, None, None
+        self.logdir, self.datadir, self.keep, self.pid, self.adopted = logdir, Path(logdir).parent, keep, None, False
         if self.ep["type"] in MANAGED:
             self.base = f"http://127.0.0.1:{self.ep.get('port', 5910)}"
             self.url = self.base + "/v1/chat/completions"
-            self.logdir = logdir
         else:
             self.base = self.ep["url"].rstrip("/").removesuffix("/v1")
             self.url = self.ep["url"].rstrip("/") + "/chat/completions"
 
+    def _healthy(self):
+        try:
+            with urllib.request.urlopen(self.base + "/health", timeout=5) as f:
+                return json.loads(f.read()).get("status") == "ok"
+        except (urllib.error.URLError, OSError, ValueError):
+            return False
+
     def __enter__(self):
         if self.ep["type"] not in MANAGED:
+            stop_kept(self.datadir)   # a kept llama-server would hold the GPU memory this endpoint needs
+            if self.service:
+                ensure_service(self.service, self.ep["url"])
             return self
+        k = kept(self.datadir)
+        if k and k.get("argv") == self.spec["argv"] and self._healthy():
+            (self.datadir / KEPT).unlink(missing_ok=True)   # this run owns it now
+            self.pid, self.log, self.load_s, self.adopted = k["pid"], Path(k["log"]) if k.get("log") else None, 0.0, True
+            print(f"server kept from the previous run ({k.get('config')}, pid {self.pid}): no reload", flush=True)
+            return self
+        stop_kept(self.datadir)
         self._check_port_free()
         free_llama_swap()
         self.logdir.mkdir(parents=True, exist_ok=True)
@@ -143,6 +303,8 @@ class Server:
         t0 = time.time()
         self.proc = subprocess.Popen(self.spec["argv"], stdout=open(self.log, "w"), stderr=subprocess.STDOUT,
                                      start_new_session=True)
+        self.pid = self.proc.pid
+        _procs[self.pid] = self.proc
         try:
             while True:
                 if self.proc.poll() is not None:
@@ -159,7 +321,7 @@ class Server:
         except BaseException:
             # interrupted (Ctrl-C, queue pause) or failed while loading: __exit__ does not run for a failed
             # __enter__, so stop the server here instead of leaving it holding the port and the GPU (2026-12-14)
-            self.__exit__(None, None, None)
+            _stop_pid(self.pid)
             raise
         self.load_s = round(time.time() - t0, 1)
         print(f"server up in {self.load_s}s (log {self.log})", flush=True)
@@ -172,13 +334,17 @@ class Server:
             return
         raise RuntimeError(f"something already listens on {self.base}; stop it or change endpoint.port")
 
-    def __exit__(self, *a):
-        if self.proc and self.proc.poll() is None:
-            os.killpg(self.proc.pid, signal.SIGTERM)
-            try:
-                self.proc.wait(60)
-            except subprocess.TimeoutExpired:
-                os.killpg(self.proc.pid, signal.SIGKILL)
+    def __exit__(self, exc_type, *a):
+        if self.pid is None:
+            return
+        if self.keep and exc_type is None and self._healthy():
+            tmp = self.datadir / (KEPT + ".tmp")
+            tmp.write_text(json.dumps({"pid": self.pid, "argv": self.spec["argv"], "config": self.spec.get("name"),
+                                       "log": str(self.log or ""), "since": time.time()}))
+            os.replace(tmp, self.datadir / KEPT)
+            print(f"server kept running for a following run with the same server (pid {self.pid})", flush=True)
+            return
+        _stop_pid(self.pid)
 
     def chat(self, body, timeout):
         if self.ep["type"] == "openai" and "model" in self.ep:
@@ -213,7 +379,7 @@ def build_request(tv, spec, params, rep=1, root=None) -> dict:
 
 
 def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=False, notes=None,
-        auto_grade=True, collection=None):
+        auto_grade=True, collection=None, keep=False):
     from . import catalog
     current = tasks.sync(con, root)
     catalog.sync_all(con, root, current)
@@ -232,8 +398,12 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     reps = reps or suite["reps"]
     params, ph = suite["params"], suite["params_hash"]
 
+    # questions this config cannot take (no vision, prompt larger than its context) are not asked: n/a everywhere
+    sup = Support(con, root)
+    skipped = {t: why for t in suite["task_ids"] if (why := sup.why_not(config_name, t))}
+    asked = [t for t in suite["task_ids"] if t not in skipped]
     todo = []
-    for tid in suite["task_ids"]:
+    for tid in asked:
         tv_id = current[tid]
         for rep in range(1, reps + 1):
             ok = con.execute("SELECT structured FROM sample WHERE task_version_id=? AND config_version_id=? AND params_hash=?"
@@ -241,11 +411,13 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
             if not ok or ok["structured"] == "stale":   # a stale answer is replaced when its run succeeds
                 todo.append((rep, tid, tv_id))
     todo.sort()  # all tasks of rep 1 first, so a partial run still covers every task once
-    total = len(suite["task_ids"]) * reps
+    total = len(asked) * reps
     n_stale = sum(1 for rep, _, tv_id in todo if structured.stale_sample(con, tv_id, config_version_id, ph, rep))
-    print(f"suite {suite_name}: {len(suite['task_ids'])} tasks x {reps} reps = {total} samples; "
+    print(f"suite {suite_name}: {len(asked)} tasks x {reps} reps = {total} samples; "
           f"{total - len(todo)} reused, {len(todo)} to run{f' ({n_stale} stale: rerun with enforced answer format)' if n_stale else ''};"
           f" config {config_name} v{version} (version id {config_version_id})", flush=True)
+    for t, why in skipped.items():
+        print(f"  not asked: {t} ({why})", flush=True)
     if dry_run or not todo:
         return None
 
@@ -255,24 +427,40 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     run_id = con.execute(
         "INSERT INTO run(suite, suite_spec, suite_version_id, collection, config_version_id, environment_id, params_hash,"
         " argv, evalkit_commit, started_at, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-        (suite_name, db.jdump({**suite, "reps": reps}), suite_version_id, collection, config_version_id, env_id, ph,
+        (suite_name, db.jdump({**suite, "reps": reps, **({"skipped": skipped} if skipped else {})}), suite_version_id, collection, config_version_id, env_id, ph,
          db.jdump(sys.argv), commit, time.time(), notes)).lastrowid
     con.commit()
+    foreign, holders = foreign_vram()
+    con.execute("UPDATE run SET foreign_vram_mib=? WHERE id=?", (foreign, run_id))
+    con.commit()
+    if foreign is not None and foreign > FOREIGN_VRAM_WARN:
+        who = ", ".join(f"{n} {m}" for n, m in holders[:6]) or "driver/graphics"
+        print(f"warning: {foreign} MiB of VRAM held outside llama-server ({who} MiB): a large model may not fit,"
+              " and speed/VRAM numbers are not comparable with headless runs (desktop GUI on?)", flush=True)
     status = "failed"
+    streak = 0
     try:
-        with Server(spec, root / "data" / "logs") as srv:
+        with Server(spec, root / "data" / "logs", keep=keep, service=cfgs[config_name].get("service")) as srv:
             con.execute("UPDATE run SET load_s=?, server_log=? WHERE id=?", (srv.load_s, str(srv.log or ""), run_id))
             con.commit()
             for i, (rep, tid, tv_id) in enumerate(todo, 1):
                 tv = con.execute("SELECT * FROM task_version WHERE id=?", (tv_id,)).fetchone()
                 sid = _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root)
-                s = con.execute("SELECT status, gen_tps, gen_tokens, wall_s FROM sample WHERE id=?", (sid,)).fetchone()
+                s = con.execute("SELECT status, error, gen_tps, gen_tokens, wall_s FROM sample WHERE id=?",
+                                (sid,)).fetchone()
                 msg = f"[{i}/{len(todo)}] {tid} rep{rep}: {s['status']} {s['gen_tokens']} tok {s['gen_tps']} tok/s {s['wall_s']}s"
                 if auto_grade and s["status"] == "ok":
                     g = graders.grade_sample(con, sid, include_judge=False)
                     if g:
                         msg += f" score={g}"
+                err = s["error"] or ""
+                if s["status"] == "error":
+                    msg += f" ({err[:160]})"
                 print(msg, flush=True)
+                streak = streak + 1 if s["status"] == "error" and any(t in err for t in SERVER_TROUBLE) else 0
+                if streak >= MAX_SERVER_ERRORS:
+                    raise ServerDown(f"{streak} answers in a row failed with a server error, last: {err[:300]}; "
+                                     f"stopped with {len(todo) - i} still to run")
         status = "done"
     except KeyboardInterrupt:
         status = "interrupted"
@@ -296,7 +484,7 @@ def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=No
     if json.loads(tv["spec"]).get("harness"):
         return _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root)
     body = build_request(tv, spec, params, rep, root)
-    sampler = Sampler(srv.proc.pid if srv.proc else None)
+    sampler = Sampler(srv.pid)
     sampler.start()
     t0 = time.time()
     row = dict(run_id=run_id, task_version_id=tv["id"], config_version_id=config_version_id, params_hash=ph, params=db.jdump(params),
@@ -322,7 +510,7 @@ def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=No
 
 def _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root) -> int:
     from . import harness
-    sampler = Sampler(srv.proc.pid if srv.proc else None)
+    sampler = Sampler(srv.pid)
     sampler.start()
     t0 = time.time()
     row = dict(run_id=run_id, task_version_id=tv["id"], config_version_id=config_version_id, params_hash=ph, params=db.jdump(params),
@@ -342,7 +530,11 @@ def _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep,
 def harness_row(rec: dict) -> dict:
     """Sample columns from a harness record (also used to import the original November records)."""
     stop = str(rec.get("stop") or "")
-    failed = stop.startswith(("error:", "http ")) and not rec.get("results")
+    # An agent task always has results: the harness grades the files as they are, also when the server went away
+    # (2026-12-15: untouched files scored as answers after "Connection refused"). So a lost server is an error, to be
+    # retried, whatever the results say. An HTTP 4xx after the model has worked (context full) is the model's own end.
+    failed = stop.startswith(("error:", "http 5")) or (
+        stop.startswith("http ") and not (rec.get("results") and rec.get("tokens")))
     content = rec.get("content")
     if content is None and rec.get("files"):
         content = "\n\n".join(f"### {k}\n{v}" for k, v in sorted(rec["files"].items()))

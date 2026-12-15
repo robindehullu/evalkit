@@ -54,6 +54,8 @@ def check(root: Path) -> list[str]:
     for name, c in configs.load_all(root).items():
         if c["status"] == "archived" and not isinstance(c.get("archived"), str):
             errs.append(f"config {name}: archived, needs an `archived:` note (why, and which config replaced it)")
+        if "service" in c and not (isinstance(c["service"], str) and (c.get("endpoint") or {}).get("type") == "openai"):
+            errs.append(f"config {name}: `service:` is the name of a systemd user service, for openai endpoints only")
         if c["status"] == "preferred":
             if not isinstance(c.get("preferred"), str):
                 errs.append(f"config {name}: `preferred:` is a note (why, and the evidence), not a flag")

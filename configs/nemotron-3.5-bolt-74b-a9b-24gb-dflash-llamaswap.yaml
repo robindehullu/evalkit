@@ -1,3 +1,13 @@
-description: Nemotron 3.5 Bolt via llama-swap
-info: {model: nemotron-3.5-bolt-74b-a9b, quant: 24GB, variant: dflash draft, engine: llama.cpp via llama-swap}   # descriptive only, not part of the config's identity
+description: Nemotron 3.5 Bolt 74B-A9B (NVIDIA 24GB GGUF) via llama-swap (see ~/llm/config.yaml)
+# descriptive only, not part of the config's identity. The llama-swap entry nemotron-3.5-bolt is unchanged since
+# 2026-11-06 (backups in ~/llm/config.yaml.bak-*); the request sends no sampling, so the server's cmd-line values
+# apply (other samplers: llama.cpp defaults). engine_build comes from the answers.
+info:
+  {model: nemotron-3.5-bolt-74b-a9b, quant: 24GB, variant: "dflash draft LiLiCorr (n-max 2), KV cache q8_0, vision projector on CPU",
+   engine: llama.cpp via llama-swap, context: 65536, sampling: {temperature: 1.0, top_p: 0.95}}
+# answers imported from the November 2026 head-to-head (~/bench/llm-eval, rounds 1-3, 2026-11-06 to 2026-11-08):
+# same llama-swap entry, same GGUF files, same harness sampling (none sent); only the llama.cpp build differs
+# (~/src/llama-serve at tag v0.9.0 then, b13171 since 2026-12-13)
+imported: {engine_build: "v0.9.0 (cd959bae9)"}
 endpoint: {type: openai, url: "http://127.0.0.1:8080/v1", model: nemotron-3.5-bolt}
+service: llama-swap.service   # started by evalkit when it is down; not part of the config's identity

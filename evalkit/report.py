@@ -1,10 +1,12 @@
 """Text reports. The same numbers come from the v_sample view, which a frontend can read too."""
 import json
 from collections import defaultdict
+from pathlib import Path
 from statistics import mean
 
 from . import graders
 from .db import stale_sql
+from .support import Support
 
 
 def primary_grades(con, sample_ids):
@@ -57,6 +59,14 @@ def report(con, suite, config_names=None, by=None, all_versions=False, title=Non
         print("no samples for this suite/params yet")
         return
     grades = primary_grades(con, [r["id"] for r in rows])
+    # questions a config cannot take (no vision, prompt larger than its context) are n/a: never in its score
+    sup = Support(con, Path(__file__).resolve().parents[1])
+    na = defaultdict(set)
+    for c in {r["config"] for r in rows}:
+        for t in {t for p in ps for t in p["task_ids"]}:
+            if why := sup.why_not(c, t):
+                na[(c, why)].add(t)
+    rows = [r for r in rows if not sup.why_not(r["config"], r["task_id"])]
     groups = defaultdict(list)
     for r in rows:
         keys = [None]
@@ -95,3 +105,5 @@ def report(con, suite, config_names=None, by=None, all_versions=False, title=Non
         print("  ".join(str(c).ljust(w) for c, w in zip(l, widths)).rstrip())
         if i == 0:
             print("  ".join("-" * w for w in widths))
+    for (c, why), ts in sorted(na.items()):
+        print(f"n/a, not in its score: {c}: {len(ts)} question{'s' if len(ts) > 1 else ''} ({why})")

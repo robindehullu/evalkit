@@ -1,0 +1,15 @@
+description: Qwen3.8-Flash-Next (ISTA-DASLab GSQ-RCO Q2_0 GGUF, 66 GB, experts split GPU/RAM) via llama-swap, no draft
+# descriptive only, not part of the config's identity. llama-swap entry qwen3.8-flash-next (plain build, no MTP:
+# llama.cpp #30860; the MTP variant qwen3.8-flash-next-mtp is a separate entry). The request sends no sampling, so
+# the server's cmd-line values apply. engine_build comes from the answers.
+info:
+  {model: qwen3.8-flash-next, quant: GSQ-RCO Q2_0, variant: "no draft, experts split GPU/RAM (-ngl auto), KV cache q8_0",
+   engine: llama.cpp via llama-swap, context: 65536,
+   sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}}
+# answers imported from the November 2026 head-to-head (round 3 only, 6 of 10 answers, 2026-11-14 to 2026-11-15,
+# ~/bench/llm-eval/queue3-flashnext.sh): same entry and cmd, same GGUF shards (sha256 verified on download,
+# ~/models/flashnext-q2.sha256); the file was read from the WD HDD then (/mnt/wd, now on the NVMe; -lm none loads it
+# into memory, so only load time differs) and the llama.cpp build was v0.9.0
+imported: {engine_build: "v0.9.0 (cd959bae9)"}
+endpoint: {type: openai, url: "http://127.0.0.1:8080/v1", model: qwen3.8-flash-next}
+service: llama-swap.service   # started by evalkit when it is down; not part of the config's identity

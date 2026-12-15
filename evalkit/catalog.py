@@ -49,6 +49,18 @@ def sync_models(con, root: Path):
             set_config_info(con, r["id"], {**info, "engine": "imported"}, None)
 
 
+IMPORTED_ENDPOINTS = ("legacy", "imported")   # rows of answers imported from elsewhere (no exact spec, cannot rerun)
+
+
+def served_builds(con, config_version_id) -> str | None:
+    """The llama.cpp builds an already running server (llama-swap) reported in its answers (system_fingerprint)."""
+    fps = [r[0] for r in con.execute(
+        "SELECT DISTINCT json_extract(response, '$.system_fingerprint') FROM sample WHERE config_version_id=? AND status='ok'"
+        " AND json_valid(response) AND json_extract(response, '$.system_fingerprint') IS NOT NULL ORDER BY 1",
+        (config_version_id,))]
+    return ", ".join(fps) or None
+
+
 def set_config_info(con, config_version_id, info: dict, spec: dict | None):
     """config_version_info of one config version: model, quant, engine and build, context, sampling, imported."""
     m = con.execute("SELECT id FROM model WHERE name=?", (info.get("model"),)).fetchone()
@@ -56,7 +68,11 @@ def set_config_info(con, config_version_id, info: dict, spec: dict | None):
     ep = (spec or {}).get("endpoint") or {}
     engine = info.get("engine") or {"llama-server": "llama.cpp", "command": "custom server",
                                     "openai": "external endpoint"}.get(ep.get("type"))
-    build = server.get("commit") or (" ".join(server.get("version") or []) or None)
+    build = server.get("commit") or (" ".join(server.get("version") or []) or None) or info.get("engine_build")
+    if not build and ep.get("type") == "openai":
+        build = served_builds(con, config_version_id)
+    # sampling the request sends; when it sends none, the server's own defaults (info.sampling, e.g. llama-swap cmd)
+    sampling = (spec or {}).get("sampling") or info.get("sampling")
     ctx = None
     args = [str(a) for a in ep.get("args", [])]
     if "-c" in args:
@@ -68,13 +84,17 @@ def set_config_info(con, config_version_id, info: dict, spec: dict | None):
                 " context=COALESCE(excluded.context, config_version_info.context), sampling=excluded.sampling,"
                 " imported=excluded.imported",
                 (config_version_id, m["id"] if m else None, info.get("quant"), info.get("variant"), engine, build,
-                 info.get("context") or ctx, jdump((spec or {}).get("sampling")) if spec else None,
-                 int(info.get("engine") == "imported")))
+                 info.get("context") or ctx, jdump(sampling) if sampling or spec else None,
+                 int(bool(info.get("imported")) or info.get("engine") == "imported")))
 
 
 def sync_configs(con, root: Path):
     """For every config yaml: which of its versions is current, and config_version_info for each version (a config
-    and its versions get their rows when they first run)."""
+    and its versions get their rows when they first run).
+
+    Answers imported from elsewhere are filed under the config that reproduces their setup: their versions belong
+    to that config, keep their own spec (endpoint type legacy/imported) and get the yaml's `info`, overridden by its
+    `imported` block (what differed then, e.g. the llama.cpp build), with imported=1."""
     models = configs.load_models(root)
     for name, c in configs.load_all(root).items():
         # which version is current: the one the yaml resolves to now. Answers of older versions go stale
@@ -91,7 +111,12 @@ def sync_configs(con, root: Path):
                      configs.display_name(c, models), name))
         for r in con.execute("SELECT cv.id, cv.spec FROM config_version cv JOIN config c ON c.id = cv.config_id"
                              " WHERE c.name=?", (name,)).fetchall():
-            set_config_info(con, r["id"], c.get("info") or {}, json.loads(r["spec"]))
+            spec = json.loads(r["spec"])
+            if (spec.get("endpoint") or {}).get("type") in IMPORTED_ENDPOINTS:
+                set_config_info(con, r["id"], {**(c.get("info") or {}), **(c.get("imported") or {}), "imported": True},
+                                None)
+            else:
+                set_config_info(con, r["id"], c.get("info") or {}, spec)
 
 
 def sync_tasks(con, root: Path, all_tasks: list[dict]):

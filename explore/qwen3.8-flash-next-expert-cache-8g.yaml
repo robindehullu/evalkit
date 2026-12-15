@@ -1,0 +1,16 @@
+description: >-
+  Qwen3.8-Flash-Next Q2_0: is an 8 GiB expert cache (--moe-cache-mib) worth it over 6 GiB? The expert-cache study
+  measured 46.9 tok/s with no cache, 67.8 at 2 GiB, 71.3 at 3, 72.2 at 4 and 74.2 at 6, still rising slowly, KL about
+  0.001 (limit 0.003). RAM is tight (64 GB machine, ~7 GB available with 6 GiB), so 8 GiB may fail to load or swap.
+  Two rounds of two reps each, both candidates in both rounds (no racing). Same probe settings as the earlier study.
+groups:
+  flashnext: {base: qwen3.8-flash-next-gsq-rco-q2-llama-server}
+axes:
+  moe_cache:
+    none: {remove: [--moe-cache-mib]}
+    6g: {set: {--moe-cache-mib: "6144"}}
+    8g: {set: {--moe-cache-mib: "8192"}}
+reference: {moe_cache: none}
+rounds: 2
+race: false
+probe: {decode_tokens: 1024, long_tokens: 4096, reps: 2, depths: [4096, 16384, 32768], cold: true}

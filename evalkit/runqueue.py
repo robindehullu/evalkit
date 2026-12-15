@@ -15,9 +15,23 @@ Pausing an item (pause ID) holds it: a waiting item is skipped, a running one ge
 that database run interrupted, stops the model server and keeps the answers it already has; only the answer
 being generated at that moment is lost. Resuming (resume ID) puts the item back in line at its old place, and
 its next run reuses those answers, so it continues where it stopped. Cancelling stops it for good the same way.
-`pause` / `resume` without an ID hold the whole queue instead: the current run finishes, nothing new starts.
+`pause` / `resume` without an ID hold the whole queue instead: the current suite finishes, nothing new starts.
+A collection item stops before its next suite and goes back to waiting at its place; after `resume` it
+continues from that suite, reusing the answers it has.
 The worker still waits while an `evalkit run` started outside the queue is going, so two runs never share
-the GPU."""
+the GPU.
+
+Grouping by model (2026-12-14): items that need the same model server sit next to each other, so the model is
+loaded once per group instead of once per item. Same server = same llama-server command for configs evalkit starts
+itself (the Prelude thinking and no-thinking configs share one), same llama-swap URL and model otherwise.
+  - `add` puts a new item right after the last waiting item with the same server, or straight after the running
+    item if that one uses it; otherwise at the end. `--front` still means next, and is not jumped by grouping.
+  - `regroup` sorts the waiting items into groups once, in order of each group's first item (paused items and
+    the order inside a group stay as they are). Moving items by hand afterwards is respected.
+  - The worker passes --keep-server, so a llama-server stays loaded from one item to the next when the next one
+    has the same server command; any other next item stops it first, and the worker stops it as soon as it has
+    nothing to start (queue empty or paused, or waiting for a run outside the queue). llama-swap keeps its own
+    model loaded for 10 minutes, which covers a llama-swap group."""
 import argparse
 import contextlib
 import fcntl
@@ -35,6 +49,7 @@ LOCK = ROOT / "data" / "run-queue.lock"
 LOGDIR = ROOT / "data" / "logs"
 EVALKIT = ROOT / ".venv" / "bin" / "evalkit"
 TMUX = "evalkit-queue"
+HELD_RC = 75   # `evalkit run` stopped between the suites of a collection because the queue was put on hold
 FINISHED = ("done", "failed", "cancelled", "interrupted")  # "paused" is not finished: it can be resumed
 
 
@@ -68,6 +83,49 @@ def alive(pid):
 def names(kind):
     d = ROOT / kind
     return sorted(p.stem for p in d.glob("*.yaml"))
+
+
+def _configs():
+    from . import configs
+    return configs.load_all(ROOT)
+
+
+def server_key(config, cfgs=None):
+    """Items with the same key need the same model server: loading it once serves all of them."""
+    ep = ((cfgs or _configs()).get(config) or {}).get("endpoint") or {}
+    if ep.get("type") == "openai":
+        return json.dumps(["openai", ep.get("url", "").rstrip("/"), ep.get("model")])
+    return json.dumps(ep, sort_keys=True) if ep else config
+
+
+def _grouped_pos(q, config):
+    """Where a new item goes so it joins the items that need the same model server."""
+    cfgs = _configs()
+    key = server_key(config, cfgs)
+    items = q["items"]
+    for i in range(len(items) - 1, -1, -1):
+        if items[i]["state"] == "waiting" and server_key(items[i]["config"], cfgs) == key:
+            return i + 1
+    run = next((x for x in items if x["state"] == "running"), None)
+    if run and server_key(run["config"], cfgs) == key:   # its server is loaded now: go next, after any --front items
+        return next((i for i, x in enumerate(items) if x["state"] == "waiting" and not x.get("front")), len(items))
+    return len(items)
+
+
+def regroup():
+    """Sort the waiting items into same-server groups, in order of each group's first item. Paused and finished
+    items keep their places, and so does the order inside each group. Returns the new order of waiting ids."""
+    cfgs = _configs()
+    with locked() as q:
+        slots = [i for i, x in enumerate(q["items"]) if x["state"] == "waiting"]
+        groups = {}
+        for i in slots:
+            x = q["items"][i]
+            groups.setdefault(server_key(x["config"], cfgs), []).append(x)
+        new = [x for g in groups.values() for x in g]
+        for i, x in zip(slots, new):
+            q["items"][i] = x
+        return [x["id"] for x in new]
 
 
 def add_explore(study, notes=None, front=False):
@@ -104,10 +162,11 @@ def add(suite, config, reps=None, notes=None, front=False, estimate=None):
               "notes": (notes or "").strip()[:200] or None, "state": "waiting", "added": time.time(), "estimate": estimate}
         q["next_id"] += 1
         if front:
+            it["front"] = True
             first = next((i for i, x in enumerate(q["items"]) if x["state"] == "waiting"), len(q["items"]))
             q["items"].insert(first, it)
         else:
-            q["items"].append(it)
+            q["items"].insert(_grouped_pos(q, config), it)
         return it
 
 
@@ -223,6 +282,16 @@ def start_worker():
     return "started"
 
 
+def _stop_kept():
+    """Stop the model server the last item left running (evalkit run --keep-server), if any."""
+    if (LOGDIR.parent / "kept-server.json").exists():
+        from .runner import stop_kept
+        try:
+            stop_kept(LOGDIR.parent)
+        except Exception as e:  # never let this take the worker down
+            print(f"could not stop the kept server: {e}", flush=True)
+
+
 def work(poll=3):
     me = os.getpid()
     with locked() as q:
@@ -257,7 +326,7 @@ def work(poll=3):
                 if nxt.get("kind") == "explore":
                     cmd = [str(EVALKIT), "explore", nxt["study"]]
                 else:
-                    cmd = [str(EVALKIT), "run", "-s", nxt["suite"], "-c", nxt["config"]]
+                    cmd = [str(EVALKIT), "run", "-s", nxt["suite"], "-c", nxt["config"], "--keep-server"]
                 if nxt.get("reps"):
                     cmd += ["--reps", str(nxt["reps"])]
                 cmd += ["--notes", f"queue item {nxt['id']}" + (f": {nxt['notes']}" if nxt.get("notes") else "")]
@@ -266,11 +335,12 @@ def work(poll=3):
                          f"{' (resumed)' if nxt.get('starts') else ''}\n$ {' '.join(cmd)}\n")
                 lf.flush()
                 p = subprocess.Popen(cmd, cwd=ROOT, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                     start_new_session=True)
+                                     start_new_session=True, env={**os.environ, "EVALKIT_QUEUE_FILE": str(QFILE)})
                 nxt.update(state="running", started=time.time(), pid=p.pid, starts=nxt.get("starts", 0) + 1, log=str(log.relative_to(ROOT) if log.is_relative_to(ROOT) else log))
                 print(f"{time.strftime('%T')} start #{nxt['id']} {nxt['suite']} {nxt['config']} (pid {p.pid})", flush=True)
         free_before = not busy
         if not nxt:
+            _stop_kept()   # nothing to start: free the GPU
             time.sleep(poll)
             continue
         while p.poll() is None:  # keep the heartbeat fresh during long runs
@@ -287,6 +357,9 @@ def work(poll=3):
                 x.update(state="done", finished=now)
             elif x.pop("pause", None) and not x.get("cancel"):
                 x.update(state="paused", paused_at=now)
+            elif p.returncode == HELD_RC and not x.get("cancel"):
+                x.update(state="waiting", held_at=now)   # back in line at its place; continues when released
+                x.pop("rc", None)
             else:
                 x.update(state="cancelled" if x.get("cancel") else "failed", finished=now)
             x.pop("pid", None)
@@ -300,6 +373,7 @@ def main(argv=None):
     a.add_argument("-e", "--explore", help="queue an exploration study (explore/<name>.yaml) instead of a suite")
     a.add_argument("--reps", type=int); a.add_argument("--notes"); a.add_argument("--front", action="store_true")
     sp.add_parser("list"); sp.add_parser("work"); sp.add_parser("clear")
+    sp.add_parser("regroup", help="put waiting items that need the same model server next to each other")
     for c in ("pause", "resume"):
         sp.add_parser(c, help=f"{c} item ID, or the whole queue without one").add_argument("id", type=int, nargs="?")
     for c in ("remove", "cancel", "retry"):
@@ -327,6 +401,8 @@ def main(argv=None):
         resume(o.id)
     elif o.cmd == "clear":
         clear_finished()
+    elif o.cmd == "regroup":
+        print("waiting, in run order:", " ".join(f"#{i}" for i in regroup()))
     else:
         {"remove": remove, "cancel": cancel, "retry": retry}[o.cmd](o.id)
 

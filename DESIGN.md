@@ -41,6 +41,8 @@ selection and reps; then every larger suite reuses everything the smaller one al
 A config describes how answers are produced:
 - `endpoint.type: llama-server`: evalkit starts the binary with the given args, on its own port, and stops it afterwards.
 - `endpoint.type: openai`: an already running OpenAI-compatible endpoint (llama-swap, vLLM, remote API).
+  `service: <unit>` next to `endpoint` names the systemd user service behind it (`llama-swap.service`): evalkit starts
+  it when the endpoint does not answer and leaves it running. It is not part of the config's identity.
 The fingerprint includes sha256 of every `.gguf` referenced (cached; known hashes from `~/llm/models*.txt` are used),
 `llama-server --version`, the full argv and the sampling defaults. Changing any of these makes a new config row.
 

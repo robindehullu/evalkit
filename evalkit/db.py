@@ -289,7 +289,8 @@ def config_hash(spec: dict) -> str:
 
 
 NEW_COLUMNS = {
-    "run": [("suite_version_id", "INTEGER REFERENCES suite_version(id)"), ("collection", "TEXT")],
+    "run": [("suite_version_id", "INTEGER REFERENCES suite_version(id)"), ("collection", "TEXT"),
+            ("foreign_vram_mib", "INTEGER")],   # VRAM outside llama-server at run start, see runner.foreign_vram
     "suite": [("kind", "TEXT NOT NULL DEFAULT 'suite'")],
     "explore_candidate": [("out_after_round", "INTEGER"), ("out_reason", "TEXT"),   # racing (evalkit/explore.py)
                           ("stage", "INTEGER"), ("rationale", "TEXT")],              # planned studies (explore_plan.py)
