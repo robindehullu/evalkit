@@ -284,12 +284,8 @@ wave write the same files. A wave starts from the previous wave's integration br
 
 ## 8. Waves
 
-### Deploying is a separate step
-
-The queue worker runs code from the main checkout, so merging into `master` deploys it. The first `evalkit` command
-on the new code (even the dashboard's queue preview) migrates `data/evalkit.sqlite`. Waves therefore collect on an
-integration branch. They reach `master` only when the queue is idle: back up the database, merge, migrate once,
-then restart the worker and the dashboard.
+The way of working (waves, file owners, briefs, review, integration, deploying) is in [WORKING.md](WORKING.md).
+Waves collect on an integration branch and reach `master` only when the queue is idle (WORKING.md §7).
 
 ### Wave 1 (done, `wave1-integration` at `b4d6178`)
 

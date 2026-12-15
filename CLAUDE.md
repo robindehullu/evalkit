@@ -4,6 +4,7 @@ evalkit benchmarks local LLMs on this desktop. Tasks, suites, configs and grader
 lives in one SQLite database, `data/evalkit.sqlite`. Read README.md (how to use it), DESIGN.md (concepts),
 SCHEMA.md (tables and views) and NAMING.md (names) before changing behaviour. The 2026-12-15 review in
 `RECON-2026-12-15.md` lists known bugs and weak spots. Check it before you "discover" one.
+For a change too big for one session, follow WORKING.md (waves of parallel sessions, one owner per file).
 
 ## Commands
 
