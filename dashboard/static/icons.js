@@ -1,8 +1,8 @@
 /* evalkit dashboard icons: a subset of Lucide (https://lucide.dev, ISC licence, (c) Lucide Icons and Contributors),
    copied in so the dashboard needs no internet. To add one: copy the inner markup of icons/<name>.svg from
-   github.com/lucide-icons/lucide into ICONS. Loaded before queue.js; icon(name) returns an inline SVG string.
-   Also decorates the parts index.html draws (tabs, theme button, Live card titles) without changing index.html. */
-const ICONS={
+   github.com/lucide-icons/lucide into ICONS. icon(name) returns an inline SVG string; decorate() fills the
+   data-icon placeholders of index.html once at start-up. */
+const ICONS = {
 "activity": "<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2\"/>",
 "arrow-down": "<path d=\"M12 5v14\"/><path d=\"m19 12-7 7-7-7\"/>",
 "arrow-up": "<path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/>",
@@ -35,33 +35,13 @@ const ICONS={
 "x": "<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>",
 "zap": "<path d=\"M15.914 4a1.5 1.5 0 0 0-2.474-1.561l-9 9A1.5 1.5 0 0 0 5.5 14h4.002a.5.5 0 0 1 .471.666L8.086 20a1.5 1.5 0 0 0 2.475 1.56l9-9A1.5 1.5 0 0 0 18.5 10h-3.997a.5.5 0 0 1-.472-.667z\"/>"
 };
-function icon(n,cls=""){return ICONS[n]?`<svg class="i ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`:""}
-(()=>{
-const css=document.createElement("style");css.textContent=`.i{width:1.05em;height:1.05em;vertical-align:-.18em;stroke-width:1.75;flex:none}
-nav button .i{margin-right:6px;width:15px;height:15px;opacity:.85}nav button.on .i{opacity:1}
-#theme .i{width:17px;height:17px}.card h3 .i{margin-right:7px;color:var(--muted)}
-.btn .i{width:15px;height:15px}.btn:not(.icon) .i{margin-right:6px}.spin{animation:spin 1.2s linear infinite;animation-delay:var(--d12,0s)}
-@keyframes spin{to{transform:rotate(360deg)}}
-.card h3 .i.run{color:var(--good)}
-.livepill{display:inline-flex;align-items:center;gap:6px;margin-left:10px;padding:2px 10px 2px 8px;border-radius:99px;font-size:12px;font-weight:600;
- background:color-mix(in srgb,var(--good) 16%,transparent);color:var(--good);vertical-align:1px}
-.livepill i{width:7px;height:7px;border-radius:50%;background:var(--good);animation:pulse 1.6s ease-in-out infinite;animation-delay:var(--d16,0s)}
-@keyframes pulse{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.35;transform:scale(.7)}}
-.runcard .bar i{position:relative;overflow:hidden}
-.runcard .bar i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.35),transparent);
- transform:translateX(-100%);animation:sheen 1.8s ease-in-out infinite;animation-delay:var(--d18,0s)}
-@keyframes sheen{to{transform:translateX(100%)}}@media (prefers-reduced-motion:reduce){.spin,.livepill i,.runcard .bar i::after{animation:none}}`;
-document.head.appendChild(css);
-const TAB={live:"activity",queue:"list-ordered",board:"trophy",runs:"rotate-ccw-clock",usage:"chart-column"};
-const H3=[[/^GPU\b/,"microchip"],[/^CPU\b/,"cpu"],[/^Memory\b/,"memory-stick"],[/^Storage\b/,"hard-drive"],[/^Running:/,"loader-circle","spin run"],
- [/^Active runs/,"activity"],[/^Queue log/,"terminal"],[/^Machine history/,"gauge"],[/^Processes/,"server"]];
-function deco(){
- document.querySelectorAll("nav button[data-k]").forEach(b=>{if(!b.querySelector("svg")&&TAB[b.dataset.k])b.insertAdjacentHTML("afterbegin",icon(TAB[b.dataset.k]))});
- const t=document.getElementById("theme");if(t&&!t.querySelector("svg")){const l=document.documentElement.dataset.theme=="light";t.innerHTML=icon(l?"moon":"sun")}
- document.querySelectorAll("#live .card h3").forEach(h=>{if(h.querySelector("svg.i"))return;const m=H3.find(([r])=>r.test(h.textContent.trim()));if(!m)return;h.insertAdjacentHTML("afterbegin",icon(m[1],m[2]||""));
-  /* a run in progress: spinning icon, a pulsing "In progress" badge and a moving sheen on its progress bar */
-  if(m[2]){h.insertAdjacentHTML("beforeend",`<span class="livepill"><i></i>In progress</span>`);h.closest(".card")?.classList.add("runcard");
-   /* the page is redrawn every 5 s: start each animation where the clock says it is, so it never jumps back */
-   const c=h.closest(".card"),ph=p=>`-${Date.now()%p}ms`;c.style.setProperty("--d12",ph(1200));c.style.setProperty("--d16",ph(1600));c.style.setProperty("--d18",ph(1800))}})}
-new MutationObserver(deco).observe(document.body,{childList:true,subtree:true,characterData:true});deco();
-})();
+export function icon(n, cls = "") {
+  return ICONS[n] ? `<svg class="i ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>` : "";
+}
+
+/** put the icon named by each [data-icon] element in front of its content (index.html's static markup) */
+export function decorate(root = document) {
+  root.querySelectorAll("[data-icon]").forEach(e => {
+    if (!e.querySelector(":scope > svg.i")) e.insertAdjacentHTML("afterbegin", icon(e.dataset.icon));
+  });
+}

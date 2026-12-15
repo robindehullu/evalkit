@@ -1,0 +1,207 @@
+/* The Runs tab: the run queue (add, hold, reorder, stop), what is running now, and the history of every run.
+   The page structure is in index.html; this file fills it. API: dashboard/queue_api.py; the queue's rules: evalkit/runqueue.py.
+   The form is filled once so typing survives the 5 s refresh; the other parts are redrawn. */
+import {ApiError, get, post} from "./api.js";
+import {$, card, showError, statePill, toast} from "./dom.js";
+import {ago, dt, dur, esc, fmt, pct, plural} from "./format.js";
+import {icon} from "./icons.js";
+import {UNIT} from "./labels.js";
+import {cfgHtml, cfgLabel, cfgStatus, shared, suiteHtml, suiteName} from "./names.js";
+import {byTask, earlier, etaBasis, repRows, runAnswers, runCfg, runPart, runStats, scoreColor, toRun} from "./runs.js";
+import {header, nextSort, onSort, sortRows} from "./table.js";
+
+let formReady = false, previewKey = "", logOpen = false, histMode = "desktop", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
+const what = x => (x.kind === "explore" ? `Study ${esc(x.study)}` : suiteHtml(x.suite) + ` <span class="muted">·</span> ` + cfgHtml(x.config));
+
+async function act(action, body, message) {
+  try {
+    await post(action, body);
+    if (message) toast(message);
+  } catch (e) {
+    if (!(e instanceof ApiError)) throw e;
+    toast(e.message);
+  }
+  loadRuns().catch(e => showError("runs", e));
+}
+
+function initForm(q) {
+  const picks = q.configs.filter(c => !c.startsWith("stub") && !["test", "archived"].includes(cfgStatus(c)));
+  const dup = new Set(picks.map(cfgLabel).filter((l, i, a) => a.indexOf(l) !== i));
+  $("#qsuite").insertAdjacentHTML("beforeend", q.suites.map(s => `<option value="${esc(s)}" title="suite ${esc(s)}">${esc(suiteName(s))}</option>`).join(""));
+  $("#qconfig").insertAdjacentHTML("beforeend", picks.sort((a, b) => cfgLabel(a).localeCompare(cfgLabel(b))).map(c =>
+    `<option value="${esc(c)}" title="config ${esc(c)}">${esc(cfgLabel(c))}${dup.has(cfgLabel(c)) ? ` · ${esc(c)}` : ""}</option>`).join(""));
+  const update = async () => {
+    const s = $("#qsuite").value, c = $("#qconfig").value, ok = s && c, box = $("#qprev");
+    $("#qadd").disabled = $("#qfront").disabled = !ok;
+    if (!ok) { box.textContent = "Pick a suite and a model variant to see how many answers it adds."; return; }
+    const key = s + "|" + c;
+    previewKey = key;
+    box.textContent = "Checking which answers already exist…";
+    let p;
+    try {
+      p = await get(`/api/queue/preview?suite=${encodeURIComponent(s)}&config=${encodeURIComponent(c)}`);
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      if (previewKey === key) box.innerHTML = `<span class="err">${esc(e.message)}</span>`;
+      return;
+    }
+    if (previewKey !== key) return;
+    box.innerHTML = (p.to_run === 0 ? `Nothing new to run: all ${plural(p.reused, "answer")} already exist.` :
+      `<b style="color:var(--text)">${plural(p.to_run, "new answer")}</b>, ${p.reused} reused` +
+      (p.eta_s ? ` · <span title="${esc(etaBasis(p.basis, p.load_s))}" style="cursor:help">roughly ${dur(p.eta_s)}</span>` : "")) +
+      (p.sync_due ? ` <span class="tag warn">${esc(p.sync_due)}</span>` : "");
+  };
+  $("#qsuite").onchange = update;
+  $("#qconfig").onchange = update;
+  const add = front => {
+    act("add", {suite: $("#qsuite").value, config: $("#qconfig").value, reps: +$("#qreps").value || null, notes: $("#qnotes").value, front},
+      front ? "Added at the front of the queue" : "Added to the queue");
+    $("#qnotes").value = "";
+  };
+  $("#qadd").onclick = () => add(false);
+  $("#qfront").onclick = () => add(true);
+  formReady = true;
+}
+
+/** the running run, condensed from the Live tab's run card; the log is one click away for when something goes wrong */
+function runBody(a) {
+  if (!a) return `<div class="empty">Starting: no answers yet.</div>`;
+  const p = a.progress, f = p.total ? Math.min(1, p.done / p.total) : 0;
+  const cells = x => toRun(x) ? "<td></td>".repeat(3) + `<td class="n muted">${x.status === "running" ? "running" : ""}</td>` :
+    `<td class="n">${fmt(x.gen_tps, 1)}</td><td class="n">${dur(x.wall_s)}</td><td class="n" style="color:${scoreColor(x)}">${x.status !== "ok" ? "error" : pct(x.score)}</td><td class="n muted">${ago(x.started_at)}</td>`;
+  return `<div class="bar" style="height:10px"><i style="width:${100 * f}%;background:var(--good)"></i></div>
+    <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers${runPart(a)}${earlier(p)} · run #${a.run_id} · last answer ${ago(p.last)}</div>
+    ${runStats(a)}
+    <table style="margin-top:12px;table-layout:fixed"><tr><th style="width:auto">last answers</th><th class="n" style="width:58px">${UNIT.tps}</th><th class="n" style="width:52px">time</th><th class="n" style="width:56px">score</th><th class="n" style="width:68px">when</th></tr>
+    ${repRows(byTask(a.recent, 5), a, 5, cells, x => `${x.task_id} · rep ${x.rep} · ${fmt(x.gen_tokens)} tokens`)}</table>
+    ${a.recent.length > 5 || p.done > 5 ? `<div class="tag" style="margin-top:8px"><a href="#live">All recent answers and machine stats on Live →</a></div>` : ""}`;
+}
+
+function status(q, run, wait) {
+  const ws = q.worker || {}, waiting = (ws.status || "").startsWith("waiting");
+  const text = !q.worker_alive ? "Worker not running: queued runs will not start." : q.paused ? "Queue on hold: the current suite finishes, nothing new starts."
+    : waiting ? "Waiting: a run started outside the queue is using the GPU." : run ? "Working through the queue." : wait.length ? "Starting the next run…" : "Idle: add a run to start it.";
+  const state = !q.worker_alive ? "stopped" : q.paused ? "on hold" : "on";
+  const btn = !q.worker_alive ? `<button class="btn primary" data-act="start">${icon("play")}Start worker</button>`
+    : q.paused ? `<button class="btn primary" data-act="resume">${icon("play")}Release queue</button>`
+    : `<button class="btn" data-act="pause" title="The current suite finishes, nothing new starts (a collection stops before its next suite and continues from there when released). To stop the current run now, pause it instead.">${icon("pause")}Hold queue</button>`;
+  return `<div class="card" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+    <span class="pill ${!q.worker_alive ? "failed" : q.paused ? "waiting" : "running"}">Worker ${state}</span><span>${text}</span>
+    <span class="muted" style="font-size:12px" title="${esc(ws.status || "")}">${waiting ? esc(ws.status.replace(/^.*?: /, "").slice(0, 90)) : ""}</span>
+    <span style="margin-left:auto" class="qacts">${btn}</span></div>`;
+}
+
+function nowRunning(q, run, wait, lv) {
+  const act_ = lv.active || [], a = run && (act_.find(r => r.config === run.config && (r.suite === run.suite || r.collection === run.suite)) || act_.find(r => r.config === run.config));
+  const ext = !run && act_[0];
+  const title = run || ext ? icon("loader-circle", "spin run") + `Now running<span class="livepill"><i></i>In progress</span>` : icon("play") + "Now running";
+  if (run) {
+    const stopping = run.pause || run.cancel;
+    return card(title, `<div class="t" style="font-weight:600;font-size:16px">${what(run)}</div>
+      <div class="tag" style="margin:4px 0 12px">queue #${run.id} · started ${dt(run.started)} · running ${dur(q.now - run.started)}${run.starts > 1 ? ` · resumed (part ${run.starts}, ${dur(run.ran_s || 0)} before)` : ""}${run.notes ? ` · ${esc(run.notes)}` : ""}${run.pause ? ` · <b style="color:var(--warn)">pausing…</b>` : run.cancel ? ` · <b style="color:var(--bad)">stopping…</b>` : ""}</div>
+      ${runBody(a)}
+      <details class="qlog" ${logOpen ? "open" : ""}><summary>Run log</summary><pre style="margin-top:6px;max-height:160px">${esc((run.tail || []).join("\n"))}</pre></details>
+      <div class="qacts" style="margin-top:12px"><button class="btn" data-act="pause" data-id="${run.id}" ${stopping ? "disabled" : ""} title="Stop now and keep its answers; Resume continues where it stopped">${icon("pause")}Pause</button><button class="btn danger" data-act="stop" data-id="${run.id}" ${stopping ? "disabled" : ""}>${icon("square")}Stop for good</button></div>`);
+  }
+  if (ext) {
+    return card(title, `<div class="t" style="font-weight:600;font-size:16px">${suiteHtml(ext.suite)} <span class="muted">·</span> ${cfgHtml(ext.config)}</div>
+      <div class="tag" style="margin:4px 0 12px">run #${ext.run_id} · started outside the queue ${ago(ext.started_at)}</div>${runBody(ext)}`);
+  }
+  return card(title, `<div class="empty">${!wait.length ? "Nothing is running from the queue." : !q.worker_alive ? "Start the worker to run the queue." : "The next run starts as soon as the GPU is free."}</div>`);
+}
+
+const detail = x => {
+  const e = x.estimate || {};
+  return `${e.to_run != null ? `${plural(e.to_run, "new answer")}${e.reused ? `, ${e.reused} reused` : ""}${e.eta_s ? ` · <span title="${esc(etaBasis(e.basis, e.load_s))}" style="cursor:help">~${dur(e.eta_s)}</span>` : ""} · ` : ""}`;
+};
+
+function upNext(wait) {
+  const tot = wait.reduce((s, x) => s + ((x.estimate || {}).eta_s || 0), 0), unk = wait.filter(x => !(x.estimate || {}).eta_s && (x.estimate || {}).to_run !== 0).length;
+  const body = wait.length ? wait.map((x, i) => `<div class="qrow"><span class="qnum">${i + 1}</span><div><div class="t">${what(x)}</div>
+      <div class="s">queue #${x.id} · ${detail(x)}added ${ago(x.added)}${x.reps ? ` · ${x.reps} reps` : ""}${x.notes ? ` · ${esc(x.notes)}` : ""}</div></div>
+      <div class="qacts"><button class="btn icon" data-act="pause" data-id="${x.id}" title="Pause: keep it in the queue but skip it until resumed" aria-label="Pause">${icon("pause")}</button>
+      <button class="btn icon" data-act="move" data-id="${x.id}" data-step="-1" title="Move up" aria-label="Move up" ${i === 0 ? "disabled" : ""}>${icon("arrow-up")}</button>
+      <button class="btn icon" data-act="move" data-id="${x.id}" data-step="1" title="Move down" aria-label="Move down" ${i === wait.length - 1 ? "disabled" : ""}>${icon("arrow-down")}</button>
+      <button class="btn icon danger" data-act="remove" data-id="${x.id}" title="Remove from queue" aria-label="Remove from queue">${icon("x")}</button></div></div>`).join("")
+    : `<div class="empty">The queue is empty.</div>`;
+  return card(`${icon("list-ordered")}Up next <span class="muted" style="font-weight:400">${wait.length || ""}${tot ? ` · ~${dur(tot)} in all${unk ? ` (+${unk} without an estimate)` : ""}` : ""}</span>`, body, "margin-top:16px");
+}
+
+const held = items => items.length ? card(`${icon("pause")}On hold <span class="muted" style="font-weight:400">${items.length} · kept in the queue, skipped until resumed; a resumed run continues from the answers it has</span>`,
+  items.map(x => `<div class="qrow"><span class="qnum">${statePill("paused")}</span><div><div class="t">${what(x)}</div>
+    <div class="s">queue #${x.id} · paused ${ago(x.paused_at)}${x.ran_s ? ` after ${dur(x.ran_s)} of running` : " before it started"}${(x.estimate || {}).to_run != null && !x.ran_s ? ` · ${plural(x.estimate.to_run, "new answer")}` : ""}${x.reps ? ` · ${x.reps} reps` : ""}${x.notes ? ` · ${esc(x.notes)}` : ""}</div></div>
+    <div class="qacts"><button class="btn primary" data-act="resume" data-id="${x.id}">${icon("play")}Resume</button><button class="btn icon danger" data-act="cancel" data-id="${x.id}" title="Cancel: take it out of the queue (its answers stay in the database)" aria-label="Cancel">${icon("x")}</button></div></div>`).join(""), "margin-top:16px") : "";
+
+const problems = items => items.length ? card(`${icon("circle-exclamation-point")}Queue problems <span class="muted" style="font-weight:400">runs the queue could not finish; their logs say why</span><button class="btn" data-act="clear" style="float:right;margin-top:-6px">${icon("trash")}Clear</button>`,
+  items.slice(0, 20).map(x => `<div class="qrow"><span class="qnum"></span><div><div class="t">${what(x)}</div>
+    <div class="s">${dt(x.started || x.added)}${x.started && x.finished ? ` · took ${dur(x.finished - x.started)}` : ""}${x.rc ? ` · exit ${x.rc}` : ""}${x.log ? ` · ${esc(x.log)}` : ""}</div></div>
+    <div class="qacts">${statePill(x.state)}${x.state === "interrupted" ? `<button class="btn" data-act="resume" data-id="${x.id}">${icon("play")}Resume</button>` : `<button class="btn" data-act="retry" data-id="${x.id}">${icon("rotate-ccw")}Run again</button>`}</div></div>`).join(""), "margin-top:16px") : "";
+
+/* ---- history: every run in the database (/api/runs) ---- */
+const HIST = [
+  {key: "id", label: "#", num: true, value: x => x.run_id},
+  {key: "state", label: "state", value: x => x.state},
+  {key: "suite", label: "suite", value: x => suiteName(x.suite)},
+  {key: "config", label: "model variant", value: x => cfgLabel(x.config)},
+  {key: "answers", label: "answers", num: true, value: x => x.samples},
+  {key: "score", label: "score", num: true, value: x => x.score},
+  {key: "tokens", label: "tokens", num: true, value: x => x.gen_tokens},
+  {key: "duration", label: "duration", num: true, value: x => x.finished_at ? x.duration_s : (x.last_sample || x.started_at) - x.started_at},
+  {key: "started", label: "started", num: true, right: false, value: x => x.started_at},
+  {key: "notes", label: "notes", value: x => x.notes || null},
+];
+
+function history() {
+  const r = lastRuns, imp = x => !!x.imported, rs = r.filter(x => histMode === "all" || (histMode === "imported") === imp(x));
+  const n = k => r.filter(x => x.state === k).length, ans = r.reduce((a, x) => a + (x.samples || 0), 0);
+  const sel = `<select id="hmode" aria-label="Which runs">${[["desktop", "Run on this desktop"], ["imported", "Imported"], ["all", "All runs"]].map(([k, l]) => `<option value="${k}" ${k === histMode ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  const sorted = sortRows(rs, HIST, histSort).slice(0, histN);
+  $("#qhist").innerHTML = card(`${icon("rotate-ccw-clock")}History <span class="muted" style="font-weight:400">${r.length} runs (${r.filter(x => !imp(x)).length} here, ${r.filter(imp).length} imported) · ${fmt(ans)} answers${n("running") ? ` · ${n("running")} running` : ""}${n("stalled") ? ` · <span style="color:var(--bad)">${n("stalled")} stalled</span>` : ""}</span><span style="float:right;margin-top:-6px">${sel}</span>`,
+    `<div style="overflow:auto"><table><tr><th></th>${header(HIST, histSort, "history")}</tr>
+    ${sorted.map(x => `<tr><td>${imp(x) || x.state === "running" ? "" : `<button class="btn icon" data-act="requeue" data-suite="${esc(x.suite)}" data-config="${esc(x.config)}" title="Queue ${esc(suiteName(x.suite))} · ${esc(cfgLabel(x.config))} again (reuses its answers)" aria-label="Queue again">${icon("rotate-ccw")}</button>`}</td>
+      <td class="n">${x.run_id}</td><td>${statePill(x.state)}</td><td>${suiteHtml(x.suite)}</td><td>${runCfg(x)}</td>${runAnswers(x)}
+      <td class="n">${pct(x.score)}</td><td class="n">${fmt(x.gen_tokens)}</td><td class="n">${dur(x.finished_at ? x.duration_s : (x.last_sample || x.started_at) - x.started_at)}</td>
+      <td class="muted">${dt(x.started_at)}</td><td class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis" title="${esc(x.notes || "")}">${esc(x.notes || "")}</td></tr>`).join("")}</table></div>
+    ${rs.length > histN ? `<div style="margin-top:12px"><button class="btn" data-act="more">Show ${Math.min(50, rs.length - histN)} more of ${rs.length - histN}</button></div>` : ""}`, "margin-top:16px");
+  $("#hmode").onchange = e => { histMode = e.target.value; histN = 30; history(); };
+}
+
+export async function loadRuns() {
+  const [q, lv, runs] = await Promise.all([get("/api/queue"), get("/api/live"), get("/api/runs")]);
+  if (!formReady) initForm(q);
+  const items = q.items, run = items.find(x => x.state === "running"), wait = items.filter(x => x.state === "waiting");
+  $("#qstatus").innerHTML = status(q, run, wait);
+  const keepLog = $("#qnow .qlog pre"), atBottom = !keepLog || keepLog.scrollHeight - keepLog.scrollTop - keepLog.clientHeight < 8, top = keepLog?.scrollTop;
+  $("#qnow").innerHTML = nowRunning(q, run, wait, lv);
+  const d = $("#qnow .qlog");
+  if (d) { d.ontoggle = () => logOpen = d.open; const pe = d.querySelector("pre"); pe.scrollTop = atBottom ? pe.scrollHeight : top; }
+  $("#qnext").innerHTML = upNext(wait);
+  $("#qpaused").innerHTML = held(items.filter(x => x.state === "paused"));
+  $("#qdone").innerHTML = problems(items.filter(x => ["failed", "interrupted"].includes(x.state)).reverse());
+  lastRuns = runs;
+  history();
+}
+
+/** one click handler for every button of the tab; the buttons say what they do in data-act */
+export function initRuns() {
+  const root = $("#runs");
+  root.addEventListener("click", e => {
+    const b = e.target.closest("button[data-act]");
+    if (!b) return;
+    const id = +b.dataset.id, a = b.dataset.act;
+    if (a === "more") { histN += 50; history(); }
+    else if (a === "stop") {
+      const x = $("#qnow .t").textContent;
+      if (confirm(`Stop ${x} for good?\n\nIt leaves the queue. The answers it already has are kept; to continue later, use Pause instead.`)) act("cancel", {id}, "Stopping the run…");
+    }
+    else if (a === "requeue") act("add", {suite: b.dataset.suite, config: b.dataset.config}, `Queued ${suiteName(b.dataset.suite)} · ${cfgLabel(b.dataset.config)}`);
+    else if (a === "move") act("move", {id, step: +b.dataset.step});
+    else if (a === "pause") act("pause", b.dataset.id ? {id} : {}, b.dataset.id ? "Paused" : undefined);
+    else if (a === "resume") act("resume", b.dataset.id ? {id} : {}, b.dataset.id ? "Back in the queue" : undefined);
+    else if (a === "cancel") act("cancel", {id}, "Cancelled");
+    else if (a === "retry") act("retry", {id}, "Added to the queue again");
+    else if (a === "start") act("start", {}, "Worker started");
+    else act(a, b.dataset.id ? {id} : {});   // remove, clear
+  });
+  onSort(root, "history", key => { histSort = nextSort(histSort, key, HIST); history(); });
+}
