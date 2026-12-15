@@ -181,6 +181,9 @@ run's `suite_spec.skipped`. Worked out from the repo, nothing to set per task:
 - long context: the prompt alone must fit the config's context (`-c`, `info.context`, the model's `context_max`).
   Running out of context while answering is a real result and stays scored.
 
+`evalkit report`, the time estimates and the dashboard read this from the config yamls as they are now, without a
+sync.
+
 The combined leaderboard's **Compare** menu picks the questions and models: everything each model supports (default),
 only questions every model supports, only models that support everything, vision, or long context.
 

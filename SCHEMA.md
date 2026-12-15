@@ -29,7 +29,7 @@ erDiagram
 
 | View | Grain | Holds |
 |---|---|---|
-| `fact_answer` | one model answer (a sample) | ids of every dimension, `imported`, the answer's state and what counts (see [What counts](#what-counts)): `state`, `valid`, `is_newest`, `counts`, `counts_all_versions`, `done`, `outdated_task`, `outdated_config`, `outdated_format`, `na` (why it is n/a) and `na_kind`, `grading`; status, `error_kind`, `error_detail`, `superseded_by`, `invalid_code`, `invalid_note`; tokens, tok/s, wall time, draft acceptance, VRAM/RSS/RAM peaks, CPU %, GPU power avg/peak, GPU energy (J) and J/token, GPU temp peak, GPU util and clock, the primary grade (score, passed, grader), answer text and reasoning |
+| `fact_answer` | one model answer (a sample) | ids of every dimension, `imported`, the answer's state and what counts (see [What counts](#what-counts)): `state`, `valid`, `is_newest`, `counts`, `counts_all_versions`, `done`, `outdated_task`, `outdated_config`, `outdated_format`, `na` (why it is n/a) and `na_kind`, `grading`; status, `error_kind`, `error_detail`, `superseded_by`, `superseded_note`, `invalid_code`, `invalid_note`; tokens, tok/s, wall time, draft acceptance, VRAM/RSS/RAM peaks, CPU %, GPU power avg/peak, GPU energy (J) and J/token, GPU temp peak, GPU util and clock, the primary grade (score, passed, grader), answer text and reasoning |
 | `fact_grade` | one grade | sample, grader + version, judge model, score, passed (by the grader's pass rule), details, `is_latest` |
 | `fact_run` | one run | suite version, config and config version (and how many versions the config has), environment, duration, load time, samples (`samples_ok` still valid, `samples_replaced` superseded or invalid, `samples_failed` error), tokens, energy, VRAM peak, mean score of its answers, time of its last answer |
 | `dim_model` | model | family, developer (+ country), architecture, total/active params, context, modalities, license |
@@ -68,8 +68,9 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 
 | Table | What |
 |---|---|
-| `sample` | every answer: request, raw response, answer, reasoning, timings, resource measurements, `extra` (harness records); `status` ok (the server replied) or error, `error_kind` (server_down, timeout, token_limit, harness, request: `db.ERROR_KINDS`, checked) and `error_detail` (the message, for people); `superseded_by` (the answer that replaced it), `invalid_code` (why it is set aside, `invalid_reason`) and `invalid_note`; `structured` (answer-format state, `evalkit/structured.py`) |
-| `invalid_reason` | the codes an answer can be set aside with, and what each means |
+| `sample` | every answer: request, raw response, answer, reasoning, timings, resource measurements, `extra` (harness records); `status` ok (the server replied) or error, `error_kind` (server_down, timeout, token_limit, harness, request: a key of table `error_kind`) and `error_detail` (the message, for people); `superseded_by` (the answer that replaced it) and `superseded_note` (why, as text: the notes of answers replaced before schema 5, such as "superseded by sample 1233: newer version of the config (config id 4 -> 21)"), `invalid_code` (why it is set aside, `invalid_reason`) and `invalid_note`; triggers `sample_status_insert` and `sample_status_update` refuse any status but ok and error; `structured` (answer-format state, `evalkit/structured.py`) |
+| `invalid_reason` | the codes an answer can be set aside with, and what each means (`db.INVALID_REASONS`) |
+| `error_kind` | the kinds an answer can fail with, and what each means. Every connect adds the kinds of `db.ERROR_KINDS`, so a new kind needs no schema change |
 | `grade` | every grade (deterministic, judge, human, imported original) with its grader version |
 | `run` | one `evalkit run` of one plain suite (or an import): suite, `suite_version_id`, `collection` (when started through one), config, environment, argv, git commit; `evalkit_dirty` 1 when evalkit's code had uncommitted changes (NULL: not recorded, before 2026-12-15) and `evalkit_diff_sha`, a hash of those changes (`evalkit/code_state.py`) |
 | `task_version` | a question's full content at one version (all files, prompt, reference answer); hash = content without names |
@@ -77,7 +78,7 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `suite`, `suite_version`, `suite_version_task` | a suite (`kind` suite or collection), each exact set of question versions + params it has had, and the link to those questions |
 | `suite_member` | the member suites of each collection, in order |
 | `config` | one config: its name (the yaml file) |
-| `config_support` | per config yaml (also configs that never ran): what it can take, from `support.config_support`: `vision`, `context` (tokens). Refreshed by every sync |
+| `config_support` | per config yaml (also configs that never ran): what it can take, from `support.config_support`: `vision`, `context` (tokens). Refreshed by every sync. A reader that does not sync (report, estimate, dashboard) calls `views.with_yaml_support`: on its connection only, a TEMP table of the same name holds what the yamls say now, and TEMP copies of the views read it. Nothing is written |
 | `config_version`, `config_version_info` | one exact setup of a config: version number, resolved spec (incl. model file hashes, server build, argv), hash, is_current; and what it is (model, quant, variant, engine, imported) |
 | `model`, `developer` | from `models.yaml` |
 | `environment` | hardware/OS/driver snapshot per run |
@@ -106,7 +107,10 @@ Exploration studies (`evalkit/explore.py`) have tables of their own, outside the
   converted that, keeping the ids as version ids.
 - Answer states: until schema 5 a replaced answer had status `superseded` (the replacing answer named in the text
   of `sample.error`), a set-aside one status `invalid` (its reason in that text), and errors only text.
-  `db.migrate_answer_state` moved them into `superseded_by`, `invalid_code` + `invalid_note` and `error_kind`.
+  `db.migrate_answer_state` moved them into `superseded_by` + `superseded_note` (the text, kept), `invalid_code` +
+  `invalid_note` and `error_kind`, in one transaction that writes `schema_version` 5 last. It refuses to start while
+  a run has status running (code from before would keep writing the old states); `EVALKIT_MIGRATE_IGNORE_RUNS=<ids>`
+  names crashed runs it may leave.
 
 ## What counts
 
@@ -125,7 +129,8 @@ Defined once, in the views (`evalkit/views.py`); DESIGN.md says why.
 - `done` (the runner reuses it): valid, current question version, not `outdated_format`, made by the config's
   current, non-imported version. `to_run` = a suite version's slots × config, minus n/a, minus `done`.
 - `grading`: graded, awaiting_judge, awaiting_human (that grader of its task has not graded it), awaiting_grader (no
-  grade yet), not_graded (its suite does not grade or its task has no grader); NULL for errors.
+  grade yet), not_graded (its suite does not grade or its task has no grader); NULL when it is not valid (an
+  error, replaced or set aside).
 
 ## Example queries
 

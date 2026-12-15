@@ -122,7 +122,16 @@ definitions; the reasons:
 - Results are append-only, so an answer's state is a column, never an edit of the answer: a rerun that replaces an
   answer points the old row at the new one (`superseded_by`), an answer made under a bug is set aside with a code
   (`invalid_code`), and a failed request keeps `status = error` with its `error_kind`, which the runner sets where
-  the request failed (a named exception), not by reading the message afterwards.
+  the request failed (a named exception), not by reading the message afterwards. A harness task that ended on an
+  error (a lost server, a timeout, the harness's own error) is an error even when the model had worked: its files
+  are what was left when the request failed, not its answer.
+- A schema change that moves data is one transaction with the version written last, and waits for unfinished runs:
+  a half-done migration, or a run on older code writing into the new shape, would leave a database neither version
+  of the code can read. The codes columns hold (`error_kind`, `invalid_reason`) are tables, not CHECKs, so they can
+  grow without rebuilding `sample`.
+- A reader that does not sync reads what each config can take from the yamls as they are now
+  (`views.with_yaml_support`), so a yaml edited since the last sync, or a database just migrated, shows the right
+  n/a and the right work left.
 - An answer to an older version of a question does not count: the question changed, so the answer may be wrong
   for it. An answer from an older setup of the config, or made before its answer format was enforced, keeps
   counting until a rerun replaces it: the model and the question are the same, and dropping it would leave holes
