@@ -591,26 +591,31 @@ def _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep,
     return structured.insert_replacing(con, row)
 
 
+# kinds that make a harness task an error even after the model worked: its files are not its answer
+ERRORS_AFTER_WORK = (ServerUnavailable.kind, AnswerTimeout.kind, HarnessError.kind)
+
+
 def harness_row(rec: dict, failure: AnswerError | None = None) -> dict:
     """Sample columns from a harness record. failure: the error of the server request that ended the task, as
-    harness.run saw it raised; without it, the error comes from how the record says the task ended.
+    harness.run saw it raised; without it (the November imports), the kind comes from the record's own words, by
+    the rule the schema-5 migration used for the same texts (db.legacy_error_kind).
 
     An agent task always has results: the harness grades the files as they are, also when the server went away. So a
-    lost server is an error, to be retried, whatever the results say. A request the server refused (HTTP 4xx) after
-    the model has worked (context full) is the model's own end; before it worked, it is an error."""
+    task that ended on an error ("error: ...": a lost server, a timeout, the harness's own error) is an error, to be
+    retried, whatever the results say. A request the server refused (HTTP 4xx) after the model has worked (context
+    full) is the model's own end; before it worked, it is an error."""
     from . import harness
-    end = harness.stop_end(rec.get("stop"))
-    if failure is None and end == "error":
-        failure = HarnessError(rec["stop"])
-    elif failure is None and isinstance(end, int):
-        failure = (ServerUnavailable if end >= 500 else RequestRefused)(rec["stop"])
+    stop = str(rec.get("stop") or "")
+    end = harness.stop_end(stop)
+    kind = failure.kind if failure else (db.legacy_error_kind(stop, "harness" if end == "error" else "request")
+                                         if end is not None else None)
     worked = bool(rec.get("results") and rec.get("tokens"))
-    failed = failure is not None and (failure.kind in (ServerUnavailable.kind, HarnessError.kind) or not worked)
+    failed = end == "error" or (kind is not None and (kind in ERRORS_AFTER_WORK or not worked))
     content = rec.get("content")
     if content is None and rec.get("files"):
         content = "\n\n".join(f"### {k}\n{v}" for k, v in sorted(rec["files"].items()))
     gen_s = rec.get("gen_s") or 0
-    return dict(status="error" if failed else "ok", error_kind=failure.kind if failed else None,
+    return dict(status="error" if failed else "ok", error_kind=kind if failed else None,
                 error_detail=f"{rec.get('stop')}" if failed else None, content=content,
                 finish_reason=rec.get("stop") or None, prompt_tokens=rec.get("prompt_tokens"),
                 gen_tokens=rec.get("tokens"),

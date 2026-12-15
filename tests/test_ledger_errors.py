@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from evalkit import harness, runner
+from evalkit import db, harness, runner
 
 ROOT = Path(__file__).resolve().parents[1]
 TURN = {"choices": [{"message": {"role": "assistant", "content": "", "tool_calls": [
@@ -135,12 +135,30 @@ def test_an_agent_task_whose_server_fails_is_an_error(what, turns, then, status,
     ("http 500: upstream gone", [1], "error", "server_down"),
     ("http 400: too long", [], "error", "request"),
     ("http 400: too long", [1], "ok", None),
-    ("error: <urlopen error [Errno 111] Connection refused>", [1], "error", "harness"),
+    ("error: <urlopen error [Errno 111] Connection refused>", [1], "error", "server_down"),
+    ("error: The read operation timed out", [1], "error", "timeout"),
+    ("error: list index out of range", [1], "error", "harness"),
 ])
 def test_a_record_without_a_watched_request(stop, results, status, kind):
     """The November records (tools/port_hard_coding.py) carry only the harness's own words for how a task ended."""
     row = runner.harness_row({"stop": stop, "results": results, "tokens": 100})
     assert (row["status"], row["error_kind"]) == (status, kind)
+
+
+def test_harness_texts_get_the_kind_the_migration_gives_them():
+    """One rule for an error known only as text (db.legacy_error_kind): the five live harness errors of
+    2026-12-15 are server_down in the migrated rows and in harness_row alike."""
+    text = "error: <urlopen error [Errno 111] Connection refused>"
+    assert db.legacy_error_kind(text) == "server_down"
+    assert runner.harness_row({"stop": text, "results": [1], "tokens": 5})["error_kind"] == "server_down"
+
+
+@pytest.mark.parametrize("failure", [runner.AnswerTimeout("timed out"), runner.ServerUnavailable("HTTP 500")])
+def test_a_harness_task_that_timed_out_after_working_is_an_error(failure):
+    """Its files are what the model left when the request failed, not its answer: it is run again."""
+    rec = {"stop": f"error: {failure}", "results": [1, 0], "tokens": 5000}
+    row = runner.harness_row(rec, failure)
+    assert (row["status"], row["error_kind"]) == ("error", failure.kind)
 
 
 def test_answer_error_leaves_bugs_alone():
