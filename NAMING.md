@@ -42,7 +42,17 @@ Answers imported from elsewhere go under the config that reproduces their setup 
 sampling), with what differed recorded in that config's `imported:` block; their rows are marked imported. Only when
 no such config exists: `<model>-imported-<yyyy-mm>`, described under `imported_configs` in `models.yaml`.
 
+## Studies
+
+`explore/<model>[-<question>].yaml`, named like a config but without the quant unless the study is about one:
+`qwen4-35b-a3b`, `qwen3.8-flash-next-expert-cache`. Checked by `evalkit lint` like configs (lowercase words joined by
+`-`, no history names). A study's groups are named for the size or quant they compare (`iq4xs`, `q4kxl`); an axis, an
+option and a level are named for what they change (`table`, `moe_cache`, `2g`). Quote a level named `on`, `off`,
+`yes`, `no` or a number: yaml turns it into true/false or a number, and lint rejects that.
+
 ## Graders
 
 Grader type names say where the grade comes from: `exact`, `python_tests`, `judge`, `human`,
 `original_grade` (copied from the harness that first produced the answer), `harness_cases`.
+Each type's options (`field`, `all`, `pattern`, `rubric`, ...) are listed in `GRADERS` in `evalkit/specs.py` and checked
+by `evalkit lint`.

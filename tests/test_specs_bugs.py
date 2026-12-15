@@ -1,7 +1,8 @@
-"""Recon bug #6: the queue's estimate for a planned study."""
+"""Recon bugs #6 and #11: the queue's estimate for a planned study, and a `contains` grader that lists nothing."""
 import yaml
 
-from evalkit import explore
+from evalkit import explore, lint
+from tests.test_lint import repo
 
 CATALOGUE = {
     "options": {
@@ -29,3 +30,8 @@ def test_consider_all_counts_the_options_it_stands_for_not_the_letters_of_the_wo
 def test_a_listed_option_counts_its_levels(tmp_path):
     root, study = study_root(tmp_path, ["a", "w"])
     assert explore.estimate_starts(study, {}, root) == (1 + 3 + 1 + explore.STAGE2_ESTIMATE) * 2 * 2
+
+
+def test_a_contains_grader_that_lists_nothing_is_a_lint_error(tmp_path):
+    root = repo(tmp_path, [{"id": "math.a", "prompt": "A?", "grader": {"type": "contains", "all": []}}], ["math.a"])
+    assert any("math.a" in e and "all" in e for e in lint.check(root))

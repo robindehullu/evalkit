@@ -2,6 +2,9 @@
 
 Common options:
   field: answer (default when the task uses answer_format: answer_line) | content
+
+The options each grader reads are checked when a task is linted (evalkit/specs.py GRADERS), so the functions below
+trust their spec: a spec that would make them fail (`contains` with nothing to look for) is rejected there.
 """
 import re
 from fractions import Fraction

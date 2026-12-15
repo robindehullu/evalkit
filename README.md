@@ -55,7 +55,7 @@ and the next run of their suites makes them again.
 
 1. **Write the base config.** Add the model to `models.yaml`, with its real `context_max` and `modalities` (they decide
    which questions are n/a, see below), and write one `configs/<name>.yaml` per size or quant (fields:
-   `evalkit/configs.py`; names: NAMING.md). Use a `type: llama-server` endpoint where possible: a study
+   `CONFIG` in `evalkit/specs.py`, what they mean: `evalkit/configs.py`; names: NAMING.md). Use a `type: llama-server` endpoint where possible: a study
    cannot start llama-swap (`openai`) or `command` configs. For those, set the context (step 2) and go to part 2.
 2. **Set the context window** (`-c`) as high as the model and the GPU allow, so it can run as many benchmark tasks
    as possible:
@@ -78,7 +78,7 @@ and the next run of their suites makes them again.
    description: "<model>: fastest way to run it here"
    groups:
      q8: {base: <config name>}
-   consider: all      # every option that does not change the weights or shorten the context
+   consider: all      # every option that does not change the weights or shorten the context, or a list of names
    rounds: 2
    ```
 
@@ -104,6 +104,30 @@ How studies work: DESIGN.md, "Exploration studies".
 2. Queue it: `python -m evalkit.runqueue add -s everything -c <name>`. Check the first answers in
    `data/logs/queue-item-<id>.log`, then VRAM with `nvidia-smi`.
 3. Grade the answers that wait for a judge (`evalkit judge status`).
+
+## Yaml files and `evalkit lint`
+
+Every task, suite, config and study file has a schema in `evalkit/specs.py`, written from what the code reads.
+`evalkit lint` checks all of them, plus the option catalogue `explore/options/llama-server.yaml`, and lists every
+problem at once:
+
+- **Unknown keys are errors**, with a "did you mean" when it looks like a typo (`rouns`, `feild`). A new key goes
+  into its schema in the same change that starts reading it.
+- **Types are checked.** yaml reads `off`, `on`, `yes`, `no` as true/false and `4g` next to `4` as text next to a
+  number: a flag value must be quoted (`--lazy-mode: "off"`) and an axis level named `on` too.
+- **Grader options** are checked per grader type: `contains` needs one non-empty `all` or `any` list, `regex` one
+  valid `pattern` or `patterns`, and so on.
+- **A study** lists `axes` (a grid) or `consider` (planned), never both. Its `reference`, `exclude` and groups must
+  name axes, levels, groups and base configs that exist (a base config must be a `llama-server` config). A planned
+  study may only `consider` options that are in the catalogue or in its own `options:`.
+- **An option's `when` and `sizes`** are small expressions over the facts the survey measures (listed in the
+  catalogue's header) and the study's `min_context` and `ram_budget_gib`: arithmetic, comparisons, `and`/`or`/`not`,
+  `ceil`, `floor`, `min`, `max`. A name that is not a fact is an error in lint and when the plan is made; the option
+  is never silently skipped as "its condition does not hold". When a fact is not known for a setup (no `-c` in the
+  base config, so no `context`), the plan says so for that option.
+
+`evalkit sync` and every run load the configs through the same check, so a broken config file stops them with its
+problems listed.
 
 ## Rules
 
