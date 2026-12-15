@@ -1,6 +1,7 @@
 """The rules the views own (evalkit/views.py), and the runner writing answer states into their own columns. Runs on
 the fixture history (tests/test_ledger_fixture.py) against a stub server: no GPU, no live database."""
 import json
+import sqlite3
 
 import pytest
 import yaml
@@ -36,7 +37,7 @@ def test_grading_states(history):
     g = dict(con.execute("SELECT sample_id, grading FROM fact_answer"))
     assert {s for s, x in g.items() if x == "awaiting_judge"} == {10, 13, 26, 42}
     assert {s for s, x in g.items() if x == "not_graded"} == {17, 32}   # speed suite (grade: false), grader none
-    assert {s for s, x in g.items() if x is None} == {8, 16, 30}        # errors
+    assert {s for s, x in g.items() if x is None} == {4, 6, 8, 9, 16, 30}   # errors, replaced, set aside
     assert set(g.values()) == {"graded", "awaiting_judge", "not_graded", None}
 
 
@@ -106,3 +107,19 @@ def test_a_rerun_supersedes_the_answers_it_replaces(history):
     assert (lb["answers"], lb["out_of_date"]) == (10, 0)
     spec = json.loads(con.execute("SELECT suite_spec FROM run WHERE id = ?", (new_run,)).fetchone()[0])
     assert sorted(spec["skipped"]) == ["long_context.doc", "vision.count"]
+
+
+def test_a_failed_insert_replaces_nothing(history):
+    """insert_replacing moves the out-of-date answer out of the counting slot before the new one goes in; when the
+    insert fails, that move is undone (it used to leave the answer replaced by itself)."""
+    _, con = history
+    from evalkit import structured
+    old = con.execute("SELECT * FROM sample WHERE id = 15").fetchone()   # alpha v3, math.old rep 2, old format
+    assert old["structured"] == "stale"
+    row = {k: old[k] for k in ("run_id", "task_version_id", "config_version_id", "params_hash", "params", "rep",
+                               "request", "started_at")}
+    with pytest.raises(sqlite3.IntegrityError):
+        structured.insert_replacing(con, {**row, "status": "ok", "run_id": None})   # NOT NULL fails the insert
+    assert con.execute("SELECT superseded_by FROM sample WHERE id = 15").fetchone()[0] is None
+    new = structured.insert_replacing(con, {**row, "status": "ok", "content": "ANSWER: 2"})
+    assert con.execute("SELECT superseded_by FROM sample WHERE id = 15").fetchone()[0] == new

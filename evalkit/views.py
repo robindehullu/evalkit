@@ -187,8 +187,8 @@ SELECT a.sample_id, a.run_id, r.suite, r.collection, r.suite_version_id, a.confi
        a.config_version, ci.model_id, a.imported, a.is_newest, a.counts, a.counts_all_versions, a.done, a.valid,
        a.state, a.outdated_task, a.outdated_config, a.outdated_format, a.na, a.na_kind,
        r.environment_id, a.task_version_id, a.task_id, t.category, a.rep, a.params_hash, a.status, a.error_kind,
-       s.error_detail, a.superseded_by, a.invalid_code, s.invalid_note, a.structured,
-       CASE WHEN a.status <> 'ok' THEN NULL
+       s.error_detail, a.superseded_by, s.superseded_note, a.invalid_code, s.invalid_note, a.structured,
+       CASE WHEN NOT a.valid THEN NULL
             WHEN COALESCE(json_extract(s.params, '$.grade'), 1) = 0
               OR NOT EXISTS (SELECT 1 FROM {SPEC_GRADERS.format(tv='tv')} j
                              WHERE {kind_sql("json_extract(j.value, '$.type')")} IS NOT NULL) THEN 'not_graded'

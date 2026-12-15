@@ -161,21 +161,29 @@ def stale_sample(con, tv_id, config_version_id, params_hash, rep):
 def insert_replacing(con, row: dict) -> int:
     """Insert a new answer. When it is ok it replaces (sample.superseded_by) the same answer by this config version
     in the answer format that is now out of date, and the same answer by an older, not imported version of the
-    config. Replaced answers keep their rows."""
-    old = None
-    if row.get("status") == "ok":
-        old = stale_sample(con, row["task_version_id"], row["config_version_id"], row["params_hash"], row["rep"])
-        if old:   # leave the unique slot of counting answers first: it points at itself until the new answer exists
-            con.execute("UPDATE sample SET superseded_by = id WHERE id=?", (old["id"],))
-    new = con.execute(f"INSERT INTO sample({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
-                      list(row.values())).lastrowid
-    if row.get("status") == "ok":
-        replaced = [r[0] for r in con.execute(
-            "SELECT sample_id FROM answer_state WHERE config_id = (SELECT config_id FROM config_version WHERE id = ?)"
-            " AND valid AND outdated_config AND task_version_id = ? AND params_hash = ? AND rep = ?",
-            (row["config_version_id"], row["task_version_id"], row["params_hash"], row["rep"]))]
-        replaced += [old["id"]] if old else []
-        con.executemany("UPDATE sample SET superseded_by=? WHERE id=?", [(new, i) for i in replaced])
+    config. Replaced answers keep their rows. All of it or nothing: a failed insert replaces nothing."""
+    con.commit()
+    con.execute("SAVEPOINT insert_replacing")
+    try:
+        old = None
+        if row.get("status") == "ok":
+            old = stale_sample(con, row["task_version_id"], row["config_version_id"], row["params_hash"], row["rep"])
+            if old:   # leave the unique slot of counting answers first: it points at itself until the new one exists
+                con.execute("UPDATE sample SET superseded_by = id WHERE id=?", (old["id"],))
+        new = con.execute(f"INSERT INTO sample({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                          list(row.values())).lastrowid
+        if row.get("status") == "ok":
+            replaced = [r[0] for r in con.execute(
+                "SELECT sample_id FROM answer_state WHERE config_id = (SELECT config_id FROM config_version"
+                " WHERE id = ?) AND valid AND outdated_config AND task_version_id = ? AND params_hash = ? AND rep = ?",
+                (row["config_version_id"], row["task_version_id"], row["params_hash"], row["rep"]))]
+            replaced += [old["id"]] if old else []
+            con.executemany("UPDATE sample SET superseded_by=? WHERE id=?", [(new, i) for i in replaced])
+    except BaseException:
+        con.execute("ROLLBACK TO insert_replacing")
+        con.execute("RELEASE insert_replacing")
+        raise
+    con.execute("RELEASE insert_replacing")
     con.commit()
     return new
 
