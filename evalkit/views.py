@@ -50,13 +50,14 @@ GROUPS = {None: None, "task": "f.task_id", "category": "f.category", "suite": "f
 
 def leaderboard_sql(by=None, all_versions=False) -> str:
     """Numbers per scope and config (and per `by`: task, category, suite or label) over the answers that count.
-    all_versions: also answers to older versions of a question (each version's newest), as `report --all-versions`."""
+    all_versions: also answers to older versions of a question (each version's newest), as `report --all-versions`.
+    It groups by the key's expression, not by the alias `key`: json_each has a column of that name."""
     key = GROUPS[by]
     counts = "f.counts_all_versions" if all_versions else "f.counts"
     label = " LEFT JOIN task_version ltv ON ltv.id = f.task_version_id LEFT JOIN json_each(ltv.labels) lab" \
         if by == "label" else ""
     return (f"SELECT f.scope, f.config_id, f.config, {key + ' AS key, ' if key else ''}{AGGREGATES}"
-            f" FROM scope_answer f{label} WHERE {counts} GROUP BY f.scope, f.config_id{', key' if key else ''}")
+            f" FROM scope_answer f{label} WHERE {counts} GROUP BY f.scope, f.config_id{', ' + key if key else ''}")
 
 
 VIEWS = {

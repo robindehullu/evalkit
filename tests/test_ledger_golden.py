@@ -245,3 +245,19 @@ def test_live_progress_matches_the_runner(dash):
         {"done": 11, "total": 14, "reused": 0, "stale": 0}
     todo = sorted((x["task_id"], x["rep"], x["status"]) for x in b["recent"] if x["status"] in ("pending", "running"))
     assert todo == [("knowledge.capital", 2, "running"), ("math.old", 2, "pending")]
+
+
+def test_report_by_label_counts_each_label_of_a_task(history, monkeypatch):
+    """A task with several labels counts under each of them; a task without labels under (none)."""
+    root, _, con = history
+    labels = {"math.add": ["arithmetic", "easy"], "math.mul": ["arithmetic"], "knowledge.capital": ["easy", "facts"]}
+    for tid, ls in labels.items():
+        f = root / "tasks" / tid.replace(".", "/") / "task.yaml"
+        spec = F.yaml.safe_load(f.read_text())
+        f.write_text(F.yaml.safe_dump({**spec, "labels": ls}))
+    tasks.sync(con, root)   # labels are not part of a task version: the same versions, relabelled
+    table, _ = report_table(con, root, monkeypatch, "core", by="label")
+    got = {k: v["samples"] for k, v in table.items() if k[0] == "alpha"}
+    # alpha: math.add 2 answers, math.mul 1, knowledge.capital 2, writing.essay 2, math.old 1
+    assert got == {("alpha", "arithmetic"): "3", ("alpha", "easy"): "4", ("alpha", "facts"): "2",
+                   ("alpha", "(none)"): "3"}
