@@ -8,7 +8,7 @@ import subprocess
 from pathlib import Path
 
 CODE_PATHS = ("evalkit", "harnesses", "servers", "pyproject.toml", "uv.lock")
-CHECKOUT = Path(__file__).resolve().parents[1]   # the code that runs, wherever EVALKIT_ROOT puts the data
+from .paths import CHECKOUT   # the code that runs, wherever EVALKIT_ROOT puts the data
 
 
 def _git(root: Path, *args) -> subprocess.CompletedProcess:

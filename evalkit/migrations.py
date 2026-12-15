@@ -97,6 +97,8 @@ def migrate(con, log=print) -> list[tuple[int, dict]]:
     (db.seed_codes) and the views (views.create_views), each only when it differs. A database already up to date
     is not written. Returns [(version, {what: rows changed})]."""
     from . import views
+    if db.schema_version(con) > LATEST:   # its views and codes are a newer code's: leave them
+        raise db.SchemaMismatch(db.db_path(con), db.schema_version(con), LATEST)
     steps = pending(con)
     if steps:
         refuse_while_running(con)
@@ -111,6 +113,7 @@ def migrate(con, log=print) -> list[tuple[int, dict]]:
             con.commit()
             con.execute("BEGIN IMMEDIATE")
             try:
+                refuse_while_running(con, s.version)
                 n = s.apply(con) or {}
                 stamp(con, s.version)
                 con.execute("COMMIT")
@@ -141,13 +144,16 @@ def migrated(path: Path, log=lambda *a: None):
 
 
 def status(path: Path) -> dict:
-    """{version, latest, pending: [(version, title)]} of the database at path, read-only; nothing is applied."""
+    """{version, latest, pending: [(version, title)]} of the database at path, read-only; nothing is applied. Codes
+    to add to a database at this code's schema are pending too, with version None."""
     if not path.exists():
         return {"version": 0, "latest": LATEST, "pending": [(s.version, s.title) for s in STEPS.values()]}
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     try:
-        return {"version": db.schema_version(con), "latest": LATEST,
-                "pending": [(s.version, s.title) for s in pending(con)]}
+        todo = [(s.version, s.title) for s in pending(con)]
+        if db.schema_version(con) == LATEST and db.codes_missing(con):
+            todo.append((None, f"add the codes {', '.join(db.codes_missing(con))}"))
+        return {"version": db.schema_version(con), "latest": LATEST, "pending": todo}
     finally:
         con.close()
 
@@ -335,11 +341,11 @@ def migrate_answer_state(con) -> dict:
     (UnfinishedRuns). Does nothing on a database already in the new shape. Returns {what: rows changed}."""
     if not answer_state_pending(con):
         return {}
-    refuse_while_running(con, 5)
     con.commit()
     n = {}
     con.execute("BEGIN IMMEDIATE")
     try:
+        refuse_while_running(con, 5)   # inside the write lock: no run can start between the check and the change
         con.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
         con.execute("CREATE TABLE IF NOT EXISTS invalid_reason (code TEXT PRIMARY KEY, meaning TEXT NOT NULL)")
         con.execute("CREATE TABLE IF NOT EXISTS error_kind (kind TEXT PRIMARY KEY, meaning TEXT NOT NULL)")

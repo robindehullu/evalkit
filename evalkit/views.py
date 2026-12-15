@@ -17,7 +17,7 @@ Dimensions: dim_model, dim_config, dim_config_version, dim_task, dim_task_versio
 """
 import json
 
-from . import db, graders, support
+from . import graders, support
 
 NA_WHY, NA_KIND = support.na_sql("cs", "tv")
 NEEDS = support.needs_sql("tv")
@@ -377,13 +377,14 @@ def temp_views(con):
         con.execute(f"CREATE TEMP VIEW IF NOT EXISTS {name} AS {sql}")
 
 
-HASH = db.sha(VIEWS)   # meta.views_hash: the views the file holds were made from this code
 
 
 def stored_current(con) -> bool:
-    """Are the views stored in the file the ones this code makes?"""
-    row = con.execute("SELECT value FROM main.meta WHERE key = 'views_hash'").fetchone()
-    return bool(row) and row[0] == HASH
+    """Are the views stored in the file the ones this code makes? Read from the file itself (sqlite_master), so a
+    view that other code rewrote, or a retired view still there, is not current."""
+    have = {r[0]: r[1] for r in con.execute("SELECT name, sql FROM main.sqlite_master WHERE type = 'view'")
+            if r[0] in VIEWS or r[0] in RETIRED}
+    return have == {name: f"CREATE VIEW {name} AS {sql}" for name, sql in VIEWS.items()}
 
 
 def create_views(con):
@@ -392,5 +393,4 @@ def create_views(con):
         con.execute(f"DROP VIEW IF EXISTS main.{name}")
     for name, sql in VIEWS.items():
         con.execute(f"CREATE VIEW main.{name} AS {sql}")
-    con.execute("INSERT OR REPLACE INTO main.meta VALUES ('views_hash', ?)", (HASH,))
     con.commit()

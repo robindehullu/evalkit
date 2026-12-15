@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from . import configs, suites, support, tasks
+from . import configs, db, suites, support, tasks
 from .db import config_hash, jdump, sha
 
 CATEGORY_TEXT = {
@@ -106,16 +106,14 @@ def sync_configs(con, root: Path, log=print):
     con.execute(f"DELETE FROM main.config_support WHERE name NOT IN ({','.join('?' * len(yamls))})", list(yamls))
     for name, c in yamls.items():
         set_config_support(con, name, c, models)
-        # which version is current: the one the yaml resolves to now. Answers of older versions are out of date
-        # (fact_answer.outdated_config); a version that has not run yet has no row, so then every older row is 0.
         try:
             h = config_hash(configs.resolve(con, c))
-        except (OSError, subprocess.CalledProcessError) as e:   # a model file is missing or cannot be read
+        # a file is missing or unreadable, or the server binary fails or hangs on --version
+        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
             log(f"sync: config {name}: {type(e).__name__}: {e}; its versions stay as they were")
             h = None
         if h:
-            con.execute("UPDATE config_version SET is_current = (hash = ?)"
-                        " WHERE config_id = (SELECT id FROM config WHERE name = ?)", (h, name))
+            db.set_current(con, name, h)
         con.execute("UPDATE config SET status=?, status_note=?, label=? WHERE name=?",
                     (c["status"], c.get("preferred") or c.get("archived") or c.get("test"),
                      configs.display_name(c, models), name))
@@ -170,12 +168,12 @@ def suite_version_id(con, s: dict, tv_ids: list[int]) -> int:
 def suite_version_preview(con, s: dict, tv_ids: list[int]) -> int:
     """The suite version a run would use (suite_version_id) without writing to the database, for a dry run: the
     stored one, or else one that exists on this connection only, in TEMP copies of suite_version and
-    suite_version_task (the views on a connection read temp objects first)."""
+    suite_version_task (the views on a connection read temp objects first), made once per connection."""
     row = con.execute("SELECT id FROM suite_version WHERE hash=?", (_suite_hash(s, tv_ids),)).fetchone()
     if row:
         return row["id"]
-    con.execute("CREATE TEMP TABLE suite_version AS SELECT * FROM main.suite_version")
-    con.execute("CREATE TEMP TABLE suite_version_task AS SELECT * FROM main.suite_version_task")
+    con.execute("CREATE TEMP TABLE IF NOT EXISTS suite_version AS SELECT * FROM main.suite_version")
+    con.execute("CREATE TEMP TABLE IF NOT EXISTS suite_version_task AS SELECT * FROM main.suite_version_task")
     sid = con.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM temp.suite_version").fetchone()[0]
     con.execute("INSERT INTO temp.suite_version(id, suite, version, hash, reps, params, params_hash, n_tasks,"
                 " created_at) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)",

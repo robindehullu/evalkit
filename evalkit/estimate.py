@@ -20,14 +20,13 @@ from __future__ import annotations
 import math
 import time
 from collections import defaultdict
-from pathlib import Path
 from statistics import mean, median
 
-from . import db, views
+from . import db, paths, views
 
 
-ROOT = Path(__file__).resolve().parents[1]
-DB = ROOT / "data" / "evalkit.sqlite"
+ROOT = paths.root()
+DB = paths.db_path()
 TTL = 20   # seconds the task list and the answer history are cached (the dashboard asks every 5 s)
 
 # every valid answer with a time (the views own which answers are valid)

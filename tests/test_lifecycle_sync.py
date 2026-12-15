@@ -205,3 +205,36 @@ def test_a_busy_port_blocks_the_candidate_without_matching_text(candidate, tmp_p
     monkeypatch.setattr(runner, "Server", server(TypeError("a bug")))
     with pytest.raises(TypeError):
         explore.run_candidate(con, tmp_path, {}, 1, 1, {"cold": False}, "c")
+
+
+def test_a_dry_run_of_a_config_that_resolves_to_a_new_version_runs_everything_again(synced):
+    root, con = synced
+
+    def dry():
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            runner.run(con, root, "core", "alpha", dry_run=True)
+        return out.getvalue()
+    assert " 0 reused" not in dry()   # alpha answered core in the fixture
+    edit_yaml(root / "configs" / "alpha.yaml", sampling={"temperature": 0.9})
+    out = dry()   # a sync is due: the database still marks the old version current
+    assert "a new version, stored when it runs" in out and " 0 reused" in out, out
+    sync.run(con, root, **QUIET)
+    assert " 0 reused" in dry()
+
+
+def test_a_server_binary_that_hangs_leaves_that_config_alone(synced, monkeypatch):
+    import subprocess
+    root, con = synced
+    real = configs.resolve
+
+    def resolve(con, cfg, store=True):
+        if cfg["name"] == "beta":
+            raise subprocess.TimeoutExpired(["llama-server", "--version"], 30)
+        return real(con, cfg, store)
+    monkeypatch.setattr(configs, "resolve", resolve)
+    before = con.execute("SELECT id, is_current FROM config_version ORDER BY id").fetchall()
+    lines = []
+    catalog.sync_configs(con, root, log=lines.append)
+    assert any("config beta: TimeoutExpired" in l for l in lines)
+    assert con.execute("SELECT id, is_current FROM config_version ORDER BY id").fetchall() == before

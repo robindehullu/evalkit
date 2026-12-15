@@ -43,13 +43,14 @@ import signal
 import subprocess
 import sys
 import time
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+from . import paths
+
+ROOT = paths.root()   # the data and repo files; the code and its .venv are paths.CHECKOUT
 QFILE = ROOT / "data" / "run-queue.json"
 LOCK = ROOT / "data" / "run-queue.lock"
 LOGDIR = ROOT / "data" / "logs"
-EVALKIT = ROOT / ".venv" / "bin" / "evalkit"
+EVALKIT = paths.CHECKOUT / ".venv" / "bin" / "evalkit"
 TMUX = "evalkit-queue"
 HELD_RC = 75   # `evalkit run` stopped between the suites of a collection because the queue was put on hold
 FINISHED = ("done", "failed", "cancelled", "interrupted")  # "paused" is not finished: it can be resumed
@@ -281,8 +282,9 @@ def start_worker():
     """Start the worker in tmux session evalkit-queue (it outlives the dashboard)."""
     if worker_alive(read()):
         return "already running"
-    py = ROOT / ".venv" / "bin" / "python"
-    subprocess.run(["tmux", "new-session", "-d", "-s", TMUX, "-c", str(ROOT), f"{py} -m evalkit.runqueue work"], check=True)
+    py = paths.CHECKOUT / ".venv" / "bin" / "python"
+    subprocess.run(["tmux", "new-session", "-d", "-s", TMUX, "-c", str(paths.CHECKOUT), "-e", f"EVALKIT_ROOT={ROOT}",
+                    f"{py} -m evalkit.runqueue work"], check=True)
     return "started"
 
 
@@ -339,7 +341,8 @@ def work(poll=3):
                          f"{' (resumed)' if nxt.get('starts') else ''}\n$ {' '.join(cmd)}\n")
                 lf.flush()
                 p = subprocess.Popen(cmd, cwd=ROOT, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                     start_new_session=True, env={**os.environ, "EVALKIT_QUEUE_FILE": str(QFILE)})
+                                     start_new_session=True,
+                                     env={**os.environ, "EVALKIT_ROOT": str(ROOT), "EVALKIT_QUEUE_FILE": str(QFILE)})
                 nxt.update(state="running", started=time.time(), pid=p.pid, starts=nxt.get("starts", 0) + 1, log=str(log.relative_to(ROOT) if log.is_relative_to(ROOT) else log))
                 print(f"{time.strftime('%T')} start #{nxt['id']} {nxt['suite']} {nxt['config']} (pid {p.pid})", flush=True)
         free_before = not busy

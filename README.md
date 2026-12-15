@@ -34,14 +34,16 @@ Three steps, each explicit:
   (`sqlite3 data/evalkit.sqlite ".backup data/evalkit-before-<what>-<date>.sqlite"`). It refuses while a run is
   unfinished. `evalkit migrate --status` shows the version and the pending steps and changes nothing. Every other
   command refuses a database whose schema is behind the code (and says to run `evalkit migrate`); a new database is
-  made by `evalkit migrate` too. After pulling code with a new step, migrate before the queue's next item and before
-  the dashboard reads again.
+  made by `evalkit migrate` too. `migrate` refuses a database newer than the code (update evalkit instead).
 - **`evalkit sync`** reads the repo (tasks, suites, configs, `models.yaml`, harnesses, the model files' and server
   binaries' dates) into the database: new task and suite versions, config info, answer-format states. It checks
   every file against its schema first (`evalkit/specs.py`) and writes nothing when one is broken. It remembers a
   fingerprint of what it read and does nothing when nothing changed; `--force` syncs anyway. `evalkit run` refuses
   to start while a sync is due; `evalkit run --sync` syncs first, and the run queue always runs items that way, so
   a queued run uses the files as they are when it starts (its log shows the sync).
+- **After merging new evalkit code** (ask first: the queue may be running): back up the database, run
+  `evalkit migrate`, run `evalkit sync` once, then restart the queue worker. A worker started on older code keeps
+  launching runs without `--sync`, and each of them fails while a sync is due.
 - **Reading changes nothing.** `lint`, `list`, `report`, `show`, `structured`, `judge status`/`export`/`preview`,
   `ui`, `grade --dry-run`, `run --dry-run`, `explore --report`/`--dry-run`/`--survey` and the time estimates open the
   database read-only. A dry run while a sync is due says so and shows the numbers as the database has them.

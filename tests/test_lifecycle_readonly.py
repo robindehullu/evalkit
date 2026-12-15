@@ -19,6 +19,7 @@ READ_ONLY = [
     ["run", "-s", "core", "-c", "alpha", "--dry-run"],
     ["run", "-s", "core", "-c", "alpha", "--dry-run", "--reps", "3"],   # a suite version the database does not have
     ["run", "-s", "both", "-c", "gamma", "--dry-run"],
+    ["run", "-s", "both", "-c", "alpha", "--dry-run", "--reps", "3"],   # two members need a new suite version
     ["grade", "--dry-run"],
     ["judge", "status"],
     ["explore", "grid", "--dry-run"],

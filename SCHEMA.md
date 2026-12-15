@@ -6,12 +6,12 @@ One SQLite file, `data/evalkit.sqlite`. Two layers:
    a correction is a new row. Dimension tables describe things and are refreshed by `evalkit sync` from the repo:
    `tasks/`, `suites/`, `configs/`, `models.yaml` (a run that is due a sync refuses to start).
 2. **Views** for querying: a star schema with one wide fact view per grain and one flat view per dimension.
-   `evalkit migrate` and `evalkit sync` store them when they differ from the code's (`meta.views_hash`); every
+   `evalkit migrate` and `evalkit sync` store them when the view SQL in the file differs from the code's; every
    connection also gets the code's views as temporary views, so a reader always sees the views of the code it runs.
 
 The schema has a number, `meta.schema_version`. `evalkit migrate` applies the numbered steps in
 `evalkit/migrations.py`; `db.SCHEMA` is the tables as of schema 5 and does not change, later changes are steps.
-Other `meta` keys: `sync_inputs` (the fingerprint of the repo files the last sync read, per part), `views_hash`, and
+Other `meta` keys: `sync_inputs` (the fingerprint of the repo files the last sync read, per part), and
 `hash_rules_v2`..`v4`, `config_versions` (when the schema 4 rehash and split ran).
 
 ## Star schema (query these)

@@ -476,7 +476,7 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     else:
         config_version_id = db.upsert_config_version(con, config_name, spec)
         version = con.execute("SELECT version FROM config_version WHERE id=?", (config_version_id,)).fetchone()[0]
-        if db.set_current_version(con, config_version_id):
+        if db.set_current(con, config_name, db.config_hash(spec)):
             print(f"note: config {config_name} resolves to v{version}, not the version the last sync found (a"
                   " server build or file the sync does not watch changed): its older answers are out of date now",
                   flush=True)
@@ -494,9 +494,14 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
         (config_name, *suite["task_ids"])).fetchall())
     asked = [t for t in suite["task_ids"] if t not in skipped]
     # all tasks of rep 1 first, so a partial run still covers every task once
-    todo = con.execute("SELECT rep, task_id, task_version_id, outdated_format FROM to_run"
-                       " WHERE suite_version_id = ? AND config = ? ORDER BY rep, task_id",
-                       (suite_version_id, config_name)).fetchall()
+    if config_version_id is None:   # a dry run of a version not stored yet: none of its answers exist
+        todo = con.execute("SELECT rep, task_id, task_version_id, 0 AS outdated_format FROM suite_version_slot"
+                           f" WHERE suite_version_id = ? AND task_id IN ({','.join('?' * len(asked))})"
+                           " ORDER BY rep, task_id", (suite_version_id, *asked)).fetchall()
+    else:
+        todo = con.execute("SELECT rep, task_id, task_version_id, outdated_format FROM to_run"
+                           " WHERE suite_version_id = ? AND config = ? ORDER BY rep, task_id",
+                           (suite_version_id, config_name)).fetchall()
     total = len(asked) * reps
     n_old = sum(1 for t in todo if t["outdated_format"])
     print(f"suite {suite_name}: {len(asked)} tasks x {reps} reps = {total} samples; "

@@ -209,3 +209,62 @@ def test_no_step_runs_while_a_run_is_unfinished(tmp_path, monkeypatch):
         migrations.migrated(path)
     monkeypatch.setenv(migrations.IGNORE_RUNS, "7")
     assert db.schema_version(migrations.migrated(path)) == 6
+
+
+def test_views_an_older_code_rewrote_are_stored_again(tmp_path):
+    path = tmp_path / "evalkit.sqlite"
+    migrations.migrated(path).close()
+    con = sqlite3.connect(path)   # code from before views_hash: rewrites a view on connect, leaves meta alone
+    con.execute("DROP VIEW fact_answer")
+    con.execute("CREATE VIEW fact_answer AS SELECT 1 AS older")
+    con.commit()
+    con.close()
+    con = db.open_raw(path)
+    migrations.migrate(con, **QUIET)
+    con.close()
+    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    assert "older" not in con.execute("SELECT sql FROM sqlite_master WHERE name = 'fact_answer'").fetchone()[0]
+    con.execute("SELECT COUNT(*) FROM fact_answer")
+    con.close()
+
+
+def test_migrate_refuses_a_database_newer_than_the_code(tmp_path):
+    path = tmp_path / "evalkit.sqlite"
+    migrations.migrated(path).close()
+    con = db.open_raw(path)
+    migrations.stamp(con, migrations.LATEST + 1)
+    con.execute("DROP VIEW fact_answer")
+    con.execute("CREATE VIEW fact_answer AS SELECT 1 AS newer")
+    con.commit()
+    with pytest.raises(db.SchemaMismatch, match="newer than this code"):
+        migrations.migrate(con, **QUIET)
+    assert "newer" in con.execute("SELECT sql FROM sqlite_master WHERE name = 'fact_answer'").fetchone()[0]
+    con.close()
+
+
+def test_missing_codes_say_to_migrate(tmp_path):
+    path = tmp_path / "evalkit.sqlite"
+    migrations.migrated(path).close()
+    con = sqlite3.connect(path)   # code that knows a kind this database lacks
+    con.execute("DELETE FROM error_kind WHERE kind = 'timeout'")
+    con.commit()
+    con.close()
+    with pytest.raises(db.SchemaMismatch, match="evalkit migrate") as e:
+        db.connect(path)
+    assert "newer" not in str(e.value) and "timeout" in str(e.value)
+    assert migrations.status(path)["pending"] == [(None, "add the codes timeout")]
+    migrations.migrated(path).close()
+    assert migrations.status(path)["pending"] == []
+
+
+def test_unfinished_runs_are_checked_inside_the_write_lock(tmp_path, monkeypatch):
+    _, path = build(tmp_path)   # schema 4: step 5 moves answer states
+    checked = []
+    real = migrations.refuse_while_running
+
+    def refuse(con, version=None):
+        checked.append((version, con.in_transaction))
+        real(con, version)
+    monkeypatch.setattr(migrations, "refuse_while_running", refuse)
+    migrations.migrated(path).close()
+    assert (5, True) in checked

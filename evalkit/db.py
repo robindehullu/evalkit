@@ -243,6 +243,20 @@ class SchemaMismatch(RuntimeError):
         super().__init__(msg)
 
 
+class CodesMissing(SchemaMismatch):
+    """The database is at this code's schema but lacks codes this code may write (error_kind, invalid_reason)."""
+
+    def __init__(self, path, have: int, missing: list[str]):
+        self.have, self.want, self.missing = have, have, missing
+        RuntimeError.__init__(self, f"{path} lacks the codes {', '.join(missing)} that this code may write: run"
+                                    " `evalkit migrate`")
+
+
+def db_path(con) -> str:
+    """The file of a connection's main database."""
+    return next(r[2] for r in con.execute("PRAGMA database_list") if r[1] == "main")
+
+
 def schema_version(con) -> int:
     """meta.schema_version, 0 for a database without one (new, or empty)."""
     if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").fetchone():
@@ -287,7 +301,7 @@ def connect(path: Path, readonly: bool = False) -> sqlite3.Connection:
         missing = codes_missing(con)
         if missing:
             con.close()
-            raise SchemaMismatch(path, have, want) from RuntimeError(f"codes not in the database yet: {missing}")
+            raise CodesMissing(path, have, missing)
     views.temp_views(con)
     return con
 
@@ -351,14 +365,14 @@ def upsert_config_version(con, name: str, spec: dict) -> int:
     return cur.lastrowid
 
 
-def set_current_version(con, config_version_id) -> bool:
-    """Make this version the current one of its config (what the yaml resolves to now: a run has just resolved it).
-    Returns whether another version was current until now. Answers of the config's other versions are out of date
-    (fact_answer.outdated_config)."""
-    other = con.execute("SELECT 1 FROM config_version WHERE config_id = (SELECT config_id FROM config_version"
-                        " WHERE id = ?) AND id <> ? AND is_current = 1", (config_version_id, config_version_id)).fetchone()
-    con.execute("UPDATE config_version SET is_current = (id = ?) WHERE config_id = (SELECT config_id FROM"
-                " config_version WHERE id = ?)", (config_version_id, config_version_id))
+def set_current(con, config_name: str, version_hash: str) -> bool:
+    """Which version of a config is current: the one whose hash is what the yaml resolves to now (config_hash), and
+    no other. A version that has not run yet has no row, so then none is current. Answers of the versions that are
+    not current are out of date (fact_answer.outdated_config). Returns whether another version was current."""
+    other = con.execute("SELECT 1 FROM config_version cv JOIN config c ON c.id = cv.config_id WHERE c.name = ?"
+                        " AND cv.is_current = 1 AND cv.hash <> ?", (config_name, version_hash)).fetchone()
+    con.execute("UPDATE config_version SET is_current = (hash = ?) WHERE config_id = (SELECT id FROM config"
+                " WHERE name = ?)", (version_hash, config_name))
     return bool(other)
 
 

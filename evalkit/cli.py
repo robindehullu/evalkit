@@ -8,12 +8,11 @@ import os
 import sys
 from pathlib import Path
 
-from . import configs, db, graders, migrations, report, runner, suites, sync, tasks, views
+from . import configs, db, graders, migrations, paths, report, runner, suites, sync, tasks, views
 
 
-def root() -> Path:
-    r = Path(os.environ.get("EVALKIT_ROOT", Path(__file__).resolve().parent.parent))
-    return r
+root = paths.root
+db_path = paths.db_path
 
 
 def datasette_argv(db_path: Path, port: int) -> list[str]:
@@ -22,10 +21,6 @@ def datasette_argv(db_path: Path, port: int) -> list[str]:
     ds = shutil.which("datasette") or str(Path(sys.executable).parent / "datasette")
     return [ds, "serve", str(db_path), "--host", "127.0.0.1", "--port", str(port),
             "--setting", "max_returned_rows", "5000"]
-
-
-def db_path() -> Path:
-    return root() / "data" / "evalkit.sqlite"
 
 
 def con_(write=False):
@@ -126,7 +121,7 @@ def command(a):
         if a.status:
             st = migrations.status(db_path())
             print(f"schema {st['version']}, this code: {st['latest']}; pending: "
-                  + (", ".join(f"{v} ({t})" for v, t in st["pending"]) or "nothing"))
+                  + (", ".join(f"{v} ({t})" if v else t for v, t in st["pending"]) or "nothing"))
             return
         con = db.open_raw(db_path())
         done = migrations.migrate(con)
