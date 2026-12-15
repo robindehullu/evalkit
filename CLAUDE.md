@@ -41,16 +41,18 @@ rule in the report, the dashboard, the runner or the estimate.
 
 | Rule | Owner |
 |---|---|
-| Which answers count (newest, out of date), the primary grade, pass and score | SQL views in `evalkit/views.py` (`fact_answer`, `fact_grade`) and `db.stale_sql` |
-| Which questions a config can't take (n/a), a config's context | `evalkit/support.py` |
+| Which answers count (valid, newest, out of date), the primary grade, pass and score, n/a answers, what is still to run, leaderboard numbers | SQL views in `evalkit/views.py` (`fact_answer`, `fact_grade`, `config_task_na`, `to_run`, `leaderboard`) |
+| Which questions a config can't take (n/a), a config's context | `evalkit/support.py` (`config_support` for the config, `na_sql` for the rule the views use) |
+| A grader's kind and pass rule | `evalkit/graders/__init__.py` (`KIND`, `PASS_RULE`) |
+| Why an answer failed | `runner.AnswerError` and its kinds (`db.ERROR_KINDS`), set where the request fails |
 | Suite and collection resolution | `evalkit/suites.py` (`members`, `resolve`) |
 | What a config yaml resolves to | `evalkit/configs.py` (`resolve`) |
-| What is still to run | `runner.run` |
 | Names | NAMING.md, checked by `evalkit/lint.py` |
 
-Known duplicates exist today: `report.primary_grades`, the scoring and `leaf_suites` in `dashboard/server.py`,
-`dashboard live()` copying the runner's "to run" rule, and `catalog.py` reading context differently from
-`support.py`. Don't add to them. When you touch one, move it onto the owner and delete the copy.
+Known duplicates exist today: `graders.grade_sample`, `graders.pending`, `graders.pending_all`, `cc_judge.py` and
+`cli.all_samples` choose the answers to grade by `sample.status = 'ok'` instead of `answer_state.valid`, so they also
+grade replaced and set-aside answers. Don't add to them. When you touch one, move it onto the owner and delete the
+copy.
 
 ## Code rules
 

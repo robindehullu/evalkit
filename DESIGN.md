@@ -25,7 +25,7 @@ Everything lands in one SQLite database, so results can be queried, compared, re
 | Config | `configs/<name>.yaml` | name; **fingerprint = hash of the resolved spec** (incl. file hashes, server version) |
 | Environment | captured at run time | hash of the hardware/software snapshot |
 | Run | one `evalkit run` invocation | id |
-| Sample | one model answer | `(task_version, config, params_hash, rep)` - unique for successful samples |
+| Sample | one model answer | `(task_version, config version, params_hash, rep)` - unique among valid answers |
 | Grade | one score for one sample by one grader | `(sample, grader, grader_version)`; regrades add rows |
 
 ### Task versions
@@ -52,7 +52,10 @@ The fingerprint includes sha256 of every `.gguf` referenced (cached; known hashe
 ### Graders
 Graders are registered Python classes; `grader_version` = hash of the grader's source (plus, for the judge, the
 judge model, effort, prompt template and schema). A grade row stores score (0..1), passed (bool), details (JSON),
-and for judges the raw judge response, token usage and cost.
+and for judges the raw judge response, token usage and cost. Each grader has a kind and a pass rule
+(`graders.KIND`, `graders.PASS_RULE`): automatic graders pass at a full score, a human grade at half, a judge or an
+imported grade by its own verdict. The views apply the rule, so the stored `passed` of an automatic grader is not
+what the leaderboards read.
 
 - `exact`, `numeric`, `regex`, `contains`: deterministic, run automatically after generation.
 - `python_tests`: extracts the last ```python block, runs the task's `tests.py` against it under resource limits and an
@@ -108,9 +111,26 @@ config version). A study is one queue item (`runqueue add -e <name>`), resumes w
 candidates when the queue is put on hold. Details: `evalkit/explore.py`.
 
 ## Database
-See `evalkit/db.py` for the schema. Main views:
-- `v_grade_latest`: newest grade per (sample, grader name).
-- `v_sample`: sample + task + config + latest grade, one row per sample - what reports and the frontend read.
+See `evalkit/db.py` for the tables and SCHEMA.md for the tables and views.
+
+### What counts, and why
+Which answers count, the primary grade, pass, n/a and what is still to run are SQL views (`evalkit/views.py`);
+`evalkit report`, the dashboard, the runner and the time estimate read them and only format. One definition means
+the report, the leaderboard and the runner cannot disagree about a number. SCHEMA.md ("What counts") has the exact
+definitions; the reasons:
+
+- Results are append-only, so an answer's state is a column, never an edit of the answer: a rerun that replaces an
+  answer points the old row at the new one (`superseded_by`), an answer made under a bug is set aside with a code
+  (`invalid_code`), and a failed request keeps `status = error` with its `error_kind`, which the runner sets where
+  the request failed (a named exception), not by reading the message afterwards.
+- An answer to an older version of a question does not count: the question changed, so the answer may be wrong
+  for it. An answer from an older setup of the config, or made before its answer format was enforced, keeps
+  counting until a rerun replaces it: the model and the question are the same, and dropping it would leave holes
+  in the leaderboard until the rerun has run. The report shows how many such answers each row holds (out of date).
+- A question a config cannot take (no vision, a prompt larger than its context: `evalkit/support.py`) is n/a: not
+  asked, not in its score, and not counted against it.
+- A collection counts each (question version, params, rep) once, under its first member suite that asks it, so a
+  question two member suites share is not counted twice.
 
 ## Commands
 ```

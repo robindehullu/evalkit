@@ -29,27 +29,47 @@ erDiagram
 
 | View | Grain | Holds |
 |---|---|---|
-| `fact_answer` | one model answer (a sample) | ids of every dimension, `imported`, `is_newest`, status, tokens, tok/s, wall time, draft acceptance, VRAM/RSS/RAM peaks, CPU %, GPU power avg/peak, GPU energy (J) and J/token, GPU temp peak, GPU util and clock, the primary grade (score, passed, grader), answer text and reasoning |
-| `fact_grade` | one grade | sample, grader + version, judge model, score, passed, details, `is_latest` |
-| `fact_run` | one run | suite version, config and config version, environment, duration, load time, samples (`samples_ok` still counted, `samples_replaced` superseded/invalid, `samples_failed` error), tokens, energy, VRAM peak |
+| `fact_answer` | one model answer (a sample) | ids of every dimension, `imported`, the answer's state and what counts (see [What counts](#what-counts)): `state`, `valid`, `is_newest`, `counts`, `counts_all_versions`, `done`, `outdated_task`, `outdated_config`, `outdated_format`, `na` (why it is n/a) and `na_kind`, `grading`; status, `error_kind`, `error_detail`, `superseded_by`, `invalid_code`, `invalid_note`; tokens, tok/s, wall time, draft acceptance, VRAM/RSS/RAM peaks, CPU %, GPU power avg/peak, GPU energy (J) and J/token, GPU temp peak, GPU util and clock, the primary grade (score, passed, grader), answer text and reasoning |
+| `fact_grade` | one grade | sample, grader + version, judge model, score, passed (by the grader's pass rule), details, `is_latest` |
+| `fact_run` | one run | suite version, config and config version (and how many versions the config has), environment, duration, load time, samples (`samples_ok` still valid, `samples_replaced` superseded or invalid, `samples_failed` error), tokens, energy, VRAM peak, mean score of its answers, time of its last answer |
 | `dim_model` | model | family, developer (+ country), architecture, total/active params, context, modalities, license |
-| `dim_config` | config (one per `configs/<name>.yaml`) | current version, number of versions, display label (its model variant), status (preferred / archived / test / active) and its note, and the current version's model, quant, variant, engine + build, context |
+| `dim_config` | config (one per `configs/<name>.yaml`) | current version, number of versions, display label (its model variant), status (preferred / archived / test / active) and its note, the current version's model, quant, variant, engine + build, context, and what it can take (`vision`, `support_context`, from `config_support`) |
 | `dim_config_version` | one exact setup of a config (v1, v2 ...) | config, version, is_current, model, quant, variant, engine + build, context, sampling, argv, imported or not |
-| `dim_task` / `dim_task_version` | question / one version of it | category, title, old name (`aka`), prompt, reference answer, grader spec, harness |
+| `dim_task` / `dim_task_version` | question / one version of it | category, title, old name (`aka`), prompt, reference answer, grader spec, harness; what it needs (`needs_vision`, `needs_context` in tokens, `long_context`) and `gradable` (a grader that grades) |
 | `dim_suite_version` | exact question set | suite, version, description, reps, generation params, number of questions |
 | `dim_collection` | collection member | collection, position, member suite and its current version |
+| `dim_scope_member` | member of a scope | a scope is a suite (its own only member) or a collection (its member suites, in order); kind, position, suite, its current version |
 | `dim_environment` | machine state | host, kernel, CPU, RAM, GPU, driver, power limit, CUDA |
-| `dim_grader` | grader version | grader kind: automatic, llm, human, imported |
+| `dim_grader` | grader version | grader kind (automatic, judge, human, imported: `graders.KIND`), pass rule (`graders.PASS_RULE`) |
 | `dim_date` | day | week, month |
 
-The primary grade in `fact_answer` is the first grader in the task's spec that has a grade (latest version),
-the same rule `evalkit report` uses.
+The primary grade in `fact_answer` (view `v_primary_grade`) is the first grader in the task's spec that has a grade
+(latest version); none in a suite that does not grade (`grade: false`). `passed` follows the grader's pass rule:
+`full_score` (score ≥ 1, the automatic graders), `half_score` (score ≥ 0.5, human) or `verdict` (the stored
+verdict: judge, imported original grade).
+
+Views that the report, the dashboard, the runner and the estimate read (each rule is defined only here):
+
+| View | One row per | Holds |
+|---|---|---|
+| `answer_state` | answer | the state columns of `fact_answer` without the measurements (cheap to join) |
+| `config_task_na` | config × current question it cannot take | why (`na`: "no vision", "prompt does not fit in its 8k context") and `na_kind` (vision, long_context); rule in `support.na_sql` |
+| `config_na_kind` | config × kind of question it cannot take | kind and why |
+| `suite_version_slot` | suite version × question version × rep | params hash, whether the suite grades |
+| `to_run` | suite version × config × slot still to run | the slots of the questions the config can take that have no `done` answer; `outdated_format` when an answer counts but is rerun with the enforced answer format |
+| `scope_slot` | scope × slot | each (question version, params, rep) once per scope, under the first member suite that asks it |
+| `scope_expected` | scope × config | answers it can give in the scope (`expected`) and its questions |
+| `scope_answer` | scope × answer in one of its slots | the scope, the member suite that asks it (`scope_suite`) and every `fact_answer` column |
+| `leaderboard`, `leaderboard_task`, `leaderboard_category` | scope × config (× task / category) | over the answers that count: answers, graded, score, pass, tok/s, wall, tokens, VRAM, energy, draft acceptance, out of date, imported; `leaderboard` also `expected` (`views.leaderboard_sql` gives other groupings: suite, label, all versions) |
+| `leaderboard_task_mean` | scope × task | the mean over configs of each config's score (how hard the question is) |
+| `benchmark_item`, `benchmark_score`, `benchmark_config`, `benchmark_coverage` | gradable question × params (× config, × suite) | the dashboard's combined view: items from every graded suite, each config's mean score and graded reps, its speed, and the share of its askable answers that are graded |
 
 ## Tables (normalized)
 
 | Table | What |
 |---|---|
-| `sample` | every answer: request, raw response, answer, reasoning, timings, resource measurements, `extra` (harness records) |
+| `sample` | every answer: request, raw response, answer, reasoning, timings, resource measurements, `extra` (harness records); `status` ok (the server replied) or error, `error_kind` (server_down, timeout, token_limit, harness, request: `db.ERROR_KINDS`, checked) and `error_detail` (the message, for people); `superseded_by` (the answer that replaced it), `invalid_code` (why it is set aside, `invalid_reason`) and `invalid_note`; `structured` (answer-format state, `evalkit/structured.py`) |
+| `invalid_reason` | the codes an answer can be set aside with, and what each means |
 | `grade` | every grade (deterministic, judge, human, imported original) with its grader version |
 | `run` | one `evalkit run` of one plain suite (or an import): suite, `suite_version_id`, `collection` (when started through one), config, environment, argv, git commit; `evalkit_dirty` 1 when evalkit's code had uncommitted changes (NULL: not recorded, before 2026-12-15) and `evalkit_diff_sha`, a hash of those changes (`evalkit/code_state.py`) |
 | `task_version` | a question's full content at one version (all files, prompt, reference answer); hash = content without names |
@@ -57,6 +77,7 @@ the same rule `evalkit report` uses.
 | `suite`, `suite_version`, `suite_version_task` | a suite (`kind` suite or collection), each exact set of question versions + params it has had, and the link to those questions |
 | `suite_member` | the member suites of each collection, in order |
 | `config` | one config: its name (the yaml file) |
+| `config_support` | per config yaml (also configs that never ran): what it can take, from `support.config_support`: `vision`, `context` (tokens). Refreshed by every sync |
 | `config_version`, `config_version_info` | one exact setup of a config: version number, resolved spec (incl. model file hashes, server build, argv), hash, is_current; and what it is (model, quant, variant, engine, imported) |
 | `model`, `developer` | from `models.yaml` |
 | `environment` | hardware/OS/driver snapshot per run |
@@ -81,11 +102,30 @@ Exploration studies (`evalkit/explore.py`) have tables of their own, outside the
   in the order they first ran (imported answers are versions too, `imported = 1`). Changing the yaml (args, files,
   server build) makes the next version on its first run; answers and runs point at the version that made them
   (`config_version_id`). Every sync and run start sets `config_version.is_current` = 1 on the version the yaml
-  resolves to now. `fact_answer.is_newest` marks the newest ok answer per config, question version, params and rep;
-  leaderboards and `evalkit report` count only those. Ok answers of an older, non-imported version have
-  `fact_answer.stale` = 1, like answers whose answer format is now enforced (`structured = stale`): they keep
-  counting until a rerun replaces them, then their status becomes `superseded`. Until 2026-12-14 (schema 4) each
-  setup was its own `config` row; `db.split_config_versions` converted that, keeping the ids as version ids.
+  resolves to now. Until 2026-12-14 (schema 4) each setup was its own `config` row; `db.split_config_versions`
+  converted that, keeping the ids as version ids.
+- Answer states: until schema 5 a replaced answer had status `superseded` (the replacing answer named in the text
+  of `sample.error`), a set-aside one status `invalid` (its reason in that text), and errors only text.
+  `db.migrate_answer_state` moved them into `superseded_by`, `invalid_code` + `invalid_note` and `error_kind`.
+
+## What counts
+
+Defined once, in the views (`evalkit/views.py`); DESIGN.md says why.
+
+- `valid`: the server replied (status ok), no later answer replaced it (`superseded_by` NULL) and it is not set
+  aside (`invalid_code` NULL).
+- `is_newest`: the newest valid answer per config, question version, params and rep (a config holds answers of
+  several versions: imported rows, older setups).
+- Out of date: `outdated_task` (an older version of the question), `outdated_config` (an older, non-imported
+  version of the config), `outdated_format` (made before its answer format was enforced, `structured = stale`).
+- `na`: the config cannot take the question (`config_task_na`).
+- `counts` = valid, newest, not `outdated_task`, not n/a. Leaderboards and `evalkit report` count only these; an
+  answer out of date by its config or answer format keeps counting until a rerun replaces it. `counts_all_versions`
+  drops the `outdated_task` condition (`report --all-versions`).
+- `done` (the runner reuses it): valid, current question version, not `outdated_format`, made by the config's
+  current, non-imported version. `to_run` = a suite version's slots × config, minus n/a, minus `done`.
+- `grading`: graded, awaiting_judge, awaiting_human (that grader of its task has not graded it), awaiting_grader (no
+  grade yet), not_graded (its suite does not grade or its task has no grader); NULL for errors.
 
 ## Example queries
 
@@ -101,11 +141,15 @@ JOIN dim_task_version t ON t.task_version_id = x.task_version_id WHERE s.name = 
 SELECT m.model, f.category, COUNT(*) answers, ROUND(AVG(f.score), 3) score, ROUND(AVG(f.gen_tps)) tok_s,
        ROUND(AVG(f.gpu_joule_per_token), 2) j_per_tok
 FROM fact_answer f JOIN dim_model m USING (model_id)
-WHERE f.suite = 'core-skills' AND f.status = 'ok' GROUP BY 1, 2 ORDER BY 2, 3 DESC;
+WHERE f.suite = 'core-skills' AND f.counts GROUP BY 1, 2 ORDER BY 2, 3 DESC;
 
 -- answers still waiting for an LLM judge
-SELECT f.sample_id, f.task_id, f.config FROM fact_answer f JOIN dim_task_version t USING (task_version_id)
-WHERE f.status = 'ok' AND f.score IS NULL AND t.grader_spec LIKE '%judge%';
+SELECT sample_id, task_id, config FROM fact_answer WHERE valid AND grading = 'awaiting_judge';
+
+-- the leaderboard of a suite or collection, and what a config still has to run in it
+SELECT config, answers, expected, score, pass FROM leaderboard WHERE scope = 'core-skills' ORDER BY score DESC;
+SELECT t.suite, t.task_id, t.rep FROM to_run t JOIN dim_scope_member m ON m.suite_version_id = t.suite_version_id
+WHERE m.scope = 'core-skills' AND t.config = 'qwen3.8-27b-q4km-mtp-llamaswap';
 ```
 
 Reading it from elsewhere: `sqlite3 data/evalkit.sqlite`, pandas (`pd.read_sql("SELECT * FROM fact_answer", con)`),

@@ -175,8 +175,8 @@ Every answer on such a task has a state in `sample.structured`: `enforced`, `con
 already in the right format, so the grammar would not have changed it), `capped` (cut off by the token limit, which
 the grammar would not have changed either), `unenforced` (config cannot enforce) or **`stale`** (made before
 enforcement and breaks the format). Stale answers still count until replaced, and `evalkit report` shows how many are
-in each row. Any run of a suite that contains a stale answer reruns it with the grammar; the old answer stays in the
-database with status `superseded`. `evalkit structured` lists the stale answers and the rerun time; the collection
+in each row (out of date). Any run of a suite that contains a stale answer reruns it with the grammar; the old answer
+stays in the database, pointing at the answer that replaced it (`sample.superseded_by`). `evalkit structured` lists the stale answers and the rerun time; the collection
 `exact-answers` holds every constrained task, so `evalkit run -s exact-answers -c <config>` reruns exactly a config's
 stale answers. Details: `evalkit/structured.py`.
 
