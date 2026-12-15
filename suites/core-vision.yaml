@@ -1,4 +1,10 @@
-description: "core-skills block: 4 questions about generated images (needs a vision model)"
-select: {labels_all: [core-skills, vision]}
+description: 'core-skills block: 4 questions about generated images (needs a vision model)'
+tasks:
+- vision.count_red_squares
+- vision.grid_cell_colour
+- vision.read_written_number
+- vision.tallest_bar_colour
 reps: 2
-params: {max_tokens: 32768, seed: 1000}
+params:
+  max_tokens: 32768
+  seed: 1000

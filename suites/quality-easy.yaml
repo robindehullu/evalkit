@@ -1,12 +1,10 @@
-description: pipeline-check + the easy own quality tasks, 2 reps
+description: The easy quality tasks, pipeline-check's three among them, 2 reps
 aka: quick
-include:
-- pipeline-check
-select:
-  difficulty:
-  - easy
-  labels_any:
-  - quality
+tasks:
+- coding.iso8601_duration_parser
+- math.chinese_remainder
+- math.divisible_3_or_5_not_7
+- writing.explain_fridge_to_teen
 reps: 2
 params:
   max_tokens: 16384

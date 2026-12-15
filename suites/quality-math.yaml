@@ -1,4 +1,9 @@
-description: "quality block: the own math tasks with ANSWER lines (same params as quality-all, so answers are shared)"
-select: {labels_all: [quality, math]}
+description: 'quality block: the math questions of quality-all, with its params (so answers are shared)'
+tasks:
+- math.banana_no_adjacent_a
+- math.chinese_remainder
+- math.divisible_3_or_5_not_7
 reps: 3
-params: {max_tokens: 16384, seed: 42}
+params:
+  max_tokens: 16384
+  seed: 42

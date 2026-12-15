@@ -1,4 +1,9 @@
-description: "core-skills block: 3 logic, time and letter-counting puzzles"
-select: {labels_all: [core-skills, reasoning]}
+description: 'core-skills block: 3 logic, time and letter-counting puzzles'
+tasks:
+- reasoning.count_letter_r
+- reasoning.race_order_puzzle
+- reasoning.train_arrival_across_timezone
 reps: 2
-params: {max_tokens: 32768, seed: 1000}
+params:
+  max_tokens: 32768
+  seed: 1000

@@ -1,14 +1,9 @@
 id: vision.count_red_squares
 title: Count red squares in a 5x5 grid
 labels:
-- core-skills
 - vision
-prompt: 'This image is a 5 by 5 grid of coloured squares. How many squares are red?
-
-
-  Think it through, then end your reply with a final line in exactly this form:
-
-  ANSWER: <value>'
+answer_format: answer_line
+prompt: 'This image is a 5 by 5 grid of coloured squares. How many squares are red?'
 image: image.png
 golden: 13
 grader:

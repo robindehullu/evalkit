@@ -1,14 +1,9 @@
 id: math.factorial_trailing_zeros_base12
 title: Trailing zeros of 1000! in base 12
 labels:
-- core-skills
 - math
-prompt: 'How many trailing zeros does 1000! have when written in base 12?
-
-
-  Think it through, then end your reply with a final line in exactly this form:
-
-  ANSWER: <value>'
+answer_format: answer_line
+prompt: 'How many trailing zeros does 1000! have when written in base 12?'
 golden: 497
 grader:
   type: exact

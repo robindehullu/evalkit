@@ -2,7 +2,6 @@ id: coding.csv_line_parser
 title: Split a CSV line without the csv module
 labels:
 - coding
-- core-skills
 - python
 prompt: 'Write a function parse_csv_line(line) that splits one CSV line into a list of strings without using the
   csv module. Fields are comma-separated. A field may be wrapped in double quotes, in which case it may contain

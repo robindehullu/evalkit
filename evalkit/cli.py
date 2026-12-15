@@ -186,7 +186,7 @@ def main(argv=None):
             s, tv = graders._load(con, sid)
             if a.task and tv["task_id"] != a.task:
                 continue
-            if not any(g["type"] == "human" for g in graders.specs_of(tv)):
+            if not any(g["type"] == "human" for g in graders.specs_of(tv, s)):
                 continue
             if con.execute("SELECT 1 FROM grade WHERE sample_id=? AND grader='human'", (sid,)).fetchone():
                 continue

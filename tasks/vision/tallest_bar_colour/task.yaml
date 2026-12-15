@@ -1,15 +1,10 @@
 id: vision.tallest_bar_colour
 title: Colour of the tallest bar in an unlabelled chart
 labels:
-- core-skills
 - vision
+answer_format: answer_line
 prompt: 'This image is a bar chart with coloured bars and no labels. What colour is the tallest bar? Answer with
-  one colour word.
-
-
-  Think it through, then end your reply with a final line in exactly this form:
-
-  ANSWER: <value>'
+  one colour word.'
 image: image.png
 golden: green
 grader:

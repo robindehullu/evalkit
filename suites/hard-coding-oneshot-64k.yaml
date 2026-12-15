@@ -1,5 +1,13 @@
-description: "The 3 single-shot tasks of hard-coding-32k with 64K-token replies (the November round 2 rerun, run64k.py)"
+description: The 3 single-shot tasks of hard-coding-32k with 64K-token replies (the November round 2 rerun)
 aka: round2-single64k
-select: {ids: [hard_coding.regex_engine_without_re, hard_coding.strict_json_parser_without_json, hard_coding.domino_tilings_huge_n]}
+tasks:
+- hard_coding.domino_tilings_huge_n
+- hard_coding.regex_engine_without_re
+- hard_coding.strict_json_parser_without_json
 reps: 2
-params: {max_tokens: 64000, seed: 2000, seed_step: 100, harness_overrides: {MAX_TOKENS: 64000}}
+params:
+  max_tokens: 64000
+  seed: 2000
+  seed_step: 100
+  harness_overrides:
+    MAX_TOKENS: 64000

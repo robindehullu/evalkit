@@ -1,4 +1,14 @@
-description: "core-skills block: 8 short Python functions checked by tests"
-select: {labels_all: [core-skills, coding]}
+description: 'core-skills block: 8 short Python functions checked by tests'
+tasks:
+- coding.csv_line_parser
+- coding.integer_expression_evaluator
+- coding.longest_valid_parentheses
+- coding.lru_cache_with_ttl
+- coding.minimum_window_substring
+- coding.semver_compare
+- coding.topological_sort_smallest_first
+- coding.word_wrap
 reps: 2
-params: {max_tokens: 32768, seed: 1000}
+params:
+  max_tokens: 32768
+  seed: 1000

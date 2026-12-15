@@ -78,7 +78,7 @@ def pending(con, sample_ids, load, specs_of, model, root, regrade=False):
         s, tv = load(con, sid)
         if s["status"] != "ok":
             continue
-        for gspec in specs_of(tv):
+        for gspec in specs_of(tv, s):
             if gspec["type"] != "judge":
                 continue
             ver = version(gspec, model, root)

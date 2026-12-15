@@ -2,8 +2,6 @@ id: long_context.contract_recall_1000_clauses
 title: Answer 4 questions from a 1000-clause contract, with amendments
 aka: h2h2:l_contract
 labels:
-- hard-coding
-- hard-coding-32k-set
 - long_context
 description: Runs unchanged in harnesses/h2h/h2h2.py (see PATCHES.md); the prompt file is for reading and judging
   only, the harness builds the real conversation.

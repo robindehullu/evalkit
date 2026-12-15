@@ -1,14 +1,9 @@
 id: math.divisible_3_or_5_not_7
 title: Count 1..10000 divisible by 3 or 5, not 7
 labels:
-- core-skills
 - math
-prompt: 'How many integers from 1 to 10000 inclusive are divisible by 3 or by 5, but not by 7?
-
-
-  Think it through, then end your reply with a final line in exactly this form:
-
-  ANSWER: <value>'
+answer_format: answer_line
+prompt: 'How many integers from 1 to 10000 inclusive are divisible by 3 or by 5, but not by 7?'
 golden: 4001
 grader:
   type: exact

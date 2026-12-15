@@ -4,7 +4,6 @@ labels:
 - dutch
 - history
 - knowledge
-- quality
 difficulty: medium
 prompt: Beschrijf in het Nederlands de geschiedenis van de stad Gent in ongeveer 250 woorden.
 grader:

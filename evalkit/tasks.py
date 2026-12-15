@@ -1,9 +1,13 @@
 """Task folders -> versioned rows in task_version.
 
-A task is a folder containing task.yaml (and any extra files: golden.py, tests.py, fixtures).
-The version hash covers every file in the folder, so editing a test, the golden script or the
-prompt all create a new version. Naming metadata (id, title, labels, difficulty, description, aka) is left out
-of the hash: renaming or relabelling a task keeps its version and all its results (see NAMING.md).
+A task is one question: a folder containing task.yaml (and any extra files: golden.py, tests.py, fixtures).
+Suites list the tasks they run; a task says nothing about the suites it is in.
+
+The version hash covers the prompt as the model receives it and every other file in the folder, so editing a test,
+the golden script or the question creates a new version. How the prompt is written down is not part of it: inline
+or in prompt_file, with the ANSWER line spelled out or asked for by `answer_format: answer_line`. Naming metadata
+(id, title, labels, difficulty, description, aka) is left out too: renaming or relabelling a task keeps its version
+and all its results (see NAMING.md). A task whose folder is deleted is retired: none of its versions is current.
 """
 import json
 import subprocess
@@ -24,8 +28,29 @@ META = ("id", "title", "labels", "difficulty", "description", "aka")
 # grades go stale. (The type stays so two tasks with one prompt but different kinds of grading stay apart.)
 
 
+PROMPT_KEYS = ("prompt", "prompt_file", "answer_format")   # replaced by the rendered prompt in the hash
+REQUIRED = ("id", "grader")
+
+
+class TaskError(Exception):
+    pass
+
+
+def render_prompt(spec: dict, read) -> str:
+    """The prompt as the model receives it. read(name) returns the text of a file in the task folder."""
+    if "prompt" in spec:
+        prompt = spec["prompt"]
+    elif "prompt_file" in spec:
+        prompt = read(spec["prompt_file"])
+    else:
+        raise TaskError("task.yaml needs 'prompt' or 'prompt_file'")
+    if spec.get("answer_format") == "answer_line":
+        prompt = prompt.rstrip() + ANSWER_SUFFIX
+    return prompt
+
+
 def _hashed_spec(spec: dict) -> dict:
-    out = {k: v for k, v in spec.items() if k not in META}
+    out = {k: v for k, v in spec.items() if k not in META + PROMPT_KEYS}
     if "grader" in out:
         g = out["grader"]
         out["grader"] = [x.get("type") for x in (g if isinstance(g, list) else [g])]
@@ -33,17 +58,17 @@ def _hashed_spec(spec: dict) -> dict:
 
 
 def content_hash(files: dict) -> str:
-    """Hash of a task's content: all files, with task.yaml reduced to what shapes the answers (no names, only the grader types)."""
+    """Hash of a task's content: the rendered prompt, task.yaml reduced to what shapes the answers (no names, only
+    the grader types) and every other file."""
     f = dict(files)
     if "task.yaml" in f:
         spec = yaml.safe_load(f["task.yaml"]) or {}
-        f["task.yaml"] = jdump(_hashed_spec(spec))
+        hashed = _hashed_spec(spec)
+        if "prompt" in spec or spec.get("prompt_file") in f:
+            hashed["prompt"] = render_prompt(spec, f.__getitem__)
+            f.pop(spec.get("prompt_file"), None)
+        f["task.yaml"] = jdump(hashed)
     return sha(jdump(f))
-REQUIRED = ("id", "grader")
-
-
-class TaskError(Exception):
-    pass
 
 
 def _files(folder: Path) -> dict:
@@ -80,14 +105,10 @@ def load_folder(folder: Path, root: Path) -> dict:
     for k in REQUIRED:
         if k not in spec:
             raise TaskError(f"{folder}/task.yaml: missing '{k}'")
-    if "prompt" in spec:
-        prompt = spec["prompt"]
-    elif "prompt_file" in spec:
-        prompt = (folder / spec["prompt_file"]).read_text()
-    else:
-        raise TaskError(f"{folder}/task.yaml: needs 'prompt' or 'prompt_file'")
-    if spec.get("answer_format") == "answer_line":
-        prompt = prompt.rstrip() + ANSWER_SUFFIX
+    try:
+        prompt = render_prompt(spec, lambda name: (folder / name).read_text())
+    except TaskError as e:
+        raise TaskError(f"{folder}/{e}") from None
     files = _files(folder)
     if spec.get("harness"):   # code shared by several tasks (harnesses/...): part of each task's version
         for pat in spec["harness"].get("files", []):
@@ -143,7 +164,13 @@ def sync(con, root: Path) -> dict:
             new.append(f"{t['task_id']} v{ver}")
         con.execute("UPDATE task_version SET is_current = (id = ?) WHERE task_id = ?", (tv_id, t["task_id"]))
         current[t["task_id"]] = tv_id
+    marks = ",".join("?" * len(current))
+    retired = [r[0] for r in con.execute(f"SELECT DISTINCT task_id FROM task_version WHERE is_current IS NOT 0"
+                                         f" AND task_id NOT IN ({marks}) ORDER BY task_id", list(current))]
+    con.executemany("UPDATE task_version SET is_current = 0 WHERE task_id = ?", [(t,) for t in retired])
     con.commit()
+    if retired:
+        print("retired (folder deleted):", ", ".join(retired))
     if renamed:
         print("renamed:", ", ".join(renamed))
     if new:

@@ -2,7 +2,6 @@ id: coding.word_wrap
 title: Greedy word wrap to a width
 labels:
 - coding
-- core-skills
 - python
 prompt: 'Write a function wrap(text, width) that returns a list of lines. Split text into words on any whitespace
   and fill lines greedily with single spaces between words, never exceeding width. A word longer than width starts

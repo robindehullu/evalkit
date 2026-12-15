@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 """Round 1 grader self-test: reference solutions pass and a stub fails every coding task; each instruction
-check accepts h2h's known-good example and rejects a bad one. Run after editing core-skills tasks."""
+check accepts h2h's known-good example and rejects a bad one. Run after editing core-skills tasks.
+Reads the task folders, not the database."""
 import json
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from evalkit import db  # noqa: E402
+from evalkit import suites, tasks  # noqa: E402
+from evalkit.db import jdump  # noqa: E402
 from evalkit.graders import checkfn, pycode  # noqa: E402
 
-con = db.connect(ROOT / "data" / "evalkit.sqlite")
+defs, all_tasks = suites.load_all(ROOT), tasks.discover(ROOT)
+core = {tid for s in suites.parts("core-skills", defs, all_tasks) for tid in s["task_ids"]}
+TV = {t["task_id"]: {"task_id": t["task_id"], "spec": jdump(t["spec"]), "files": jdump(t["files"])}
+      for t in all_tasks if t["task_id"] in core}
 bad = 0
-for tv in con.execute("SELECT * FROM task_version WHERE is_current=1 AND labels LIKE '%core-skills%' ORDER BY task_id"):
+for tv in (TV[t] for t in sorted(TV)):
     g = json.loads(tv["spec"])["grader"]
     files = json.loads(tv["files"])
     if g["type"] == "python_tests":
@@ -24,7 +29,7 @@ GOOD = {"instructions.five_capitals_alphabetical": "Athens\nBerlin\nLisbon\nPari
         "instructions.ocean_three_sentences_no_z": "The sea is wide. It moves all day. It rises with the tide.", "instructions.acrostic_poem_wave": "Waves\nAre\nVery\nEndless",
         "instructions.coffee_in_twelve_words": " ".join("w" for _ in range(12)), "instructions.dns_lowercase_no_commas": "dns maps names to addresses."}
 for t, txt in GOOD.items():
-    tv = con.execute("SELECT * FROM task_version WHERE is_current=1 AND task_id=?", (t,)).fetchone()
+    tv = TV[t]
     g = json.loads(tv["spec"])["grader"]
     a = checkfn.check({"content": txt}, tv, g, None)[1]
     b = checkfn.check({"content": "Nope, NO"}, tv, g, None)[1]

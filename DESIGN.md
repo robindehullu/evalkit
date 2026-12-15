@@ -8,8 +8,9 @@ Everything lands in one SQLite database, so results can be queried, compared, re
 1. Tests are easy to add and edit: one folder per task, plain YAML plus optional files.
 2. Golden answers and every run are stored: raw request, raw response, timings, memory.
 3. Grading is separate from generation and can be recomputed at any time (bug in a grader -> `regrade`).
-4. Curated suites select tasks by label; suites can include other suites (supersets), and work is never repeated:
-   a sample is keyed by task version + config + generation params + repetition, not by suite.
+4. A task is one question and exists once; suites list the tasks they run, each with its own reps and params, and
+   collections combine suites. Work is never repeated: a sample is keyed by task version + config + generation
+   params + repetition, not by suite.
 5. Every variable that could change a result is captured: model file hashes, server build, full command line,
    sampling, hardware/driver state.
 6. Graders: deterministic (exact, numeric, regex, code tests), LLM judge (Claude), and human.
@@ -19,8 +20,8 @@ Everything lands in one SQLite database, so results can be queried, compared, re
 
 | Concept | Where | Identity |
 |---|---|---|
-| Task | `tasks/**/<id>/task.yaml` (+ files) | `id` in the YAML; **version = sha256 of all files in the folder** |
-| Suite | `suites/<name>.yaml` | name; resolved to a set of task ids + generation params |
+| Task | `tasks/<category>/<subject>/task.yaml` (+ files) | `id` in the YAML; **version = sha256 of the prompt as the model receives it and every other file in the folder** |
+| Suite | `suites/<name>.yaml` | name; a list of task ids + reps + generation params (`grade: false` for speed) |
 | Config | `configs/<name>.yaml` | name; **fingerprint = hash of the resolved spec** (incl. file hashes, server version) |
 | Environment | captured at run time | hash of the hardware/software snapshot |
 | Run | one `evalkit run` invocation | id |
@@ -28,14 +29,16 @@ Everything lands in one SQLite database, so results can be queried, compared, re
 | Grade | one score for one sample by one grader | `(sample, grader, grader_version)`; regrades add rows |
 
 ### Task versions
-Editing any file in a task folder creates a new version on the next `evalkit sync`. Old samples stay linked to the
-version they actually ran. Reports use the current version by default (`--all-versions` to include old ones).
+Changing what the model receives, the answer key or any other file in a task folder creates a new version on the
+next `evalkit sync`; names, labels, grader settings and how the prompt is written down do not. Old samples stay
+linked to the version they actually ran. Reports use the current version by default (`--all-versions` to include
+old ones). Deleting a task folder retires the task: none of its versions is current, and its answers stay as history.
 
 ### Superset suites and reuse
-A suite has a task selection and generation params (`max_tokens`, `reasoning_effort`, sampling overrides).
+A suite has a list of tasks and generation params (`max_tokens`, `reasoning_effort`, sampling overrides).
 `reps` is NOT part of the sample key: rep 1 and 2 from a 2-rep suite are reused by a 3-rep suite.
-Rule of thumb: keep generation params identical across a family of suites (quick, standard, full) and vary only the
-selection and reps; then every larger suite reuses everything the smaller one already ran.
+Rule of thumb: keep generation params identical across a family of suites (pipeline-check, quality-easy,
+quality-all) and vary only the tasks and reps; then every larger suite reuses everything the smaller one already ran.
 
 ### Configs
 A config describes how answers are produced:

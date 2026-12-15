@@ -1,4 +1,12 @@
-description: "core-skills block: 6 format and wording constraints, checked by script"
-select: {labels_all: [core-skills, instructions]}
+description: 'core-skills block: 6 format and wording constraints, checked by script'
+tasks:
+- instructions.acrostic_poem_wave
+- instructions.coffee_in_twelve_words
+- instructions.dns_lowercase_no_commas
+- instructions.five_capitals_alphabetical
+- instructions.json_exact_keys
+- instructions.ocean_three_sentences_no_z
 reps: 2
-params: {max_tokens: 32768, seed: 1000}
+params:
+  max_tokens: 32768
+  seed: 1000

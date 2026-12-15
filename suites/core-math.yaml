@@ -1,4 +1,13 @@
-description: "core-skills block: 7 exact-answer math and counting problems"
-select: {labels_all: [core-skills, math]}
+description: 'core-skills block: 7 exact-answer math and counting problems'
+tasks:
+- math.banana_no_adjacent_a
+- math.binary_strings_no_adjacent_ones
+- math.chinese_remainder
+- math.coin_flips_until_thth
+- math.digit_sum_3_pow_500
+- math.divisible_3_or_5_not_7
+- math.factorial_trailing_zeros_base12
 reps: 2
-params: {max_tokens: 32768, seed: 1000}
+params:
+  max_tokens: 32768
+  seed: 1000

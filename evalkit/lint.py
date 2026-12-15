@@ -1,4 +1,4 @@
-"""evalkit lint: check names against NAMING.md."""
+"""evalkit lint: check names against NAMING.md, and that every question exists once and is used by a suite."""
 import re
 from pathlib import Path
 
@@ -6,8 +6,9 @@ import yaml
 
 from . import configs, suites, tasks
 
-CATEGORIES = {"math", "reasoning", "coding", "instructions", "honesty", "vision", "writing", "knowledge", "speed",
-              "agent", "hard_coding", "long_context"}
+CATEGORIES = {"math", "reasoning", "coding", "instructions", "honesty", "vision", "writing", "knowledge", "agent",
+              "hard_coding", "long_context"}
+LABEL = re.compile(r"^[a-z]+(?:_[a-z]+)*$")   # a topic word; suites list their tasks, labels never name a suite
 TASK_ID = re.compile(r"^([a-z_]+)\.([a-z0-9]+(?:_[a-z0-9.]+)*)$")
 NAME = re.compile(r"^[a-z0-9]+(?:[-.][a-z0-9]+)*$")
 HISTORY = re.compile(r"(^|[-_.])(round\d*|r\d+|legacy|new|old|final|tmp|test\d+|h2h\d*)($|[-_.])")
@@ -15,7 +16,30 @@ HISTORY = re.compile(r"(^|[-_.])(round\d*|r\d+|legacy|new|old|final|tmp|test\d+|
 
 def check(root: Path) -> list[str]:
     errs = []
-    for t in tasks.discover(root):
+    all_tasks, defs = tasks.discover(root), suites.load_all(root)
+    asked = {}
+    for t in all_tasks:
+        key = (t["prompt"].strip(), t["system"])
+        if key in asked:
+            errs.append(f"task {t['task_id']}: asks the same as {asked[key]}; a suite that needs it lists that task")
+        asked.setdefault(key, t["task_id"])
+        if t["spec"].get("answer_format") != "answer_line" and str(t["spec"].get("prompt", "")).endswith(tasks.ANSWER_SUFFIX):
+            errs.append(f"task {t['task_id']}: write `answer_format: answer_line` instead of the ANSWER line in the prompt")
+        for lb in t["labels"]:
+            if lb in defs or not LABEL.match(lb):
+                errs.append(f"task {t['task_id']}: label {lb!r} should be a topic word (lowercase, '_' between words),"
+                            " not a suite: suites list their tasks")
+    used = set()
+    for name in defs:
+        if "collection" not in defs[name]:
+            try:
+                used |= set(suites.resolve(name, defs, all_tasks)["task_ids"])
+            except ValueError as e:
+                errs.append(str(e))
+    for t in all_tasks:
+        if t["task_id"] not in used:
+            errs.append(f"task {t['task_id']}: no suite lists it")
+    for t in all_tasks:
         tid, where = t["task_id"], t["path"]
         m = TASK_ID.match(tid)
         if not m:
@@ -32,7 +56,6 @@ def check(root: Path) -> list[str]:
             errs.append(f"task {tid}: needs a descriptive title")
         if cat not in t["labels"]:
             errs.append(f"task {tid}: labels should include its category {cat}")
-    defs = suites.load_all(root)
     for name, s in defs.items():
         if "collection" in s:
             bad = [m for m in s["collection"] if m not in defs]

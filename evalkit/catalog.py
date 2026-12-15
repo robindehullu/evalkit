@@ -130,6 +130,8 @@ def sync_tasks(con, root: Path, all_tasks: list[dict]):
                     " ON CONFLICT(id) DO UPDATE SET category=excluded.category, title=excluded.title,"
                     " aka=excluded.aka, path=excluded.path, current_version_id=excluded.current_version_id",
                     (t["task_id"], cat, t["title"], t["spec"].get("aka"), t["path"], tv["id"] if tv else None))
+    on_disk = [t["task_id"] for t in all_tasks]   # a deleted task is retired: it has no current version
+    con.execute(f"UPDATE task SET current_version_id = NULL WHERE id NOT IN ({','.join('?' * len(on_disk))})", on_disk)
     con.execute("DELETE FROM task_label")
     con.execute("INSERT INTO task_label(task_version_id, label) SELECT tv.id, j.value FROM task_version tv,"
                 " json_each(tv.labels) j")

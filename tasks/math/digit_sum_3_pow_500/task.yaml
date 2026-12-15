@@ -1,14 +1,9 @@
 id: math.digit_sum_3_pow_500
 title: Digit sum of 3^500
 labels:
-- core-skills
 - math
-prompt: 'What is the sum of the decimal digits of 3^500?
-
-
-  Think it through, then end your reply with a final line in exactly this form:
-
-  ANSWER: <value>'
+answer_format: answer_line
+prompt: 'What is the sum of the decimal digits of 3^500?'
 golden: 1035
 grader:
   type: exact

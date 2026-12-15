@@ -1,7 +1,6 @@
 id: instructions.coffee_in_twelve_words
 title: Describe coffee in exactly 12 words
 labels:
-- core-skills
 - instructions
 prompt: Describe coffee in exactly 12 words. Output only those words.
 grader:

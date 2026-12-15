@@ -1,5 +1,18 @@
-description: "9 hard tasks, 32K-token replies: 5 multi-turn agentic repo fixes with tools and hidden tests, 3 large single-shot coding tasks, 1 long-document recall (November head-to-head round 2, harness h2h2.py)"
+description: '9 hard tasks, 32K-token replies: 5 multi-turn agentic repo fixes with tools and hidden tests, 3 large single-shot
+  coding tasks, 1 long-document recall (November head-to-head round 2, harness h2h2.py)'
 aka: round2
-select: {labels_any: [hard-coding-32k-set]}
+tasks:
+- agent.extend_mini_sql_where_order_limit
+- agent.fix_inventory_order_bugs
+- agent.implement_three_way_merge
+- agent.improve_template_engine
+- agent.refactor_caches_into_base_class
+- hard_coding.domino_tilings_huge_n
+- hard_coding.regex_engine_without_re
+- hard_coding.strict_json_parser_without_json
+- long_context.contract_recall_1000_clauses
 reps: 2
-params: {max_tokens: 32768, seed: 2000, seed_step: 100}
+params:
+  max_tokens: 32768
+  seed: 2000
+  seed_step: 100

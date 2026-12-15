@@ -2,8 +2,6 @@ id: hard_coding.regex_engine_without_re
 title: Write a regex matcher without the re module
 aka: h2h2:s_regex
 labels:
-- hard-coding
-- hard-coding-32k-set
 - hard_coding
 description: Runs unchanged in harnesses/h2h/h2h2.py (see PATCHES.md); the prompt file is for reading and judging
   only, the harness builds the real conversation.

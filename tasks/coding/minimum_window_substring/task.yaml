@@ -2,7 +2,6 @@ id: coding.minimum_window_substring
 title: Shortest substring containing all given characters
 labels:
 - coding
-- core-skills
 - python
 prompt: 'Write a function min_window(s, t) returning the shortest substring of s containing every character of t
   including multiplicity. If several have the same length return the earliest. Return '''' if there is none or if

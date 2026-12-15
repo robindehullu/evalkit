@@ -19,7 +19,10 @@ REGISTRY = {
 _SRC = {name: db.sha(inspect.getsource(inspect.getmodule(fn)))[:12] for name, fn in REGISTRY.items()}
 
 
-def specs_of(tv) -> list[dict]:
+def specs_of(tv, s) -> list[dict]:
+    """The graders of answer s (a sample row) to task version tv: none when its suite does not grade (speed)."""
+    if json.loads(s["params"] or "{}").get("grade", True) is False:
+        return []
     g = json.loads(tv["spec"])["grader"]
     return g if isinstance(g, list) else [g]
 
@@ -57,7 +60,7 @@ def grade_sample(con, sid, include_judge=False, force=False, only=None) -> str |
         return None
     out = []
     golden = json.loads(tv["golden"]) if tv["golden"] else None
-    for gspec in specs_of(tv):
+    for gspec in specs_of(tv, s):
         t = gspec["type"]
         if t in ("judge", "human", "none", "original_grade") or (only and t != only):
             continue
@@ -80,7 +83,7 @@ def pending(con, sample_ids, grader_type, judge_opts=None):
         s, tv = _load(con, sid)
         if s["status"] != "ok":
             continue
-        for gspec in specs_of(tv):
+        for gspec in specs_of(tv, s):
             if gspec["type"] != grader_type:
                 continue
             ver = version_of(gspec, judge_opts)
@@ -112,7 +115,7 @@ def pending_all(con, sample_ids, judge_opts=None):
     for sid in sample_ids:
         s, tv = _load(con, sid)
         if s["status"] == "ok":
-            out += [(sid, g, version_of(g, judge_opts)) for g in specs_of(tv) if g["type"] == "judge"]
+            out += [(sid, g, version_of(g, judge_opts)) for g in specs_of(tv, s) if g["type"] == "judge"]
     return out
 
 

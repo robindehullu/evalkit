@@ -2,7 +2,6 @@ id: coding.longest_valid_parentheses
 title: Longest well-formed parentheses substring
 labels:
 - coding
-- core-skills
 - python
 prompt: 'Write a function longest_valid_parens(s) that returns a tuple (start, length) for the longest well-formed
   parentheses substring of s. If several have the same length return the earliest. If none exists return (0, 0).

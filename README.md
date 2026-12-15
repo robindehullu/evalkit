@@ -25,20 +25,25 @@ with `python -m evalkit.runqueue add -e <name>`, read with `evalkit explore <nam
 
 ## Adding a task
 
-Make a folder under `tasks/<area>/<id>/` with a `task.yaml`:
+A task is one question, and each question exists once. Make a folder `tasks/<category>/<subject>/` with a
+`task.yaml` (names: NAMING.md):
 
 ```yaml
-id: r_example              # unique
+id: math.coins_in_a_row      # <category>.<subject>, unique
 title: ...
-labels: [reasoning, math]  # free-form; suites select on these
-difficulty: easy           # easy | medium | hard
-answer_format: answer_line # optional: ask for a final "ANSWER: ..." line
-prompt: ...                # or prompt_file: prompt.md
-golden: 42                 # or golden_script: golden.py (prints JSON on its last line)
-grader: {type: exact}      # exact | numeric | regex | contains | python_tests | judge | human | none, or a list
+labels: [math, combinatorics] # the category plus topic words; never a suite name
+difficulty: easy             # easy | medium | hard
+answer_format: answer_line   # optional: ask for a final "ANSWER: ..." line (never write that line into the prompt)
+prompt: ...                  # or prompt_file: prompt.md
+golden: 42                   # or golden_script: golden.py (prints JSON on its last line)
+grader: {type: exact}        # exact | numeric | regex | contains | python_tests | check | judge | human | none, or a list
 ```
 
-Then `evalkit sync`. Editing any file in the folder makes a new task version; old results stay attached to the old one.
+Then list its id under `tasks:` in every suite that should ask it (a suite that needs it with other settings lists
+the same task; never copy it), run `evalkit lint` and `evalkit sync`. A new task version is made when what the
+model receives, the answer key or any other file in the folder changes; old results stay attached to the old
+version. How the prompt is written down (inline or in a file, the ANSWER line spelled out or asked for) and names,
+labels and grader settings are not part of the version. Deleting the folder retires the task.
 
 ## Adding a model
 
@@ -111,8 +116,22 @@ How studies work: DESIGN.md, "Exploration studies".
 
 ## Suites, blocks and collections
 
-Keep suites small: a block is one coherent set of tasks with fixed reps and params (`core-math`, `core-honesty`,
-`hard-coding-64k`). A collection combines suites without changing them:
+A suite lists the tasks it runs and how it runs them. Keep suites small: a block is one coherent set of tasks with
+fixed reps and params (`core-math`, `core-honesty`, `hard-coding-64k`):
+
+```yaml
+# suites/core-math.yaml
+description: "core-skills block: 7 exact-answer math and counting problems"
+tasks:                 # task ids; an unknown id is an error
+- math.banana_no_adjacent_a
+- math.chinese_remainder
+reps: 2
+params: {max_tokens: 32768, seed: 1000}
+```
+
+`grade: false` makes a suite that only measures (speed-memory): its answers get no grades and wait for no judge,
+and they are kept apart from graded answers to the same questions. A collection combines suites without changing
+them:
 
 ```yaml
 # suites/everything-text.yaml
@@ -124,7 +143,6 @@ collection: [core-skills-text, quality-all, hard-coding]   # suites or other col
 with the collection) and reports them pooled; `evalkit report -s <collection> --by suite` shows each member.
 Because members keep their params, every answer is shared by all suites and collections that contain it, so a new
 collection costs nothing to report on and only runs what is missing. `evalkit list suites` shows both kinds.
-Use `include` only to build a block from other blocks with the same params.
 
 ## Questions a model cannot take (n/a)
 

@@ -13,10 +13,10 @@ def primary_grades(con, sample_ids):
     """One grade per sample: the first grader in the task's spec that has a grade (latest version)."""
     out = {}
     for sid in sample_ids:
-        tv = con.execute("SELECT tv.* FROM sample s JOIN task_version tv ON tv.id=s.task_version_id WHERE s.id=?",
-                         (sid,)).fetchone()
+        s = con.execute("SELECT * FROM sample WHERE id=?", (sid,)).fetchone()
+        tv = con.execute("SELECT * FROM task_version WHERE id=?", (s["task_version_id"],)).fetchone()
         rows = {r["grader"]: r for r in con.execute("SELECT * FROM v_grade_latest WHERE sample_id=?", (sid,))}
-        for g in graders.specs_of(tv):
+        for g in graders.specs_of(tv, s):
             if g["type"] in rows:
                 out[sid] = rows[g["type"]]
                 break

@@ -19,11 +19,11 @@ Every name in evalkit should say what the thing is, so someone who never saw the
 `<category>.<subject>`, in folder `tasks/<category>/<subject>/`.
 
 - category: one of `math`, `reasoning`, `coding`, `instructions`, `honesty`, `vision`, `writing`, `knowledge`,
-  `speed`, `agent` (multi-turn with tools), `hard_coding` (single-shot, large), `long_context`.
+  `agent` (multi-turn with tools), `hard_coding` (single-shot, large), `long_context`.
   Add a category to `CATEGORIES` in `evalkit/lint.py` when a new kind of task appears.
 - subject: what is asked, 2-6 words: `semver_compare`, `fake_premise_list_fastsort`, `fix_inventory_orders`.
-- Labels: the category, plus one set label naming the task collection the task belongs to
-  (`core-skills`, `quality`, `speed`, `hard-coding`). Suites select by labels.
+- Labels: the category plus topic words (`combinatorics`, `dutch`), lowercase with `_` between words. Labels
+  never name a suite: suites list their tasks.
 - Each question exists once. A suite that needs it, also with other settings, references it; never copy it.
 
 ## Suites

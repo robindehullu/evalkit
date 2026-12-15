@@ -3,8 +3,6 @@ title: 'Agent: implement diff3-style three-way merge from a spec'
 aka: h2h2:a_merge
 labels:
 - agent
-- hard-coding
-- hard-coding-32k-set
 description: Runs unchanged in harnesses/h2h/h2h2.py (see PATCHES.md); the prompt file is for reading and judging
   only, the harness builds the real conversation with tools in a scratch project.
 prompt_file: prompt.md

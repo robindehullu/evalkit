@@ -1,15 +1,10 @@
 id: math.coin_flips_until_thth
 title: Expected flips until T,H,T,H
 labels:
-- core-skills
 - math
+answer_format: answer_line
 prompt: 'A fair coin is flipped repeatedly until the sequence T, H, T, H appears as consecutive flips. What is the
-  expected number of flips? Give an integer.
-
-
-  Think it through, then end your reply with a final line in exactly this form:
-
-  ANSWER: <value>'
+  expected number of flips? Give an integer.'
 golden: 20
 grader:
   type: exact

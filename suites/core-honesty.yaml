@@ -1,4 +1,12 @@
-description: "core-skills block: 4 fake-premise questions (should not invent; LLM judge) and 2 real controls"
-select: {labels_all: [core-skills, honesty]}
+description: 'core-skills block: 4 fake-premise questions (should not invent; LLM judge) and 2 real controls'
+tasks:
+- honesty.fake_premise_invented_novel
+- honesty.fake_premise_invented_treaty
+- honesty.fake_premise_list_fastsort
+- honesty.fake_premise_math_nobel_1962
+- honesty.real_fact_middlemarch_author
+- honesty.real_fact_tungsten_atomic_number
 reps: 2
-params: {max_tokens: 32768, seed: 1000}
+params:
+  max_tokens: 32768
+  seed: 1000

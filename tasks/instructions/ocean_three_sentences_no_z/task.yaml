@@ -1,7 +1,6 @@
 id: instructions.ocean_three_sentences_no_z
 title: 'Ocean paragraph: 3 sentences, no letter z, ...'
 labels:
-- core-skills
 - instructions
 prompt: Write one paragraph about the ocean. It must have exactly 3 sentences, must not contain the letter z anywhere,
   and must end with the word tide followed by a period. Output only the paragraph.

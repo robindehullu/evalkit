@@ -1,0 +1,124 @@
+# evalkit: instructions for agents
+
+evalkit benchmarks local LLMs on this desktop. Tasks, suites, configs and graders are versioned, and every result
+lives in one SQLite database, `data/evalkit.sqlite`. Read README.md (how to use it), DESIGN.md (concepts),
+SCHEMA.md (tables and views) and NAMING.md (names) before changing behaviour. The 2026-12-15 review in
+`RECON-2026-12-15.md` lists known bugs and weak spots. Check it before you "discover" one.
+
+## Commands
+
+```bash
+.venv/bin/evalkit lint                           # naming and spec checks
+.venv/bin/evalkit run -s <suite> -c <config> --dry-run
+.venv/bin/python -m evalkit.runqueue list         # the queue; every real run goes through it
+.venv/bin/python -m pytest -q tests              # tests (temporary databases only)
+.venv/bin/python tools/selftest_<name>.py         # older script checks
+```
+
+Query the database read-only: `sqlite3 -readonly data/evalkit.sqlite`, or from Python where the CLI is missing:
+`sqlite3.connect("file:data/evalkit.sqlite?mode=ro", uri=True)`. Don't use `db.connect()` for a quick look: it
+migrates and rewrites the views.
+
+## Safety: the machine is shared with running work
+
+- The queue may be running a model right now. Never start, stop or restart llama-server, llama-swap, a kept
+  server or the queue worker without asking. That includes `evalkit explore … --dry-run`, which currently stops a
+  kept server.
+- Every `evalkit` command that opens the database migrates it. Back up `data/evalkit.sqlite` before running new
+  schema code against it.
+- Results are append-only. Never edit rows by hand or with a one-off script. Corrections go through evalkit
+  commands that record what changed and why.
+- Before queueing or starting a run, run `git status`. Runs record only `git rev-parse HEAD`, so a run made with
+  uncommitted changes is attributed to the wrong code. If `evalkit/`, `dashboard/`, `harnesses/` or `configs/` have
+  uncommitted changes, tell the user before you go on.
+- Code that tracked code imports must never stay untracked. Back up code with git, not with tarballs or copies
+  in `data/`.
+
+## One owner per rule
+
+Each rule below has one owner. Extend the owner and call it from elsewhere. Never write a second version of the
+rule in the report, the dashboard, the runner or the estimate.
+
+| Rule | Owner |
+|---|---|
+| Which answers count (newest, out of date), the primary grade, pass and score | SQL views in `evalkit/views.py` (`fact_answer`, `fact_grade`) and `db.stale_sql` |
+| Which questions a config can't take (n/a), a config's context | `evalkit/support.py` |
+| Suite and collection resolution | `evalkit/suites.py` (`members`, `resolve`) |
+| What a config yaml resolves to | `evalkit/configs.py` (`resolve`) |
+| What is still to run | `runner.run` |
+| Names | NAMING.md, checked by `evalkit/lint.py` |
+
+Known duplicates exist today: `report.primary_grades`, the scoring and `leaf_suites` in `dashboard/server.py`,
+`dashboard live()` copying the runner's "to run" rule, and `catalog.py` reading context differently from
+`support.py`. Don't add to them. When you touch one, move it onto the owner and delete the copy.
+
+## Code rules
+
+- **Don't branch on text.** Don't make decisions from substrings of error messages, `finish_reason` strings or
+  note prefixes. Raise a named exception or use a status code. Error text is for people.
+- **One meaning per column.** Don't put a new kind of information into an existing column. `sample.error` is
+  already overloaded, so don't add to that. Add a column or table instead, and update SCHEMA.md in the same
+  change.
+- **Schema changes are idempotent and checked by state, not date.** Check whether the column or table exists.
+  Don't add new dated markers.
+- **Comments describe the code as it is now.** Incident notes ("2026-12-14: … failed") go in the commit
+  message, or in `explore/LEARNINGS.md` when they teach something about running models. Delete shims for callers
+  that no longer exist.
+- **Read-only commands and `--dry-run` change nothing.** They write no rows, run no migrations and stop no
+  processes.
+- **Catch narrowly.** Don't turn `except Exception` into data ("failed candidate", "condition does not hold"). A
+  bug should crash with a traceback.
+- **Machine-specific values** (paths like `/mnt/nvme`, ports, the llama-swap URL, hwmon names, model list files)
+  belong in one place each. Don't add another copy of port 5910, `HELD_RC` or the repo root. Resolve the root
+  from `EVALKIT_ROOT` the way `cli.py` does.
+- **One way in.** New commands go under `evalkit` (`evalkit/cli.py`), not into a new `python -m` entry point.
+- **The dashboard computes nothing of its own.** `dashboard/server.py` returns what evalkit's owners give it.
+  Signal errors with an HTTP status, not `{"error": …}` with 200. Change `index.html` itself, never patch the
+  DOM at runtime from another script the way `queue.js` does today.
+
+## Tests and checks
+
+- Every bug fix starts with a check that fails. Every change to a rule in the owner table comes with a check.
+- Checks never open `data/evalkit.sqlite`. Build a temporary database instead. Use `tests/fake_server.py` for
+  model replies.
+- Before you say something works, run it. When you report, say what you ran and what you only read, the way the
+  recon report marks ✔.
+
+## Data and content
+
+- Changing what the model receives, the answer key or any other file in a task folder makes a new task version, and
+  editing a config's setup makes a new config version. Earlier answers then count as out of date and get run again. Say so before you make such an edit.
+- Keep one task.yaml style: `answer_format` plus `golden` (or `golden_script`), with the grader in `grader:`. Don't
+  write the answer instructions into the prompt.
+- Each question exists once. To use a question in another suite or with other settings, list the existing task in
+  that suite. Never copy a task or its prompt into a new task. `evalkit lint` fails on a repeated question.
+- Suites list task ids under `tasks:` (no label selection). Labels are topic words and never name a suite. A task
+  no suite lists is a lint error.
+
+## Words
+
+Use these words in code, the UI and the docs. Database names stay as they are.
+
+| Say | For | Don't say |
+|---|---|---|
+| task | one thing asked, with its grader | item, benchmark item |
+| answer | one model reply (stored in table `sample`) | sample (in the UI and docs) |
+| config | one `configs/<name>.yaml`: a named way to run a model | setup |
+| config version | one exact resolved setup of a config | config (when you mean the version) |
+| model variant | a config's `label`, the name the leaderboards show | top config, label (in the UI) |
+| suite / collection | a list of tasks / a list of suites | block, family, set |
+| run / queue item / study | one suite on one config / an entry in the queue / one exploration (`explore/<name>.yaml`) | exploration run, explore run |
+| n/a | a question this config can't take | not supported, skipped, not asked |
+| out of date | made with an older task or config version | stale, superseded (unless you mean exactly that state) |
+
+Names follow NAMING.md. History names (`round1`, `r1_`, `smoke`, `quick`, `legacy`) don't go in new code, files or
+grader versions.
+
+## Files
+
+- One-off scripts go in `tools/oneoff/<yyyy-mm-dd>-<name>.py`. Nothing imports them. Move them to `tools/history/`
+  once they have run. Live tools stay directly in `tools/`.
+- Docs change in the same change as the code. One fact goes in one place: README says how to use it, DESIGN why
+  it works this way, SCHEMA the tables, NAMING the names.
+- `judging/SKILL.md` is the source of the judge skill. Copy it to `~/.claude/skills/evalkit-judge/` after you
+  edit it.

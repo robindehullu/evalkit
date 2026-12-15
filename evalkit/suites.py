@@ -1,23 +1,21 @@
-"""Suites: a task selection + generation params. Suites can include other suites.
+"""Suites: the tasks they run, listed by id, and how they run them. Collections combine suites.
 
 suites/<name>.yaml
-  name: quick
   description: ...
-  include: [smoke]                     # all tasks of these suites
-  select:                              # plus tasks matching ALL given filters
-    labels_any: [reasoning, coding]
-    labels_all: []
-    difficulty: [easy, medium]
-    ids: [r_div]
-  exclude: {ids: [], labels_any: []}
+  tasks:                               # task ids; every one must exist
+  - math.chinese_remainder
+  - coding.iso8601_duration_parser
   reps: 2
-  params:                              # generation params (part of the sample key, keep stable within a family)
+  grade: false                         # optional: answers are not graded (speed probes)
+  params:                              # generation params (part of the answer key, keep stable within a family)
     max_tokens: 8192
     reasoning_effort: low              # passed as chat_template_kwargs.reasoning_effort
     seed: 42
     sampling: {}                       # overrides of the config's sampling (temperature, top_p, ...)
 
-Only generation params are in the sample key. reps is not: a 3-rep suite reuses reps 1-2 of a 2-rep suite.
+A task is one question and exists once; any number of suites can list it, each with its own settings. Only
+generation params (and `grade: false`) are in the answer key. reps is not: a 3-rep suite reuses reps 1-2 of a 2-rep
+suite with the same params.
 
 Collections combine suites without changing them:
 
@@ -26,7 +24,7 @@ suites/<name>.yaml
   collection: [core-skills-text, quality-all, hard-coding]   # suites or other collections
 
 Each member runs with its own reps and params, so its answers are shared with every other suite or collection
-that contains it. `include` is different: it pulls tasks into a suite that then runs them with its own params.
+that contains it.
 """
 from pathlib import Path
 
@@ -35,6 +33,8 @@ import yaml
 from .db import sha
 
 DEFAULT_PARAMS = {"max_tokens": 8192, "seed": 42, "reasoning_effort": None, "sampling": {}}
+SUITE_KEYS = {"name", "description", "aka", "tasks", "reps", "params", "grade"}
+COLLECTION_KEYS = {"name", "description", "aka", "collection"}
 
 
 def load_all(root: Path) -> dict:
@@ -44,21 +44,6 @@ def load_all(root: Path) -> dict:
         s.setdefault("name", f.stem)
         out[s["name"]] = s
     return out
-
-
-def _match(t: dict, flt: dict) -> bool:
-    if not flt:
-        return False
-    labels = set(t["labels"])
-    if flt.get("ids") and t["task_id"] not in flt["ids"]:
-        return False
-    if flt.get("labels_any") and not labels & set(flt["labels_any"]):
-        return False
-    if flt.get("labels_all") and not set(flt["labels_all"]) <= labels:
-        return False
-    if flt.get("difficulty") and t.get("difficulty") not in flt["difficulty"]:
-        return False
-    return True
 
 
 def is_collection(name: str, suites: dict) -> bool:
@@ -84,18 +69,24 @@ def parts(name: str, suites: dict, tasks: list[dict]) -> list[dict]:
     return [resolve(m, suites, tasks) for m in members(name, suites)]
 
 
-def resolve(name: str, suites: dict, tasks: list[dict], _stack=()) -> dict:
+def resolve(name: str, suites: dict, tasks: list[dict]) -> dict:
     if is_collection(name, suites):
         raise ValueError(f"{name} is a collection; use suites.parts() (members: {', '.join(members(name, suites))})")
-    if name in _stack:
-        raise ValueError(f"suite include cycle: {' -> '.join(_stack + (name,))}")
     s = suites[name]
-    ids = set()
-    for inc in s.get("include", []):
-        ids |= set(resolve(inc, suites, tasks, _stack + (name,))["task_ids"])
-    ids |= {t["task_id"] for t in tasks if _match(t, s.get("select"))}
-    ex = s.get("exclude") or {}
-    ids -= {t["task_id"] for t in tasks if ex and (_match(t, ex) or t["task_id"] in ex.get("ids", []))}
+    extra = set(s) - SUITE_KEYS
+    if extra:
+        raise ValueError(f"suite {name}: unknown keys {sorted(extra)}; a suite lists its task ids under tasks:"
+                         " (select, include and exclude are gone)")
+    listed = list(s.get("tasks") or [])
+    twice = sorted({t for t in listed if listed.count(t) > 1})
+    if twice:
+        raise ValueError(f"suite {name}: listed more than once: {', '.join(twice)}")
+    known = {t["task_id"] for t in tasks}
+    unknown = [t for t in listed if t not in known]
+    if unknown:
+        raise ValueError(f"suite {name}: unknown task ids {', '.join(unknown)}")
     params = {**DEFAULT_PARAMS, **(s.get("params") or {})}
-    return {"name": name, "task_ids": sorted(ids), "reps": int(s.get("reps", 1)), "params": params,
+    if s.get("grade", True) is False:   # only when off, so the params (and answers) of graded suites stay as they were
+        params["grade"] = False
+    return {"name": name, "task_ids": sorted(listed), "reps": int(s.get("reps", 1)), "params": params,
             "params_hash": sha(params)[:16], "description": s.get("description")}

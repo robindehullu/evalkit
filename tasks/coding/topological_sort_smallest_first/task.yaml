@@ -2,7 +2,6 @@ id: coding.topological_sort_smallest_first
 title: Topological order, smallest node first
 labels:
 - coding
-- core-skills
 - python
 prompt: 'Write a function topo_lex(n, edges) for nodes 0..n-1 and a list of directed edges (u, v) meaning u must
   come before v. Return the lexicographically smallest topological order as a list, or None if there is a cycle.

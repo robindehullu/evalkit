@@ -2,7 +2,6 @@ id: coding.integer_expression_evaluator
 title: Evaluate integer arithmetic with precedence and parentheses
 labels:
 - coding
-- core-skills
 - python
 prompt: 'Write a function eval_expr(s) that evaluates an integer arithmetic expression string with +, -, *, /, parentheses,
   unary minus and arbitrary spaces. / is integer division truncating toward zero (so -7/2 is -3). Do not use eval

@@ -1,10 +1,12 @@
-description: Every own quality task, 3 reps (reuses quality-easy samples)
+description: Every quality task, 3 reps (reuses quality-easy answers)
 aka: standard
-include:
-- quality-easy
-select:
-  labels_any:
-  - quality
+tasks:
+- coding.iso8601_duration_parser
+- knowledge.ghent_history_in_dutch
+- math.banana_no_adjacent_a
+- math.chinese_remainder
+- math.divisible_3_or_5_not_7
+- writing.explain_fridge_to_teen
 reps: 3
 params:
   max_tokens: 16384

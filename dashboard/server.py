@@ -451,13 +451,14 @@ def usage():
     per_config = rows("SELECT config, COUNT(*) AS answers, SUM(gen_tokens) AS gen_tokens, SUM(wall_s)/3600.0 AS hours,"
                       " AVG(gen_tps) AS tps FROM fact_answer WHERE status='ok' GROUP BY config ORDER BY hours DESC")
     waiting = rows("SELECT COUNT(*) n FROM sample s JOIN task_version tv ON tv.id = s.task_version_id"
-                   " WHERE s.status='ok' AND tv.spec LIKE '%\"judge\"%' AND NOT EXISTS (SELECT 1 FROM grade g"
+                   " WHERE s.status='ok' AND tv.spec LIKE '%\"judge\"%' AND COALESCE(json_extract(s.params, '$.grade'), 1) != 0"
+                   " AND NOT EXISTS (SELECT 1 FROM grade g"
                    " WHERE g.sample_id = s.id AND g.grader='judge')")[0]["n"]
     return {"days": day, "total": tot, "graders": graders, "per_config": per_config, "judge_waiting": waiting}
 
 
 def gradable(spec):
-    """False for tasks with only grader type none (speed tests): they never get a score, so they are not questions."""
+    """False for tasks with only grader type none: they never get a score, so they are not benchmark items."""
     g = (json.loads(spec) if spec else {}).get("grader")
     return any(isinstance(x, dict) and x.get("type") not in (None, "none") for x in (g if isinstance(g, list) else [g]))
 
@@ -473,8 +474,8 @@ def overall():
     leaves = suites_list(leaves_only=True)
     for su in leaves:
         sv, tids, ans = suite_answers(su["name"])
-        if not sv:
-            continue
+        if not sv or json.loads(sv["params"] or "{}").get("grade", True) is False:
+            continue   # an ungraded suite (speed probes) asks no benchmark items
         tids = {t for t in tids if tinfo.get(t, (None, True))[1]}
         for t in tids:
             key = f"{t}@{sv['params_hash']}"

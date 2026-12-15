@@ -2,7 +2,6 @@ id: coding.lru_cache_with_ttl
 title: LRU cache with per-entry expiry
 labels:
 - coding
-- core-skills
 - python
 prompt: 'Write a class TTLLRU with constructor TTLLRU(capacity), put(key, value, now, ttl) and get(key, now). Entries
   expire when now >= (time of the put + ttl). get returns the value, or None if missing or expired, and a successful

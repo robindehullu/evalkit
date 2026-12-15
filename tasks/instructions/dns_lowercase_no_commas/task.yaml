@@ -1,7 +1,6 @@
 id: instructions.dns_lowercase_no_commas
 title: Explain DNS under 30 words, lowercase, no commas
 labels:
-- core-skills
 - instructions
 prompt: Explain what DNS is in fewer than 30 words, using all lowercase letters and no commas. Output only the explanation.
 grader:

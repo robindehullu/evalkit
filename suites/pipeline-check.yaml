@@ -1,10 +1,9 @@
-description: One task per grader type; checks the pipeline end to end
+description: Three quick tasks, one per kind of grading (exact answer, tests, judge); checks the pipeline end to end
 aka: smoke
-select:
-  ids:
-  - math.divisible_3_or_5_not_7_copy
-  - coding.iso8601_duration_parser
-  - writing.explain_fridge_to_teen
+tasks:
+- coding.iso8601_duration_parser
+- math.divisible_3_or_5_not_7
+- writing.explain_fridge_to_teen
 reps: 1
 params:
   max_tokens: 16384
