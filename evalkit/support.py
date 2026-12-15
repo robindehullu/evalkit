@@ -11,7 +11,8 @@ every config that can take it. Two things are checked, both about the input:
   score.
 
 config_support() reads a config yaml; sync stores the result per config in table config_support, and that context
-is also dim_config_version.context. na_sql() is the rule itself, in SQL: the views (config_task_na, and the n/a of
+is also dim_config_version.context. A reader that does not sync (report, estimate, dashboard) uses from_yaml()
+instead, through views.with_yaml_support, so it sees the yamls as they are now. na_sql() is the rule itself, in SQL: the views (config_task_na, and the n/a of
 every answer in fact_answer) are the only place it is applied.
 
 Nothing here is part of a task or config version, so it never makes an answer out of date.
@@ -34,6 +35,24 @@ def config_support(cfg: dict, models: dict) -> dict:
     ctx = int(server_args.get(args, "-c") or 0)
     sizes = [x for x in (ctx or info.get("context"), m.get("context_max")) if x]
     return {"vision": vision, "context": min(sizes) if sizes else None}
+
+
+_yaml_cache = {}
+
+
+def from_yaml(root) -> list[tuple]:
+    """(name, vision, context) of every config yaml under root as it is now: the rows sync would store in table
+    config_support. Cached until a config yaml or models.yaml changes."""
+    from . import configs
+    files = sorted((root / "configs").rglob("*.yaml")) + [root / "models.yaml"]
+    key = (str(root), tuple((str(f), f.stat().st_mtime_ns) for f in files if f.exists()))
+    if key not in _yaml_cache:
+        models = configs.load_models(root)
+        _yaml_cache.clear()
+        _yaml_cache[key] = [(name, int(s["vision"]), s["context"])
+                            for name, c in configs.load_all(root).items()
+                            for s in [config_support(c, models)]]
+    return _yaml_cache[key]
 
 
 def needs_sql(tv="tv") -> dict:

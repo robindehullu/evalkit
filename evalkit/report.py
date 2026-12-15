@@ -17,9 +17,14 @@ def fmt(x, nd=2):
     return "-" if x is None else (f"{x:.{nd}f}" if isinstance(x, float) else str(x))
 
 
-def report(con, suite, config_names=None, by=None, all_versions=False, title=None):
-    """suite: one resolved suite, or a list of them (a collection's parts; title = the collection). The numbers are
-    those of the scope as the database last synced it (every run syncs)."""
+def report(con, suite, config_names=None, by=None, all_versions=False, title=None, root=None):
+    """suite: one resolved suite, or a list of them (a collection's parts; title = the collection). The suites are
+    those the database last synced (every run syncs); what each config can take is read from the config yamls under
+    root (default: evalkit's root, cli.root) as they are now."""
+    if root is None:
+        from .cli import root as evalkit_root
+        root = evalkit_root()
+    views.with_yaml_support(con, root)
     ps = suite if isinstance(suite, list) else [suite]
     scope = title or ps[0]["name"]
     want = (lambda c: c in config_names) if config_names else (lambda c: True)

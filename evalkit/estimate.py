@@ -24,6 +24,8 @@ from collections import defaultdict
 from pathlib import Path
 from statistics import mean, median
 
+from . import views
+
 
 ROOT = Path(__file__).resolve().parents[1]
 DB = ROOT / "data" / "evalkit.sqlite"
@@ -37,9 +39,10 @@ HIST = """SELECT a.run_id, a.task_id, a.params_hash, a.config, s.started_at, s.w
 
 
 def connect():
+    """The database, read-only, with config_support as the config yamls say now (views.with_yaml_support)."""
     c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
     c.row_factory = sqlite3.Row
-    return c
+    return views.with_yaml_support(c, ROOT)
 
 
 class Times:

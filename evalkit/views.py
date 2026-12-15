@@ -353,9 +353,25 @@ def valid_answers(con, sample_ids=None) -> list[int]:
     return [i for i in sample_ids if i in ok]
 
 
+def with_yaml_support(con, root):
+    """For a reader that does not sync (report, estimate, dashboard): on this connection only, config_support holds
+    what the config yamls say now (support.from_yaml), not what the last sync stored, so a yaml added or edited since
+    then counts too. It writes nothing to the database: a TEMP table and TEMP copies of the views (names in a temp
+    view resolve to temp objects first; a view in main would keep reading main.config_support). Works on a
+    read-only connection."""
+    con.execute("CREATE TEMP TABLE IF NOT EXISTS config_support"
+                " (name TEXT PRIMARY KEY, vision INTEGER NOT NULL, context INTEGER)")
+    con.execute("DELETE FROM temp.config_support")
+    con.executemany("INSERT INTO temp.config_support VALUES (?, ?, ?)", support.from_yaml(root))
+    for name, sql in VIEWS.items():
+        con.execute(f"CREATE TEMP VIEW IF NOT EXISTS {name} AS {sql}")
+    con.commit()
+    return con
+
+
 def create_views(con):
     for name in (*VIEWS, *RETIRED):
-        con.execute(f"DROP VIEW IF EXISTS {name}")
+        con.execute(f"DROP VIEW IF EXISTS main.{name}")
     for name, sql in VIEWS.items():
-        con.execute(f"CREATE VIEW {name} AS {sql}")
+        con.execute(f"CREATE VIEW main.{name} AS {sql}")
     con.commit()

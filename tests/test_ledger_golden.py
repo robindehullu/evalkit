@@ -48,7 +48,7 @@ def report_table(con, root, monkeypatch, name, by=None):
     defs = suites.load_all(root)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        report.report(con, suites.parts(name, defs, tasks.discover(root)), None, by,
+        report.report(con, suites.parts(name, defs, tasks.discover(root)), None, by, root=root,
                       title=name if suites.is_collection(name, defs) else None)
     lines = out.getvalue().splitlines()
     i = next(n for n, l in enumerate(lines) if set(l.replace(" ", "")) == {"-"})

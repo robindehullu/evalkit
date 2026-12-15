@@ -89,7 +89,7 @@ def set_config_info(con, config_version_id, info: dict, spec: dict | None, model
 def set_config_support(con, name: str, cfg: dict, models: dict):
     """config_support of one config yaml: whether it takes images, and its context (evalkit/support.py)."""
     sup = support.config_support(cfg, models)
-    con.execute("INSERT INTO config_support(name, vision, context) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET"
+    con.execute("INSERT INTO main.config_support(name, vision, context) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET"
                 " vision=excluded.vision, context=excluded.context", (name, int(sup["vision"]), sup["context"]))
 
 
@@ -102,7 +102,7 @@ def sync_configs(con, root: Path):
     `imported` block (what differed then, e.g. the llama.cpp build), with imported=1."""
     models = configs.load_models(root)
     yamls = configs.load_all(root)
-    con.execute(f"DELETE FROM config_support WHERE name NOT IN ({','.join('?' * len(yamls))})", list(yamls))
+    con.execute(f"DELETE FROM main.config_support WHERE name NOT IN ({','.join('?' * len(yamls))})", list(yamls))
     for name, c in yamls.items():
         set_config_support(con, name, c, models)
         # which version is current: the one the yaml resolves to now. Answers of older versions are out of date

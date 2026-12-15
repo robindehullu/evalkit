@@ -25,9 +25,10 @@ HERE = Path(__file__).resolve().parent
 
 
 def con():
+    """The database, read-only, with config_support as the config yamls say now (views.with_yaml_support)."""
     c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
     c.row_factory = sqlite3.Row
-    return c
+    return views.with_yaml_support(c, ROOT)
 
 
 def rows(sql, args=()):
@@ -465,6 +466,7 @@ ROUTES = {"/api/history": lambda q: history(float(q.get("minutes", ["10"])[0])),
 
 import queue_api  # noqa: E402  (run management)
 from evalkit import estimate as est  # noqa: E402  (time estimates; queue_api puts evalkit on sys.path)
+from evalkit import views  # noqa: E402
 
 
 class H(BaseHTTPRequestHandler):
