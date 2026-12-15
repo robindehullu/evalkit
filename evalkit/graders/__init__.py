@@ -64,10 +64,12 @@ def _load(con, sid):
 
 
 def grade_sample(con, sid, include_judge=False, force=False, only=None) -> str | None:
-    """Run the task's deterministic graders on one sample (judge graders go through grade_many)."""
-    s, tv = _load(con, sid)
-    if s["status"] != "ok":
+    """Run the task's deterministic graders on one sample (judge graders go through grade_many). Only a valid
+    answer is graded (views.valid_answers)."""
+    from .. import views
+    if not views.valid_answers(con, [sid]):
         return None
+    s, tv = _load(con, sid)
     out = []
     golden = json.loads(tv["golden"]) if tv["golden"] else None
     for gspec in specs_of(tv, s):
@@ -87,12 +89,11 @@ def grade_sample(con, sid, include_judge=False, force=False, only=None) -> str |
 
 
 def pending(con, sample_ids, grader_type, judge_opts=None):
-    """Sample ids among sample_ids that lack a grade of grader_type at its current version."""
+    """Valid answers among sample_ids (views.valid_answers) that lack a grade of grader_type at its current version."""
+    from .. import views
     todo = []
-    for sid in sample_ids:
+    for sid in views.valid_answers(con, sample_ids):
         s, tv = _load(con, sid)
-        if s["status"] != "ok":
-            continue
         for gspec in specs_of(tv, s):
             if gspec["type"] != grader_type:
                 continue
@@ -121,11 +122,12 @@ def grade_many(con, sample_ids, judge=False, batch=False, judge_opts=None, force
 
 
 def pending_all(con, sample_ids, judge_opts=None):
+    """Every judge grader of the valid answers among sample_ids (views.valid_answers), judged before or not."""
+    from .. import views
     out = []
-    for sid in sample_ids:
+    for sid in views.valid_answers(con, sample_ids):
         s, tv = _load(con, sid)
-        if s["status"] == "ok":
-            out += [(sid, g, version_of(g, judge_opts)) for g in specs_of(tv, s) if g["type"] == "judge"]
+        out += [(sid, g, version_of(g, judge_opts)) for g in specs_of(tv, s) if g["type"] == "judge"]
     return out
 
 

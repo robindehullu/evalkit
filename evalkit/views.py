@@ -13,6 +13,8 @@ What a config cannot take and what is still to run: config_task_na, config_na_ki
 Dimensions: dim_model, dim_config, dim_config_version, dim_task, dim_task_version, dim_suite_version,
   dim_collection, dim_scope_member, dim_environment, dim_grader, dim_date.
 """
+import json
+
 from . import graders, support
 
 NA_WHY, NA_KIND = support.na_sql("cs", "tv")
@@ -337,6 +339,17 @@ GROUP BY bi.suite, cs.name""",
 }
 
 RETIRED = ("v_sample",)   # views older versions created; dropped on connect
+
+
+def valid_answers(con, sample_ids=None) -> list[int]:
+    """The answers among sample_ids (all answers when None) that may be graded, in the order given: the valid ones
+    (answer_state.valid). A replaced (superseded_by) or set-aside (invalid_code) answer, or a failed request, is never
+    graded."""
+    if sample_ids is None:
+        return [r[0] for r in con.execute("SELECT sample_id FROM answer_state WHERE valid ORDER BY sample_id")]
+    ok = {r[0] for r in con.execute("SELECT sample_id FROM answer_state WHERE valid AND sample_id IN"
+                                    " (SELECT value FROM json_each(?))", (json.dumps(list(sample_ids)),))}
+    return [i for i in sample_ids if i in ok]
 
 
 def create_views(con):

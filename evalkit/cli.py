@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import configs, db, graders, report, runner, suites, tasks
+from . import configs, db, graders, report, runner, suites, tasks, views
 
 
 def root() -> Path:
@@ -32,7 +32,8 @@ def suite_samples(con, suite_name, config=None):
 
 
 def all_samples(con):
-    return [r["id"] for r in con.execute("SELECT id FROM sample WHERE status='ok'")]
+    """Every answer that may be graded (views.valid_answers)."""
+    return views.valid_answers(con)
 
 
 HELD_RC = 75   # exit code of a queued run that stopped between suites because the queue was put on hold
@@ -270,7 +271,13 @@ def main(argv=None):
         print("--- prompt ---\n" + tv["prompt"])
         if s["reasoning"]:
             print("--- reasoning ---\n" + s["reasoning"][:4000])
-        print("--- answer ---\n" + (s["content"] or s["error"] or ""))
+        state = [f"{k}: {s[k]}" for k in ("error_kind", "superseded_by", "invalid_code", "invalid_note")
+                 if s[k] is not None]
+        if state:
+            print("  ".join(state))
+        print("--- answer ---\n" + (s["content"] or ""))
+        if s["error_detail"]:
+            print("--- error ---\n" + s["error_detail"])
         print("--- grades ---")
         for g in con.execute("SELECT * FROM grade WHERE sample_id=? ORDER BY created_at", (a.sample_id,)):
             print(f"{g['grader']:12} {g['grader_version']:24} score={g['score']} passed={g['passed']} "

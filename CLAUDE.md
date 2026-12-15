@@ -41,7 +41,7 @@ rule in the report, the dashboard, the runner or the estimate.
 
 | Rule | Owner |
 |---|---|
-| Which answers count (valid, newest, out of date), the primary grade, pass and score, n/a answers, what is still to run, leaderboard numbers | SQL views in `evalkit/views.py` (`fact_answer`, `fact_grade`, `config_task_na`, `to_run`, `leaderboard`) |
+| Which answers count (valid, newest, out of date), the primary grade, pass and score, n/a answers, what is still to run, leaderboard numbers | SQL views in `evalkit/views.py` (`fact_answer`, `fact_grade`, `config_task_na`, `to_run`, `leaderboard`); which answers may be graded: `views.valid_answers` |
 | Which questions a config can't take (n/a), a config's context | `evalkit/support.py` (`config_support` for the config, `na_sql` for the rule the views use) |
 | A grader's kind and pass rule | `evalkit/graders/__init__.py` (`KIND`, `PASS_RULE`) |
 | Why an answer failed | `runner.AnswerError` and its kinds (`db.ERROR_KINDS`), set where the request fails |
@@ -49,9 +49,8 @@ rule in the report, the dashboard, the runner or the estimate.
 | What a config yaml resolves to | `evalkit/configs.py` (`resolve`) |
 | Names | NAMING.md, checked by `evalkit/lint.py` |
 
-Known duplicates exist today: `graders.grade_sample`, `graders.pending`, `graders.pending_all`, `cc_judge.py` and
-`cli.all_samples` choose the answers to grade by `sample.status = 'ok'` instead of `answer_state.valid`, so they also
-grade replaced and set-aside answers. Don't add to them. When you touch one, move it onto the owner and delete the
+Known duplicates exist today: `cc_judge.pending` still checks `sample.status = 'ok'` itself; the answers it is given
+already come from `views.valid_answers`. Don't add to them. When you touch one, move it onto the owner and delete the
 copy.
 
 ## Code rules
