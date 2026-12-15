@@ -9,6 +9,7 @@ const IC = {
   imported: '<path d="M8 2v8M5 7l3 3 3-3M2.5 11v2.5h11V11"/>',
   vision: '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 13.5l11-11"/>',
   long_context: '<path d="M2 4h12M2 7h12M2 10h7"/><path d="M2.5 14.5l11-11"/>',
+  outdated: '<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/>',
   incomplete: '<circle cx="8" cy="8" r="6"/><path d="M8 5v3.5M8 11h.01"/>',
 };
 const tag = (kind, text, tip) => `<span class="ic" title="${esc(tip)}"><svg viewBox="0 0 16 16" aria-hidden="true">${IC[kind]}</svg>${esc(text)}</span>`;
@@ -19,6 +20,8 @@ export const supTags = missing => Object.entries(missing || {}).map(([k, why]) =
 export const archTag = () => " " + tag("archived", WORD.archived, WORD.archivedTip);
 export const impTag = (imported, n) => imported ? " " + tag("imported", WORD.imported, WORD.importedTip())
   : n ? " " + tag("imported", `${n} ${WORD.imported}`, WORD.importedTip(n)) : "";
+/** answers made with an older task version, config version or answer format (the leaderboard view's out_of_date) */
+export const oodTag = n => n ? " " + tag("outdated", WORD.outdatedCount(n), WORD.outdatedTip) : "";
 export const incTag = () => " " + tag("incomplete", WORD.incomplete, WORD.incompleteTip);
 
 export const modelCell = (lead, config, name, labels) =>

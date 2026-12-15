@@ -14,12 +14,15 @@ import threading
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+import paths
+
+sys.path.insert(0, str(paths.CODE))
 from evalkit import estimate as est  # noqa: E402
 from evalkit import runqueue as rq  # noqa: E402
 
-from errors import BadRequest, NotFound  # noqa: E402
+from errors import BadRequest, HttpError, NotFound, is_busy  # noqa: E402
+
+ROOT = paths.ROOT
 
 RUNNING_TTL_S = 15   # a running item's estimate counts down with the clock; the others change only with the data
 
@@ -59,8 +62,10 @@ class PlanCache:
             return hit[2]
         try:
             p = est.plan(suite, config, con=con, busy_since=busy_since, load=load)
-        except sqlite3.OperationalError:   # the database is busy: the queue still shows, without an estimate
-            return None
+        except sqlite3.OperationalError as e:
+            if not is_busy(e):
+                raise
+            return None   # the database is busy: the queue still shows, without an estimate
         with self.lock:
             self.entries = {k: v for k, v in self.entries.items() if v[0] == fp}   # drop what an older state made
             self.entries[key] = (fp, time.time(), p)
@@ -87,7 +92,17 @@ def preview(con, suite, config):
             "basis": p["basis"], "sync_due": sync_due(suite, config)}
 
 
-def queue(con, fp):
+def check_root(root):
+    """The queue module (evalkit/runqueue.py) has a root of its own, the checkout it is in; the page shows the database
+    of `root` (EVALKIT_ROOT). When they differ, the queue on the page would not be the one the database's runs go through:
+    refuse rather than show or change another root's queue. (runqueue should resolve its root from EVALKIT_ROOT.)"""
+    if Path(rq.ROOT).resolve() != Path(root).resolve():
+        raise HttpError(500, f"the queue works on the root {rq.ROOT} but the dashboard on {root}: "
+                             "start both with the same EVALKIT_ROOT")
+
+
+def queue(con, fp, root):
+    check_root(root)
     q = rq.read()
     cfgs = rq._configs()
     # the model load counts once per group of items on the same server (the runner keeps it loaded in between)
@@ -140,9 +155,10 @@ def counts(con, suite, config):
     return {"to_run": p["to_run"], "reused": p["reused"]}
 
 
-def post(con, path, body):
+def post(con, path, body, root):
     """Do a queue action. What the queue refuses (runqueue raises ValueError: no such item, item is running ...) is a
     BadRequest with its message; anything else is a bug."""
+    check_root(root)
     action = path.rsplit("/", 1)[-1]
     if action not in BODIES:
         raise NotFound(f"unknown action {action}")

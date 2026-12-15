@@ -12,7 +12,7 @@ import {$, card, keepScroll} from "./dom.js";
 import {dur, esc, fmt, pct} from "./format.js";
 import {COLUMN} from "./labels.js";
 import {state, xsel} from "./boardstate.js";
-import {DAG, archTag, dagNote, impTag, incTag, modelCell, naCell, supTags} from "./model.js";
+import {DAG, archTag, dagNote, impTag, incTag, modelCell, naCell, oodTag, supTags} from "./model.js";
 import {suiteName} from "./names.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 
@@ -31,6 +31,8 @@ const canView = c => { const m = OV.configs[c].missing || {}; return view === "f
 const ovPool = () => OV.items.filter(i => inView(i) && i.suites.some(s => selS.has(s)));
 /** answered by every one of these models that can take it, and by at least one */
 const sharedBy = (i, cs) => { let n = 0; for (const c of cs) { if (i.scores[c] != null) n++; else if (can(i, c)) return 0; } return n; };
+/** answers of a config that are out of date in the ticked suites (the sum of the suites' leaderboard numbers) */
+const oldIn = c => Object.entries(OV.configs[c].out_of_date || {}).reduce((n, [s, k]) => n + (selS.has(s) ? k : 0), 0);
 const visible = c => canView(c) && OV.configs[c].status !== "test" && (state.showArchived || OV.configs[c].status !== "archived");
 
 /** the model variant of a config; with the config's name too when two shown configs share a label */
@@ -109,7 +111,7 @@ export function drawCombined(suiteSel) {
     ${card("Quality vs speed, on the shared tasks" + xsel(), scatter(res.filter(r => r.sc != null).map(r => ({k: nameOf(r.c), y: r.sc, x: {time: r.wall, solved: r.sc ? r.wall / r.sc : null, tokens: r.tok, tps: OV.configs[r.c].tps}[state.xmetric]})),
       state.xmetric, v => ["time", "solved"].includes(unit) ? dur(v) : fmt(v)))}</div>`;
   h += card("Combined leaderboard", `<div class="hs"><table class="heat" data-table="combined"><tr>${header(cols, sort, "combined")}</tr>
-    ${R.map((r, i) => `<tr><td style="text-align:left">${modelCell(`<b>${i + 1}.</b>`, r.c, nameOf(r.c), `${supTags(OV.configs[r.c].missing)}${impTag(OV.configs[r.c].imported)}${OV.configs[r.c].status === "archived" ? archTag() : ""}`)}</td>
+    ${R.map((r, i) => `<tr><td style="text-align:left">${modelCell(`<b>${i + 1}.</b>`, r.c, nameOf(r.c), `${supTags(OV.configs[r.c].missing)}${impTag(OV.configs[r.c].imported)}${OV.configs[r.c].status === "archived" ? archTag() : ""}${oodTag(oldIn(r.c))}`)}</td>
       <td style="background:${heat(r.sc)}"><b>${pct(r.sc)}</b></td>
       ${cats.map(k => r.catm[k] == null && naWhy(r.c, k) ? naCell(naWhy(r.c, k)) : `<td style="background:${heat(r.catm[k])}">${pct(r.catm[k])}</td>`).join("")}
       <td>${dur(r.wall)}</td><td>${fmt(r.tok)}</td><td>${fmt(OV.configs[r.c].tps, 1)}</td><td class="muted" title="${r.reps}/${r.needAll} answers graded (tasks × reps)${r.of < pool.length ? `; ${pool.length - r.of} more tasks are n/a for this model` : ""}">${r.done}/${r.of}</td></tr>`).join("")}</table></div>`, "margin-top:16px");

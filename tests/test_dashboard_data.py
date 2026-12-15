@@ -1,6 +1,7 @@
 """What the dashboard serves is what the views say: leaderboard rows, the run preview (the to_run view and the
 estimate, no `evalkit run --dry-run` scraping), and the queue's cached estimates. Uses the fixture history."""
 import sqlite3
+import sqlite3
 import subprocess
 
 import pytest
@@ -140,3 +141,86 @@ def test_queue_estimates_follow_a_config_yaml(client, dash, plans):
     f.write_text(f.read_text() + "\n")   # a changed yaml can change what the config can take
     client.get("/api/queue")
     assert len(plans) == 3
+
+
+# ---------- out-of-date answers ----------
+
+def test_leaderboard_rows_say_how_many_answers_are_out_of_date(client, dash):
+    lb = client.get("/api/leaderboard?suite=core")[1]
+    want = {r["config"]: r["out_of_date"] for r in view_rows(dash, "SELECT config, out_of_date FROM leaderboard"
+                                                                " WHERE scope = 'core'")}
+    assert {r["config"]: r["out_of_date"] for r in lb["rows"]} == want
+    assert want["alpha"] == 2 and want["beta"] == 0   # an older config version and an old answer format
+
+
+def test_the_combined_board_knows_which_suites_have_out_of_date_answers(client, dash):
+    ov = client.get("/api/overall")[1]
+    want = view_rows(dash, "SELECT config, scope, out_of_date FROM leaderboard WHERE out_of_date > 0 AND scope IN"
+                           " (SELECT suite FROM benchmark_item)")
+    assert want
+    for r in want:
+        assert ov["configs"][r["config"]]["out_of_date"][r["scope"]] == r["out_of_date"]
+    assert not ov["configs"]["beta"]["out_of_date"]
+
+
+def test_a_running_run_flags_its_answers_of_an_older_config_version(dash, monkeypatch):
+    run = dict(dash.rows("SELECT * FROM fact_run WHERE config = 'alpha' ORDER BY started_at")[1], state="running")
+    monkeypatch.setattr(dash, "runs", lambda limit=30: [run])
+    monkeypatch.setattr(dash, "machine", lambda: {})
+    monkeypatch.setattr(dash, "explorations", lambda: [])
+    monkeypatch.setattr(dash, "run_eta", lambda r: None)
+    a = dash.live()["active"][0]
+    assert any(x["task_id"] == "math.mul" and x["stale"] for x in a["recent"])
+
+
+# ---------- only a busy database is "no estimate" ----------
+
+def locked_error(tmp_path):
+    """The error a read gets while another connection holds the database: SQLITE_BUSY."""
+    path = tmp_path / "busy.sqlite"
+    a = sqlite3.connect(path, isolation_level=None)
+    a.execute("CREATE TABLE t (x)")
+    a.execute("BEGIN EXCLUSIVE")
+    b = sqlite3.connect(path, timeout=0)
+    with pytest.raises(sqlite3.OperationalError) as e:
+        b.execute("SELECT * FROM t")
+    a.close()
+    b.close()
+    return e.value
+
+
+def other_errors(tmp_path):
+    """OperationalErrors that are bugs: a missing table, a write on a read-only connection."""
+    path = tmp_path / "ro.sqlite"
+    sqlite3.connect(path).execute("CREATE TABLE t (x)")
+    ro = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    out = []
+    for sql in ("SELECT * FROM missing", "INSERT INTO t VALUES (1)"):
+        with pytest.raises(sqlite3.OperationalError) as e:
+            ro.execute(sql)
+        out.append(e.value)
+    return out
+
+
+def raiser(e):
+    def plan(*a, **k):
+        raise e
+    return plan
+
+
+def test_a_busy_database_shows_the_queue_without_an_estimate(dash, monkeypatch, tmp_path):
+    import queue_api
+    monkeypatch.setattr(estimate, "plan", raiser(locked_error(tmp_path)))
+    assert queue_api.PlanCache().plan(None, ("fp",), "core", "alpha") is None
+    run = {"collection": None, "suite": "core", "config": "alpha"}
+    assert dash.run_eta(run) is None
+
+
+def test_other_database_errors_are_not_hidden_as_no_estimate(dash, monkeypatch, tmp_path):
+    import queue_api
+    for e in other_errors(tmp_path):
+        monkeypatch.setattr(estimate, "plan", raiser(e))
+        with pytest.raises(sqlite3.OperationalError):
+            queue_api.PlanCache().plan(None, ("fp",), "core", "alpha")
+        with pytest.raises(sqlite3.OperationalError):
+            dash.run_eta({"collection": None, "suite": "core", "config": "alpha"})

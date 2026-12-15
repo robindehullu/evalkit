@@ -19,7 +19,7 @@ const runAvg = a => {
 };
 
 export function runStats(a) {
-  const p = a.progress, avg = runAvg(a), w = avg("wall_s"), pw = avg("gpu_power_avg_w"), E = a.eta && !a.eta.error ? a.eta : null;
+  const p = a.progress, avg = runAvg(a), w = avg("wall_s"), pw = avg("gpu_power_avg_w"), E = a.eta || null;
   const left = E ? E.suite_left : Math.max(0, p.total - p.done), ls = E ? E.suite_s : w != null ? left * w : null;
   const tip = E ? etaBasis(E.basis) : "Answers left × average time of this run's recent answers.";
   const st = [["score so far", pct(p.score)], [UNIT.tps, fmt(avg("gen_tps"), 1)], ["per answer", dur(w)],

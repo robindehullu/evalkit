@@ -32,7 +32,8 @@ export const STATE = {
 
 export const WORD = {
   outdated: "out of date",
-  outdatedTip: "Out of date: answered before its answer format was enforced. A run makes it again; the old answer stays in the database as replaced.",
+  outdatedTip: "Out of date: made with an older version of the task, an older version of the config, or before the current answer format was enforced. A run makes it again; the old answer stays in the database as replaced.",
+  outdatedCount: n => `${n} out of date`,
   na: "n/a",
   naTip: why => `n/a (${why}): this model cannot take this task, so it is not part of its score.`,
   archived: "archived",

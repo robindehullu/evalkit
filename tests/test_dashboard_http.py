@@ -5,6 +5,7 @@ import http.client
 import importlib
 import json
 import os
+import socket
 import stat
 import sys
 import threading
@@ -219,3 +220,51 @@ def test_static_paths_cannot_leave_the_static_folder(client):
     assert client.get("/static/%2e%2e/server.py")[0] == 404
     assert client.get("/static/nothing.js")[0] == 404
     assert client.get("/queue.js")[0] == 404   # folded into the modules
+
+
+# ---------- review findings ----------
+
+@pytest.mark.parametrize("content", ["", "\n", "  \n\t"])
+def test_an_empty_token_file_does_not_turn_the_check_off(dash, content):
+    f = dash.ROOT / "data" / "dashboard-token"
+    f.write_text(content)
+    os.chmod(f, 0o600)
+    httpd = dash.make_server(0)
+    httpd.server_close()
+    token = f.read_text().strip()
+    assert len(token) >= 32 and httpd.RequestHandlerClass.token == token
+
+
+@pytest.mark.parametrize("length", ["-1", "-100", "abc", "1.5"])
+def test_a_bad_content_length_is_400(client, length):
+    s = socket.create_connection(("127.0.0.1", client.port), timeout=5)
+    try:
+        s.sendall((f"POST /api/queue/add HTTP/1.1\r\nHost: 127.0.0.1:{client.port}\r\nX-Evalkit: 1\r\n"
+                   f"X-Evalkit-Token: {client.token}\r\nContent-Length: {length}\r\n\r\n").encode())
+        assert s.recv(64).split(b" ")[1] == b"400"
+    finally:
+        s.close()
+
+
+@pytest.mark.parametrize("path", ["/static/a%00.js", "/static/%00", "/favicon.svg%00"])
+def test_a_nul_byte_in_a_path_is_404(client, path):
+    assert client.get(path)[0] == 404
+
+
+def test_a_queue_of_another_root_is_refused_not_shown(client, dash, monkeypatch, tmp_path):
+    """EVALKIT_ROOT moves the dashboard's database; the queue module has its own root. Writing a run to a queue of
+    another root than the one on the page would be silent: say so instead."""
+    monkeypatch.setattr(runqueue, "ROOT", tmp_path)
+    status, body = client.get("/api/queue")
+    assert status == 500 and "root" in body["error"]
+    status, body = client.post("/api/queue/add", {"suite": "core", "config": "alpha"})
+    assert status == 500 and "root" in body["error"]
+    assert not (tmp_path / "data" / "run-queue.json").exists()
+
+
+def test_the_dashboard_and_its_queue_module_share_one_root(tmp_path):
+    import subprocess
+    out = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import server, queue_api,"
+                          " paths; print(paths.ROOT, server.ROOT, queue_api.ROOT)", str(DASHBOARD)],
+                         env={**os.environ, "EVALKIT_ROOT": str(tmp_path)}, capture_output=True, text=True, check=True)
+    assert out.stdout.split() == [str(tmp_path)] * 3

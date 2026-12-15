@@ -28,14 +28,16 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))   # the evalkit package of this checkout
-ROOT = Path(os.environ.get("EVALKIT_ROOT", HERE.parent))
+import paths  # noqa: E402
+
+ROOT = paths.ROOT
 DB = ROOT / "data" / "evalkit.sqlite"
 METRICS = ROOT / "data" / "dashboard-metrics.jsonl"
 STATIC = HERE / "static"
 
 import machine as host  # noqa: E402  (this machine: GPU, CPU, memory, disks)
 import queue_api  # noqa: E402  (run management)
-from errors import BadRequest, HttpError, NotFound  # noqa: E402
+from errors import BadRequest, HttpError, NotFound, is_busy  # noqa: E402
 from evalkit import estimate as est  # noqa: E402  (time estimates)
 from evalkit import views  # noqa: E402
 
@@ -121,7 +123,7 @@ def leaderboard(suite):
                     "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"),
                     "quant": ci.get("quant"), "engine": ci.get("engine"), "imported": r["imported"],
                     "imported_answers": r["imported_answers"], "answers": r["answers"], "expected": r["expected"],
-                    "missing": missing.get(r["config"], {}), "graded": r["graded"], "score": r["score"],
+                    "out_of_date": r["out_of_date"], "missing": missing.get(r["config"], {}), "graded": r["graded"], "score": r["score"],
                     "pass": r["pass"], "tps": r["tps"], "wall": r["wall"], "tokens": r["tokens"], "vram": r["vram"],
                     "vram_gib": None if r["vram"] is None else r["vram"] / host.MIB,
                     "energy_j": r["energy_j"], "last": r["last"]})
@@ -180,7 +182,7 @@ def runs(limit=200):
 
 
 LIVE_COLS = ("f.sample_id, f.run_id, f.task_id, f.rep, f.state AS status, f.gen_tokens, f.gen_tps, f.wall_s, f.score,"
-             " f.passed, f.started_at, f.gpu_power_avg_w, f.outdated_format AS stale")
+             " f.passed, f.started_at, f.gpu_power_avg_w, (f.outdated_config OR f.outdated_format) AS stale")
 
 
 def live():
@@ -272,8 +274,10 @@ def run_eta(r):
         try:
             p = est.plan(r["collection"] or r["suite"], r["config"], con=c, load=False,
                          busy_since=est.busy_since(c, r["config"]))
-        except sqlite3.OperationalError:   # the database is busy: the run card shows without a time left
-            return None
+        except sqlite3.OperationalError as e:
+            if not is_busy(e):
+                raise
+            return None   # the database is busy: the run card shows without a time left
     part = next((x for x in p["parts"] if x["suite"] == r["suite"]), None)
     return {"suite_s": part and part["eta_s"], "suite_left": part and part["to_run"], "total_s": p["eta_s"],
             "total_left": p["to_run"], "basis": p["basis"]}
@@ -335,9 +339,13 @@ def overall():
                                          " MAX(quant) AS quant, MIN(COALESCE(imported, 0)) AS imported,"
                                          " MAX(COALESCE(imported, 0)) AS has_imported, MAX(config_status) AS status,"
                                          " MAX(config_label) AS label FROM dim_config_version GROUP BY config")}
+    old = {}   # config -> suite -> answers made with an older task, config or answer format (the leaderboard view)
+    for r in rows("SELECT config, scope, out_of_date FROM leaderboard WHERE out_of_date > 0 AND scope IN"
+                  " (SELECT suite FROM benchmark_item)"):
+        old.setdefault(r["config"], {})[r["scope"]] = r["out_of_date"]
     return {"items": list(items.values()), "coverage": cov, "suites": suites_list(leaves_only=True),
             "configs": {r["config"]: {**info.get(r["config"], {}), "tps": r["tps"],
-                                      "missing": missing.get(r["config"], {})}
+                                      "missing": missing.get(r["config"], {}), "out_of_date": old.get(r["config"], {})}
                         for r in rows("SELECT config, tps FROM benchmark_config")}}
 
 
@@ -372,7 +380,7 @@ def text(q, name):
 ROUTES = {"/api/history": lambda q: history(number(q, "minutes", 0, 7 * 24 * 60)),
           "/api/overall": lambda q: overall(), "/api/live": lambda q: live(), "/api/usage": lambda q: usage(),
           "/api/runs": lambda q: runs(), "/api/suites": lambda q: suites_list(), "/api/labels": lambda q: labels(),
-          "/api/queue": lambda q: queue_api.queue(request_con(), queue_api.fingerprint(ROOT, DB)),
+          "/api/queue": lambda q: queue_api.queue(request_con(), queue_api.fingerprint(ROOT, DB), ROOT),
           "/api/queue/preview": lambda q: queue_api.preview(request_con(), q.get("suite", [""])[0],
                                                              q.get("config", [""])[0]),
           "/api/leaderboard": lambda q: leaderboard(text(q, "suite"))}
@@ -395,14 +403,20 @@ def load_token():
         fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError:
         os.chmod(f, 0o600)
-    else:
-        with os.fdopen(fd, "w") as out:
-            out.write(secrets.token_urlsafe(32) + "\n")
-    return f.read_text().strip()
+        if f.read_text().strip():
+            return f.read_text().strip()
+        fd = os.open(f, os.O_WRONLY | os.O_TRUNC, 0o600)   # an empty file would let an empty header in: make a token
+    token = secrets.token_urlsafe(32)
+    with os.fdopen(fd, "w") as out:
+        out.write(token + "\n")
+    return token
 
 
 def static_file(rel):
-    f = (STATIC / rel).resolve()
+    try:
+        f = (STATIC / rel).resolve()
+    except ValueError:   # a NUL byte in the name
+        raise NotFound(f"no file {rel!r}") from None
     if STATIC.resolve() not in f.parents or not f.is_file() or f.suffix not in STATIC_TYPES:
         raise NotFound(f"no file {rel}")
     return f.read_bytes(), STATIC_TYPES[f.suffix]
@@ -467,6 +481,8 @@ class H(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             raise BadRequest("bad Content-Length") from None
+        if n < 0:
+            raise BadRequest("bad Content-Length")
         if n > MAX_BODY:
             raise HttpError(413, "the body is too large")
         try:
@@ -474,7 +490,7 @@ class H(BaseHTTPRequestHandler):
         except ValueError:
             raise BadRequest("the body is not JSON") from None
         with reading() as c:
-            result = queue_api.post(c, path, body)
+            result = queue_api.post(c, path, body, ROOT)
         return 200, json.dumps({"ok": True, "result": result}, default=str).encode(), "application/json"
 
     def log_message(self, *a):
