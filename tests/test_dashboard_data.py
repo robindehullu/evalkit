@@ -1,0 +1,142 @@
+"""What the dashboard serves is what the views say: leaderboard rows, the run preview (the to_run view and the
+estimate, no `evalkit run --dry-run` scraping), and the queue's cached estimates. Uses the fixture history."""
+import sqlite3
+import subprocess
+
+import pytest
+
+from evalkit import estimate
+from test_dashboard_http import client, dash  # noqa: F401  (fixtures)
+
+
+def view_rows(dash, sql, args=()):
+    with dash.con() as c:
+        return [dict(r) for r in c.execute(sql, args)]
+
+
+# ---------- leaderboards ----------
+
+def test_leaderboard_rows_are_the_view_rows(client, dash):
+    status, lb = client.get("/api/leaderboard?suite=core")
+    assert status == 200
+    want = {r["config"]: r for r in view_rows(dash, "SELECT * FROM leaderboard WHERE scope = 'core'")}
+    assert {r["config"] for r in lb["rows"]} == set(want)
+    for r in lb["rows"]:
+        for k in ("answers", "expected", "graded", "score", "pass", "tps", "wall", "tokens", "energy_j", "last"):
+            assert r[k] == want[r["config"]][k], (r["config"], k)
+
+
+def test_vram_is_served_in_gib(client, dash):
+    lb = client.get("/api/leaderboard?suite=core")[1]
+    beta = next(r for r in lb["rows"] if r["config"] == "beta")
+    assert beta["vram"] == 3000 and beta["vram_gib"] == pytest.approx(3000 / 1024)
+    gamma = next(r for r in lb["rows"] if r["config"] == "gamma")
+    assert gamma["vram_gib"] is None
+
+
+def test_suites_come_with_their_description(client):
+    status, suites = client.get("/api/suites")
+    assert status == 200
+    core = next(s for s in suites if s["name"] == "core")
+    assert core["n_tasks"] == 7 and core["reps"] == 2 and "description" in core
+
+
+# ---------- the run preview ----------
+
+def to_run_count(dash, suite, config):
+    return view_rows(dash, "SELECT COUNT(*) AS n FROM to_run WHERE suite = ? AND config = ?", (suite, config))[0]["n"]
+
+
+@pytest.mark.parametrize("suite, config", [("core", "alpha"), ("core", "beta"), ("extra", "alpha"), ("speed", "alpha")])
+def test_the_preview_is_the_to_run_view(client, dash, suite, config, monkeypatch):
+    def no_subprocess(*a, **k):
+        raise AssertionError(f"the preview started a process: {a}")
+    monkeypatch.setattr(subprocess, "run", no_subprocess)
+    status, p = client.get(f"/api/queue/preview?suite={suite}&config={config}")
+    assert status == 200
+    assert p["to_run"] == to_run_count(dash, suite, config)
+    assert p["to_run"] + p["reused"] == view_rows(
+        dash, "SELECT COUNT(*) AS n FROM suite_version_slot sl WHERE sl.suite_version_id = (SELECT current_version_id"
+              " FROM suite WHERE name = ?) AND NOT EXISTS (SELECT 1 FROM config_task_na n WHERE n.config = ? AND"
+              " n.task_id = sl.task_id)", (suite, config))[0]["n"]
+
+
+def test_the_preview_estimates_the_time(client):
+    p = client.get("/api/queue/preview?suite=core&config=alpha")[1]
+    assert p["to_run"] == 4 and p["reused"] == 6
+    assert p["eta_s"] and p["eta_s"] > 0 and p["basis"]
+
+
+def test_the_preview_of_a_finished_suite_has_nothing_to_run(client, dash):
+    # beta's speed run is the one thing in `speed`: done
+    p = client.get("/api/queue/preview?suite=speed&config=beta")[1]
+    assert p["to_run"] == 0 and p["eta_s"] == 0
+
+
+def test_the_preview_of_an_unknown_suite_or_config_is_404(client):
+    assert client.get("/api/queue/preview?suite=nope&config=alpha")[0] == 404
+    assert client.get("/api/queue/preview?suite=core&config=nope")[0] == 404
+    assert client.get("/api/queue/preview")[0] == 400
+
+
+def test_the_preview_leaves_a_clear_spot_for_the_sync_check(client):
+    p = client.get("/api/queue/preview?suite=core&config=alpha")[1]
+    assert "sync_due" in p and p["sync_due"] is None   # the lifecycle work fills it in
+
+
+# ---------- the queue's estimates are cached ----------
+
+@pytest.fixture
+def plans(monkeypatch):
+    """The estimate.plan calls the dashboard makes."""
+    calls = []
+    real = estimate.plan
+
+    def counting(*a, **k):
+        calls.append((a, {key: v for key, v in k.items() if key != "con"}))
+        return real(*a, **k)
+    monkeypatch.setattr(estimate, "plan", counting)
+    return calls
+
+
+def queue_three(client):
+    for suite, config in (("core", "alpha"), ("core", "beta"), ("extra", "alpha")):
+        assert client.post("/api/queue/add", {"suite": suite, "config": config})[0] == 200
+
+
+def test_queue_estimates_are_not_recomputed_on_every_poll(client, plans):
+    queue_three(client)
+    plans.clear()
+    for _ in range(5):
+        status, q = client.get("/api/queue")
+        assert status == 200
+    assert len(plans) <= 3   # once per waiting item, however often the page asks
+    waiting = [x for x in q["items"] if x["state"] == "waiting"]
+    assert all(x["estimate"]["to_run"] is not None for x in waiting)
+    # the queue puts items that need the same model server together: core/alpha, extra/alpha, then core/beta
+    assert {(x["suite"], x["config"]): x["estimate"]["to_run"] for x in waiting} == {
+        ("core", "alpha"): 4, ("extra", "alpha"): 1, ("core", "beta"): 3}
+
+
+def test_queue_estimates_follow_the_database(client, dash, plans):
+    queue_three(client)
+    client.get("/api/queue")
+    plans.clear()
+    client.get("/api/queue")
+    assert not plans   # nothing changed: nothing recomputed
+    con = sqlite3.connect(dash.DB)   # an answer arrives: what is still to run changes
+    con.execute("INSERT INTO meta VALUES ('touched', 'now')")
+    con.commit()
+    con.close()
+    client.get("/api/queue")
+    assert len(plans) == 3
+
+
+def test_queue_estimates_follow_a_config_yaml(client, dash, plans):
+    queue_three(client)
+    client.get("/api/queue")
+    plans.clear()
+    f = dash.ROOT / "configs" / "alpha.yaml"
+    f.write_text(f.read_text() + "\n")   # a changed yaml can change what the config can take
+    client.get("/api/queue")
+    assert len(plans) == 3
