@@ -45,7 +45,6 @@ def dash(history, monkeypatch):
 
 def report_table(con, root, monkeypatch, name, by=None):
     """{(config, key): {column: text}} of `evalkit report -s name`, read from the printed table."""
-    monkeypatch.setattr(report, "Support", lambda c, r: support.Support(c, root), raising=False)
     defs = suites.load_all(root)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -92,7 +91,6 @@ def test_report_of_a_suite(history, monkeypatch):
     assert out_of_date == "2"
 
 
-@pytest.mark.xfail(strict=True, reason="bug: the report counts an unknown token count as 0")
 def test_report_leaves_unknown_token_counts_out(history, monkeypatch):
     root, _, con = history
     table, _ = report_table(con, root, monkeypatch, "core")
@@ -163,7 +161,6 @@ def test_leaderboard_of_a_suite(dash):
     assert lb["categories"] == ["knowledge", "long_context", "math", "vision", "writing"]
 
 
-@pytest.mark.xfail(strict=True, reason="bug: the dashboard counts an answer once per member suite holding it")
 def test_leaderboard_of_a_collection_counts_each_answer_once(dash):
     both = dash.leaderboard("both")
     assert board(both) == LB_CORE

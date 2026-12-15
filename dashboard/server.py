@@ -6,12 +6,14 @@
 Only the Python standard library; the database is opened read-only. Listens on 127.0.0.1 only.
 The only writes are run-queue changes (dashboard/queue_api.py, evalkit/runqueue.py)."""
 import argparse
+import collections
 import glob
 import json
 import os
 import shutil
 import sqlite3
 import subprocess
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -118,9 +120,6 @@ def machine(light=False):
 
 
 # ---------- machine history: sampled in the background, kept 7 days in data/dashboard-metrics.jsonl ----------
-import collections
-import threading
-
 METRICS = ROOT / "data" / "dashboard-metrics.jsonl"
 KEEP_S, EVERY_S = 7 * 86400, 5
 HIST = collections.deque()
@@ -167,8 +166,13 @@ def _sampler():
         time.sleep(EVERY_S)
 
 
+def _avg(xs):
+    xs = [x for x in xs if x is not None]
+    return sum(xs) / len(xs) if xs else None
+
+
 def history(minutes, points=300):
-    """Averages over equal time buckets, at most `points` of them."""
+    """Machine readings averaged over equal time buckets, at most `points` of them."""
     t1 = time.time()
     t0 = t1 - minutes * 60
     with _hist_lock:
@@ -182,154 +186,95 @@ def history(minutes, points=300):
     out = []
     for k in sorted(buckets):
         b = buckets[k]
-        out.append({"t": t0 + (k + .5) * width, **{f: mean([r.get(f) for r in b]) for f in
+        out.append({"t": t0 + (k + .5) * width, **{f: _avg([r.get(f) for r in b]) for f in
                                                     ("util", "power", "mem", "temp", "cpu", "ram", "cpu_t", "ssd_t", "ram_t")},
                     "power_max": max((r.get("power") or 0) for r in b)})
     return {"minutes": minutes, "bucket_s": width, "points": out}
 
 
 # ---------- database views ----------
-def suite_set(suite):
-    s = rows("SELECT sv.* FROM suite s JOIN suite_version sv ON sv.id = s.current_version_id WHERE s.name=?", (suite,))
-    if not s:
-        return None, []
-    tids = [r["task_id"] for r in rows("SELECT tv.task_id FROM suite_version_task st JOIN task_version tv"
-                                        " ON tv.id = st.task_version_id WHERE st.suite_version_id=?", (s[0]["id"],))]
-    return s[0], tids
+# Every number comes from evalkit's views (evalkit/views.py: which answers count, scores, pass, n/a, what is still to
+# run); this file only shapes them for the page.
+def place(xs):
+    return ",".join("?" * len(xs))
 
 
-def collections():
-    """suites/*.yaml with `collection: [...]`: bundles of suites that each keep their own settings."""
-    import yaml
-    out = {}
-    for f in (ROOT / "suites").glob("*.yaml"):
-        d = yaml.safe_load(f.read_text()) or {}
-        if d.get("collection"):
-            out[f.stem] = {"members": d["collection"], "description": d.get("description")}
-    return out
-
-
-def leaf_suites(name, cols=None, _seen=()):
-    cols = cols if cols is not None else collections()
-    if name not in cols:
-        return [name]
-    if name in _seen:
-        return []
-    return [x for m in cols[name]["members"] for x in leaf_suites(m, cols, _seen + (name,))]
-
-
-def suite_answers(suite, extra_cols=""):
-    cols = collections()
-    if suite in cols:   # a collection: its member suites' answers together, each with its own settings
-        svs, tids, ans = [], [], []
-        for m in dict.fromkeys(leaf_suites(suite, cols)):
-            sv, t, a = suite_answers(m, extra_cols)
-            if sv:
-                svs.append(sv)
-                tids += [(x, sv["reps"]) for x in t]
-                ans += a
-        if not svs:
-            return None, [], []
-        return {"version": "collection", "reps": None, "expected": sum(r for _, r in tids)}, [x for x, _ in tids], ans
-    sv, tids = suite_set(suite)
-    if not sv:
-        return sv, tids, []
-    q = (f"SELECT f.config_id, f.config_version_id, f.config, f.task_id, f.category, f.rep, f.score, f.passed, f.gen_tps, f.gen_tokens,"
-         f" f.vram_peak_mib, f.gpu_energy_j, f.wall_s, f.started_at, f.finish_reason, f.imported {extra_cols}"
-         f" FROM fact_answer f JOIN task_version tv ON tv.id = f.task_version_id"
-         # is_newest: a config holding imported answers and new ones for the same question counts the newest only
-         f" WHERE f.status='ok' AND f.is_newest=1 AND f.params_hash=? AND f.rep<=? AND tv.is_current=1"
-         f" AND f.task_id IN ({','.join('?' * len(tids))})")
-    return sv, tids, rows(q, [sv["params_hash"], sv["reps"], *tids])
-
-
-def support():
-    """What each config can take (evalkit/support.py): questions it cannot are n/a, not a score."""
-    with con() as c:
-        return Support(c, ROOT)
-
-
-def mean(xs):
-    xs = [x for x in xs if x is not None]
-    return sum(xs) / len(xs) if xs else None
+def scope_info(scope):
+    """The suite or collection `scope` as the database last synced it: (kind, suite version, reps), or None."""
+    m = rows("SELECT m.kind, sv.version, sv.reps FROM dim_scope_member m"
+             " LEFT JOIN suite_version sv ON sv.id = m.suite_version_id WHERE m.scope = ? ORDER BY m.position", (scope,))
+    if not m:
+        return None
+    return m[0] if m[0]["kind"] == "suite" else {"kind": "collection", "version": "collection", "reps": None}
 
 
 def leaderboard(suite):
-    sv, tids, ans = suite_answers(suite)
-    if not sv:
+    info = scope_info(suite)
+    if not info:
         return {"error": f"unknown suite {suite}"}
-    info = {r["config_version_id"]: r for r in rows("SELECT * FROM dim_config_version")}
-    sup = support()
-    ans = [a for a in ans if not sup.why_not(a["config"], a["task_id"])]   # n/a: never part of a score
-    cols = collections()
-    asked = [(t, s["reps"]) for m in dict.fromkeys(leaf_suites(suite, cols)) for s, ts in [suite_set(m)] if s for t in ts]
+    tids = [r["task_id"] for r in rows("SELECT DISTINCT task_id FROM scope_slot WHERE scope = ? ORDER BY task_id",
+                                       (suite,))]
     na = {}   # config -> {task: why it cannot take it}, for every config that could be on a leaderboard
-    for c in sup.configs:
-        d = {t: w for t in dict.fromkeys(tids) if (w := sup.why_not(c, t))}
-        if d:
-            na[c] = d
-    by = {}
-    for a in ans:
-        by.setdefault(a["config"], []).append(a)
+    for r in rows(f"SELECT config, task_id, na FROM config_task_na WHERE task_id IN ({place(tids)})"
+                  " ORDER BY config, task_id", tids):
+        na.setdefault(r["config"], {})[r["task_id"]] = r["na"]
+    missing = {}
+    for r in rows("SELECT config, kind, why FROM config_na_kind"):
+        missing.setdefault(r["config"], {})[r["kind"]] = r["why"]
+    desc = {r["config"]: r for r in rows("SELECT * FROM dim_config")}
     out = []
-    for name, xs in by.items():
-        # describe the config by a version of its own (not imported) when it has one
-        ci = next((info[x["config_version_id"]] for x in xs if not x["imported"] and x["config_version_id"] in info),
-                  info.get(xs[0]["config_version_id"], {}))
-        graded = [x for x in xs if x["score"] is not None]
-        out.append({"config": name, "label": ci.get("config_label") or name, "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"), "quant": ci.get("quant"),
-                    "engine": ci.get("engine"), "imported": int(all(x["imported"] for x in xs)),
-                    "imported_answers": sum(1 for x in xs if x["imported"]), "answers": len(xs),
-                    "expected": sum(r for t, r in asked if t not in na.get(name, {})), "missing": sup.missing(name),
-                    "graded": len(graded), "score": mean([x["score"] for x in graded]),
-                    "pass": mean([float(x["passed"]) for x in graded if x["passed"] is not None]),
-                    "tps": mean([x["gen_tps"] for x in xs]), "wall": mean([x["wall_s"] for x in xs]), "tokens": mean([x["gen_tokens"] for x in xs]),
-                    "vram": max([x["vram_peak_mib"] or 0 for x in xs]) or None,
-                    "energy_j": mean([x["gpu_energy_j"] for x in xs]),
-                    "last": max(x["started_at"] for x in xs)})
+    for r in rows("SELECT * FROM leaderboard WHERE scope = ?", (suite,)):
+        ci = desc.get(r["config"], {})
+        out.append({"config": r["config"], "label": ci.get("config_label") or r["config"],
+                    "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"),
+                    "quant": ci.get("quant"), "engine": ci.get("engine"), "imported": r["imported"],
+                    "imported_answers": r["imported_answers"], "answers": r["answers"], "expected": r["expected"],
+                    "missing": missing.get(r["config"], {}), "graded": r["graded"], "score": r["score"],
+                    "pass": r["pass"], "tps": r["tps"], "wall": r["wall"], "tokens": r["tokens"], "vram": r["vram"],
+                    "energy_j": r["energy_j"], "last": r["last"]})
     out.sort(key=lambda r: (r["score"] is None, -(r["score"] or 0)))
-    cats = sorted({a["category"] for a in ans if a["category"]})
+    cat_rows = rows("SELECT config, key, score FROM leaderboard_category WHERE scope = ?", (suite,))
     heat = {}
-    for a in ans:
-        if a["score"] is not None:
-            heat.setdefault(a["config"], {}).setdefault(a["category"], []).append(a["score"])
-    heat = {c: {k: mean(v) for k, v in d.items()} for c, d in heat.items()}
-    tasks_ = {}
-    for a in ans:
-        if a["score"] is not None:
-            tasks_.setdefault(a["task_id"], {}).setdefault(a["config"], []).append(a["score"])
-    hardest = sorted(({"task_id": t, "mean": mean([mean(v) for v in d.values()]),
-                       "by": {c: mean(v) for c, v in d.items()}} for t, d in tasks_.items()), key=lambda r: r["mean"])
-    return {"suite": suite, "suite_version": sv["version"], "reps": sv["reps"], "n_tasks": len(tids),
-            "rows": out, "categories": cats, "heat": heat, "tasks": hardest, "na": na,
+    for r in cat_rows:
+        if r["score"] is not None:
+            heat.setdefault(r["config"], {})[r["key"]] = r["score"]
+    by = {}
+    for r in rows("SELECT config, key, score FROM leaderboard_task WHERE scope = ? AND score IS NOT NULL", (suite,)):
+        by.setdefault(r["key"], {})[r["config"]] = r["score"]
+    hardest = [{"task_id": r["task_id"], "mean": r["mean"], "by": by.get(r["task_id"], {})}
+               for r in rows("SELECT task_id, mean FROM leaderboard_task_mean WHERE scope = ? ORDER BY mean, task_id",
+                             (suite,))]
+    return {"suite": suite, "suite_version": info["version"], "reps": info["reps"], "n_tasks": len(tids),
+            "rows": out, "categories": sorted({r["key"] for r in cat_rows if r["key"]}), "heat": heat,
+            "tasks": hardest, "na": na,
             "task_categories": {r["id"]: r["category"] for r in rows("SELECT id, category FROM task")}}
 
 
 def suites_list(leaves_only=False):
-    cols = collections()
+    members = {}
+    for r in rows("SELECT scope, suite FROM dim_scope_member WHERE kind = 'collection' ORDER BY scope, position"):
+        members.setdefault(r["scope"], []).append(r["suite"])
+    n_tasks = {r["scope"]: r["n"] for r in rows("SELECT scope, COUNT(DISTINCT task_id) AS n FROM scope_slot"
+                                                " GROUP BY scope")}
     out = []
-    for r in rows("SELECT s.name, s.description, sv.n_tasks, sv.reps FROM suite s"
+    for r in rows("SELECT s.name, s.description, s.kind, sv.reps FROM suite s"
                   " LEFT JOIN suite_version sv ON sv.id = s.current_version_id ORDER BY s.name"):
         if not (ROOT / "suites" / f"{r['name']}.yaml").exists():
             continue   # suite file removed or renamed
-        if r["name"] in cols:
+        kind = r.pop("kind")
+        if kind == "collection":
             if leaves_only:
                 continue
-            leaves = list(dict.fromkeys(leaf_suites(r["name"], cols)))
-            r.update(collection=leaves, n_tasks=sum((x["n_tasks"] or 0) for x in rows(
-                "SELECT sv.n_tasks FROM suite s JOIN suite_version sv ON sv.id = s.current_version_id"
-                f" WHERE s.name IN ({','.join('?' * len(leaves))})", leaves)))
-        elif r["n_tasks"] is None:
+            r["collection"] = members.get(r["name"], [])
+        elif r["name"] not in n_tasks:
             continue
+        r["n_tasks"] = n_tasks.get(r["name"], 0)
         out.append(r)
     return out
 
 
 def runs(limit=200):
-    r = rows("SELECT fr.*, (SELECT AVG(pg.score) FROM sample s JOIN v_primary_grade pg ON pg.sample_id = s.id"
-             " WHERE s.run_id = fr.run_id) AS score, (SELECT MAX(started_at) FROM sample WHERE run_id = fr.run_id)"
-             " AS last_sample, (SELECT COUNT(*) FROM config_version v WHERE v.config_id = fr.config_id) AS config_versions"
-             " FROM fact_run fr ORDER BY fr.started_at DESC LIMIT ?", (limit,))
+    r = rows("SELECT * FROM fact_run ORDER BY started_at DESC LIMIT ?", (limit,))
     alive = subprocess.run(["pgrep", "-f", "evalkit run"], capture_output=True).returncode == 0
     newest = max((x["run_id"] for x in r if x["status"] == "running"), default=None)
     for x in r:
@@ -341,49 +286,53 @@ def runs(limit=200):
     return r
 
 
+LIVE_COLS = ("f.sample_id, f.run_id, f.task_id, f.rep, f.state AS status, f.gen_tokens, f.gen_tps, f.wall_s, f.score,"
+             " f.passed, f.started_at, f.gpu_power_avg_w, f.outdated_format AS stale")
+
+
 def live():
     act = [r for r in runs(30) if r["state"] == "running"]
     for r in act:
-        sv, tids, ans = suite_answers(r["suite"], ", f.sample_id, f.run_id, f.status, f.gpu_power_avg_w, f.structured")
-        # a resumed run reuses the answers earlier runs left: show them as if it were one continuous run
-        kept = [a for a in ans if a["config_version_id"] == r["config_version_id"]]   # answers of this exact setup
-        own = rows("SELECT sample_id, run_id, task_id, rep, status, gen_tokens, gen_tps, wall_s, score, passed,"
-                   " started_at, gpu_power_avg_w, structured FROM fact_answer WHERE run_id=?", (r["run_id"],))
+        sv = r["suite_version_id"]
+        # a resumed run reuses the answers earlier runs left: show them as if it were one continuous run. kept: the
+        # answers of this exact setup that count in its suite version (an out-of-date answer format still counts
+        # until this run replaces it); own: this run's answers, its errors too
+        slot = ("FROM fact_answer f JOIN suite_version_slot sl ON sl.suite_version_id = ? AND sl.task_version_id ="
+                " f.task_version_id AND sl.params_hash = f.params_hash AND sl.rep = f.rep")
+        kept = rows(f"SELECT {LIVE_COLS} {slot} WHERE f.config_version_id = ? AND f.counts",
+                    (sv, r["config_version_id"]))
+        own = rows(f"SELECT {LIVE_COLS} FROM fact_answer f WHERE f.run_id = ?", (r["run_id"],))
         seen = {a["sample_id"] for a in kept}
-        allx = kept + [a for a in own if a["sample_id"] not in seen]   # this run's errors too, as before
+        allx = kept + [a for a in own if a["sample_id"] not in seen]
         allx.sort(key=lambda a: a["started_at"] or 0, reverse=True)
-        graded = [a["score"] for a in kept if a["score"] is not None]
-        # a stale answer (answer format now enforced, evalkit/structured.py) still counts in scores until replaced,
-        # but it is not done: this run regenerates it (runner.run puts it in todo), the old row becomes 'superseded'
-        for a in allx:
-            a["stale"] = a.get("structured") == "stale"
-        n_stale = sum(1 for a in kept if a["stale"])
-        spec = rows("SELECT suite_spec, params_hash FROM run WHERE id=?", (r["run_id"],))[0]
-        suite = json.loads(spec["suite_spec"])
-        skipped = suite.get("skipped") or {}   # questions the config cannot take: the runner did not ask them
-        r["progress"] = {"done": len(kept) - n_stale, "total": (sv.get("expected") or sum(t not in skipped for t in tids) * sv["reps"]) if sv else 0,
+        # what is still to run, in the runner's order (all tasks of rep 1 first); an answer that failed in this run
+        # is not retried in it
+        todo = rows("SELECT t.task_id, t.rep, t.outdated_format, EXISTS (SELECT 1 FROM answer_state a"
+                    " WHERE a.run_id = ? AND a.task_version_id = t.task_version_id AND a.rep = t.rep"
+                    " AND a.status = 'error') AS failed, EXISTS (SELECT 1 FROM answer_state a"
+                    " WHERE a.config_version_id = ? AND a.task_version_id = t.task_version_id"
+                    " AND a.params_hash = t.params_hash AND a.rep = t.rep AND a.valid) AS answered"
+                    " FROM to_run t WHERE t.suite_version_id = ? AND t.config = ? ORDER BY t.rep, t.task_id",
+                    (r["run_id"], r["config_version_id"], sv, r["config"]))
+        prog = rows("SELECT (SELECT COUNT(*) FROM suite_version_slot sl WHERE sl.suite_version_id = ? AND NOT EXISTS"
+                    " (SELECT 1 FROM config_task_na n WHERE n.config = ? AND n.task_id = sl.task_id)) AS total,"
+                    " (SELECT AVG(f.score) " + slot + " WHERE f.config_version_id = ? AND f.counts) AS score",
+                    (sv, r["config"], sv, r["config_version_id"]))[0]
+        done = prog["total"] - len(todo)
+        r["progress"] = {"done": done, "total": prog["total"],
                          "reused": sum(1 for a in kept if a["run_id"] != r["run_id"] and not a["stale"]),
-                         "stale": n_stale,
-                         "score": mean(graded), "last": allx[0]["started_at"] if allx else None}
+                         "stale": sum(1 for t in todo if t["outdated_format"]),
+                         "score": prog["score"], "last": allx[0]["started_at"] if allx else None}
         # the newest tasks with all their reps, so the dashboard can compare them side by side
         tasks = {}
         for a in allx:
             tasks.setdefault(a["task_id"], []).append(a)
-        # reps still to run get an empty row, so every task shows all its reps. Same "done" rule and order as
-        # runner.run: all tasks of rep 1 first, a stale answer is redone, an error is not retried in this run
-        have = rows("SELECT tv.task_id, s.rep, s.status, s.structured, s.run_id FROM sample s"
-                    " JOIN task_version tv ON tv.id = s.task_version_id"
-                    " WHERE tv.is_current=1 AND s.config_version_id=? AND s.params_hash=?",
-                    (r["config_version_id"], spec["params_hash"]))
-        ok = {(a["task_id"], a["rep"]) for a in have if a["status"] == "ok"}
-        fresh = {(a["task_id"], a["rep"]) for a in have if a["status"] == "ok" and a["structured"] != "stale"}
-        failed = {(a["task_id"], a["rep"]) for a in have if a["run_id"] == r["run_id"] and a["status"] != "ok"}
-        every = [(rep, t) for rep in range(1, suite["reps"] + 1) for t in suite["task_ids"] if t not in skipped]
-        nxt = min((k for k in every if (k[1], k[0]) not in fresh | failed), default=None)
-        for rep, t in every:
-            if (t, rep) not in ok | failed:
-                tasks.setdefault(t, []).append({"task_id": t, "rep": rep, "run_id": r["run_id"],
-                                                "status": "running" if (rep, t) == nxt else "pending"})
+        nxt = next(((t["rep"], t["task_id"]) for t in todo if not t["failed"]), None)
+        for t in todo:   # reps still to run get an empty row, so every task shows all its reps
+            if not t["failed"] and not t["answered"]:
+                tasks.setdefault(t["task_id"], []).append(
+                    {"task_id": t["task_id"], "rep": t["rep"], "run_id": r["run_id"],
+                     "status": "running" if (t["rep"], t["task_id"]) == nxt else "pending"})
         order = list(tasks)
         if nxt:   # the task being worked on goes on top, also when none of its reps has an answer yet
             order.sort(key=lambda t: t != nxt[1])
@@ -439,81 +388,66 @@ def run_eta(r):
 
 
 def usage():
-    day = rows("SELECT day, COUNT(*) AS answers, SUM(status='ok') AS ok, SUM(gen_tokens) AS gen_tokens,"
-               " SUM(prompt_tokens) AS prompt_tokens, SUM(wall_s)/3600.0 AS gpu_hours, SUM(gpu_energy_j)/3.6e6 AS kwh,"
-               " SUM(imported) AS imported FROM fact_answer GROUP BY day ORDER BY day")
-    tot = rows("SELECT COUNT(*) AS answers, SUM(gen_tokens) AS gen_tokens, SUM(prompt_tokens) AS prompt_tokens,"
-               " SUM(wall_s)/3600.0 AS gpu_hours, SUM(gpu_energy_j)/3.6e6 AS kwh, COUNT(DISTINCT config) AS configs,"
-               " COUNT(DISTINCT task_id) AS tasks, SUM(imported) AS imported FROM fact_answer")[0]
+    """answers: replies the servers gave (status ok, imported ones too); errors: requests that failed. wall_hours: the
+    sum of answer wall times (imported answers have none), not GPU-busy time."""
+    day = rows("SELECT day, SUM(status = 'ok') AS answers, SUM(status = 'error') AS errors, SUM(gen_tokens) AS gen_tokens,"
+               " SUM(prompt_tokens) AS prompt_tokens, SUM(wall_s)/3600.0 AS wall_hours, SUM(gpu_energy_j)/3.6e6 AS kwh,"
+               " SUM(imported AND status = 'ok') AS imported FROM fact_answer GROUP BY day ORDER BY day")
+    tot = rows("SELECT SUM(status = 'ok') AS answers, SUM(status = 'error') AS errors, SUM(gen_tokens) AS gen_tokens,"
+               " SUM(prompt_tokens) AS prompt_tokens, SUM(wall_s)/3600.0 AS wall_hours, SUM(gpu_energy_j)/3.6e6 AS kwh,"
+               " COUNT(DISTINCT config) AS configs, COUNT(DISTINCT task_id) AS tasks,"
+               " SUM(imported AND status = 'ok') AS imported FROM fact_answer")[0]
     tot["runs"] = rows("SELECT COUNT(*) n FROM run")[0]["n"]
     tot["grades"] = rows("SELECT COUNT(*) n FROM grade")[0]["n"]
     graders = rows("SELECT grader, COUNT(*) AS n FROM grade GROUP BY grader ORDER BY n DESC")
     per_config = rows("SELECT config, COUNT(*) AS answers, SUM(gen_tokens) AS gen_tokens, SUM(wall_s)/3600.0 AS hours,"
                       " AVG(gen_tps) AS tps FROM fact_answer WHERE status='ok' GROUP BY config ORDER BY hours DESC")
-    waiting = rows("SELECT COUNT(*) n FROM sample s JOIN task_version tv ON tv.id = s.task_version_id"
-                   " WHERE s.status='ok' AND tv.spec LIKE '%\"judge\"%' AND COALESCE(json_extract(s.params, '$.grade'), 1) != 0"
-                   " AND NOT EXISTS (SELECT 1 FROM grade g"
-                   " WHERE g.sample_id = s.id AND g.grader='judge')")[0]["n"]
+    waiting = rows("SELECT COUNT(*) n FROM fact_answer WHERE valid AND grading = 'awaiting_judge'")[0]["n"]
     return {"days": day, "total": tot, "graders": graders, "per_config": per_config, "judge_waiting": waiting}
-
-
-def gradable(spec):
-    """False for tasks with only grader type none: they never get a score, so they are not benchmark items."""
-    g = (json.loads(spec) if spec else {}).get("grader")
-    return any(isinstance(x, dict) and x.get("type") not in (None, "none") for x in (g if isinstance(g, list) else [g]))
 
 
 def overall():
     """Every gradable benchmark item (task x generation settings, from every suite) with each config's mean score and
     which reps it has graded. Items no config has answered yet are listed too (no scores), so counts on the page run
     against whole suites. The page picks suites and configs and compares them on the items they all have."""
-    tinfo = {r["task_id"]: (r["category"], gradable(r["spec"])) for r in rows(
-        "SELECT tv.task_id, t.category, tv.spec FROM task_version tv JOIN task t ON t.id = tv.task_id WHERE tv.is_current=1")}
-    items, cov = {}, {}
-    sup = support()
-    leaves = suites_list(leaves_only=True)
-    for su in leaves:
-        sv, tids, ans = suite_answers(su["name"])
-        if not sv or json.loads(sv["params"] or "{}").get("grade", True) is False:
-            continue   # an ungraded suite (speed probes) asks no benchmark items
-        tids = {t for t in tids if tinfo.get(t, (None, True))[1]}
-        for t in tids:
-            key = f"{t}@{sv['params_hash']}"
-            it = items.setdefault(key, {"key": key, "task_id": t, "category": tinfo.get(t, (None,))[0],
-                                        "suites": set(), "reps": {}, "by": {}, "kinds": sup.kinds(t),
-                                        "na": {c: w for c in sup.configs if (w := sup.why_not(c, t))}})
-            it["suites"].add(su["name"])
-            it["reps"][su["name"]] = sv["reps"]
-        done = {}
-        for a in ans:
-            if a["score"] is None or a["task_id"] not in tids or sup.why_not(a["config"], a["task_id"]):
-                continue
-            # one answer per config and rep: suites that share an item (quality-easy inside quality-all) list it once
-            items[f"{a['task_id']}@{sv['params_hash']}"]["by"].setdefault(a["config"], {})[a["rep"]] = a
-            done.setdefault(a["config"], set()).add((a["task_id"], a["rep"]))
-        for c in {*done, *sup.configs}:   # share of the answers (questions x reps) it can give that are graded
-            total = sum(1 for t in tids if not sup.why_not(c, t)) * sv["reps"]
-            if tids and not total:
-                cov.setdefault(c, {})[su["name"]] = "na"   # it can take none of this suite's questions
-            elif c in done:
-                cov.setdefault(c, {})[su["name"]] = len(done[c]) / total
-    cfg_tps, out = {}, []
-    for it in items.values():
-        by = it.pop("by")
-        for c, reps in by.items():
-            cfg_tps.setdefault(c, []).extend(a["gen_tps"] for a in reps.values())
-        out.append({**it, "suites": sorted(it["suites"]),
-                    "scores": {c: mean([a["score"] for a in r.values()]) for c, r in by.items()},
-                    "graded": {c: sorted(r) for c, r in by.items()},
-                    "wall": {c: mean([a["wall_s"] for a in r.values()]) for c, r in by.items()},
-                    "tokens": {c: mean([a["gen_tokens"] for a in r.values()]) for c, r in by.items()}})
+    na = {}
+    for r in rows("SELECT config, task_id, na FROM config_task_na ORDER BY config"):
+        na.setdefault(r["task_id"], {})[r["config"]] = r["na"]
+    items = {}
+    for r in rows("SELECT * FROM benchmark_item ORDER BY suite, task_id"):
+        key = f"{r['task_id']}@{r['params_hash']}"
+        it = items.setdefault(key, {"key": key, "task_id": r["task_id"], "category": r["category"], "suites": [],
+                                    "reps": {}, "kinds": [k for k in ("vision", "long_context") if r[f"needs_{k}"
+                                                          if k == "vision" else k]],
+                                    "na": na.get(r["task_id"], {}), "scores": {}, "graded": {}, "wall": {},
+                                    "tokens": {}})
+        it["suites"].append(r["suite"])
+        it["reps"][r["suite"]] = r["reps"]
+    for r in rows("SELECT * FROM benchmark_score"):
+        it = items[f"{r['task_id']}@{r['params_hash']}"]
+        it["scores"][r["config"]] = r["score"]
+        it["graded"][r["config"]] = json.loads(r["reps"])
+        it["wall"][r["config"]] = r["wall"]
+        it["tokens"][r["config"]] = r["tokens"]
+    cov = {}   # share of the answers (questions x reps) a config can give in a suite that are graded
+    for r in rows("SELECT * FROM benchmark_coverage"):
+        if not r["askable"]:
+            cov.setdefault(r["config"], {})[r["suite"]] = "na"   # it can take none of this suite's questions
+        elif r["graded"]:
+            cov.setdefault(r["config"], {})[r["suite"]] = r["graded"] / r["askable"]
+    missing = {}
+    for r in rows("SELECT config, kind, why FROM config_na_kind"):
+        missing.setdefault(r["config"], {})[r["kind"]] = r["why"]
     # a config can have several versions (imported answers, older setups): imported only when every version is
     info = {r["config"]: r for r in rows("SELECT config, MAX(model) AS model, MAX(developer) AS developer,"
                                          " MAX(quant) AS quant, MIN(COALESCE(imported, 0)) AS imported,"
-                                         " MAX(COALESCE(imported, 0)) AS has_imported, MAX(config_status) AS status, MAX(config_label) AS label"
-                                         " FROM dim_config_version GROUP BY config")}
-    return {"items": out, "coverage": cov, "suites": leaves,
-            "configs": {c: {**info.get(c, {}), "tps": mean(v), "missing": sup.missing(c)} for c, v in cfg_tps.items()}}
+                                         " MAX(COALESCE(imported, 0)) AS has_imported, MAX(config_status) AS status,"
+                                         " MAX(config_label) AS label FROM dim_config_version GROUP BY config")}
+    return {"items": list(items.values()), "coverage": cov, "suites": suites_list(leaves_only=True),
+            "configs": {r["config"]: {**info.get(r["config"], {}), "tps": r["tps"],
+                                      "missing": missing.get(r["config"], {})}
+                        for r in rows("SELECT config, tps FROM benchmark_config")}}
+
 
 def labels():
     """config name -> how it is shown (its model variant, configs.display_name) and its status, for every page."""
@@ -530,7 +464,6 @@ ROUTES = {"/api/history": lambda q: history(float(q.get("minutes", ["10"])[0])),
 
 
 import queue_api  # noqa: E402  (run management)
-from evalkit.support import Support  # noqa: E402
 from evalkit import estimate as est  # noqa: E402  (time estimates; queue_api puts evalkit on sys.path)
 
 

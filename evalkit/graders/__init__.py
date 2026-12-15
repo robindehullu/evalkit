@@ -16,6 +16,16 @@ REGISTRY = {
     "contains": deterministic.contains, "python_tests": pycode.python_tests, "check": checkfn.check,
     "harness_cases": cases.harness_cases,
 }
+# What each grader is, and when its grade counts as passed. The views (evalkit/views.py) read these: they are the only
+# definition of a grader's kind (dim_grader) and of `passed` (fact_answer, fact_grade).
+KIND = {**{name: "automatic" for name in REGISTRY}, "judge": "judge", "human": "human",
+        "original_grade": "imported",   # the grade an imported answer came with
+        "none": None}                   # not graded (speed probes)
+PASS_RULE = {**{name: "full_score" for name in REGISTRY},   # every test, pattern, case or check met
+             "judge": "verdict",           # its pass bar (the rubric's items), not the score
+             "original_grade": "verdict",  # as the import recorded it
+             "human": "half_score"}
+PASS_SQL = {"full_score": "{score} >= 1", "half_score": "{score} >= 0.5", "verdict": "{passed}"}
 _SRC = {name: db.sha(inspect.getsource(inspect.getmodule(fn)))[:12] for name, fn in REGISTRY.items()}
 
 
