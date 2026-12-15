@@ -3,8 +3,8 @@
 This follows [RECON-2026-12-15.md](RECON-2026-12-15.md). That review only listed problems. This document proposes
 what to change and records what has already changed. Section and bug numbers (§3, #9) refer to the review.
 
-Status is as of commit `638942f`, plus the branch `recon-fixes` (worktree `.claude/worktrees/recon-fixes`), which is
-not yet committed or merged into `master`. **✔** means I checked it by running something: the tests, `git status`, a
+Status is as of `master` at `499172e`, plus wave 1 on the branch `wave1-integration` (`b4d6178`, worktree
+`.claude/worktrees/wave1-integration`), which is **not merged into `master`** (see §8 for why). **✔** means I checked it by running something: the tests, `git status`, a
 query. **(read)** means I checked it by reading the source.
 
 ---
@@ -39,12 +39,17 @@ Most of the review's findings come from five causes. The changes in §4 each aim
 | | Lint catches repeated questions, tasks no suite lists, unknown ids, suite names used as labels, and `ANSWER` lines in prompts. | §4 lint gaps (partly), §5 |
 | | A pytest suite in `tests/` with temporary databases only: 26 tests pass ✔. `selftest_core_skills` no longer reads the live database. | §9 (started) |
 | | `CLAUDE.md`: instructions for agents (see §3 below). README, DESIGN and NAMING follow the new rules. | §6 (partly) |
-| `recon-fixes` (uncommitted) | **Runs and studies record uncommitted code.** `run` and `explore_run` get `evalkit_dirty` and `evalkit_diff_sha` (`evalkit/code_state.py`), which cover `evalkit/`, `harnesses/`, `servers/`, `pyproject.toml` and `uv.lock` of the checkout the code runs from. A dirty run prints a warning. A `pipeline-check` run on the stub server in a throwaway root recorded `638942f`, dirty 1 and the hash ✔. | §3 wrong code version, §0.7 |
+| `499172e` | **Runs and studies record uncommitted code.** `run` and `explore_run` get `evalkit_dirty` and `evalkit_diff_sha` (`evalkit/code_state.py`), which cover `evalkit/`, `harnesses/`, `servers/`, `pyproject.toml` and `uv.lock` of the checkout the code runs from. A dirty run prints a warning. A `pipeline-check` run on the stub server in a throwaway root recorded `638942f`, dirty 1 and the hash ✔. | §3 wrong code version, §0.7 |
 | | **One module for llama-server arguments** (`evalkit/server_args.py`): flag spellings from the build's `--help` (`-c`/`--ctx-size`, `-ctk`/`--cache-type-k`…), and get/has/drop/put. `apply_change`, `support.config_support`, `explore._ctx` and the planner's survey use it. Every existing study gets the same candidates as before ✔. | #4, §2 four argv parsers (partly) |
 | | Queue `retry` on a study queues the study again. | #3 |
 | | `evalkit ui` no longer passes `-i`; the argv is built in `cli.datasette_argv` and tested by datasette's own `--get`. | #1 |
 | | `evalkit explore --dry-run` changes nothing. The survey of a planned study moved behind its own flag, `--survey`, which stops a kept server, runs llama-fit-params and writes nothing. README, DESIGN, SCHEMA and CLAUDE.md follow. | #5 |
 | | 20 new tests: 46 pass ✔, `evalkit lint` is clean ✔. | §9 |
+| `wave1-integration` (`b4d6178`, not on `master`) | **Answer state in its own columns (4.2).** `sample.status` is `ok \| error`; `error_kind` (lookup table `error_kind`: server_down, timeout, token_limit, request, harness), `error_detail`, `superseded_by` + `superseded_note`, `invalid_code` + `invalid_note`, and a grading state. Errors are classified where they happen, from named exceptions, not from text. Triggers refuse other statuses. | #8 (with 4.1), §0.4, §3 `sample.error` |
+| | **One ledger in SQL (4.1).** Views `answer_state`, `fact_answer`, `fact_grade`, `v_primary_grade`, `v_grade_latest`, `to_run` own counts, the primary grade, pass, n/a and "to run". `views.valid_answers` is the one rule for what may be graded. `report.primary_grades`, the dashboard's scoring, `leaf_suites`, `live()`'s copy of "to run" and the second `mean` are gone. `catalog.py` reads context through `support.py`. `views.with_yaml_support` serves readers that don't sync. | §0.1, #7, #8, §2, §7 |
+| | **Schema-5 migration** (`db.migrate_answer_state`): one `BEGIN IMMEDIATE` transaction, `schema_version` written last; refuses while a run is `running` (override `EVALKIT_MIGRATE_IGNORE_RUNS`). On a copy of the live database: 1709 answers and 2004 grades kept, 252 replaced answers linked with their notes, 56 invalid (28 seed_reused, 28 sampling_missing), 160 errors → server_down; a failure halfway leaves schema 4 intact; idempotent ✔. Leaderboards, the 255 dry-run pairs and 345 estimates match the old code ✔. Intended changes: usage counts 1549 answers + 160 errors (was 1709), `wall_hours` (was `gpu_hours`), collection task counts, run 147's score NULL. | 4.2 migration |
+| | **Typed specs (4.6, part).** `evalkit/specs.py` validates all four kinds of yaml; lint uses it. Studies reject unknown `when:` keys (`SpecError`). `contains` with an empty list is an error (#11). A planned study's estimate counts the options it considers (#6). | #6, #11, §2 planner typos |
+| | **Test harness (4.9).** `tests/fake_server.py` answers by task id; golden tests pin report, leaderboard and to-run numbers on a fixture history; unit tests for `split_think`, `harness_row`, explore racing/pick, the queue's items and worker; slow real-run queue tests (`-m slow`). The four `tools/selftest_*.py` are gone. `conftest.py` refuses `data/evalkit.sqlite`, checked with strace ✔. **447 tests pass ✔**, `evalkit lint` clean ✔. | §9 |
 
 ---
 
@@ -76,7 +81,8 @@ They are ordered by how many review items each covers. Each lists what it covers
 
 ### 4.1 One canonical answer ledger in SQL
 
-**Status: not started.** Cause 1.
+**Status: done on `wave1-integration`** (§2). One duplicate is left: `graders/cc_judge.py` `pending` still checks
+`sample.status='ok'` instead of `views.valid_answers` (harmless today). Cause 1.
 
 The views in `evalkit/views.py` become the only definition of:
 - **counts**: an answer that is valid, not replaced, and made with the current task and config version;
@@ -93,7 +99,8 @@ N+1 queries, the leaderboard showing other numbers than the report (§7), and th
 
 ### 4.2 Make an answer's state explicit
 
-**Status: not started.** Cause 2. This needs 4.1 to land in the same change, because the views read these columns.
+**Status: done on `wave1-integration`** (§2), together with 4.1. `tools/history/invalidate_missing_sampling.py`
+still writes `status='invalid'`; it is a history tool and the triggers now refuse it. Cause 2.
 
 | Today | Proposed |
 |---|---|
@@ -169,7 +176,9 @@ coordination between processes (§8), and the "hold" row in §4.
 
 ### 4.6 Typed specs with one style each
 
-**Status: done for task and suite yaml.** Config and study yaml remain. Cause 2.
+**Status: done for all four kinds of yaml** on `wave1-integration` (§2). Still open: the `golden` split (wave 3),
+grader `kind`/`pass_rule` (with 4.3's grader work), and validation at sync time in `tasks.load_folder` and
+`explore.load_all` (4.4). Cause 2.
 
 - Write schemas (pydantic or JSON Schema) for config and study yaml. Lint validates all four kinds of file.
 - Split `golden` into `answer` (exact) and `reference` (prose for the judge).
@@ -214,9 +223,9 @@ lists (§3), and the planner swallowing typos (§2).
 
 ### 4.9 Test harness
 
-**Status: started** (46 tests ✔ on `recon-fixes`). Cause 5.
+**Status: done on `wave1-integration`** (447 tests ✔, §2). Every later wave adds its own tests. Cause 5.
 
-Still to add:
+What was planned:
 - Make `tests/fake_server.py` answer by task id instead of by prompt text.
 - Golden tests: a small fixture database → the expected leaderboard and report numbers. These protect 4.1.
 - Unit tests for the pure functions the review lists: `score_of`, `split_think`, `harness_row`, `Support.why_not`,
@@ -234,17 +243,17 @@ Bugs that fall outside the changes above can be fixed on their own. Each fix sta
 
 | # | Status | Note |
 |---|---|---|
-| 1 | fixed on `recon-fixes` ✔ | The old argv fails datasette's own check; the new one passes. |
+| 1 | fixed ✔ | The old argv fails datasette's own check; the new one passes. |
 | 2 | fixed | `exclude` no longer exists. |
-| 3 | fixed on `recon-fixes` ✔ | `retry` queues a study again; 4.5 still replaces the fake `suite = "explore"`. |
-| 4 | fixed on `recon-fixes` ✔ | 5 of 7 new tests failed on the old code. All flag spellings now match. |
-| 5 | fixed on `recon-fixes` ✔ | `--dry-run` stops nothing; the survey is `--survey`. The dry run still migrates the database when it opens it (4.4). |
-| 6 | open (read) | `estimate_starts` still uses `len(study.get("consider") or [])`. |
-| 7 | open (read) | `import collections` and `def collections()` both still in `dashboard/server.py`. |
-| 8 | open | `support.py` reads `-c` through `server_args` now; `catalog.py:78` still reads only `-c` and prefers `info.context`. Merge into `support.py` as part of 4.1. |
+| 3 | fixed ✔ | `retry` queues a study again; 4.5 still replaces the fake `suite = "explore"`. |
+| 4 | fixed ✔ | 5 of 7 new tests failed on the old code. All flag spellings now match. |
+| 5 | fixed ✔ | `--dry-run` stops nothing; the survey is `--survey`. The dry run still migrates the database when it opens it (4.4). |
+| 6 | fixed on `wave1-integration` ✔ | `estimate_starts` counts the options a planned study considers; it needs the repo root. |
+| 7 | fixed on `wave1-integration` (read) | `def collections()` is gone from `dashboard/server.py` with the dashboard's own scoring. |
+| 8 | fixed on `wave1-integration` (read) | `catalog.py` takes the context from `support.config_support`. |
 | 9 | fixed for tasks | Suites and configs: 4.3. |
 | 10 | open | 4.3. |
-| 11 | open (read) | 4.6. |
+| 11 | fixed on `wave1-integration` ✔ | Lint rejects a `contains` grader that lists nothing. Grading-time validation comes with 4.4's sync. |
 | 12 | open (read) | 4.7. |
 | 13–17 | not rechecked | #15 (tools using pre-schema-4 columns): move them to `tools/history/` and mark them as not runnable. |
 
@@ -252,14 +261,15 @@ Bugs that fall outside the changes above can be fixed on their own. Each fix sta
 
 ## 6. Order
 
-1. **Small bug fixes** from §5, each with its test. #1, #3, #4 and #5 are done on `recon-fixes`; #6, #7 and #11
-   remain. They're cheap and unblock nothing else.
-2. **4.2 + 4.1 together:** explicit answer state, then one ledger over it. This is the biggest win, and 4.8 needs it.
-3. **4.3** for configs, graders and runs, then **4.4** (migrations), which 4.3's schema changes should be the
-   first users of.
-4. **4.7**, then **4.5**: the queue needs one place for ports and paths before it owns the GPU.
-5. **4.8**: the dashboard on top of the ledger.
-6. **4.6** for configs and studies, and **4.9**'s remaining tests, alongside each step.
+The work runs in waves of parallel sessions. Each session has its own worktree and branch, and no two sessions in a
+wave write the same files. A wave starts from the previous wave's integration branch. §8 records each wave.
+
+| Wave | Sessions (model) | Status |
+|---|---|---|
+| 1 | 4.2 + 4.1 ledger with #7, #8 (Opus) · 4.9 tests (Sonnet) · 4.6 specs with #6, #11 (Sonnet) | **done**, on `wave1-integration` |
+| 2 | 4.4 → 4.3 lifecycle and versioning (Opus) · 4.8 dashboard (Sonnet) | next |
+| 3 | 4.7 paths and hardware (Sonnet) · `golden` → `answer`/`reference`, all 51 task versions unchanged (Opus) | after wave 2 |
+| 4 | 4.5 the queue owns the GPU (Opus) | after wave 3 |
 
 ## 7. What not to change
 
@@ -269,3 +279,39 @@ Bugs that fall outside the changes above can be fixed on their own. Each fix sta
   the tables.
 - **Don't re-point old answers to other tasks or configs,** even when the prompt was identical. A record that was
   never edited is worth more than the GPU time a rerun costs.
+
+---
+
+## 8. Waves
+
+### Deploying is a separate step
+
+The queue worker runs code from the main checkout, so merging into `master` deploys it. The first `evalkit` command
+on the new code (even the dashboard's queue preview) migrates `data/evalkit.sqlite`. Waves therefore collect on an
+integration branch. They reach `master` only when the queue is idle: back up the database, merge, migrate once,
+then restart the worker and the dashboard.
+
+### Wave 1 (done, `wave1-integration` at `b4d6178`)
+
+| Session | Branch | Commits | Files it owned |
+|---|---|---|---|
+| Ledger, 4.2 + 4.1, #7, #8 (Opus) | `claude/ledger-1b2724` | 12 | `evalkit/{catalog,db,estimate,report,runner,structured,support,views,harness}.py`, `dashboard/{server.py,index.html}`, the docs, `tests/test_ledger_*`. By agreement also `graders/__init__.py` and `cli.py` (`all_samples`, `show`) so replaced and set-aside answers are never graded. |
+| Tests, 4.9 (Sonnet) | `claude/test-harness-80b00e` | 6 | `tests/` (new files), `tests/fake_server.py`, `tools/selftest_*` (deleted) |
+| Specs, 4.6, #6, #11 (Sonnet) | `claude/typed-specs-528491` | 2 | `evalkit/specs.py`, `lint.py`, `configs.py`, `explore.py`, `explore_plan.py`, `graders/deterministic.py`, `NAMING.md`, `tests/test_specs*` |
+
+**Integration** (`766158a`): `runqueue.py` passes the root to `estimate_starts`; tests that assumed the old
+`sample.error` column or the text-matched server errors were moved onto the new columns or replaced by the ledger
+tests; `tools/agreement.py` reads the views read-only; CLAUDE.md lists the pytest commands instead of the selftests.
+
+**Review.** An independent reviewer ran the migration on copies of the live database and found nine problems, all
+fixed in `f960cdd`…`b4d6178` and checked again on a copy ✔:
+an old-code run during the migration could corrupt an answer; the migration was not one transaction;
+`report --by label` grouped by position; readers that don't sync saw empty n/a and to-run lists; the replacement
+notes were dropped; a harness timeout after work had silently become `ok` (restored to error); the error kinds were
+frozen in a CHECK; a failed insert could leave `superseded_by` pointing at itself; grading state was set for answers
+that may not be graded.
+
+**Left open:** `cc_judge.pending` (4.1 status above); the history tool writing `invalid`; spec validation at sync
+time (4.4); broad `except Exception` in `explore.py` and `catalog.sync_configs` (4.4/4.5); `suites.py` repeating
+the suite schema (4.4).
+
