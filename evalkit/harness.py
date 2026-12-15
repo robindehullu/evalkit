@@ -7,7 +7,9 @@ task.yaml:
   grader: {type: harness_cases}
 
 The harness talks to the model itself (tool loop, workspace, hidden tests) and returns a record with per-case
-results; the runner stores the record in sample.extra and the harness_cases grader scores it.
+results; the runner stores the record in sample.extra and the harness_cases grader scores it. The harness catches
+the errors of its own requests and words them in the record's `stop`; run() also watches its requests, so the runner
+learns which error ended the task (runner.answer_error) without reading that text.
 Suite params: seed (rep 1), seed_step (added per rep; the harness used 100), harness_overrides (module settings,
 e.g. {MAX_TOKENS: 64000}).
 Structured output (evalkit/structured.py): the long-document recall tasks get the answer-line grammar added to the
@@ -29,7 +31,10 @@ def _module(root: Path, name: str):
     return _MODS[name]
 
 
-def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tuple[dict, dict]:
+def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tuple[dict, dict, object]:
+    """(request, harness record, failure): failure is the runner.AnswerError of the harness's last request when that
+    request failed (the task ended on it), else None."""
+    from .runner import answer_error
     h = tspec["harness"]
     mod = _module(root, h["module"])
     managed = srv.ep["type"] != "openai"
@@ -49,8 +54,23 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tup
             setattr(mod, k, v)
         task = {t["id"]: t for t in mod.all_tasks()}[h["task"]]
         extra = _structured(mod, spec, task)
+        post = old["post"]
         if extra:   # the harness builds its own requests: add the grammar where it posts (tool-free requests only)
-            mod.post = _with_fields(old["post"], extra)
+            post = _with_fields(post, extra)
+        last = []   # the error of the last request, [] once a request succeeds
+
+        def watched(*args, **kw):
+            try:
+                reply = post(*args, **kw)
+            except Exception as e:
+                err = answer_error(e)
+                if err is None:
+                    raise
+                last[:] = [err]
+                raise
+            last.clear()
+            return reply
+        mod.post = watched
         rec = mod.do_task(model, task, seed)
     finally:
         for k, v in old.items():
@@ -59,7 +79,20 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tup
                "settings": {k: v for k, v in settings.items() if k not in ("URL", "BASE")}}
     if extra:
         request["request_extra"] = extra
-    return request, rec
+    return request, rec, (last[0] if last else None)
+
+
+def stop_end(stop) -> int | str | None:
+    """How a harness record says its task ended, for records without a watched request (the November imports):
+    the HTTP status of a refused request ("http 400: ..."), "error" for a request error ("error: ..."), else None
+    (the model's own end: finish, a limit)."""
+    stop = str(stop or "")
+    head, sep, _ = stop.partition(":")
+    if sep and head.startswith("http ") and head[5:].isdigit():
+        return int(head[5:])
+    if sep and head == "error":
+        return "error"
+    return None
 
 
 def _recall_source(mod):

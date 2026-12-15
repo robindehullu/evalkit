@@ -300,7 +300,10 @@ def build(tmp_path):
     grade(41, "original_grade", 0.0, 0); grade(41, "exact", 0.0, 0, at=1)
     sample(42, "gamma1", "gamma1", "writing.essay", 1, content="Tides.", grammar=False, **imp)
     grade(42, "original_grade", 0.5, 0)
-    structured.mark(con, root, quiet=True)   # the answer-format states every run start refreshes
+    # the answer-format states as structured.mark left them on 2026-12-15 (every run start refreshes them)
+    for state, ids in (("unenforced", (1, 2, 40, 41)), ("stale", (6, 15)),
+                       ("enforced", (3, 5, 7, 20, 21, 22, 23, 27, 28, 29, 31))):
+        con.executemany("UPDATE sample SET structured=? WHERE id=?", [(state, i) for i in ids])
     con.commit()
     con.close()
     return root, path

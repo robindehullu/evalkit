@@ -1,5 +1,6 @@
-"""Generate samples: suite x config x reps. Resumable: existing ok samples are skipped."""
+"""Generate answers: suite x config x reps. Resumable: what is still to run comes from the to_run view."""
 import contextlib
+import http.client
 import json
 import os
 import signal
@@ -12,7 +13,6 @@ import urllib.request
 from pathlib import Path
 
 from . import code_state, configs, db, graders, structured, suites, tasks
-from .support import Support
 
 
 class Sampler(threading.Thread):
@@ -85,32 +85,87 @@ class Sampler(threading.Thread):
                     gpu_util_avg_pct=avg("util"), gpu_clock_avg_mhz=avg("clock"))
 
 
-class ServerHTTPError(Exception):
-    """An HTTP error answer, with the start of the server's own explanation (llama-swap: why a model would not
-    start), which urllib's HTTPError leaves out of its message."""
+class AnswerError(Exception):
+    """One answer could not be made. `kind` is what sample.error_kind records (db.ERROR_KINDS); the message is for
+    people (sample.error_detail)."""
+    kind = None
+
+
+class ServerUnavailable(AnswerError):
+    """The server is down, refused or dropped the connection, or answered HTTP 5xx."""
+    kind = "server_down"
+
+
+class AnswerTimeout(AnswerError):
+    kind = "timeout"
+
+
+class ContextFull(AnswerError):
+    """The server refused the request because prompt and reply do not fit in its context."""
+    kind = "token_limit"
+
+
+class RequestRefused(AnswerError):
+    """The server refused this request (HTTP 4xx) or sent a reply evalkit cannot read."""
+    kind = "request"
+
+
+class HarnessError(AnswerError):
+    """An external harness ended the task with an error of its own (harness.run)."""
+    kind = "harness"
+
+
+CONTEXT_FULL_TYPES = ("exceed_context_size_error",)   # llama-server's `error.type` for a prompt that does not fit
+
+
+def answer_error(e: BaseException) -> AnswerError | None:
+    """The AnswerError for an exception a request to a model server raised; None when it is not one (a bug)."""
+    if isinstance(e, AnswerError):
+        return e
+    if isinstance(e, urllib.error.HTTPError):
+        return (ServerUnavailable if e.code >= 500 else RequestRefused)(f"HTTP {e.code} {e.reason}")
+    if isinstance(e, urllib.error.URLError):
+        return (AnswerTimeout if isinstance(e.reason, TimeoutError) else ServerUnavailable)(f"{type(e).__name__}: {e}")
+    if isinstance(e, TimeoutError):
+        return AnswerTimeout(f"{type(e).__name__}: {e}")
+    if isinstance(e, (ConnectionError, http.client.HTTPException)):
+        return ServerUnavailable(f"{type(e).__name__}: {e}")
+    return None
 
 
 def _post(url, body, timeout):
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as f:
-            return json.loads(f.read())
+            raw = f.read()
     except urllib.error.HTTPError as e:
+        # the start of the server's own explanation (llama-swap: why a model would not start), which urllib's
+        # HTTPError leaves out of its message
         try:
-            detail = " ".join(e.read()[:300].decode(errors="replace").split())
+            text = e.read()[:2000]
         except OSError:
-            detail = ""
-        raise ServerHTTPError(f"HTTP {e.code} {e.reason}" + (f": {detail}" if detail else "")) from None
+            text = b""
+        detail = " ".join(text[:300].decode(errors="replace").split())
+        msg = f"HTTP {e.code} {e.reason}" + (f": {detail}" if detail else "")
+        if e.code >= 500:
+            raise ServerUnavailable(msg) from None
+        try:
+            kind = (json.loads(text).get("error") or {}).get("type")
+        except (ValueError, AttributeError):
+            kind = None
+        raise (ContextFull if kind in CONTEXT_FULL_TYPES else RequestRefused)(msg) from None
+    except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+        err = answer_error(e)
+        if err is None:
+            raise
+        raise err from e
+    try:
+        return json.loads(raw)
+    except ValueError:
+        raise RequestRefused(f"the reply is not JSON: {raw[:200]!r}") from None
 
 
-# Errors that mean the server is down or cannot load the model, not that one question went wrong. A run stops after
-# this many in a row: on 2026-12-14 llama-swap could not start Nemotron (out of VRAM) and three queue items each
-# stored every answer as an HTTP 500 and still ended "done".
-SERVER_TROUBLE = ("HTTP 5", "HTTP Error 5", "URLError", "Connection refused", "RemoteDisconnected",
-                  "ConnectionResetError", "server exited",
-                  # the same errors as the agent harness words them (its `stop`: "http 500: ...", "error: <message>")
-                  "http 5", "<urlopen error", "Remote end closed connection", "Connection reset")
-MAX_SERVER_ERRORS = 3
+MAX_SERVER_ERRORS = 3   # answers in a row with error_kind server_down: the run stops (ServerDown)
 
 
 class ServerDown(RuntimeError):
@@ -383,7 +438,7 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     from . import catalog
     current = tasks.sync(con, root)
     catalog.sync_all(con, root, current)
-    structured.mark(con, root, quiet=True)   # which answers are stale now that answer formats are enforced
+    structured.mark(con, root, quiet=True)   # which answers are out of date now that answer formats are enforced
     all_tasks = tasks.discover(root)
     suite = suites.resolve(suite_name, suites.load_all(root), all_tasks)
     cfgs = configs.load_all(root)
@@ -392,31 +447,34 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     spec = configs.resolve(con, cfgs[config_name])
     config_version_id = db.upsert_config_version(con, config_name, spec)
     version = con.execute("SELECT version FROM config_version WHERE id=?", (config_version_id,)).fetchone()[0]
-    catalog.set_config_info(con, config_version_id, cfgs[config_name].get("info") or {}, spec)
-    suite_version_id = catalog.suite_version_id(con, suite, [current[t] for t in suite["task_ids"]])
-    con.commit()
+    # this run makes answers with this version: it is the config's current one (the to_run view reads that)
+    con.execute("UPDATE config_version SET is_current = (id = ?) WHERE config_id ="
+                " (SELECT config_id FROM config_version WHERE id = ?)", (config_version_id, config_version_id))
+    catalog.set_config_info(con, config_version_id, cfgs[config_name].get("info") or {}, spec,
+                            configs.load_models(root))
     reps = reps or suite["reps"]
+    # the exact question versions, reps and params this run asks (another --reps is another suite version)
+    suite_version_id = catalog.suite_version_id(con, {**suite, "reps": reps}, [current[t] for t in suite["task_ids"]])
+    con.commit()
     params, ph = suite["params"], suite["params_hash"]
 
     # questions this config cannot take (no vision, prompt larger than its context) are not asked: n/a everywhere
-    sup = Support(con, root)
-    skipped = {t: why for t in suite["task_ids"] if (why := sup.why_not(config_name, t))}
+    skipped = dict(con.execute(
+        "SELECT task_id, na FROM config_task_na WHERE config = ? AND task_id IN"
+        f" ({','.join('?' * len(suite['task_ids']))})",
+        (config_name, *suite["task_ids"])).fetchall())
     asked = [t for t in suite["task_ids"] if t not in skipped]
-    todo = []
-    for tid in asked:
-        tv_id = current[tid]
-        for rep in range(1, reps + 1):
-            ok = con.execute("SELECT structured FROM sample WHERE task_version_id=? AND config_version_id=? AND params_hash=?"
-                             " AND rep=? AND status='ok'", (tv_id, config_version_id, ph, rep)).fetchone()
-            if not ok or ok["structured"] == "stale":   # a stale answer is replaced when its run succeeds
-                todo.append((rep, tid, tv_id))
-    todo.sort()  # all tasks of rep 1 first, so a partial run still covers every task once
+    # all tasks of rep 1 first, so a partial run still covers every task once
+    todo = con.execute("SELECT rep, task_id, task_version_id, outdated_format FROM to_run"
+                       " WHERE suite_version_id = ? AND config = ? ORDER BY rep, task_id",
+                       (suite_version_id, config_name)).fetchall()
     total = len(asked) * reps
-    n_stale = sum(1 for rep, _, tv_id in todo if structured.stale_sample(con, tv_id, config_version_id, ph, rep))
+    n_old = sum(1 for t in todo if t["outdated_format"])
     print(f"suite {suite_name}: {len(asked)} tasks x {reps} reps = {total} samples; "
-          f"{total - len(todo)} reused, {len(todo)} to run{f' ({n_stale} stale: rerun with enforced answer format)' if n_stale else ''};"
+          f"{total - len(todo)} reused, {len(todo)} to run"
+          f"{f' ({n_old} out of date: rerun with enforced answer format)' if n_old else ''};"
           f" config {config_name} v{version} (version id {config_version_id})", flush=True)
-    for t, why in skipped.items():
+    for t, why in sorted(skipped.items()):
         print(f"  not asked: {t} ({why})", flush=True)
     if dry_run or not todo:
         return None
@@ -429,8 +487,9 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     run_id = con.execute(
         "INSERT INTO run(suite, suite_spec, suite_version_id, collection, config_version_id, environment_id, params_hash,"
         " argv, evalkit_commit, evalkit_dirty, evalkit_diff_sha, started_at, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (suite_name, db.jdump({**suite, "reps": reps, **({"skipped": skipped} if skipped else {})}), suite_version_id, collection, config_version_id, env_id, ph,
-         db.jdump(sys.argv), code["commit"], code["dirty"], code["diff_sha"], time.time(), notes)).lastrowid
+        (suite_name, db.jdump({**suite, "reps": reps, **({"skipped": skipped} if skipped else {})}), suite_version_id,
+         collection, config_version_id, env_id, ph, db.jdump(sys.argv), code["commit"], code["dirty"],
+         code["diff_sha"], time.time(), notes)).lastrowid
     con.commit()
     foreign, holders = foreign_vram()
     con.execute("UPDATE run SET foreign_vram_mib=? WHERE id=?", (foreign, run_id))
@@ -445,24 +504,24 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
         with Server(spec, root / "data" / "logs", keep=keep, service=cfgs[config_name].get("service")) as srv:
             con.execute("UPDATE run SET load_s=?, server_log=? WHERE id=?", (srv.load_s, str(srv.log or ""), run_id))
             con.commit()
-            for i, (rep, tid, tv_id) in enumerate(todo, 1):
-                tv = con.execute("SELECT * FROM task_version WHERE id=?", (tv_id,)).fetchone()
-                sid = _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root)
-                s = con.execute("SELECT status, error, gen_tps, gen_tokens, wall_s FROM sample WHERE id=?",
-                                (sid,)).fetchone()
-                msg = f"[{i}/{len(todo)}] {tid} rep{rep}: {s['status']} {s['gen_tokens']} tok {s['gen_tps']} tok/s {s['wall_s']}s"
+            for i, t in enumerate(todo, 1):
+                tv = con.execute("SELECT * FROM task_version WHERE id=?", (t["task_version_id"],)).fetchone()
+                sid = _one(con, srv, run_id, config_version_id, tv, spec, params, ph, t["rep"], root)
+                s = con.execute("SELECT status, error_kind, error_detail, gen_tps, gen_tokens, wall_s FROM sample"
+                                " WHERE id=?", (sid,)).fetchone()
+                msg = (f"[{i}/{len(todo)}] {t['task_id']} rep{t['rep']}: {s['status']} {s['gen_tokens']} tok"
+                       f" {s['gen_tps']} tok/s {s['wall_s']}s")
                 if auto_grade and s["status"] == "ok":
                     g = graders.grade_sample(con, sid, include_judge=False)
                     if g:
                         msg += f" score={g}"
-                err = s["error"] or ""
                 if s["status"] == "error":
-                    msg += f" ({err[:160]})"
+                    msg += f" ({s['error_kind']}: {(s['error_detail'] or '')[:160]})"
                 print(msg, flush=True)
-                streak = streak + 1 if s["status"] == "error" and any(t in err for t in SERVER_TROUBLE) else 0
+                streak = streak + 1 if s["error_kind"] == ServerUnavailable.kind else 0
                 if streak >= MAX_SERVER_ERRORS:
-                    raise ServerDown(f"{streak} answers in a row failed with a server error, last: {err[:300]}; "
-                                     f"stopped with {len(todo) - i} still to run")
+                    raise ServerDown(f"{streak} answers in a row failed with a server error, last: "
+                                     f"{(s['error_detail'] or '')[:300]}; stopped with {len(todo) - i} still to run")
         status = "done"
     except KeyboardInterrupt:
         status = "interrupted"
@@ -489,21 +548,26 @@ def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=No
     sampler = Sampler(srv.pid)
     sampler.start()
     t0 = time.time()
-    row = dict(run_id=run_id, task_version_id=tv["id"], config_version_id=config_version_id, params_hash=ph, params=db.jdump(params),
-               rep=rep, request=db.jdump(body), started_at=t0, structured="enforced" if "grammar" in body else None)
+    row = dict(run_id=run_id, task_version_id=tv["id"], config_version_id=config_version_id, params_hash=ph,
+               params=db.jdump(params), rep=rep, request=db.jdump(body), started_at=t0,
+               structured="enforced" if "grammar" in body else None)
     try:
         r = srv.chat(body, timeout=json.loads(tv["spec"]).get("limits", {}).get("timeout_s", 3600))
-        msg = r["choices"][0]["message"]
+        try:
+            choice = r["choices"][0]
+            msg = choice["message"]
+        except (KeyError, IndexError, TypeError):
+            raise RequestRefused(f"the reply has no message: {db.jdump(r)[:200]}") from None
         tm, us = r.get("timings", {}), r.get("usage", {})
         content, reasoning = split_think(msg.get("content"), msg.get("reasoning_content"))
         row.update(status="ok", response=db.jdump(r), content=content,
-                   reasoning=reasoning, finish_reason=r["choices"][0].get("finish_reason"),
+                   reasoning=reasoning, finish_reason=choice.get("finish_reason"),
                    prompt_tokens=tm.get("prompt_n", us.get("prompt_tokens")),
                    gen_tokens=tm.get("predicted_n", us.get("completion_tokens")),
                    prompt_tps=tm.get("prompt_per_second"), gen_tps=tm.get("predicted_per_second"),
                    draft_n=tm.get("draft_n"), draft_accepted=tm.get("draft_n_accepted"))
-    except Exception as e:  # stored, retried on the next run
-        row.update(status="error", error=f"{type(e).__name__}: {e}")
+    except AnswerError as e:   # stored; the next run asks it again
+        row.update(status="error", error_kind=e.kind, error_detail=str(e))
     finally:
         sampler.stop()
     row.update(wall_s=round(time.time() - t0, 2), **sampler.columns())
@@ -515,34 +579,44 @@ def _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep,
     sampler = Sampler(srv.pid)
     sampler.start()
     t0 = time.time()
-    row = dict(run_id=run_id, task_version_id=tv["id"], config_version_id=config_version_id, params_hash=ph, params=db.jdump(params),
-               rep=rep, request=db.jdump({"harness": json.loads(tv["spec"])["harness"]}), started_at=t0)
+    row = dict(run_id=run_id, task_version_id=tv["id"], config_version_id=config_version_id, params_hash=ph,
+               params=db.jdump(params), rep=rep, request=db.jdump({"harness": json.loads(tv["spec"])["harness"]}),
+               started_at=t0)
     try:
-        req, rec = harness.run(root, srv, spec, json.loads(tv["spec"]), params, rep)
-        row.update(harness_row(rec), request=db.jdump(req),
+        req, rec, failure = harness.run(root, srv, spec, json.loads(tv["spec"]), params, rep)
+        row.update(harness_row(rec, failure), request=db.jdump(req),
                    structured="enforced" if (req.get("request_extra") or {}).get("grammar") else None)
-    except Exception as e:
-        row.update(status="error", error=f"{type(e).__name__}: {e}")
+    except AnswerError as e:   # a request of the harness failed and the harness did not catch it
+        row.update(status="error", error_kind=e.kind, error_detail=str(e))
     finally:
         sampler.stop()
     row.update(wall_s=round(time.time() - t0, 2), **sampler.columns())
     return structured.insert_replacing(con, row)
 
 
-def harness_row(rec: dict) -> dict:
-    """Sample columns from a harness record (also used to import the original November records)."""
-    stop = str(rec.get("stop") or "")
-    # An agent task always has results: the harness grades the files as they are, also when the server went away
-    # (2026-12-15: untouched files scored as answers after "Connection refused"). So a lost server is an error, to be
-    # retried, whatever the results say. An HTTP 4xx after the model has worked (context full) is the model's own end.
-    failed = stop.startswith(("error:", "http 5")) or (
-        stop.startswith("http ") and not (rec.get("results") and rec.get("tokens")))
+def harness_row(rec: dict, failure: AnswerError | None = None) -> dict:
+    """Sample columns from a harness record. failure: the error of the server request that ended the task, as
+    harness.run saw it raised; without it, the error comes from how the record says the task ended.
+
+    An agent task always has results: the harness grades the files as they are, also when the server went away. So a
+    lost server is an error, to be retried, whatever the results say. A request the server refused (HTTP 4xx) after
+    the model has worked (context full) is the model's own end; before it worked, it is an error."""
+    from . import harness
+    end = harness.stop_end(rec.get("stop"))
+    if failure is None and end == "error":
+        failure = HarnessError(rec["stop"])
+    elif failure is None and isinstance(end, int):
+        failure = (ServerUnavailable if end >= 500 else RequestRefused)(rec["stop"])
+    worked = bool(rec.get("results") and rec.get("tokens"))
+    failed = failure is not None and (failure.kind in (ServerUnavailable.kind, HarnessError.kind) or not worked)
     content = rec.get("content")
     if content is None and rec.get("files"):
         content = "\n\n".join(f"### {k}\n{v}" for k, v in sorted(rec["files"].items()))
     gen_s = rec.get("gen_s") or 0
-    return dict(status="error" if failed else "ok", error=stop if failed else None, content=content,
-                finish_reason=stop or None, prompt_tokens=rec.get("prompt_tokens"), gen_tokens=rec.get("tokens"),
+    return dict(status="error" if failed else "ok", error_kind=failure.kind if failed else None,
+                error_detail=f"{rec.get('stop')}" if failed else None, content=content,
+                finish_reason=rec.get("stop") or None, prompt_tokens=rec.get("prompt_tokens"),
+                gen_tokens=rec.get("tokens"),
                 gen_tps=round(rec["tokens"] / gen_s, 1) if gen_s and rec.get("tokens") else None,
                 prompt_tps=round(rec["prompt_tokens"] / rec["prompt_s"], 1) if rec.get("prompt_s") else None,
                 extra=db.jdump({"harness_record": {k: v for k, v in rec.items() if k != "content"}}))
