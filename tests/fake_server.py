@@ -1,7 +1,24 @@
 #!/usr/bin/env python3
-"""Stub OpenAI-compatible server for testing evalkit without a GPU: python3 tests/fake_server.py [port | --port N]"""
-import json, os, sys, time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+"""Stub OpenAI-compatible server for testing evalkit without a GPU.
+
+  python3 tests/fake_server.py [port | --port N]      (how evalkit starts a `command` endpoint)
+
+A request carries no task id, so the server finds the task by the prompt the task renders (evalkit's own
+`tasks.discover` of EVALKIT_ROOT, the checkout by default), and answers by task id from REPLIES. Rewording a task
+changes nothing here; a task REPLIES does not list gets the default reply.
+
+Tests can also start one in-process: `server = make_server(0)` (port 0 picks a free port; `server.server_port`), then
+`threading.Thread(target=server.serve_forever, daemon=True).start()`. FAKE_SERVER_DELAY (seconds, read per request)
+slows every answer, so a test can pause a run in the middle."""
+import json
+import os
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
+from pathlib import Path
+
+CHECKOUT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(CHECKOUT))   # the evalkit this file belongs to, not another install of it
 
 CODE = '''Here is a solution.
 
@@ -16,35 +33,75 @@ def parse_duration(s):
     return d * 86400 + h * 3600 + mi * 60 + se
 ```'''
 
-def answer(prompt):
-    if "parse_duration" in prompt:
-        return CODE
-    if "divisible by 3 or by 5" in prompt:
-        return "Inclusion-exclusion gives 4096.\nANSWER: 4096"   # deliberately wrong: tests a failing grade
-    if "mod 7 = 3" in prompt:
-        return "ANSWER: 213"
-    return "A refrigerator moves heat using a refrigerant that evaporates inside and condenses outside."
+# task id -> reply. The wrong answer is deliberate: it tests a failing grade.
+REPLIES = {
+    "coding.iso8601_duration_parser": CODE,
+    "math.divisible_3_or_5_not_7": "Inclusion-exclusion gives 4096.\nANSWER: 4096",
+}
+DEFAULT_REPLY = "A refrigerator moves heat using a refrigerant that evaporates inside and condenses outside."
 
-class H(BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def _send(self, obj):
-        b = json.dumps(obj).encode()
-        self.send_response(200); self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
-    def do_GET(self):
-        self._send({"status": "ok"})
-    def do_POST(self):
-        time.sleep(float(os.environ.get("FAKE_SERVER_DELAY", 0)))   # lets a test pause a run mid-way
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        text = answer(body["messages"][-1]["content"])
-        n = len(text.split())
-        self._send({"choices": [{"message": {"role": "assistant", "content": text, "reasoning_content": "thinking..."},
-                                 "finish_reason": "stop"}],
-                    "usage": {"prompt_tokens": 50, "completion_tokens": n},
-                    "timings": {"prompt_n": 50, "predicted_n": n, "prompt_per_second": 1000.0,
-                                "predicted_per_second": 100.0, "draft_n": 10, "draft_n_accepted": 7}})
 
-# port: first argument, or --port N (how evalkit starts a `command` endpoint)
-a = sys.argv[1:]
-port = int(a[a.index("--port") + 1]) if "--port" in a else int(a[0]) if a else 5999
-HTTPServer(("127.0.0.1", port), H).serve_forever()
+def prompt_index(root: Path) -> dict[str, str]:
+    """{the prompt a task sends: task id} for every task under root."""
+    from evalkit import tasks
+    return {t["prompt"].strip(): t["task_id"] for t in tasks.discover(root)}
+
+
+def prompt_of(body: dict) -> str:
+    """The user message of a chat request (the text part when it has an image too)."""
+    content = body["messages"][-1]["content"]
+    if isinstance(content, list):
+        content = " ".join(p.get("text", "") for p in content if p.get("type") == "text")
+    return content.strip()
+
+
+def reply_for(task_id: str | None) -> str:
+    return REPLIES.get(task_id, DEFAULT_REPLY)
+
+
+def handler(index: dict[str, str], delay: float | None = None):
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, obj):
+            b = json.dumps(obj).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            self._send({"status": "ok"})
+
+        def do_POST(self):
+            time.sleep(float(os.environ.get("FAKE_SERVER_DELAY", 0)) if delay is None else delay)   # lets a test pause a run
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            text = reply_for(index.get(prompt_of(body)))
+            n = len(text.split())
+            self._send({"choices": [{"message": {"role": "assistant", "content": text,
+                                                 "reasoning_content": "thinking..."}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 50, "completion_tokens": n},
+                        "timings": {"prompt_n": 50, "predicted_n": n, "prompt_per_second": 1000.0,
+                                    "predicted_per_second": 100.0, "draft_n": 10, "draft_n_accepted": 7}})
+    return H
+
+
+def make_server(port: int = 0, root: Path | None = None, delay: float | None = None, threaded=True) -> HTTPServer:
+    """A server bound to 127.0.0.1:port, not yet serving. root: where the tasks are (default EVALKIT_ROOT or the
+    checkout)."""
+    root = Path(root or os.environ.get("EVALKIT_ROOT", CHECKOUT))
+    cls = ThreadingHTTPServer if threaded else HTTPServer
+    srv = cls(("127.0.0.1", port), handler(prompt_index(root), delay))
+    srv.handle_error = lambda *a: None   # a paused run drops the answer in flight: a broken pipe here is expected
+    return srv
+
+
+def main(argv):
+    port = int(argv[argv.index("--port") + 1]) if "--port" in argv else int(argv[0]) if argv else 5999
+    make_server(port).serve_forever()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
