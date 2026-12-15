@@ -447,9 +447,6 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     spec = configs.resolve(con, cfgs[config_name])
     config_version_id = db.upsert_config_version(con, config_name, spec)
     version = con.execute("SELECT version FROM config_version WHERE id=?", (config_version_id,)).fetchone()[0]
-    # this run makes answers with this version: it is the config's current one (the to_run view reads that)
-    con.execute("UPDATE config_version SET is_current = (id = ?) WHERE config_id ="
-                " (SELECT config_id FROM config_version WHERE id = ?)", (config_version_id, config_version_id))
     catalog.set_config_info(con, config_version_id, cfgs[config_name].get("info") or {}, spec,
                             configs.load_models(root))
     reps = reps or suite["reps"]
