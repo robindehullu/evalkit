@@ -3,10 +3,8 @@
 The worker runs in a thread of the test, on a throwaway queue and root (the `queue_root` fixture), and starts a stand-in
 for the evalkit command: a script that ends the way the suite's name says (ok, bad, held, slow). No model, no database."""
 import os
-import signal
 import stat
 import sys
-import threading
 import time
 
 import pytest
@@ -33,70 +31,13 @@ time.sleep(0.05)
 """
 
 
-class Stop(BaseException):
-    """Raised inside the worker thread, between two of its polls, to end its loop."""
-
-
-class Worker:
-    def __init__(self, rq, root):
-        self.rq, self.root = rq, root
-        self.busy, self.stopping, self.thread = [], False, None
-        script = root / "data" / "fake-evalkit"
-        script.write_text(FAKE_EVALKIT)
-        script.chmod(script.stat().st_mode | stat.S_IXUSR)
-        rq.EVALKIT = script
-        rq.other_runs = self.other_runs
-
-    def other_runs(self):
-        if self.stopping:
-            raise Stop
-        return self.busy
-
-    def start(self):
-        def target():
-            try:
-                self.rq.work(poll=0.05)
-            except Stop:
-                pass
-        self.thread = threading.Thread(target=target, daemon=True)
-        self.thread.start()
-        return self
-
-    def stop(self):
-        self.stopping = True
-        for x in self.rq.read()["items"]:           # a child that is still running would outlive the test
-            if x["state"] == "running" and self.rq.alive(x.get("pid")):
-                os.killpg(x["pid"], signal.SIGKILL)
-        if self.thread:
-            self.thread.join(timeout=15)
-
-    def item(self, iid):
-        return next(x for x in self.rq.read()["items"] if x["id"] == iid)
-
-    def wait(self, iid, *states, limit=30):
-        t = time.time()
-        while self.item(iid)["state"] not in states:
-            assert time.time() - t < limit, f"item {iid} is {self.item(iid)['state']}, not {states}"
-            time.sleep(0.05)
-        return self.item(iid)
-
-    def wait_until(self, what, ok, limit=30):
-        t = time.time()
-        while not ok():
-            assert time.time() - t < limit, f"timed out waiting for {what}"
-            time.sleep(0.05)
-
-    def log(self, iid):
-        return (self.rq.LOGDIR / f"queue-item-{iid}.log").read_text()
-
-
 @pytest.fixture
-def worker(queue_root, tmp_path):
-    saved = queue_root.EVALKIT, queue_root.other_runs
-    w = Worker(queue_root, tmp_path)
-    yield w
-    w.stop()
-    queue_root.EVALKIT, queue_root.other_runs = saved
+def worker(queue_worker, monkeypatch, tmp_path):
+    script = tmp_path / "data" / "fake-cli"   # not named "evalkit": the machine's own queue worker would wait for it
+    script.write_text(FAKE_EVALKIT)
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setattr(queue_worker.rq, "EVALKIT", script)
+    return queue_worker
 
 
 # ---------- an item ends ----------

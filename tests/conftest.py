@@ -1,7 +1,13 @@
 """Shared test setup: the checkout under test comes first on sys.path, tests never open the live database, and the
 run-path tests (marked `slow`) can be left out with `-m "not slow"`."""
+import os
+import signal
+import socket
 import sqlite3
+import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -72,3 +78,78 @@ def queue_root(tmp_path, monkeypatch):
     monkeypatch.setattr(runqueue, "LOGDIR", tmp_path / "data" / "logs")
     monkeypatch.setattr(runqueue, "other_runs", lambda: [])   # whatever the real machine runs is not this queue's business
     return runqueue
+
+
+class Stop(BaseException):
+    """Raised inside the worker thread, between two of its polls, to end its loop."""
+
+
+class Worker:
+    """The queue worker (`runqueue.work`) running in a thread of the test, on the throwaway queue of `queue_root`.
+    `busy` is what it sees as runs started outside the queue."""
+
+    def __init__(self, rq):
+        self.rq, self.busy, self.stopping, self.thread = rq, [], False, None
+
+    def other_runs(self):
+        if self.stopping:
+            raise Stop
+        return self.busy
+
+    def start(self, poll=0.05):
+        self.rq.other_runs = self.other_runs
+
+        def target():
+            try:
+                self.rq.work(poll=poll)
+            except Stop:
+                pass
+        self.thread = threading.Thread(target=target, daemon=True)
+        self.thread.start()
+        return self
+
+    def stop(self):
+        self.stopping = True
+        for x in self.rq.read()["items"]:           # a run that is still going would outlive the test
+            if x["state"] == "running" and self.rq.alive(x.get("pid")):
+                os.killpg(x["pid"], signal.SIGKILL)
+        if self.thread:
+            self.thread.join(timeout=15)
+
+    def item(self, iid):
+        return next(x for x in self.rq.read()["items"] if x["id"] == iid)
+
+    def wait(self, iid, *states, limit=30):
+        t = time.time()
+        while self.item(iid)["state"] not in states:
+            assert time.time() - t < limit, f"item {iid} is {self.item(iid)['state']}, not {states}"
+            time.sleep(0.05)
+        return self.item(iid)
+
+    def wait_until(self, what, ok, limit=30):
+        t = time.time()
+        while not ok():
+            assert time.time() - t < limit, f"timed out waiting for {what}"
+            time.sleep(0.05)
+
+    def log(self, iid):
+        return (self.rq.LOGDIR / f"queue-item-{iid}.log").read_text()
+
+
+@pytest.fixture
+def queue_worker(queue_root, monkeypatch):
+    monkeypatch.setattr(queue_root, "other_runs", queue_root.other_runs)   # restored after the test
+    w = Worker(queue_root)
+    yield w
+    w.stop()
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def listening(port):
+    with socket.socket() as s:
+        return s.connect_ex(("127.0.0.1", port)) == 0
