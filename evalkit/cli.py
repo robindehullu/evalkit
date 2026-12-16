@@ -3,6 +3,7 @@
 Each command opens the database the way it needs it: commands that only read open it read-only and change nothing;
 no command migrates or syncs as a side effect (`evalkit migrate`, `evalkit sync`)."""
 import argparse
+import getpass
 import json
 import os
 import sys
@@ -75,9 +76,23 @@ def main(argv=None):
     g.add_argument("--batch-id", help="collect an earlier judge batch")
     g.add_argument("--judge-model"); g.add_argument("--judge-effort"); g.add_argument("--concurrency", type=int)
     g.add_argument("--dry-run", action="store_true", help="show what would be judged and stop")
-    rg = sp.add_parser("regrade", help="force new grade rows even if the grader version is unchanged")
-    rg.add_argument("--grader", required=True); rg.add_argument("-s", "--suite"); rg.add_argument("-c", "--config")
-    rg.add_argument("--judge-model"); rg.add_argument("--judge-effort"); rg.add_argument("--batch", action="store_true")
+    rg = sp.add_parser("regrade", help="run a grader again at its current version; a result that differs is recorded"
+                       " as a correction of the grade (grade_override)")
+    rg.add_argument("--grader", required=True, choices=[*graders.REGISTRY, graders.judge.NAME])
+    rg.add_argument("--reason", required=True, help="why the answers are graded again")
+    rg.add_argument("--by", help="who regrades (default: your user name)")
+    rg.add_argument("-s", "--suite"); rg.add_argument("-c", "--config")
+    rg.add_argument("--judge-model"); rg.add_argument("--judge-effort")
+    ov = sp.add_parser("override", help="correct one answer's grade, with a reason; the grade stays and the correction"
+                       " counts instead (grade_override)")
+    ov.add_argument("sample_id", type=int)
+    ov.add_argument("--score", type=float, required=True, help="the corrected score, 0..1")
+    ov.add_argument("--passed", choices=["yes", "no"],
+                    help="the corrected verdict; needed for graders that pass by their verdict (judges, imported)")
+    ov.add_argument("--reason", required=True)
+    ov.add_argument("--grader", help="the grader name whose latest grade is corrected (default: the grade the answer"
+                    " is scored by)")
+    ov.add_argument("--by", help="who makes the correction (default: your user name)")
     h = sp.add_parser("human", help="grade samples by hand"); h.add_argument("-s", "--suite")
     h.add_argument("--task")
     rp = sp.add_parser("report"); rp.add_argument("-s", "--suite", required=True)
@@ -86,10 +101,15 @@ def main(argv=None):
     jd = sp.add_parser("judge", help="LLM judging through a Claude Code session (no API key)")
     jd.add_argument("action", choices=["status", "export", "preview", "import"]); jd.add_argument("batch", nargs="?")
     jd.add_argument("-s", "--suite"); jd.add_argument("-c", "--config"); jd.add_argument("--limit", type=int)
-    jd.add_argument("--model", default="claude-opus-5-5", help="the model doing the grading in Claude Code")
-    jd.add_argument("--regrade", action="store_true", help="also export answers judged under older rules")
-    jd.add_argument("--fix", action="store_true", help="import as corrections (+fix version) of grades already imported;"
-                    " only lines that differ from the answer's latest grade are added")
+    jd.add_argument("--model", default=graders.cc_judge.DEFAULT_MODEL, help="the model doing the grading in Claude Code")
+    jd.add_argument("--regrade", action="store_true",
+                    help="also export answers judged only by an older version (older rules, or before judge_cc)")
+    jd.add_argument("--fix", action="store_true", help="import as corrections (grade_override) of grades already"
+                    " imported; only lines that differ from the answer's grade as it stands are recorded")
+    jd.add_argument("--reason", help="with --fix: why the judgements are corrected")
+    co = sp.add_parser("corrections", help="list grade corrections (grade_override); read-only")
+    co.add_argument("--stranded", action="store_true",
+                    help="only those that no longer count because their grade was replaced, to carry forward by hand")
     sh = sp.add_parser("show"); sh.add_argument("sample_id", type=int)
     ex = sp.add_parser("explore", help="exploration study: the fastest way to run a model locally (explore/*.yaml)")
     ex.add_argument("study", nargs="?"); ex.add_argument("--report", action="store_true")
@@ -111,7 +131,8 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         command(a)
-    except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns, catalog.Retired, specs.SpecError) as e:
+    except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns, catalog.Retired, specs.SpecError,
+            graders.OverrideError) as e:
         sys.exit(f"evalkit {a.cmd}: {e}")
 
 
@@ -202,22 +223,28 @@ def command(a):
         con = con_(write=not (a.cmd == "grade" and a.dry_run))
         ids = suite_samples(con, a.suite, a.config) if a.suite else all_samples(con)
         jo = {"model": a.judge_model, "effort": a.judge_effort, "concurrency": getattr(a, "concurrency", None)}
-        if a.cmd == "grade" and a.batch_id:
+        if a.cmd == "regrade":
+            new, fixed, same, conflicts = graders.regrade(con, ids, a.grader, a.reason, a.by or getpass.getuser(), jo)
+            print(f"{a.grader}: {new} new grades, {fixed} corrections, {same} unchanged"
+                  + (f", {conflicts} corrected grades left as they are" if conflicts else ""))
+            return
+        if a.batch_id:
             from .graders import judge as J
             _, client = J._client()
-            todo = graders.pending(con, ids, "judge", jo)
-            reqs = {sid: (None, ver) for sid, _, ver in todo}
-            J.collect_batch(con, client, a.batch_id, reqs, J.opts(jo), graders._insert)
+            todo = graders.pending(con, ids, J.NAME, jo)
+            reqs = {sid: (None, ver) for sid, _, ver, _ in todo}
+            J.collect_batch(con, client, a.batch_id, reqs, J.opts(jo), graders._record_grade)
             return
-        if a.cmd == "grade" and a.dry_run:
-            todo = graders.pending(con, ids, "judge", jo)
+        if a.dry_run:
+            todo = graders.pending(con, ids, graders.judge.NAME, jo)
             print(f"{len(ids)} samples in scope; judge would grade {len(todo)} (model {jo['model'] or 'default'})")
             return
-        if a.cmd == "grade":
-            graders.grade_many(con, ids, judge=a.judge, batch=a.batch, judge_opts=jo)
-        else:
-            graders.grade_many(con, ids, judge=a.grader == "judge", batch=a.batch, judge_opts=jo, force=True,
-                               only=a.grader)
+        graders.grade_many(con, ids, judge=a.judge, batch=a.batch, judge_opts=jo)
+    elif a.cmd == "override":
+        con = con_(write=True)
+        i = graders.override(con, a.sample_id, a.score, None if a.passed is None else a.passed == "yes", a.reason,
+                             a.by, a.grader)
+        print(f"correction {i} recorded for answer {a.sample_id}")
     elif a.cmd == "human":
         con = con_(write=True)
         ids = suite_samples(con, a.suite) if a.suite else all_samples(con)
@@ -254,31 +281,38 @@ def command(a):
                 sys.exit("judge preview needs the batch folder")
             CC.preview(Path(a.batch)); return
         con = con_(write=a.action == "import")
+        if a.action == "import":
+            if not a.batch:
+                sys.exit(f"judge {a.action} needs the batch folder")
+            n, same, errs = CC.import_(con, Path(a.batch), a.model, R, fix=a.fix, reason=a.reason)
+            print(f"imported {n} {'corrections' if a.fix else 'grades'}"
+                  + (f", {same} {'unchanged left as they are' if a.fix else 'already imported, skipped'}" if same else "")
+                  + (f"; {len(errs)} errors:\n  " + "\n  ".join(errs) if errs else ""))
+            return
         ids = suite_samples(con, a.suite, a.config) if a.suite else all_samples(con)
-        todo = CC.pending(con, ids, graders._load, graders.specs_of, a.model, R,
-                          regrade=a.regrade or a.action == "status")
+        todo = graders.judge_waiting(con, R, ids, a.model)
         if a.action == "status":
             by = {}
             for sid, _, _, state in todo:
                 t = graders._load(con, sid)[1]["task_id"]
                 by.setdefault(state, {}).setdefault(t, 0)
                 by[state][t] += 1
-            print(f"judging rules {CC.rules_version(R)} (judging/SKILL.md)")
-            for state, label in (("new", "never judged"), ("stale", "judged under older rules (export --regrade)")):
+            print(f"judging rules {CC.rules_version(R)} (judging/RULES.md)")
+            for state, label in (("new", "never judged"),
+                                 ("out_of_date", "judged only by an older version (export --regrade)")):
                 b = by.get(state, {})
                 print(f"{sum(b.values())} answers {label}" + (": " + ", ".join(f"{k} {v}" for k, v in sorted(b.items())) if b else ""))
-        elif a.action == "export":
+            st = graders.stranded_corrections(con)
+            if st:
+                print(f"{len(st)} correction{' no longer counts' if len(st) == 1 else 's no longer count'}: their grade"
+                      " was replaced (evalkit corrections --stranded)")
+        else:
+            if not a.regrade:
+                todo = [t for t in todo if t[3] == "new"]
             if not todo:
                 print("nothing to judge"); return
             d = CC.export(con, todo, graders._load, R / "data" / "judge", a.model, R, a.limit)
             print(f"{min(len(todo), a.limit or len(todo))} items -> {d}/items.md")
-        else:
-            if not a.batch:
-                sys.exit(f"judge {a.action} needs the batch folder")
-            n, same, errs = CC.import_(con, Path(a.batch), a.model, graders._insert, R, fix=a.fix)
-            print(f"imported {n} grades"
-                  + (f", {same} {'unchanged left as they are' if a.fix else 'already imported, skipped'}" if same else "")
-                  + (f"; {len(errs)} errors:\n  " + "\n  ".join(errs) if errs else ""))
     elif a.cmd == "explore":
         from . import explore
         if not a.study:
@@ -296,6 +330,19 @@ def command(a):
                     survey=a.survey, notes=a.notes)
         if not (a.dry_run or a.survey):
             explore.report(con, a.study)
+    elif a.cmd == "corrections":
+        con = con_()
+        if a.stranded:
+            for r in graders.stranded_corrections(con):
+                print(f"answer {r['sample_id']}: correction {r['id']} of {r['grader']} {r['grader_version']} by"
+                      f" {r['made_by']} (score {r['score']}, passed {r['passed']}: {r['reason']}) no longer counts;"
+                      f" now {r['now_grader']} {r['now_version']} (grade {r['now_grade_id']})")
+            return
+        for r in con.execute("SELECT o.*, g.sample_id, g.grader, g.grader_version FROM grade_override o"
+                             " JOIN grade g ON g.id = o.grade_id ORDER BY o.id"):
+            print(f"{r['id']:5} answer {r['sample_id']} {r['grader']} {r['grader_version']}: score {r['score']} passed"
+                  f" {r['passed']} by {r['made_by']}" + (f" (carried from {r['carried_from']})" if r["carried_from"] else "")
+                  + f"  {r['reason']}")
     elif a.cmd == "show":
         con = con_()
         s, tv = graders._load(con, a.sample_id)
@@ -315,6 +362,8 @@ def command(a):
         for g in con.execute("SELECT * FROM grade WHERE sample_id=? ORDER BY created_at", (a.sample_id,)):
             print(f"{g['grader']:12} {g['grader_version']:24} score={g['score']} passed={g['passed']} "
                   f"{(g['details'] or '')[:300]}")
+            for o in con.execute("SELECT * FROM grade_override WHERE grade_id=? ORDER BY created_at, id", (g["id"],)):
+                print(f"  corrected by {o['made_by']}: score={o['score']} passed={o['passed']}  {o['reason']}")
 
 
 if __name__ == "__main__":

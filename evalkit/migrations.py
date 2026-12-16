@@ -10,8 +10,8 @@ Steps before 5 were not numbered: the code of that time ran all of them on every
 number whatever it had done. So a stamp below 5 says little, and a database stamped 4 or lower runs step 4 again
 (it only adds what is missing). From 5 on, the stamp is written by the step that did the work.
 
-Adding a migration (the next one is 6):
-  @step(6, "what it changes, in a few words")
+Adding a migration (take the next free number, one above the highest step below):
+  @step(N, "what it changes, in a few words")
   def _something(con):
       if <the state is already there>:   # checked by state: a column, a table, rows in the old shape
           return {}
@@ -440,6 +440,33 @@ def _identity_retired_provenance(con) -> dict:
         con.executemany("UPDATE config_version SET hash = ? WHERE id = ?", todo)
     n["hashes re-keyed"] = len(todo)
     return {k: v for k, v in n.items() if v}
+
+
+# ---------- step 7: corrections of grades in their own table ----------
+
+GRADE_OVERRIDE = """CREATE TABLE grade_override (
+  id          INTEGER PRIMARY KEY,
+  grade_id    INTEGER NOT NULL REFERENCES grade(id),   -- the grade it corrects; that row stays as it was
+  score       REAL,                    -- the corrected score, 0..1
+  passed      INTEGER,                 -- the corrected verdict, 0/1 (read for graders that pass by their verdict)
+  details     TEXT,                    -- JSON: the corrected judgement, or the regrade's details; NULL = none given
+  reason      TEXT NOT NULL CHECK (trim(reason) <> ''),
+  made_by     TEXT NOT NULL CHECK (trim(made_by) <> ''),   -- who: a user name, or claude-code:<model>
+  created_at  REAL NOT NULL,
+  carried_from INTEGER REFERENCES grade_override(id)   -- the correction of the grade this one replaced, carried over
+                                                       -- because the new grade gave the same result
+)"""
+
+
+@step(7, "corrections of grades in their own table (grade_override)")
+def _grade_override(con):
+    """Corrections of a grade (evalkit override, judge import --fix, regrade) are rows of grade_override, not grade
+    rows with a +fix or +r version suffix. The grades already corrected that way stay as they are."""
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'grade_override'").fetchone():
+        return {}
+    con.execute(GRADE_OVERRIDE)
+    con.execute("CREATE INDEX ix_grade_override_grade ON grade_override(grade_id)")
+    return {"tables added": 1}
 
 
 LATEST = max(STEPS)

@@ -14,9 +14,11 @@ uv sync --extra judge --extra ui        # once
 .venv/bin/evalkit list suites
 .venv/bin/evalkit run -s speed-memory -c qwen4-35b-a3b-q4kxl-ngram-iq4nl-ssd
 .venv/bin/evalkit run -s quality-easy -c gemma-4-26b          # starts llama-swap if it is down (config `service:`)
+.venv/bin/evalkit grade                                # grade answers that lack a grade at the grader's current version
 .venv/bin/evalkit judge status                         # answers waiting for an LLM judge
 .venv/bin/evalkit judge export [-s SUITE]              # blind batch -> data/judge/<batch>/items.md (graded in Claude Code)
 .venv/bin/evalkit judge import data/judge/<batch> --model claude-opus-5-5
+.venv/bin/evalkit override <answer id> --score 0.4 --passed no --reason "..."   # correct one grade
 .venv/bin/evalkit report -s quality-easy --by label
 .venv/bin/evalkit ui                                   # Datasette on 127.0.0.1:8001
 ```
@@ -42,7 +44,8 @@ Three steps, each explicit:
   to start while a sync is due; `evalkit run --sync` syncs first, and the run queue always runs items that way, so
   a queued run uses the files as they are when it starts (its log shows the sync).
 - **After merging new evalkit code** (ask first: the queue may be running): back up the database, run
-  `evalkit migrate`, run `evalkit sync` once, then restart the queue worker. A worker started on older code keeps
+  `evalkit migrate`, run `evalkit sync` once, then restart the queue worker. When a grader's code changed, run
+  `evalkit grade` too (see Grading). A worker started on older code keeps
   launching runs without `--sync`, and each of them fails while a sync is due.
 - **Reading changes nothing.** `lint`, `list`, `report`, `show`, `structured`, `judge status`/`export`/`preview`,
   `ui`, `grade --dry-run`, `run --dry-run`, `explore --report`/`--dry-run`/`--survey` and the time estimates open the
@@ -179,12 +182,44 @@ that is due a sync refuses to start, so it cannot run on a broken file either).
 ## Rules
 
 - Keep generation `params` identical across a suite family (pipeline-check < quality-easy < quality-all) so larger suites reuse samples.
-- Never edit results by hand. A grader fix = new grader version = `evalkit grade` adds new grade rows.
+- Never edit results by hand. A grader fix = new grader version = `evalkit grade` adds new grade rows; a wrong grade
+  is corrected with `evalkit override` (see Grading).
 - One GPU job at a time: check `tmux ls` / `nvidia-smi` before a run.
 - LLM judging goes through a Claude Code session (judge export/import), not an API key. The grader writes one
   JSON line per item to `grades.jsonl` and never opens `key.json` (it maps items to models).
   The API judge (`evalkit grade --judge`) still exists but is not used.
-- Grades are append-only. To correct one, add a row with grader_version `<old>+fixN`; the latest row wins.
+- Grades are append-only. A correction is a row in `grade_override` with its reason (see Grading).
+
+## Grading
+
+- **Versions.** Every grade records its grader's version, `<grader>@<hash8>` (NAMING.md). The hash covers the
+  grader's own code (its function and the helpers and constants it uses) and its spec in task.yaml, so a fix to one
+  grader re-versions only that grader. `evalkit grade` adds a grade for every valid answer that has none at the
+  current version (`-s`, `-c` narrow it); the runner does the same for the automatic graders after each run. Until
+  then the newest older grade counts.
+- **Judges.** A task's `type: judge` is graded by a Claude Code session (`evalkit judge export`/`import`, grader
+  `judge_cc`) or by the API (`evalkit grade --judge`, grader `judge_api`). Each judge's version covers only its own
+  prompt and settings: for `judge_cc` the rules in `judging/RULES.md`, the item format, the score formula, the
+  rubric and the judge model. Grades from before the two names, stored as `judge`, still count until the answer is
+  judged again; `evalkit judge status` lists those answers as judged only by an older version, and
+  `evalkit judge export --regrade` puts them in a batch. What waits for the judge (never judged, or judged only by an
+  older version) has one rule, `graders.judge_waiting`; in the views, `grading = 'awaiting_judge'` is only its first
+  half (no judgement at all), because the current version is a hash of code and of `judging/RULES.md`.
+- **Corrections.** A grade is never edited and never re-versioned by hand. `evalkit override <answer> --score S
+  [--passed yes|no] --reason "..."` records a correction of the grade the answer is scored by (`--grader` for another
+  of its graders; `--passed` is needed for a judge or an imported grade, which pass by their verdict). The views
+  read the latest correction instead of the grade, and `evalkit show` lists both. A judgement found wrong after
+  import: correct its line in `grades.jsonl` and run `evalkit judge import <batch> --fix --reason "..."`.
+  `evalkit regrade --grader G --reason "..."` runs an automatic grader (or `judge_api`) again at its current version
+  and records a result that differs as a correction; it never writes over a grade that already has a correction (it
+  reports those as conflicts). Grades corrected the old way, with a `+fix…` or `+r…` version suffix, stay as they
+  are.
+- **When a grader re-versions,** a correction moves to the new grade only when the new grade gives the same result as
+  the one it corrected. Otherwise it stops counting: `evalkit corrections --stranded` lists those (and
+  `evalkit judge status` counts them), for you to carry forward with `evalkit override` if it still holds.
+  `evalkit corrections` lists every correction.
+- **Not remade:** `human` grades and the `original_grade` an imported answer came with keep their versions; nothing
+  can grade them again from the stored answer.
 
 ## Suites, blocks and collections
 

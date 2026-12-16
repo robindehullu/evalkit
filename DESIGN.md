@@ -26,7 +26,7 @@ Everything lands in one SQLite database, so results can be queried, compared, re
 | Environment | captured at run time | hash of the hardware/software snapshot |
 | Run | one `evalkit run` invocation | id |
 | Sample | one model answer | `(task_version, config version, params_hash, rep)` - unique among valid answers |
-| Grade | one score for one sample by one grader | `(sample, grader, grader_version)`; regrades add rows |
+| Grade | one score for one sample by one grader | `(sample, grader, grader_version)`; a new grader version adds rows, a correction adds a `grade_override` row |
 
 ### Task versions
 Changing what the model receives, the answer key or any other file in a task folder creates a new version on the
@@ -63,8 +63,34 @@ Answers imported from elsewhere carry one label, their config version's `provena
 not part of the identity, and imported versions are never out of date: they cannot be rerun.
 
 ### Graders
-Graders are registered Python classes; `grader_version` = hash of the grader's source (plus, for the judge, the
-judge model, effort, prompt template and schema). A grade row stores score (0..1), passed (bool), details (JSON),
+Graders are registered Python functions (`graders.REGISTRY`). A grade's version is `<grader>@<hash8>`, the hash of
+exactly what decides the grade, so that editing one grader leaves the others' grades current:
+- **an automatic grader**: its spec, and its own code as `graders/version.py` finds it: the grader function, then
+  every function and module-level constant of evalkit it uses by name, followed recursively. A comment, a docstring
+  or another grader elsewhere in the same module is not part of it. Following names, rather than a list written
+  next to each grader, cannot forget a helper; a grader that reached a helper through a module
+  (`deterministic.answer_of`) could not be followed, so `version.code` refuses it.
+- **`judge_api`**: the prompt it builds (`SYSTEM`, `TEMPLATE`), its request (with the output `SCHEMA`), how it reads
+  the reply, the rubric spec, and the judge model and effort.
+- **`judge_cc`**: the rules (`judging/RULES.md`), how a batch shows each answer (`cc_judge.HEADER`, `GROUP`, `HEAD`,
+  `ITEM`), the score formula (`score_of`), the rubric spec and the judge model. `judging/SKILL.md`, the skill that
+  runs a batch, only points to the rules, so editing how a batch is run re-versions nothing. The two judges share only the function that gathers the task, reference and
+  answer (`judge.inputs`), so editing the API's prompt leaves Claude Code judgements current and the other way round.
+- **`human`** and **`original_grade`**: a person's or an import's grade cannot be made again from the stored answer;
+  they keep the version they were given.
+
+A task's `type: judge` is graded under two names, `judge_api` and `judge_cc`, so the two judges' grades and versions
+never mix. Grades from before the split are stored as `judge` and count until the answer is judged under one of the
+new names (`graders.GRADES_AS`; the views read it). They were not converted: their versions hashed the API prompt
+too, so they are out of date, and the answers wait to be judged again.
+
+A grade is never changed. A correction is a row in `grade_override` with the corrected score and verdict, a reason,
+who made it and when; the views read a grade's latest correction instead of the grade. Before, a correction was a
+second grade with a `+fix…` or `+r…` suffix on the version, which made versions say two things at once (what graded
+and that someone changed it) and left the reason unrecorded. A correction belongs to one grade: when a grader
+re-versions, it moves to the new grade only if that grade gives the same result (`carried_from`), since a different
+result may already fix what the correction fixed; otherwise `evalkit corrections --stranded` lists it for a person.
+`evalkit regrade` never writes over a correction. A grade row stores score (0..1), passed (bool), details (JSON),
 and for judges the raw judge response, token usage and cost. Each grader has a kind and a pass rule
 (`graders.KIND`, `graders.PASS_RULE`): automatic graders pass at a full score, a human grade at half, a judge or an
 imported grade by its own verdict. The views apply the rule, so the stored `passed` of an automatic grader is not
@@ -73,9 +99,11 @@ what the leaderboards read.
 - `exact`, `numeric`, `regex`, `contains`: deterministic, run automatically after generation.
 - `python_tests`: extracts the last ```python block, runs the task's `tests.py` against it under resource limits and an
   import allow-list; score = fraction of tests passed.
-- `judge`: Claude (default `claude-opus-5-5`, effort `high`) with the task's rubric and the golden/reference answer,
-  structured JSON output. Blind: the judge never sees the model or config name. Not run automatically (it costs
-  money): `evalkit grade --judge`, optionally `--batch` (Message Batches API, half price, results within ~1 h).
+- `judge`: Claude with the task's rubric and the golden/reference answer. Blind: the judge never sees the model or
+  config name. Graded in a Claude Code session by the rules in `judging/RULES.md` (`evalkit judge export`/`import`, grader
+  `judge_cc`: the judge decides per rubric item, evalkit computes the score), or through the API (grader `judge_api`,
+  default `claude-opus-5-5`, effort `high`, structured JSON output; costs money, so not run automatically:
+  `evalkit grade --judge`, optionally `--batch`, Message Batches API, half price, results within ~1 h).
 - `human`: `evalkit human` walks through ungraded samples and stores your score.
 
 ### Exploration studies (finding the best local setup)

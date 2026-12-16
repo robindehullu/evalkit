@@ -35,27 +35,30 @@ def test_valid_answers(history):
 
 
 def test_pending_leaves_out_replaced_and_set_aside_answers(history):
-    _, con = history
+    root, con = history
+    (root / "judging").mkdir()
+    (root / "judging" / "RULES.md").write_text("the rules")
     every = [r[0] for r in con.execute("SELECT id FROM sample")]
-    # the fixture's judge grades are of an older judge version: every valid answer of a judge task is pending
+    # the fixture's judge grades are from before the judge split: every valid answer of a judge task is pending
     judge_tasks = {11, 12, 24, 25, 26, 42}
-    assert {sid for sid, _, _ in graders.pending(con, every, "judge")} == judge_tasks
-    assert {sid for sid, _, _ in graders.pending_all(con, every)} == judge_tasks
+    assert {sid for sid, _, _, _ in graders.pending(con, every, "judge_api")} == judge_tasks
+    assert {sid for sid, _, _, _ in graders.pending(con, every, "judge_cc", {"model": "m", "root": root})} == judge_tasks
 
 
 def test_grade_sample_skips_them(history):
     _, con = history
     before = con.execute("SELECT COUNT(*) FROM grade").fetchone()[0]
     for sid in (4, 6, 9, 13, 8):
-        assert graders.grade_sample(con, sid, force=True) is None
+        assert graders.grade_sample(con, sid) is None
+    assert graders.regrade(con, [4, 6, 9, 13, 8], "exact", "test", "me") == (0, 0, 0, 0)
     assert con.execute("SELECT COUNT(*) FROM grade").fetchone()[0] == before
-    assert graders.grade_sample(con, 5, force=True)   # a valid answer is graded again
+    assert graders.grade_sample(con, 5)   # a valid answer is graded (its fixture grade has an old version)
 
 
-@pytest.mark.parametrize("argv", [["grade", "--judge"], ["regrade", "--grader", "judge"]])
+@pytest.mark.parametrize("argv", [["grade", "--judge"], ["regrade", "--grader", "judge_api", "--reason", "test"]])
 def test_grade_with_the_judge_does_not_pick_them(history, monkeypatch, argv):
     sent = []
-    monkeypatch.setattr(J, "run", lambda con, todo, *a, **k: sent.extend(sid for sid, _, _ in todo))
+    monkeypatch.setattr(J, "run", lambda con, todo, *a, **k: sent.extend(sid for sid, _, _, _ in todo))
     with contextlib.redirect_stdout(io.StringIO()):
         cli.main(argv)
     assert sent and not {4, 6, 9, 10, 13} & set(sent)

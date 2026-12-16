@@ -29,7 +29,7 @@ SPEC_GRADERS = ("json_each(CASE json_type({tv}.spec, '$.grader') WHEN 'array' TH
 
 
 def kind_sql(grader: str) -> str:
-    """SQL for the kind of a grader name (graders.KIND); NULL for graders that do not grade."""
+    """SQL for the kind of a grader name or spec type (graders.KIND); NULL for graders that do not grade."""
     cases = " ".join(f"WHEN '{g}' THEN '{k}'" for g, k in graders.KIND.items() if k)
     return f"CASE {grader} {cases} END"
 
@@ -46,6 +46,26 @@ def passed_sql(grader: str, score: str, passed: str) -> str:
     cases = " ".join(f"WHEN '{g}' THEN ({graders.PASS_SQL[r].format(score=score, passed=passed)})"
                      for g, r in graders.PASS_RULE.items())
     return f"CASE WHEN {score} IS NULL AND {passed} IS NULL THEN NULL ELSE CASE {grader} {cases} ELSE {passed} END END"
+
+
+def grades_as_sql(spec_type: str, grader: str) -> str:
+    """SQL for the precedence (1 first) of a grade by grader name `grader` for a task spec of type `spec_type`
+    (graders.GRADES_AS); NULL when that grader does not grade that type."""
+    def names(ns):
+        return ", ".join(f"'{n}'" for n in ns)
+    cases = " ".join(f"WHEN {spec_type} = '{t}' AND {grader} IN ({names(tier)}) THEN {i}"
+                     for t, tiers in graders.GRADES_AS.items() for i, tier in enumerate(tiers, 1))
+    return (f"(CASE {cases} WHEN {spec_type} NOT IN ({names(graders.GRADES_AS)}) AND {grader} = {spec_type} THEN 1"
+            f" END)")
+
+
+# the precedence of grade g for spec j (SPEC_GRADERS), NULL when g does not grade it
+GRADES_SPEC = grades_as_sql("json_extract(j.value, '$.type')", "g.grader")
+# the correction of grade {grade} that counts: its latest (table grade_override)
+LATEST_OVERRIDE = ("(SELECT o.id FROM grade_override o WHERE o.grade_id = {grade}.id"
+                   " ORDER BY o.created_at DESC, o.id DESC LIMIT 1)")
+# a grade's score, passed and details with that correction applied: o is the joined grade_override row
+CORRECTED = {c: f"CASE WHEN o.id IS NULL THEN {{g}}.{c} ELSE o.{c} END" for c in ("score", "passed", "details")}
 
 
 # One definition of a scope's numbers, for every grouping: the leaderboards, `evalkit report --by ...`, the heat map.
@@ -150,20 +170,30 @@ SELECT DISTINCT date(started_at, 'unixepoch', 'localtime') AS day,
        strftime('%Y-W%W', started_at, 'unixepoch', 'localtime') AS week,
        strftime('%Y-%m', started_at, 'unixepoch', 'localtime') AS month
 FROM sample""",
-    "v_grade_latest": """
-SELECT id, sample_id, grader, grader_version, score, passed, details, judge_model, judge_raw, input_tokens,
-       output_tokens, cost_usd, created_at
+    # the latest grade per answer and grader name, with its latest correction (grade_override) applied: score, passed
+    # and details are the corrected ones; override_id and override_reason name the correction
+    "v_grade_latest": f"""
+SELECT g.id, g.sample_id, g.grader, g.grader_version, {CORRECTED['score'].format(g='g')} AS score,
+       {CORRECTED['passed'].format(g='g')} AS passed, {CORRECTED['details'].format(g='g')} AS details, g.judge_model,
+       g.judge_raw, g.input_tokens, g.output_tokens, g.cost_usd, g.created_at, o.id AS override_id,
+       o.reason AS override_reason
 FROM (SELECT g.*, ROW_NUMBER() OVER (PARTITION BY g.sample_id, g.grader ORDER BY g.created_at DESC, g.id DESC) AS n
-      FROM grade g)
-WHERE n = 1""",
-    # the grade an answer is scored by: the first grader of the task's spec that has a grade, latest version;
-    # none when its suite does not grade. passed follows the grader's pass rule.
+      FROM grade g) g
+LEFT JOIN grade_override o ON o.id = {LATEST_OVERRIDE.format(grade='g')}
+WHERE g.n = 1""",
+    # the grade an answer is scored by: the first grader of the task's spec that has a grade; of the grader names that
+    # grade it (graders.GRADES_AS), the first tier that has one, the newest within it; latest version, with its
+    # correction. None when its suite does not grade. passed follows the grader's pass rule.
     "v_primary_grade": f"""
-SELECT sample_id, grader, grader_version, score, {passed_sql('grader', 'score', 'passed')} AS passed, judge_model
-FROM (SELECT s.id AS sample_id, g.grader, g.grader_version, g.score, g.passed, g.judge_model,
-             ROW_NUMBER() OVER (PARTITION BY s.id ORDER BY j.key) AS n
+SELECT sample_id, grader, grader_version, score, {passed_sql('grader', 'score', 'passed')} AS passed, judge_model,
+       override_id
+FROM (SELECT s.id AS sample_id, g.grader, g.grader_version, g.score, g.passed, g.judge_model, g.override_id,
+             ROW_NUMBER() OVER (PARTITION BY s.id ORDER BY j.key,
+                                {GRADES_SPEC},
+                                g.created_at DESC, g.id DESC) AS n
       FROM sample s JOIN task_version tv ON tv.id = s.task_version_id, {SPEC_GRADERS.format(tv='tv')} j
-      JOIN v_grade_latest g ON g.sample_id = s.id AND g.grader = json_extract(j.value, '$.type')
+      JOIN v_grade_latest g ON g.sample_id = s.id
+       AND {GRADES_SPEC} IS NOT NULL
       WHERE COALESCE(json_extract(s.params, '$.grade'), 1) <> 0)
 WHERE n = 1""",
     # The state of every answer (SCHEMA.md "What counts"):
@@ -212,11 +242,11 @@ SELECT a.sample_id, a.run_id, r.suite, r.collection, r.suite_version_id, a.confi
             WHEN EXISTS (SELECT 1 FROM {SPEC_GRADERS.format(tv='tv')} j
                          WHERE {kind_sql("json_extract(j.value, '$.type')")} = 'judge'
                            AND NOT EXISTS (SELECT 1 FROM grade g WHERE g.sample_id = s.id
-                                           AND g.grader = json_extract(j.value, '$.type'))) THEN 'awaiting_judge'
+                                           AND {GRADES_SPEC} IS NOT NULL)) THEN 'awaiting_judge'
             WHEN EXISTS (SELECT 1 FROM {SPEC_GRADERS.format(tv='tv')} j
                          WHERE {kind_sql("json_extract(j.value, '$.type')")} = 'human'
                            AND NOT EXISTS (SELECT 1 FROM grade g WHERE g.sample_id = s.id
-                                           AND g.grader = json_extract(j.value, '$.type'))) THEN 'awaiting_human'
+                                           AND {GRADES_SPEC} IS NOT NULL)) THEN 'awaiting_human'
             WHEN pg.sample_id IS NOT NULL THEN 'graded' ELSE 'awaiting_grader' END AS grading,
        date(s.started_at, 'unixepoch', 'localtime') AS day, s.started_at, s.wall_s,
        s.prompt_tokens, s.gen_tokens, s.prompt_tps, s.gen_tps, s.finish_reason,
@@ -239,13 +269,18 @@ LEFT JOIN config_version_info ci ON ci.config_version_id = s.config_version_id
 JOIN task_version tv ON tv.id = s.task_version_id
 LEFT JOIN task t ON t.id = tv.task_id
 LEFT JOIN v_primary_grade pg ON pg.sample_id = s.id""",
+    # every grade, with its latest correction (grade_override) applied: score, passed and details are the corrected
+    # ones; override_id and override_reason name the correction
     "fact_grade": f"""
 SELECT g.id AS grade_id, g.sample_id, s.run_id, cv.config_id, s.config_version_id, s.task_version_id, tv.task_id,
-       g.grader, g.grader_version, g.judge_model, g.score, {passed_sql('g.grader', 'g.score', 'g.passed')} AS passed,
+       g.grader, g.grader_version, g.judge_model, {CORRECTED['score'].format(g='g')} AS score,
+       {passed_sql('g.grader', CORRECTED['score'].format(g='g'), CORRECTED['passed'].format(g='g'))} AS passed,
        g.input_tokens, g.output_tokens, g.cost_usd, date(g.created_at, 'unixepoch', 'localtime') AS day, g.created_at,
-       (l.id IS NOT NULL) AS is_latest, g.details
+       (l.id IS NOT NULL) AS is_latest, {CORRECTED['details'].format(g='g')} AS details, o.id AS override_id,
+       o.reason AS override_reason
 FROM grade g JOIN sample s ON s.id = g.sample_id JOIN task_version tv ON tv.id = s.task_version_id
-JOIN config_version cv ON cv.id = s.config_version_id LEFT JOIN v_grade_latest l ON l.id = g.id""",
+JOIN config_version cv ON cv.id = s.config_version_id LEFT JOIN v_grade_latest l ON l.id = g.id
+LEFT JOIN grade_override o ON o.id = {LATEST_OVERRIDE.format(grade='g')}""",
     # samples_ok: answers still valid now; samples_replaced: replaced by a later rerun (superseded_by) or set aside
     # (invalid_code); samples_failed: failed when they ran (error). score: mean primary score of the run's answers.
     "fact_run": """
