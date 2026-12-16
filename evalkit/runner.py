@@ -114,6 +114,11 @@ class HarnessError(AnswerError):
 CONTEXT_FULL_TYPES = ("exceed_context_size_error",)   # llama-server's `error.type` for a prompt that does not fit
 
 
+# What a request to a model server can raise and answer_error can classify; an OSError that is none of its cases
+# (FileNotFoundError, PermissionError) is a bug, and answer_error says so with None.
+REQUEST_ERRORS = (AnswerError, OSError, http.client.HTTPException)
+
+
 def answer_error(e: BaseException) -> AnswerError | None:
     """The AnswerError for an exception a request to a model server raised; None when it is not one (a bug)."""
     if isinstance(e, AnswerError):
