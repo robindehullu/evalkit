@@ -1,7 +1,6 @@
 """What the dashboard serves is what the views say: leaderboard rows, the run preview (the to_run view and the
 estimate, no `evalkit run --dry-run` scraping), and the queue's cached estimates. Uses the fixture history."""
 import sqlite3
-import sqlite3
 import subprocess
 
 import pytest
@@ -80,9 +79,12 @@ def test_the_preview_of_an_unknown_suite_or_config_is_404(client):
     assert client.get("/api/queue/preview")[0] == 400
 
 
-def test_the_preview_leaves_a_clear_spot_for_the_sync_check(client):
-    p = client.get("/api/queue/preview?suite=core&config=alpha")[1]
-    assert "sync_due" in p and p["sync_due"] is None   # the lifecycle work fills it in
+def test_the_preview_says_when_a_sync_is_due(client, dash):
+    """The preview's numbers are as of the last sync: it lists what changed since (sync.due), [] when nothing did."""
+    assert client.get("/api/queue/preview?suite=core&config=alpha")[1]["sync_due"] == []
+    suite = dash.ROOT / "suites" / "core.yaml"
+    suite.write_text(suite.read_text() + "\n# edited after the sync\n")
+    assert client.get("/api/queue/preview?suite=core&config=alpha")[1]["sync_due"] == ["suites"]
 
 
 # ---------- the queue's estimates are cached ----------
@@ -170,7 +172,7 @@ def test_a_running_run_flags_its_answers_of_an_older_config_version(dash, monkey
     monkeypatch.setattr(dash, "explorations", lambda: [])
     monkeypatch.setattr(dash, "run_eta", lambda r: None)
     a = dash.live()["active"][0]
-    assert any(x["task_id"] == "math.mul" and x["stale"] for x in a["recent"])
+    assert any(x["task_id"] == "math.mul" and x["out_of_date"] for x in a["recent"])
 
 
 # ---------- only a busy database is "no estimate" ----------

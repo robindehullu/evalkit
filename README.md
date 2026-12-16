@@ -48,6 +48,18 @@ Three steps, each explicit:
   `ui`, `grade --dry-run`, `run --dry-run`, `explore --report`/`--dry-run`/`--survey` and the time estimates open the
   database read-only. A dry run while a sync is due says so and shows the numbers as the database has them.
 
+## The dashboard
+
+```bash
+.venv/bin/python dashboard/server.py --port 8002
+```
+
+It listens on 127.0.0.1 only; reach it from another device through an SSH tunnel. It opens the database read-only
+and shows the views as they are: tabs Live, Runs, Leaderboards and Usage (the front end is ES modules under
+`dashboard/static/`). Changes (adding, moving, pausing queue items) need the token in `data/dashboard-token` (mode
+0600, made on first start; the server prints its path): paste it once into the page, and the browser keeps it. The
+run preview shows what the database says is still to run as of the last sync, and says when a sync is due.
+
 ## Adding a task
 
 A task is one question, and each question exists once. Make a folder `tasks/<category>/<subject>/` with a

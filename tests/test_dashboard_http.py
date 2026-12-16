@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from evalkit import catalog, db, estimate, runqueue
+from evalkit import estimate, migrations, runqueue, sync
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_ledger_fixture as F  # noqa: E402
@@ -25,8 +25,8 @@ DASHBOARD = Path(__file__).resolve().parents[1] / "dashboard"
 def dash(tmp_path, monkeypatch):
     """The dashboard's server module pointed at a temporary root: its database (migrated and synced), its queue."""
     root, path = F.build(tmp_path)
-    con = db.connect(path)
-    catalog.sync_all(con, root)
+    con = migrations.migrated(path)
+    sync.run(con, root, log=lambda *a: None)
     con.close()
     monkeypatch.syspath_prepend(str(DASHBOARD))
     server = importlib.import_module("server")
@@ -251,20 +251,11 @@ def test_a_nul_byte_in_a_path_is_404(client, path):
     assert client.get(path)[0] == 404
 
 
-def test_a_queue_of_another_root_is_refused_not_shown(client, dash, monkeypatch, tmp_path):
-    """EVALKIT_ROOT moves the dashboard's database; the queue module has its own root. Writing a run to a queue of
-    another root than the one on the page would be silent: say so instead."""
-    monkeypatch.setattr(runqueue, "ROOT", tmp_path)
-    status, body = client.get("/api/queue")
-    assert status == 500 and "root" in body["error"]
-    status, body = client.post("/api/queue/add", {"suite": "core", "config": "alpha"})
-    assert status == 500 and "root" in body["error"]
-    assert not (tmp_path / "data" / "run-queue.json").exists()
-
-
 def test_the_dashboard_and_its_queue_module_share_one_root(tmp_path):
     import subprocess
-    out = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import server, queue_api,"
-                          " paths; print(paths.ROOT, server.ROOT, queue_api.ROOT)", str(DASHBOARD)],
+    """The dashboard, the queue and the estimates take the root from one rule (evalkit/paths.py)."""
+    out = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import server;"
+                          " from evalkit import estimate, runqueue; print(server.ROOT, runqueue.ROOT, estimate.ROOT,"
+                          " server.DB.parent.parent)", str(DASHBOARD)],
                          env={**os.environ, "EVALKIT_ROOT": str(tmp_path)}, capture_output=True, text=True, check=True)
-    assert out.stdout.split() == [str(tmp_path)] * 3
+    assert out.stdout.split() == [str(tmp_path)] * 4

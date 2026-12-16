@@ -93,14 +93,16 @@ Running checks in a worktree:
 
 ## 7. Deploying is a separate step
 
-The queue worker runs code from the main checkout, so **merging into master deploys the code.** The first
-`evalkit` command on new code migrates the live database. That includes the dashboard's queue preview.
+The queue worker runs code from the main checkout, so **merging into master deploys the code.** Since wave 2, no
+command migrates as a side effect: new schema code refuses the live database until `evalkit migrate` has run, and a
+run refuses while a sync is due.
 
 Deploy only when the queue is idle, and only with the user's go-ahead:
 1. Back up `data/evalkit.sqlite`.
 2. Merge the integration branch into `master`.
-3. Migrate once.
-4. The user restarts the worker and the dashboard.
+3. Run `evalkit migrate` once, then `evalkit sync` once.
+4. The user restarts the worker and the dashboard. A worker started on older code keeps its old command line (wave
+   2: without `--sync`), so its runs fail until it is restarted.
 
 ## 8. Write down each wave
 

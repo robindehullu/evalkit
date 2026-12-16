@@ -65,11 +65,11 @@ export function byTask(list, min = Infinity) {
 
 export const earlier = p => {
   const a = [p.reused ? `${p.reused} reused from earlier runs` : "",
-    p.stale ? `<span class="tag warn">${p.stale} ${WORD.outdated}, made again in this run</span>` : ""].filter(Boolean);
+    p.out_of_date ? `<span class="tag warn">${p.out_of_date} ${WORD.outdated}, made again in this run</span>` : ""].filter(Boolean);
   return a.length ? ` (${a.join(", ")})` : "";
 };
 
-const rowAttr = (x, r) => x.stale ? ` style="opacity:.75" title="Answered by run #${x.run_id}, ${WORD.outdated}: this run makes it again"`
+const rowAttr = (x, r) => x.out_of_date ? ` style="opacity:.75" title="Answered by run #${x.run_id}, ${WORD.outdated}: this run makes it again"`
   : x.run_id !== r.run_id ? ` style="opacity:.6" title="Answered by run #${x.run_id}; this run reuses it"` : "";
 
 /** rows for byTask(list). A task with one rep is one row; with several, the task name gets its own row and each rep a row
@@ -78,7 +78,7 @@ export function repRows(list, a, cols, cells, tip) {
   const n = {};
   for (const x of list) n[x.task_id] = (n[x.task_id] || 0) + 1;
   return list.map((x, i) => {
-    const t = tip ? ` title="${esc(tip(x))}"` : "", old = x.stale ? outdatedPill() : "";
+    const t = tip ? ` title="${esc(tip(x))}"` : "", old = x.out_of_date ? outdatedPill() : "";
     if (n[x.task_id] === 1) {
       return `<tr${rowAttr(x, a)}><td${t}><div class="one"><span>${esc(x.task_id)}${x.rep > 1 ? ` <span class="muted">#${x.rep}</span>` : ""}</span>${old}</div></td>${cells(x)}</tr>`;
     }

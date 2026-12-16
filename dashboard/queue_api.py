@@ -14,24 +14,14 @@ import threading
 import time
 from pathlib import Path
 
-import paths
-
-sys.path.insert(0, str(paths.CODE))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # the evalkit package of this checkout
 from evalkit import estimate as est  # noqa: E402
+from evalkit import sync  # noqa: E402
 from evalkit import runqueue as rq  # noqa: E402
 
 from errors import BadRequest, HttpError, NotFound, is_busy  # noqa: E402
 
-ROOT = paths.ROOT
-
 RUNNING_TTL_S = 15   # a running item's estimate counts down with the clock; the others change only with the data
-
-
-def sync_due(suite, config):
-    """Whether a suite, task or config yaml has changed since the database last synced it, so that what the database
-    says is still to run is out of date. Meant for the lifecycle work's check in evalkit (RECON follow-up 4.4): the
-    integration calls it here and shows its answer next to the preview. None = not checked."""
-    return None
 
 
 def fingerprint(root, db):
@@ -85,24 +75,14 @@ def check_names(suite, config, missing=NotFound):
         raise missing(f"unknown config {config}")
 
 
-def preview(con, suite, config):
+def preview(con, suite, config, root):
     check_names(suite, config)
     p = est.plan(suite, config, con=con)
     return {"to_run": p["to_run"], "reused": p["reused"], "eta_s": p["eta_s"], "load_s": p["load_s"],
-            "basis": p["basis"], "sync_due": sync_due(suite, config)}
-
-
-def check_root(root):
-    """The queue module (evalkit/runqueue.py) has a root of its own, the checkout it is in; the page shows the database
-    of `root` (EVALKIT_ROOT). When they differ, the queue on the page would not be the one the database's runs go through:
-    refuse rather than show or change another root's queue. (runqueue should resolve its root from EVALKIT_ROOT.)"""
-    if Path(rq.ROOT).resolve() != Path(root).resolve():
-        raise HttpError(500, f"the queue works on the root {rq.ROOT} but the dashboard on {root}: "
-                             "start both with the same EVALKIT_ROOT")
+            "basis": p["basis"], "sync_due": sync.due(con, root)}
 
 
 def queue(con, fp, root):
-    check_root(root)
     q = rq.read()
     cfgs = rq._configs()
     # the model load counts once per group of items on the same server (the runner keeps it loaded in between)
@@ -158,7 +138,6 @@ def counts(con, suite, config):
 def post(con, path, body, root):
     """Do a queue action. What the queue refuses (runqueue raises ValueError: no such item, item is running ...) is a
     BadRequest with its message; anything else is a bug."""
-    check_root(root)
     action = path.rsplit("/", 1)[-1]
     if action not in BODIES:
         raise NotFound(f"unknown action {action}")

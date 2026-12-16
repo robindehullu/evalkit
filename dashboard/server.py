@@ -28,10 +28,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))   # the evalkit package of this checkout
-import paths  # noqa: E402
+from evalkit import paths  # noqa: E402
 
-ROOT = paths.ROOT
-DB = ROOT / "data" / "evalkit.sqlite"
+ROOT = paths.root()
+DB = paths.db_path()
 METRICS = ROOT / "data" / "dashboard-metrics.jsonl"
 STATIC = HERE / "static"
 
@@ -182,7 +182,7 @@ def runs(limit=200):
 
 
 LIVE_COLS = ("f.sample_id, f.run_id, f.task_id, f.rep, f.state AS status, f.gen_tokens, f.gen_tps, f.wall_s, f.score,"
-             " f.passed, f.started_at, f.gpu_power_avg_w, (f.outdated_config OR f.outdated_format) AS stale")
+             " f.passed, f.started_at, f.gpu_power_avg_w, (f.outdated_config OR f.outdated_format) AS out_of_date")
 
 
 def live():
@@ -215,8 +215,8 @@ def live():
                     (sv, r["config"], sv, r["config_version_id"]))[0]
         done = prog["total"] - len(todo)
         r["progress"] = {"done": done, "total": prog["total"],
-                         "reused": sum(1 for a in kept if a["run_id"] != r["run_id"] and not a["stale"]),
-                         "stale": sum(1 for t in todo if t["outdated_format"]),
+                         "reused": sum(1 for a in kept if a["run_id"] != r["run_id"] and not a["out_of_date"]),
+                         "out_of_date": sum(1 for t in todo if t["outdated_format"]),
                          "score": prog["score"], "last": allx[0]["started_at"] if allx else None}
         # the newest tasks with all their reps, so the dashboard can compare them side by side
         tasks = {}
@@ -238,7 +238,7 @@ def live():
             if any(a["status"] != "pending" for a in tasks[t]):   # not the tasks that have not started
                 recent += sorted(tasks[t], key=lambda a: a["rep"])
         r["recent"] = [{k: a.get(k) for k in ("run_id", "task_id", "rep", "status", "gen_tokens", "gen_tps", "wall_s",
-                                              "score", "passed", "started_at", "gpu_power_avg_w", "stale")} for a in recent]
+                                              "score", "passed", "started_at", "gpu_power_avg_w", "out_of_date")} for a in recent]
         r["eta"] = run_eta(r)
     return {"active": act, "explorations": explorations(), "machine": machine()}
 
@@ -382,7 +382,7 @@ ROUTES = {"/api/history": lambda q: history(number(q, "minutes", 0, 7 * 24 * 60)
           "/api/runs": lambda q: runs(), "/api/suites": lambda q: suites_list(), "/api/labels": lambda q: labels(),
           "/api/queue": lambda q: queue_api.queue(request_con(), queue_api.fingerprint(ROOT, DB), ROOT),
           "/api/queue/preview": lambda q: queue_api.preview(request_con(), q.get("suite", [""])[0],
-                                                             q.get("config", [""])[0]),
+                                                             q.get("config", [""])[0], ROOT),
           "/api/leaderboard": lambda q: leaderboard(text(q, "suite"))}
 STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
                 ".svg": "image/svg+xml", ".html": "text/html; charset=utf-8"}

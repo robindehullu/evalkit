@@ -235,14 +235,14 @@ def live_run(dash, run_id):
 
 def test_live_progress_matches_the_runner(dash):
     a = live_run(dash, 3)   # alpha's current version on core
-    assert {k: a["progress"][k] for k in ("done", "total", "reused", "stale")} == \
-        {"done": 6, "total": 10, "reused": 0, "stale": 1}
+    assert {k: a["progress"][k] for k in ("done", "total", "reused", "out_of_date")} == \
+        {"done": 6, "total": 10, "reused": 0, "out_of_date": 1}
     assert a["progress"]["score"] == pytest.approx(0.55)
     todo = [(x["task_id"], x["rep"], x["status"]) for x in a["recent"] if x["status"] in ("pending", "running")]
     assert todo == [("math.mul", 1, "running")]
     b = live_run(dash, 4)   # beta
-    assert {k: b["progress"][k] for k in ("done", "total", "reused", "stale")} == \
-        {"done": 11, "total": 14, "reused": 0, "stale": 0}
+    assert {k: b["progress"][k] for k in ("done", "total", "reused", "out_of_date")} == \
+        {"done": 11, "total": 14, "reused": 0, "out_of_date": 0}
     todo = sorted((x["task_id"], x["rep"], x["status"]) for x in b["recent"] if x["status"] in ("pending", "running"))
     assert todo == [("knowledge.capital", 2, "running"), ("math.old", 2, "pending")]
 

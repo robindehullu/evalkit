@@ -5,7 +5,7 @@ import {ApiError, get, post} from "./api.js";
 import {$, card, showError, statePill, toast} from "./dom.js";
 import {ago, dt, dur, esc, fmt, pct, plural} from "./format.js";
 import {icon} from "./icons.js";
-import {UNIT} from "./labels.js";
+import {UNIT, WORD} from "./labels.js";
 import {cfgHtml, cfgLabel, cfgStatus, shared, suiteHtml, suiteName} from "./names.js";
 import {byTask, earlier, etaBasis, repRows, runAnswers, runCfg, runPart, runStats, scoreColor, toRun} from "./runs.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
@@ -49,7 +49,7 @@ function initForm(q) {
     box.innerHTML = (p.to_run === 0 ? `Nothing new to run: all ${plural(p.reused, "answer")} already exist.` :
       `<b style="color:var(--text)">${plural(p.to_run, "new answer")}</b>, ${p.reused} reused` +
       (p.eta_s ? ` · <span title="${esc(etaBasis(p.basis, p.load_s))}" style="cursor:help">roughly ${dur(p.eta_s)}</span>` : "")) +
-      (p.sync_due ? ` <span class="tag warn">${esc(p.sync_due)}</span>` : "");
+      (p.sync_due && p.sync_due.length ? ` <span class="tag warn">${esc(WORD.syncDue(p.sync_due))}</span>` : "");
   };
   $("#qsuite").onchange = update;
   $("#qconfig").onchange = update;

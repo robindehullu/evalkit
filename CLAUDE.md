@@ -29,7 +29,9 @@ Query the database read-only: `sqlite3 -readonly data/evalkit.sqlite`, or from P
 - Only `evalkit migrate` changes the schema; every other command refuses a database that is behind. Back up
   `data/evalkit.sqlite` before you run `evalkit migrate`, and ask first: the queue may be running. Until it has run
   on new schema code, the queue's runs and the dashboard's estimates refuse the old database, so say so when you
-  land such code.
+  land such code. After merging new evalkit code: back up the database, `evalkit migrate`, `evalkit sync` once, then
+  the user restarts the queue worker. A worker still running keeps launching runs without `--sync`, and each fails
+  with SyncDue.
 - Results are append-only. Never edit rows by hand or with a one-off script. Corrections go through evalkit
   commands that record what changed and why.
 - Before queueing or starting a run, run `git status`. Runs record only `git rev-parse HEAD`, so a run made with
@@ -78,8 +80,8 @@ copy.
   from `EVALKIT_ROOT` the way `cli.py` does.
 - **One way in.** New commands go under `evalkit` (`evalkit/cli.py`), not into a new `python -m` entry point.
 - **The dashboard computes nothing of its own.** `dashboard/server.py` returns what evalkit's owners give it.
-  Signal errors with an HTTP status, not `{"error": …}` with 200. Change `index.html` itself, never patch the
-  DOM at runtime from another script the way `queue.js` does today.
+  Signal errors with an HTTP status, not `{"error": …}` with 200. The page is `index.html` plus one ES module per
+  tab in `dashboard/static/`; change those, never patch the DOM at runtime from another script.
 
 ## Tests and checks
 
