@@ -48,6 +48,34 @@ def test_the_identity_of_a_config_version_is_its_name_and_its_setup():
     assert db.setup_hash(spec) == db.setup_hash({**spec, "name": "b"})
 
 
+def test_setup_hash_is_the_identity_rule_from_before_schema_6():
+    """db.setup_hash gives what db.config_hash(spec) gave before it took the name (evalkit at 7f2ea60): explore's
+    stored candidate hashes and migration step 4's rehash keep their values."""
+    spec = {"name": "qwen-x", "description": "d", "sampling": {"temperature": 0.6}, "request_extra": {},
+            "endpoint": {"type": "llama-server", "binary": "/b", "model": "/m.gguf", "args": ["-c", "8192"]},
+            "files": [{"path": "/m.gguf", "sha256": "ab"}], "argv": ["/b", "-m", "/m.gguf"]}
+    assert db.setup_hash(spec) == "7d20e31d3f3d9cb3d67eca3026eda0a55f20cbf227ca0d0f6c9325e8a686a9c0"
+
+
+def test_step_4_hashes_config_versions_as_it_did_before(tmp_path, monkeypatch):
+    """Step 4 on a database from before schema 4 (test_lifecycle_migrate.SCHEMA_3) gives the hashes evalkit at
+    7f2ea60 gave; step 6 then re-keys them."""
+    from test_lifecycle_migrate import SCHEMA_3
+    path = tmp_path / "old.sqlite"
+    sqlite3.connect(path).executescript(SCHEMA_3)
+    with monkeypatch.context() as m:
+        for v in [v for v in migrations.STEPS if v > 4]:
+            m.delitem(migrations.STEPS, v)
+        m.setattr(views, "stored_current", lambda con: True)
+        con = db.open_raw(path)
+        migrations.migrate(con, **QUIET)
+    assert [tuple(r) for r in con.execute("SELECT id, hash FROM config_version ORDER BY id")] == [
+        (1, "48bac83dccb3d81eaee3aabed7081ea4db693565956281b26aa3aa4a567e4b88"),
+        (2, "2330243e19d26b6eb0564a876ba2b60f67605a814685bc9fd27ff5d10a8d431a"),
+        (3, "506ffaaf30af78539f3e24bc742251777663fd885ee0e54fc8137c1b21a36499")]
+    con.close()
+
+
 def test_two_configs_with_the_same_setup_never_share_or_take_a_version(history):
     root, con = history
     httpd = stub(lambda n: reply("ANSWER: 4"))
@@ -213,6 +241,7 @@ def test_a_deleted_suite_file_retires_its_suite_and_restoring_it_brings_it_back(
     assert dict(con.execute("SELECT name, current_version_id FROM suite").fetchall()) == before
     assert con.execute("SELECT SUM(retired) FROM suite").fetchone()[0] == 0
     assert con.execute("SELECT COUNT(*) FROM leaderboard WHERE scope = 'speed'").fetchone()[0] > 0
+    assert {r[0] for r in con.execute("SELECT DISTINCT scope FROM dim_scope_member")} >= {"speed", "everything"}
 
 
 # ---------- provenance ----------
@@ -281,3 +310,20 @@ def test_models_yaml_imported_configs_no_longer_write_engine_imported(history):
     rows = con.execute("SELECT ci.engine, ci.imported FROM config_version_info ci JOIN config_version cv"
                        " ON cv.id = ci.config_version_id WHERE cv.id = 5").fetchone()
     assert rows["engine"] != "imported" and rows["imported"] == 1
+
+
+def test_explore_still_matches_its_candidates_by_setup_alone(history):
+    """A study's candidate renamed in the study file keeps its row and measurements: explore keys candidates by the
+    setup without the name (db.setup_hash), not by a config version's identity."""
+    from evalkit import explore
+    _, con = history
+    run_id = con.execute("INSERT INTO explore_run(study, study_hash, spec, started_at, status) VALUES"
+                         " ('s', 'h', '{}', 0, 'running')").lastrowid
+    cfg = {"name": "base", "endpoint": {"type": "openai", "url": "http://127.0.0.1:9/v1", "model": "m"}}
+    study = {"groups": {"g": {"base": "base"}}}
+    cand = lambda name: {"group": "g", "name": name, "axes": {}, "is_reference": 1, "cfg": {**cfg, "name": name}}
+    first = explore._register(con, run_id, study, [cand("kv-f16")], 1)
+    again = explore._register(con, run_id, study, [cand("kv-default")], 1)
+    assert first[("g", "kv-f16")][0] == again[("g", "kv-default")][0]
+    assert con.execute("SELECT hash FROM explore_candidate").fetchone()[0] == \
+        db.setup_hash(configs.resolve(con, cfg))

@@ -118,7 +118,7 @@ FROM suite_member sm JOIN suite c ON c.name = sm.collection JOIN suite m ON m.na
     # flattened, in order)
     "dim_scope_member": """
 SELECT s.name AS scope, s.kind, s.description, 1 AS position, s.name AS suite, s.current_version_id AS suite_version_id
-FROM suite s WHERE s.kind = 'suite'
+FROM suite s WHERE s.kind = 'suite' AND NOT s.retired
 UNION ALL
 SELECT sm.collection, 'collection', c.description, sm.position, sm.member, m.current_version_id
 FROM suite_member sm JOIN suite c ON c.name = sm.collection JOIN suite m ON m.name = sm.member""",
@@ -217,7 +217,7 @@ SELECT a.sample_id, a.run_id, r.suite, r.collection, r.suite_version_id, a.confi
        CASE WHEN s.gen_tokens > 0 THEN s.gpu_energy_j / s.gen_tokens END AS gpu_joule_per_token,
        s.gpu_temp_peak_c, s.gpu_util_avg_pct, s.gpu_clock_avg_mhz,
        pg.grader, pg.score, pg.passed, pg.judge_model,
-       s.content, s.reasoning
+       s.content, s.reasoning, a.provenance
 FROM (SELECT x.*, x.valid AND x.is_newest AND NOT x.outdated_task AND x.na IS NULL AS counts,
              x.valid AND x.is_newest AND x.na IS NULL AS counts_all_versions
       FROM (SELECT st.*, st.valid AND ROW_NUMBER() OVER (
@@ -241,7 +241,7 @@ JOIN config_version cv ON cv.id = s.config_version_id LEFT JOIN v_grade_latest l
     # (invalid_code); samples_failed: failed when they ran (error). score: mean primary score of the run's answers.
     "fact_run": """
 SELECT r.id AS run_id, r.suite, r.collection, r.suite_version_id, cv.config_id, c.name AS config,
-       r.config_version_id, cv.version AS config_version, COALESCE(ci.imported, 0) AS imported,
+       r.config_version_id, cv.version AS config_version, (cv.provenance <> 'native') AS imported,
        (SELECT COUNT(*) FROM config_version v WHERE v.config_id = cv.config_id) AS config_versions,
        r.environment_id, r.params_hash,
        r.status, r.evalkit_commit, r.evalkit_dirty, r.notes, date(r.started_at, 'unixepoch', 'localtime') AS day, r.started_at,
@@ -251,9 +251,9 @@ SELECT r.id AS run_id, r.suite, r.collection, r.suite_version_id, cv.config_id, 
        COALESCE(SUM(s.superseded_by IS NOT NULL OR s.invalid_code IS NOT NULL), 0) AS samples_replaced,
        COALESCE(SUM(s.status = 'error'), 0) AS samples_failed, SUM(s.gen_tokens) AS gen_tokens,
        SUM(s.gpu_energy_j) AS gpu_energy_j, MAX(s.vram_peak_mib) AS vram_peak_mib,
-       AVG(CASE WHEN s.status = 'ok' THEN pg.score END) AS score, MAX(s.started_at) AS last_sample
+       AVG(CASE WHEN s.status = 'ok' THEN pg.score END) AS score, MAX(s.started_at) AS last_sample,
+       cv.provenance
 FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id
-LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id
 LEFT JOIN sample s ON s.run_id = r.id
 LEFT JOIN v_primary_grade pg ON pg.sample_id = s.id
 GROUP BY r.id""",

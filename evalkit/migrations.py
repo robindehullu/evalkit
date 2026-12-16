@@ -231,7 +231,7 @@ def rehash(con) -> int:
     tables = {t for k in missing for t in HASH_RULES[k]}
     n = 0
     for table, col, fn, order in (("task_version", "files", content_hash, "is_current DESC, id DESC"),
-                                  ("config_version", "spec", db.config_hash, "id DESC")):
+                                  ("config_version", "spec", db.setup_hash, "id DESC")):
         if table not in tables:
             continue
         rows = con.execute(f"SELECT id, {col}, hash FROM {table} ORDER BY {order}").fetchall()
