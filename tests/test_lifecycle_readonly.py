@@ -22,6 +22,7 @@ READ_ONLY = [
     ["run", "-s", "both", "-c", "alpha", "--dry-run", "--reps", "3"],   # two members need a new suite version
     ["grade", "--dry-run"],
     ["judge", "status"],
+    ["corrections"], ["corrections", "--stranded"],
     ["explore", "grid", "--dry-run"],
     ["explore", "--report"],
     ["migrate", "--status"],

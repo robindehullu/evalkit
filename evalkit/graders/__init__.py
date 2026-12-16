@@ -115,7 +115,7 @@ def _grade_id(con, sid, grader, ver):
     return r[0] if r else None
 
 
-def grade_sample(con, sid, include_judge=False) -> str | None:
+def grade_sample(con, sid) -> str | None:
     """Run the task's automatic graders on one answer, each that has no grade at its current version (the judges go
     through grade_many). Only a valid answer is graded (views.valid_answers)."""
     from .. import views
