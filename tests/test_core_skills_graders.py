@@ -40,8 +40,8 @@ def passed(result):
 def test_the_reference_solution_passes_and_an_empty_stub_fails(task_id):
     tv = CORE[task_id]
     g, files = json.loads(tv["spec"])["grader"], json.loads(tv["files"])
-    reference = pycode.python_tests({"content": "```python\n" + files["reference.py"] + "```"}, tv, g, None)
-    stub = pycode.python_tests({"content": "```python\ndef _x(): pass\n```"}, tv, g, None)
+    reference = pycode.python_tests({"content": "```python\n" + files["reference.py"] + "```"}, tv, g)
+    stub = pycode.python_tests({"content": "```python\ndef _x(): pass\n```"}, tv, g)
     assert passed(reference), "the reference solution fails its own tests"
     assert not passed(stub), "an empty stub passes the tests"
 
@@ -54,5 +54,5 @@ def test_there_are_coding_tasks_to_check():
 def test_an_instruction_check_accepts_a_good_reply_and_rejects_a_bad_one(task_id):
     tv = CORE[task_id]
     g = json.loads(tv["spec"])["grader"]
-    assert passed(checkfn.check({"content": GOOD[task_id]}, tv, g, None))
-    assert not passed(checkfn.check({"content": "Nope, NO"}, tv, g, None))
+    assert passed(checkfn.check({"content": GOOD[task_id]}, tv, g))
+    assert not passed(checkfn.check({"content": "Nope, NO"}, tv, g))

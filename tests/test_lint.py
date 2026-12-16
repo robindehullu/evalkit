@@ -10,7 +10,7 @@ def repo(tmp_path, task_specs, suite_tasks):
         d = tmp_path / "tasks" / cat / subj
         d.mkdir(parents=True)
         (d / "task.yaml").write_text(yaml.safe_dump({"title": "A question", "labels": [cat], "grader": {"type": "exact"},
-                                                     **spec}))
+                                                     "expected": 1, **spec}))
     (tmp_path / "suites").mkdir()
     (tmp_path / "suites" / "core-math.yaml").write_text(yaml.safe_dump({"description": "d", "tasks": suite_tasks}))
     return tmp_path
