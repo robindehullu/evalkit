@@ -141,8 +141,8 @@ imported-data labels (all §3). It also fixes the `+fixN` doc drift (§6).
 
 ### 4.4 Explicit lifecycle instead of side effects
 
-**Status: done on `wave2-integration`** (§8, wave 2). Left: `harness.py:65` and `runqueue._stop_kept` still catch
-`Exception`; a yaml edited between the queue's sync and the run's start is still possible (seconds); `cli.py` is
+**Status: done on `wave2-integration`** (§8, wave 2). Left: `runqueue._stop_kept` still catches `Exception` (`harness.py`'s
+catch is narrowed on `wave3-integration`); a yaml edited between the queue's sync and the run's start is still possible (seconds); `cli.py` is
 still large. Cause 4.
 
 - `db.connect()` only opens the database. Read commands open it read-only.
@@ -179,7 +179,7 @@ coordination between processes (§8), and the "hold" row in §4.
 
 ### 4.6 Typed specs with one style each
 
-**Status: done for all four kinds of yaml** on `wave1-integration` (§2). Still open: the `golden` split (wave 3),
+**Status: done for all four kinds of yaml** on `wave1-integration` (§2). The `golden` split is done on `wave3-integration` (`expected`/`reference`, §8 wave 3). Still open:
 grader `kind`/`pass_rule` (with 4.3's grader work), and validation at sync time in `tasks.load_folder` and
 `explore.load_all` (4.4). Cause 2.
 
