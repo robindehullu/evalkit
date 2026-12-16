@@ -151,6 +151,26 @@ candidates do not become configs or leaderboard rows; the pick is then written i
 config version). A study is one queue item (`runqueue add -e <name>`), resumes where it stopped, and stops between
 candidates when the queue is put on hold. Details: `evalkit/explore.py`.
 
+## Paths, the site and the hardware
+Three things about "where" and "on what" each have one owner, because every copy of such a fact is one that gets
+forgotten when it changes.
+- **Where files are** (`evalkit/paths.py`): the root of the repo files and the data is `EVALKIT_ROOT`, else the
+  checkout; the checkout is the folder of the code that runs. No module finds either from its own `__file__`. The
+  code's own folder is the checkout, not the root: a sync's code fingerprint, a run's git state and the queue's
+  `.venv` are the code that runs, whatever data it was pointed at. (The dashboard's start-up line is the one
+  exception: it has to find this checkout's evalkit before it can ask `paths`.)
+- **The machine's values** (`site.toml`, read by `evalkit/site_config.py`): ports, URLs, disks, sensor names and model
+  lists are a fact about this desktop, not about evalkit's rules. The file is tracked in git because a run records
+  only the commit it ran at; then the values a run used are recoverable from that commit, and `code_state` marks a run
+  made with an edited `site.toml` as dirty. The default port and host are in every config version's argv, so a value
+  here that changes a config's identity is also in the sync fingerprint. Parsing is strict: a typo must not turn into
+  a default.
+- **The hardware** (`evalkit/hw.py`): the only caller of `nvidia-smi` and the only reader of `/proc/meminfo` and
+  `/sys/class/hwmon`. The runner, the exploration planner, the environment capture and the dashboard used to
+  each carry their own parser, with slightly different timeouts and failure behaviour; those differences are kept as
+  the functions' contracts (what each raises, what returns None), so a caller still decides what a missing
+  `nvidia-smi` means for it. A readout that changes (a driver that prints another column) is then fixed once.
+
 ## Database
 See `evalkit/db.py` for the tables and SCHEMA.md for the tables and views.
 
