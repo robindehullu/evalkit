@@ -274,7 +274,7 @@ wave write the same files. A wave starts from the previous wave's integration br
 | 1 | 4.2 + 4.1 ledger with #7, #8 (Opus) · 4.9 tests (Sonnet) · 4.6 specs with #6, #11 (Sonnet) | **done**, on `wave1-integration` |
 | 2 | 4.4 lifecycle (Opus) · 4.8 dashboard (Sonnet) | **done**, deployed to `master` 2026-12-16 |
 | 2b | 4.3 configs, suites, provenance (Opus) · 4.3 graders, judges, `grade_override` (Opus) · dashboard rules into `evalkit/views.py` (Sonnet) | **done**, deployed to `master` 2026-12-16 |
-| 3 | 4.7 paths and hardware, #15 tools (Sonnet) · `golden` → `expected`/`reference` through the graders, all 57 task versions unchanged (Opus) | **done**, on `wave3-integration` |
+| 3 | 4.7 paths and hardware, #15 tools (Sonnet) · `golden` → `expected`/`reference` through the graders, all 57 task versions unchanged (Opus) | **done**, deployed to `master` 2026-12-16 |
 | 3b | the variant-name pair onto one owner · Usage shows one judge line (Sonnet) | after wave 3 |
 | 4 | 4.5 the queue owns the GPU (Opus) | after wave 3 |
 
@@ -535,3 +535,11 @@ fixing it changes environment rows); `test_runqueue_*` stall when two full test 
 `/proc/stat` and `/proc/<pid>/status` readers; datasette's port and `servers/flung_server.py`'s 5910; `runqueue.ROOT` is
 read at import, now also when `cli` is imported; `tools/history/invalidate_missing_sampling.py` and `data/peek.py`
 (#15). Wave 3b: `configs.display_name` / `views.variant_sql`, Usage's three judge lines.
+
+**Deployed** to `master` on 2026-12-16 (fast-forward to `7fd8763`; worker paused, no run open, no evalkit or llama-server
+process). Backup `data/evalkit-before-wave3-20261216.sqlite` (integrity ok). `migrate`: step 8 (2 columns, 17 `expected`,
+5 `reference`); `sync` (tasks, models, machine, code changed; 51 tasks current); `grade` wrote 1040; a second `migrate`,
+`sync` and `grade` did nothing ✔. Against the backup: row counts equal except `grade` (+1040) ✔, task versions (id, hash,
+current, golden) and config versions identical ✔, all 1,736 `fact_answer` rows (state, score, passed) and the
+leaderboard identical ✔, no config or suite retired ✔. `judge status`: 14 never judged, 136 out of date ✔. Lint clean ✔.
+The worker and the dashboard were not running; whatever starts next runs this code. Not checked: the pages in a browser.
