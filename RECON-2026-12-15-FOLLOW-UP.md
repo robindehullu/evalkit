@@ -118,7 +118,8 @@ answers (§3), and the "out of date" row in §4.
 
 ### 4.3 One versioning rule for everything that affects a result
 
-**Status: done for tasks** (rendered-prompt hash, retiring) **and runs** (dirty flag and diff hash, on `recon-fixes`).
+**Status: done on `wave2b-integration`** (§8, wave 2b) for configs, suites, graders, judges, grade corrections and
+imported data; earlier for tasks (rendered-prompt hash, retiring) and runs (dirty flag and diff hash, `recon-fixes`).
 Cause 3.
 
 **Rule:** identity = name + hash of exactly the inputs that affect the result. Something deleted on disk is
@@ -208,8 +209,8 @@ lists (§3), and the planner swallowing typos (§2).
 
 ### 4.8 Dashboard as a thin client
 
-**Status: done on `wave2-integration`** (§8, wave 2), except the rules the dashboard still computes, which need
-owners in `evalkit/views.py` (listed under wave 2, "Left open"). Causes 1 and 2.
+**Status: done** (§8, wave 2); the rules the dashboard still computed moved to their owners on `wave2b-integration`
+(§8, wave 2b), except the running/stalled rule, which waits for 4.5. Causes 1 and 2.
 
 - The API serves rows from the canonical views and uses real HTTP status codes.
 - The front end becomes ES modules, one per tab. The Runs tab moves into `index.html`, and the hidden "Run
@@ -254,8 +255,8 @@ Bugs that fall outside the changes above can be fixed on their own. Each fix sta
 | 6 | fixed on `wave1-integration` ✔ | `estimate_starts` counts the options a planned study considers; it needs the repo root. |
 | 7 | fixed on `wave1-integration` (read) | `def collections()` is gone from `dashboard/server.py` with the dashboard's own scoring. |
 | 8 | fixed on `wave1-integration` (read) | `catalog.py` takes the context from `support.config_support`. |
-| 9 | fixed for tasks | Suites and configs: 4.3. |
-| 10 | open | 4.3. |
+| 9 | fixed on `wave2b-integration` ✔ | A deleted config yaml or suite file retires it at sync; restoring the file brings it back. |
+| 10 | fixed on `wave2b-integration` ✔ | Config identity is name + setup; migration step 6 re-keyed the 28 versions in place. |
 | 11 | fixed on `wave1-integration` ✔ | Lint rejects a `contains` grader that lists nothing. Grading-time validation comes with 4.4's sync. |
 | 12 | open (read) | 4.7. |
 | 13–17 | not rechecked | #15 (tools using pre-schema-4 columns): move them to `tools/history/` and mark them as not runnable. |
@@ -271,7 +272,7 @@ wave write the same files. A wave starts from the previous wave's integration br
 |---|---|---|
 | 1 | 4.2 + 4.1 ledger with #7, #8 (Opus) · 4.9 tests (Sonnet) · 4.6 specs with #6, #11 (Sonnet) | **done**, on `wave1-integration` |
 | 2 | 4.4 lifecycle (Opus) · 4.8 dashboard (Sonnet) | **done**, deployed to `master` 2026-12-16 |
-| 2b | 4.3 configs, suites, provenance (Opus) · 4.3 graders, judges, `grade_override` (Opus) · dashboard rules into `evalkit/views.py` (Sonnet) | briefed, from `master` at `7f2ea60` |
+| 2b | 4.3 configs, suites, provenance (Opus) · 4.3 graders, judges, `grade_override` (Opus) · dashboard rules into `evalkit/views.py` (Sonnet) | **done**, on `wave2b-integration` |
 | 3 | 4.7 paths and hardware (Sonnet) · `golden` → `answer`/`reference`, all 51 task versions unchanged (Opus) | after wave 2 |
 | 4 | 4.5 the queue owns the GPU (Opus) | after wave 3 |
 
@@ -378,7 +379,7 @@ leaves the database byte-identical ✔, `evalkit report -s core-skills` shows th
 answers the review predicted ✔. The judge skill matches `judging/SKILL.md` ✔. Worker and dashboard were not running,
 so whatever starts next runs the new code.
 
-### Wave 2b (briefed, from `master` at `7f2ea60`)
+### Wave 2b (done, `wave2b-integration`, from `master` at `7f2ea60`)
 
 | Session | Model | Files it owns |
 |---|---|---|
@@ -392,3 +393,60 @@ deterministic ones get regraded, the 422 Claude Code judgements wait for a re-ju
 name + spec identity, so no answer goes out of date from that rule alone. Nobody removes or renames a view column.
 No session edits a task or config yaml. The graders session doesn't copy `judging/SKILL.md` to `~/.claude/skills/`;
 that happens at deploy.
+
+**Branches.** configs `claude/dazzling-goldwasser-464288` (`73f0dbb`, `877719b`, review fixes `a997f41`); graders
+`claude/xenodochial-roentgen-e861e3` (`99c0e52`, `c2309e4`, review fixes `ba8ffc7`, `703bc50`); views
+`claude/festive-rubin-77b93f` (`b4f2c50`, review fixes `8a1ec62`).
+
+**Edits outside a session's files, approved during the wave:** graders, `fact_answer.grading` (the judge names);
+configs, `explore.py:628` and `migrations.rehash` (`db.setup_hash`, same values), `fact_run`/`fact_answer`
+(`imported` from provenance, `provenance` last), `dim_scope_member` (retired suites), and
+`tests/test_lifecycle_migrate.py` (one owner for the wave).
+
+**What changed.** Config versions hash name + setup (`db.config_hash`); `db.setup_hash` keeps the setup-only rule for
+explore. `evalkit sync` retires a config or suite whose file is gone (`config.retired`, `suite.retired`): a retired
+config can't run (a named error), its answers keep their state, and the leaderboards tag it. `config_version.provenance`
+(`native | imported:<source>`) replaces the four labels; views keep `imported`, derived from it. Grader versions are
+`<grader>@<hash8>` over the grader's own code (`graders/version.py`, which refuses what it can't follow) and spec.
+New judgements are `judge_api` or `judge_cc`; `judge_cc` hashes `judging/RULES.md` and its batch templates only, and
+old `judge` grades count until re-judged. Corrections are rows of `grade_override` (step 7) with a reason, made by
+`evalkit override`, `judge import --fix --reason` and `regrade --reason`; a regrade never writes over a person's
+correction; `evalkit corrections --stranded` lists the ones a new grade replaced. `graders.judge_waiting` is the one
+rule for what waits for the judge. The dashboard's combined board (`evalkit/combined.py`, `/api/combined`), variant
+heads, can't-take and test filters, Usage sums and run progress come from evalkit; Usage's "Answers" counts valid
+answers only.
+
+**Review.** One independent reviewer per branch, on copies of the live database, old code against new.
+- configs: every table, every view row by row, `evalkit report` for every suite, 23×15 estimates, 8 dry runs and the
+  dashboard probe identical ✔. Found: retiring put a config's answers out of date while it stayed on the boards as
+  active, a rerun crashed, its n/a data was lost (decided: retired = can't run, answers keep their state); a restore
+  with an unreadable yaml; `sync` tracebacks when a deleted file is still referenced; plain `RuntimeError`s. Fixed
+  in `a997f41`.
+- graders: views, reports and per-answer grades identical before and after the regrade; the 1040 regraded grades
+  identical in score, passed and details ✔. Found: `regrade` undid a person's correction; `version.code` hashed
+  `repr`s with addresses or skipped helpers; any SKILL.md edit re-versioned every judgement; two "waiting for the
+  judge" counts; corrections silently stranded by a new version. Fixed in `ba8ffc7`.
+- views: every endpoint identical except the named changes; the combined board matched a fresh port of the old JS in
+  110 of 110 selections, run progress the old SQL in 163 of 163 runs ✔. Found: a race between the combined board and
+  a suite's board, stale ticks giving a 400 on every refresh, errors swallowed, the variant-name rule copied six
+  times. Fixed in `8a1ec62` (the JS read, not run).
+
+**Integration** (`c85423a` merges, `e4890ec`, `9c5de8f`): conflicts in `migrations.py` (both steps kept), `cli.py`
+(both named errors caught) and SCHEMA.md; `runner.py` drops `include_judge`; Usage's judge count reads
+`graders.judge_waiting`; `scope_summary` leaves out retired suites instead of `combined.listed_suites` checking files;
+leaderboard rows carry `retired` and show a tag (test fails without it); fixtures hold `judging/RULES.md`. **676 tests
+pass ✔, lint clean ✔.** On a copy of the live database: steps 6 then 7 (7 provenances set, 28 hashes re-keyed, 1
+table), a second migrate and sync leave the file unchanged ✔; `evalkit report` for all 23 suites (with and without
+`--all-versions`) and 12 dry runs identical to `master` before and after `evalkit grade` ✔; `grade` wrote 1040, a second
+0 ✔; `judge status` 14 never judged + 136 out of date ✔; `/api/usage` 150 waiting, 1268 answers ✔. Not run: the pages
+in a browser (Chrome not connected).
+
+**To deploy** (WORKING.md §7, with the user's go-ahead, queue idle): back up; merge `wave2b-integration` into
+`master`; `evalkit migrate`, `evalkit sync`, `evalkit grade` once; copy `judging/SKILL.md` to
+`~/.claude/skills/evalkit-judge/`; restart the worker and the dashboard. Then the 136 out-of-date and 14 new Claude Code
+judgements wait for a judging session.
+
+**Left open:** the running/stalled rule in the dashboard's `runs()` (4.5); `live()`'s next-task rows; the variant-name
+pair (`configs.display_name`, `views.variant_sql`); Usage lists `judge`, `judge_cc` and `judge_api` grades apart;
+`tools/port_hard_coding.py` and `tools/merge_imported_2026_12.py` (#15); `harness.py:65` and `runqueue._stop_kept`
+catch `Exception`; `cli.py` is large.

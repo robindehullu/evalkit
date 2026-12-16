@@ -49,14 +49,17 @@ rule in the report, the dashboard, the runner or the estimate.
 |---|---|
 | Which answers count (valid, newest, out of date), the primary grade, pass and score, n/a answers, what is still to run, leaderboard numbers | SQL views in `evalkit/views.py` (`fact_answer`, `fact_grade`, `config_task_na`, `to_run`, `leaderboard`); which answers may be graded: `views.valid_answers` |
 | Which questions a config can't take (n/a), a config's context | `evalkit/support.py` (`config_support` for the config, `na_sql` for the rule the views use, `from_yaml` for readers that do not sync, through `views.with_yaml_support`) |
-| A grader's kind and pass rule | `evalkit/graders/__init__.py` (`KIND`, `PASS_RULE`) |
+| A grader's kind and pass rule, which grader names a spec type's grades use | `evalkit/graders/__init__.py` (`KIND`, `PASS_RULE`, `GRADES_AS`) |
+| A grader's version, what waits for a grade or the judge | `evalkit/graders/version.py`; `graders.pending`, `graders.judge_waiting` |
+| Which tasks count on the combined board for a set of model variants | `evalkit/combined.py` |
 | Why an answer failed | `runner.AnswerError` and its kinds (`db.ERROR_KINDS`), set where the request fails; an error known only as text (old rows, harness records without a watched request): `db.legacy_error_kind` |
 | Suite and collection resolution | `evalkit/suites.py` (`members`, `resolve`) |
 | What a config yaml resolves to | `evalkit/configs.py` (`resolve`) |
 | Names | NAMING.md, checked by `evalkit/lint.py` |
 
-Known duplicates exist today: `cc_judge.pending` still checks `sample.status = 'ok'` itself; the answers it is given
-already come from `views.valid_answers`. Don't add to them. When you touch one, move it onto the owner and delete the
+Known duplicates exist today: "a model variant is its config's label, else its name" is in `configs.display_name`
+and, for SQL, in `views.variant_sql`; the dashboard still decides whether a run is running or stalled (`runs()`, from
+`pgrep` and a 4-hour freshness) until the queue owns its state in SQLite. Don't add to them. When you touch one, move it onto the owner and delete the
 copy.
 
 ## Code rules
@@ -128,4 +131,5 @@ grader versions.
 - Docs change in the same change as the code. One fact goes in one place: README says how to use it, DESIGN why
   it works this way, SCHEMA the tables, NAMING the names.
 - `judging/SKILL.md` is the source of the judge skill. Copy it to `~/.claude/skills/evalkit-judge/` after you
-  edit it.
+  edit it. The judging rules are `judging/RULES.md`, read from the repo and hashed into `judge_cc`'s version: edit
+  them only to change how answers are judged, because every judgement then counts as out of date.
