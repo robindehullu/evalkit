@@ -123,8 +123,9 @@ definitions; the reasons:
   the Usage sums and a running run's progress are views (`leaderboard_variant`, `scope_cannot_take`, `usage_*`,
   `run_progress`); the combined board depends on what the person selects, so `evalkit/combined.py` computes it from
   the `benchmark_*` views. The page sends the selection and draws the answer, so a rule never has a second copy in
-  a script that could drift from the report.
-
+  a script that could drift from the report. A model variant's name is the config's label, else its config name
+  (`configs.display_name` decides the label when sync stores it); the views take it from `config_variant`
+  (`views.variant_sql`), the one SQL copy of that rule.
 - Results are append-only, so an answer's state is a column, never an edit of the answer: a rerun that replaces an
   answer points the old row at the new one (`superseded_by`), an answer made under a bug is set aside with a code
   (`invalid_code`), and a failed request keeps `status = error` with its `error_kind`, which the runner sets where

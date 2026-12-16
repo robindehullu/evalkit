@@ -148,13 +148,10 @@ def board(con, root, suites=None, configs=None, view="all", weight="category", a
                 return 0
         return n
 
-    def label_of(c):
-        return d.configs[c]["label"] or c
-
     def name_of(c):
         """The model variant of a config; with the config's name too when two shown configs share a label."""
-        same = [x for x in d.configs if visible(x) and label_of(x) == label_of(c)]
-        return f"{label_of(c)} · {c}" if len(same) > 1 else label_of(c)
+        same = [x for x in d.configs if visible(x) and d.configs[x]["variant"] == d.configs[c]["variant"]]
+        return f"{d.configs[c]['variant']} · {c}" if len(same) > 1 else d.configs[c]["variant"]
 
     if configs is None:
         sel_c = _best_set([c for c in d.configs if can_view(c) and d.configs[c]["status"] not in ("archived", "test")],
@@ -207,7 +204,7 @@ def board(con, root, suites=None, configs=None, view="all", weight="category", a
     def complete(c):
         return all(d.coverage.get(c, {}).get(s) == "na" or (d.coverage.get(c, {}).get(s) or 0) >= 1 for s in sel_s)
 
-    rows = [{"config": c, "name": name_of(c), "label": label_of(c), "status": d.configs[c]["status"],
+    rows = [{"config": c, "name": name_of(c), "label": d.configs[c]["variant"], "status": d.configs[c]["status"],
              "missing": d.configs[c]["missing"], "imported": d.configs[c]["imported"], "selected": c in sel_c,
              "out_of_date": sum(k for s, k in d.configs[c]["out_of_date"].items() if s in sel_s),
              "complete": complete(c), "coverage": d.coverage.get(c, {})} for c in shown]

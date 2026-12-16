@@ -12,7 +12,7 @@ import {DAG, archTag, dagNote, impTag, modelCell, naCell, oodTag, supTags} from 
 import {shared, suiteName, suiteOf} from "./names.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 import {ALL, state, xsel} from "./boardstate.js";
-import {drawCombined, loadCombined, wireCombined} from "./combined.js";
+import {drawCombined, leaveCombined, loadCombined, wireCombined} from "./combined.js";
 
 let sort = {key: "score", dir: -1}, last = null, gen = 0, busy = false;
 const open = new Set();   // variants whose configs are shown
@@ -88,10 +88,11 @@ function draw() {
 /** (re)load what the tab shows and draw it */
 export async function loadBoard() {
   const g = ++gen;
+  if (state.suite !== ALL) leaveCombined();   // a combined answer still on its way must not draw over this suite
   shared.suites = await get("/api/suites");
   if (g !== gen) return;
   if (state.suite === ALL) {
-    await loadCombined(suiteSelect());
+    await loadCombined(suiteSelect(), () => g === gen);
     return;
   }
   const d = await get("/api/leaderboard?suite=" + encodeURIComponent(state.suite));

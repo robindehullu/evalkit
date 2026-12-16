@@ -12,7 +12,7 @@ Scopes (a suite or a collection) and their numbers:
   leaderboard_category, leaderboard_task_mean, benchmark_item, benchmark_score, benchmark_config,
   benchmark_coverage
 What a config cannot take and what is still to run: config_task_na, config_na_kind, to_run
-What the dashboard shows: config_summary, scope_summary, leaderboard_variant, scope_cannot_take, usage_day,
+What the dashboard shows: config_variant, config_summary, scope_summary, leaderboard_variant, scope_cannot_take, usage_day,
   usage_total, usage_grader, usage_config, usage_variant, run_answer, run_todo, run_progress
 Dimensions: dim_model, dim_config, dim_config_version, dim_task, dim_task_version, dim_suite_version,
   dim_collection, dim_scope_member, dim_environment, dim_grader, dim_date.
@@ -32,6 +32,13 @@ def kind_sql(grader: str) -> str:
     """SQL for the kind of a grader name (graders.KIND); NULL for graders that do not grade."""
     cases = " ".join(f"WHEN '{g}' THEN '{k}'" for g, k in graders.KIND.items() if k)
     return f"CASE {grader} {cases} END"
+
+
+def variant_sql(label: str, name: str) -> str:
+    """SQL for the model variant of a config: its label, else its name. Mirrors configs.display_name, whose result
+    (`info.label`, else the model, quant and mode) sync stores as config.label; every view reads it through
+    config_variant."""
+    return f"COALESCE(NULLIF({label}, ''), {name})"
 
 
 def passed_sql(grader: str, score: str, passed: str) -> str:
@@ -341,13 +348,16 @@ LEFT JOIN config_task_na n ON n.config = cs.name AND n.task_id = sl.task_id
 LEFT JOIN (SELECT DISTINCT config, task_id, params_hash, rep FROM fact_answer WHERE counts AND score IS NOT NULL) g
   ON g.config = cs.name AND g.task_id = sl.task_id AND g.params_hash = sl.params_hash AND g.rep = sl.rep
 GROUP BY bi.suite, cs.name""",
+    # the model variant of every config (variant_sql) and its status: the one place views take them from
+    "config_variant": f"""
+SELECT c.name AS config, {variant_sql('c.label', 'c.name')} AS variant, c.status FROM config c""",
     # a config's description for the combined board: one row per config over all its versions. imported only when
     # every version is (imported = 1), has_imported when any is; the other columns are those of its newest version
     "config_summary": """
-SELECT config, MAX(model) AS model, MAX(developer) AS developer, MAX(quant) AS quant,
-       MIN(COALESCE(imported, 0)) AS imported, MAX(COALESCE(imported, 0)) AS has_imported,
-       MAX(config_status) AS status, MAX(config_label) AS label
-FROM dim_config_version GROUP BY config""",
+SELECT d.config, MAX(d.model) AS model, MAX(d.developer) AS developer, MAX(d.quant) AS quant,
+       MIN(COALESCE(d.imported, 0)) AS imported, MAX(COALESCE(d.imported, 0)) AS has_imported,
+       MAX(d.config_status) AS status, MAX(v.variant) AS variant
+FROM dim_config_version d JOIN config_variant v ON v.config = d.config GROUP BY d.config""",
     # a scope as the pages list it: its description, reps (suites), number of questions and, for a collection, its
     # suites in order (a JSON array)
     "scope_summary": """
@@ -361,24 +371,25 @@ FROM suite s LEFT JOIN suite_version sv ON sv.id = s.current_version_id""",
     # config that heads a variant (variant_rank 1) is the preferred one, else any other not archived, else an
     # archived one; ties by config name. Test configs are not on the leaderboards.
     "leaderboard_variant": """
-SELECT scope, config, label, ROW_NUMBER() OVER (
-         PARTITION BY scope, label
+SELECT scope, config, variant AS label, ROW_NUMBER() OVER (
+         PARTITION BY scope, variant
          ORDER BY CASE status WHEN 'preferred' THEN 0 WHEN 'archived' THEN 2 ELSE 1 END, config) AS variant_rank
-FROM (SELECT DISTINCT b.scope, b.config, COALESCE(NULLIF(c.config_label, ''), b.config) AS label,
-             c.config_status AS status
-      FROM leaderboard b JOIN dim_config c ON c.config = b.config
-      WHERE COALESCE(c.config_status, '') <> 'test')""",
+FROM (SELECT DISTINCT b.scope, b.config, v.variant, v.status
+      FROM leaderboard b JOIN config_variant v ON v.config = b.config
+      WHERE COALESCE(v.status, '') <> 'test')""",
     # the configs that cannot take any question of a scope (so they are not on its leaderboard), with why: the
-    # reason of its first question. Test and archived configs are left out.
+    # reason of its first question, and their variant. Test and archived configs are left out.
     "scope_cannot_take": """
-SELECT scope, config, why
+SELECT f.scope, f.config, v.variant AS label, f.why
 FROM (SELECT q.scope, n.config, n.na AS why,
-             COUNT(*) OVER (PARTITION BY q.scope, n.config) AS n_na,
              ROW_NUMBER() OVER (PARTITION BY q.scope, n.config ORDER BY n.task_id) AS first
-      FROM (SELECT DISTINCT scope, task_id FROM scope_slot) q JOIN config_task_na n ON n.task_id = q.task_id) x
-JOIN config c ON c.name = x.config
-WHERE x.first = 1 AND COALESCE(c.status, 'test') NOT IN ('test', 'archived')
-  AND x.n_na = (SELECT COUNT(DISTINCT sl.task_id) FROM scope_slot sl WHERE sl.scope = x.scope)""",
+      FROM (SELECT DISTINCT scope, task_id FROM scope_slot) q JOIN config_task_na n ON n.task_id = q.task_id) f
+JOIN (SELECT q.scope, n.config, COUNT(DISTINCT n.task_id) AS n_na
+      FROM (SELECT DISTINCT scope, task_id FROM scope_slot) q JOIN config_task_na n ON n.task_id = q.task_id
+      GROUP BY q.scope, n.config) k ON k.scope = f.scope AND k.config = f.config
+JOIN (SELECT scope, COUNT(DISTINCT task_id) AS n_tasks FROM scope_slot GROUP BY scope) t ON t.scope = f.scope
+JOIN config_variant v ON v.config = f.config
+WHERE f.first = 1 AND k.n_na = t.n_tasks AND COALESCE(v.status, 'test') NOT IN ('test', 'archived')""",
     # Usage. answers: the answers that still count (fact_answer.valid: not failed, replaced or set aside); errors:
     # requests that failed; imported: of the answers. The sums of tokens, time and energy cover every reply a server
     # gave, replaced ones too (the machine made them); wall_hours is the sum of answer wall times, not GPU-busy time.
@@ -406,12 +417,12 @@ FROM fact_answer WHERE status = 'ok' GROUP BY config""",
     # per model variant (a config's label): the sums of its configs; its speed is their mean speeds weighted by
     # replies, archived configs not counted
     "usage_variant": """
-SELECT COALESCE(NULLIF(c.label, ''), c.name) AS variant, COALESCE(SUM(u.answers), 0) AS answers,
+SELECT c.variant, COALESCE(SUM(u.answers), 0) AS answers,
        COALESCE(SUM(u.gen_tokens), 0) AS gen_tokens, COALESCE(SUM(u.hours), 0) AS hours,
        CASE WHEN SUM(CASE WHEN u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived' THEN u.replies END) > 0
             THEN SUM(CASE WHEN u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived' THEN u.tps * u.replies END)
                / SUM(CASE WHEN u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived' THEN u.replies END) END AS tps
-FROM usage_config u JOIN config c ON c.name = u.config GROUP BY 1""",
+FROM usage_config u JOIN config_variant c ON c.config = u.config GROUP BY c.variant""",
     # A running run shows its answers as one continuous run: run_answer lists, per run, the answers of this exact
     # config version that count in the run's suite version (kept: made by earlier runs too; an out-of-date answer
     # format still counts until this run replaces it) and the run's own answers, failed ones too. for_run: the run

@@ -207,3 +207,22 @@ def test_beyond_fourteen_configs_the_least_covered_are_dropped_first():
     pool = [item({c: 1 for c in cs[: 16 - k]}) for k in range(12)]   # c15 answers the least, c00 the most
     got = combined._best_set(cs, pool, can)
     assert len(got) >= 2 and "c00" in got and "c15" not in got
+
+
+# ---------- the variant name: one rule (label, else the config's name) ----------
+
+def test_every_page_names_a_variant_the_same_way(client, dash):
+    set_config(dash, "alpha", label="")   # an empty label is no label
+    set_config(dash, "beta", label="Shown")
+    assert {c: v["label"] for c, v in client.get("/api/labels")[1].items()} == {
+        "alpha": "alpha", "beta": "Shown", "gamma": "Textm Q2"}
+    assert {r["config"]: r["label"] for r in lb(client)["rows"]} == {"alpha": "alpha", "beta": "Shown", "gamma": "Textm Q2"}
+    assert {c["config"]: c["label"] for c in board(client)["configs"]} == {
+        "alpha": "alpha", "beta": "Shown", "gamma": "Textm Q2"}
+    assert {v["variant"] for v in client.get("/api/usage")[1]["variants"]} == {"alpha", "Shown", "Textm Q2"}
+
+
+def test_a_config_that_cannot_take_a_suite_comes_with_its_variant(client, dash, vision_suite):
+    set_config(dash, "alpha", label="Seen-less")
+    assert [(c["config"], c["label"]) for c in lb(client, vision_suite)["cannot_take"]] == [
+        ("alpha", "Seen-less"), ("gamma", "Textm Q2")]

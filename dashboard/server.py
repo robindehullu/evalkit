@@ -117,15 +117,15 @@ def leaderboard(suite):
     for r in rows("SELECT config, kind, why FROM config_na_kind"):
         missing.setdefault(r["config"], {})[r["kind"]] = r["why"]
     desc = {r["config"]: r for r in rows("SELECT * FROM dim_config")}
-    ranks = {r["config"]: r["variant_rank"] for r in rows("SELECT config, variant_rank FROM leaderboard_variant"
-                                                          " WHERE scope = ?", (suite,))}   # test configs have none
+    ranks = {r["config"]: r for r in rows("SELECT config, label, variant_rank FROM leaderboard_variant"
+                                          " WHERE scope = ?", (suite,))}   # test configs have none
     out = []
     for r in rows("SELECT * FROM leaderboard WHERE scope = ?", (suite,)):
         if r["config"] not in ranks:
             continue
         ci = desc.get(r["config"], {})
-        out.append({"config": r["config"], "label": ci.get("config_label") or r["config"],
-                    "variant_rank": ranks[r["config"]], "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"),
+        out.append({"config": r["config"], "label": ranks[r["config"]]["label"],
+                    "variant_rank": ranks[r["config"]]["variant_rank"], "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"),
                     "quant": ci.get("quant"), "engine": ci.get("engine"), "imported": r["imported"],
                     "imported_answers": r["imported_answers"], "answers": r["answers"], "expected": r["expected"],
                     "out_of_date": r["out_of_date"], "missing": missing.get(r["config"], {}), "graded": r["graded"], "score": r["score"],
@@ -147,9 +147,8 @@ def leaderboard(suite):
     return {"suite": suite, "suite_version": info["version"], "reps": info["reps"], "n_tasks": len(tids),
             "rows": out, "categories": sorted({r["key"] for r in cat_rows if r["key"]}), "heat": heat,
             "tasks": hardest, "na": na,
-            "cannot_take": [{"config": r["config"], "label": desc.get(r["config"], {}).get("config_label") or r["config"],
-                             "why": r["why"]} for r in rows("SELECT config, why FROM scope_cannot_take WHERE scope = ?"
-                                                           " ORDER BY config", (suite,))],
+            "cannot_take": rows("SELECT config, label, why FROM scope_cannot_take WHERE scope = ? ORDER BY config",
+                                (suite,)),
             "task_categories": {r["id"]: r["category"] for r in rows("SELECT id, category FROM task")}}
 
 
@@ -275,8 +274,8 @@ def combined_board(q):
 
 def labels():
     """config name -> how it is shown (its model variant, configs.display_name) and its status, for every page."""
-    return {r["name"]: {"label": r["label"] or r["name"], "status": r["status"]}
-            for r in rows("SELECT name, label, status FROM config")}
+    return {r["config"]: {"label": r["variant"], "status": r["status"]}
+            for r in rows("SELECT config, variant, status FROM config_variant")}
 
 
 # ---------- requests ----------

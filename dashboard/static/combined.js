@@ -4,9 +4,9 @@
    task a model cannot take is n/a for that model only. Score = mean over categories (each category weighs the same) or
    plain mean over tasks. A selection that is null is the server's choice: every graded suite, the widest fair
    comparison of models. */
-import {get} from "./api.js";
+import {ApiError, get} from "./api.js";
 import {hbars, heat, scatter} from "./charts.js";
-import {$, card, keepScroll} from "./dom.js";
+import {$, card, clearError, keepScroll, showError} from "./dom.js";
 import {dur, esc, fmt, pct} from "./format.js";
 import {COLUMN} from "./labels.js";
 import {state, xsel} from "./boardstate.js";
@@ -24,19 +24,38 @@ const VIEWS = {
   long_context: ["Long context", "Only tasks with a very long prompt, only models whose context fits them."],
 };
 
-/** the combined board for what is ticked now, then drawn; the person's ticks are kept, the rest is the server's */
-export async function loadCombined(suiteSel) {
+/** the ticks that are still in the lists the server last sent (a config or suite can disappear between two refreshes) */
+const keep = (sel, names) => sel && new Set([...sel].filter(x => names.includes(x)));
+
+/** the combined board for what is ticked now, then drawn; the person's ticks are kept, the rest is the server's.
+    current: false once the board has been left or asked for again (a late answer is dropped) */
+export async function loadCombined(suiteSel, current = () => true) {
   head = suiteSel;
-  const g = ++gen, q = new URLSearchParams({view, weight, archived: state.showArchived ? "1" : "0"});
-  if (selS) q.set("suites", [...selS].join(","));
-  if (selC) q.set("configs", [...selC].join(","));
-  const r = await get("/api/combined?" + q);
-  if (g !== gen) return;   // another request was made meanwhile
+  const g = ++gen, ask = async () => {
+    const q = new URLSearchParams({view, weight, archived: state.showArchived ? "1" : "0"});
+    if (selS) q.set("suites", [...selS].join(","));
+    if (selC) q.set("configs", [...selC].join(","));
+    return get("/api/combined?" + q);
+  };
+  let r;
+  try {
+    r = await ask();
+  } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 400 || (!selS && !selC)) throw e;
+    selS = selC = null;   // the ticks name something that is gone: start again from the server's choice
+    r = await ask();
+  }
+  if (g !== gen || !current()) return;   // another request was made, or another board is shown now
   R = r;
+  selS = keep(selS, R.suites.map(s => s.name));
+  selC = keep(selC, R.configs.map(c => c.config));
   drawCombined(suiteSel);
 }
 
-const reload = () => loadCombined(head);
+/** the person left this board: an answer still on its way is dropped */
+export const leaveCombined = () => { gen++; };
+
+const reload = () => loadCombined(head).then(() => clearError("board"), e => showError("board", e));
 
 export function drawCombined(suiteSel) {
   head = suiteSel || head;
