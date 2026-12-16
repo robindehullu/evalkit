@@ -60,6 +60,13 @@ and shows the views as they are: tabs Live, Runs, Leaderboards and Usage (the fr
 0600, made on first start; the server prints its path): paste it once into the page, and the browser keeps it. The
 run preview shows what the database says is still to run as of the last sync, and says when a sync is due.
 
+The server picks rows and shapes them; the rules are in `evalkit/views.py` and `evalkit/combined.py` (the combined
+board: `/api/combined?suites=&configs=&view=&weight=&archived=`; without `suites` or `configs` it takes every graded
+suite and the widest fair comparison). What the server still decides itself: whether a run is shown as running (its
+record says so, an `evalkit run` process exists, its newest answer is under four hours old; this reads the process
+list and moves with the queue state later), which task of a running run is next, the order of the leaderboard rows
+(by score) and VRAM in GiB. Why the rules live there: DESIGN.md.
+
 ## Adding a task
 
 A task is one question, and each question exists once. Make a folder `tasks/<category>/<subject>/` with a

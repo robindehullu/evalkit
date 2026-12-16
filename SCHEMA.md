@@ -68,7 +68,16 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `scope_answer` | scope × answer in one of its slots | the scope, the member suite that asks it (`scope_suite`) and every `fact_answer` column |
 | `leaderboard`, `leaderboard_task`, `leaderboard_category` | scope × config (× task / category) | over the answers that count: answers, graded, score, pass, tok/s, wall, tokens, VRAM, energy, draft acceptance, out of date, imported; `leaderboard` also `expected` (`views.leaderboard_sql` gives other groupings: suite, label, all versions) |
 | `leaderboard_task_mean` | scope × task | the mean over configs of each config's score (how hard the question is) |
-| `benchmark_item`, `benchmark_score`, `benchmark_config`, `benchmark_coverage` | gradable question × params (× config, × suite) | the dashboard's combined view: items from every graded suite, each config's mean score and graded reps, its speed, and the share of its askable answers that are graded |
+| `benchmark_item`, `benchmark_score`, `benchmark_config`, `benchmark_coverage` | gradable question × params (× config, × suite) | the combined board's input (`evalkit/combined.py` picks the questions and scores them for the models selected): items from every graded suite, each config's mean score and graded reps, its speed, and the share of its askable answers that are graded |
+| `config_variant` | config | its model variant (label, else config name; the one SQL copy of `configs.display_name`'s fallback) and status |
+| `config_summary` | config | its description over all versions for the combined board: model, developer, quant, status, `variant`; `imported` only when every version is imported, `has_imported` when any is |
+| `scope_summary` | suite or collection | description, reps, number of questions; a collection's suites in order (`collection`, a JSON array) |
+| `leaderboard_variant` | scope × config on its leaderboard | the model variant (the config's label, else its name) and `variant_rank`: 1 for the config that heads the variant (preferred, else not archived, else archived; ties by name). Test configs have no row |
+| `scope_cannot_take` | scope × config | configs that cannot take any question of the scope (not test or archived configs), with why (its first question's reason) |
+| `usage_day`, `usage_total`, `usage_grader`, `usage_config`, `usage_variant` | day / total / grader / config / model variant | the Usage page. `answers` counts the answers that still count (`fact_answer.valid`: not replaced, set aside or failed); tokens, time and energy sum every reply a server gave, replaced ones too, because the machine made them; `usage_variant` adds up the configs of a label and weights their speed by replies, archived configs left out |
+| `run_answer` | run × answer it shows | what a run shows as its answers: those of its config version that count in its suite version (`kept`, made by earlier runs too) and its own, failed ones too; `run_id` made it, `for_run` shows it |
+| `run_todo` | run × slot still to run | the `to_run` view for the run's suite version and config, with `failed` (failed in this run, which does not retry it) and `answered` |
+| `run_progress` | run | `total` answers its suite version asks of its config, `to_run` (the runner's count), `done = total - to_run`, `out_of_date`, `reused`, `score` of its kept answers and `last`, when its newest answer started |
 
 ## Tables (normalized)
 
