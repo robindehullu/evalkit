@@ -272,8 +272,9 @@ wave write the same files. A wave starts from the previous wave's integration br
 |---|---|---|
 | 1 | 4.2 + 4.1 ledger with #7, #8 (Opus) · 4.9 tests (Sonnet) · 4.6 specs with #6, #11 (Sonnet) | **done**, on `wave1-integration` |
 | 2 | 4.4 lifecycle (Opus) · 4.8 dashboard (Sonnet) | **done**, deployed to `master` 2026-12-16 |
-| 2b | 4.3 configs, suites, provenance (Opus) · 4.3 graders, judges, `grade_override` (Opus) · dashboard rules into `evalkit/views.py` (Sonnet) | **done**, on `wave2b-integration` |
-| 3 | 4.7 paths and hardware (Sonnet) · `golden` → `answer`/`reference`, all 51 task versions unchanged (Opus) | after wave 2 |
+| 2b | 4.3 configs, suites, provenance (Opus) · 4.3 graders, judges, `grade_override` (Opus) · dashboard rules into `evalkit/views.py` (Sonnet) | **done**, deployed to `master` 2026-12-16 |
+| 3 | 4.7 paths and hardware, #15 tools (Sonnet) · `golden` → `answer`/`reference` through the graders, all 57 task versions unchanged (Opus) | **running**, from `master` at the wave 3 base commit |
+| 3b | the variant-name pair onto one owner · Usage shows one judge line (Sonnet) | after wave 3 |
 | 4 | 4.5 the queue owns the GPU (Opus) | after wave 3 |
 
 ## 7. What not to change
@@ -450,3 +451,28 @@ judgements wait for a judging session.
 pair (`configs.display_name`, `views.variant_sql`); Usage lists `judge`, `judge_cc` and `judge_api` grades apart;
 `tools/port_hard_coding.py` and `tools/merge_imported_2026_12.py` (#15); `harness.py:65` and `runqueue._stop_kept`
 catch `Exception`; `cli.py` is large.
+
+**Deployed** to `master` on 2026-12-16 (fast-forward to `eb4189a`; worker paused, no run open). Backup
+`data/evalkit-before-wave2b-20261216.sqlite` (integrity ok). `migrate`: step 6 (3 columns, 7 provenances, 28 hashes
+re-keyed), step 7 (1 table); `sync` once; `grade` wrote 1040, a second 0; a second `migrate` and `sync` did nothing ✔.
+Against the backup: row counts equal except `grade` (+1040) ✔, the 1,445 primary grades identical in score and passed ✔,
+`fact_answer` states identical for all 1,736 answers ✔, no config or suite retired ✔. `judge status`: 14 never judged,
+136 out of date ✔. 676 tests pass on `master` ✔, lint clean ✔. The judge skill is installed from `judging/SKILL.md` ✔.
+The worker and the dashboard were not running; whatever starts next runs this code. Not checked: the pages in a browser.
+
+### Wave 3 (running, from `master`)
+
+| Session | Model | Files it owns |
+|---|---|---|
+| paths-hw: 4.7 paths, `site.toml`, `evalkit/hw.py`, #12, #15, `harness.py`'s catch | Sonnet | new `evalkit/hw.py`, the module that reads `site.toml`, `site.toml`; `evalkit/{paths,runner,configs,explore,explore_plan,runqueue,report,estimate,sync,code_state,harness}.py`; in `cli.py` only the root and `HELD_RC`; `dashboard/{server,machine,queue_api}.py`; `tools/` (not `tools/history/` beyond the two moved files); README's new site section, DESIGN.md; new `tests/test_site_*`, `tests/test_hw_*` |
+| answer-reference: `golden` → `answer` / `reference` (§4.6, §5 "the meaning of `golden`") | Opus | `evalkit/{tasks,specs,lint,structured,db,migrations,views}.py`, `evalkit/graders/`, `judging/` (templates only, not RULES.md), every `tasks/*/task.yaml`, SCHEMA.md, NAMING.md, CLAUDE.md's task.yaml lines, README's task.yaml section; new `tests/test_answer_reference_*` |
+
+**Decided.** The split goes through to the graders: a grader receives the exact `answer` or the judge's `reference`
+by name, not one `golden` argument whose meaning depends on the grader. Grader versions may change; `evalkit grade`
+then regrades the automatic grades (no GPU), and Claude Code judgements go out of date only if what the judge is
+shown changes, which the session reports. **All 57 task versions stay unchanged**: renaming the key changes neither
+what the model receives nor the answer key, so the version hash maps `answer`/`reference` to what it hashes today.
+`site.toml` is tracked in git, so a run's HEAD records the machine values it used; config versions and environment
+rows stay unchanged (same argv, same captured values). The 2b "Left open" items `configs.display_name` /
+`views.variant_sql` and Usage's three judge lines go to wave 3b, because they cross files both wave 3 sessions own.
+`runqueue._stop_kept`'s catch waits for 4.5.
