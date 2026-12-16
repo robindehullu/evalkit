@@ -69,10 +69,6 @@ FINISHED = ("done", "failed", "cancelled", "interrupted")  # "paused" is not fin
 ITEM_ENV = "EVALKIT_QUEUE_ITEM"   # set by the worker for the process of the item it starts: the item's id
 LEASE_S = 30.0   # a lease not renewed for this long is free
 RENEW_S = 5.0    # how often a holder renews its lease
-# The queue's files before schema 9. Nothing reads or writes them (migration step 9 copies the old queue file, which
-# it finds next to the database); tests/test_dashboard_http.py still sets these names.
-QFILE = ROOT / "data" / "run-queue.json"
-LOCK = ROOT / "data" / "run-queue.lock"
 PURPOSES = {"queue_item": "reserved by the queue worker for queue item {queue_item_id}",
             "run": "evalkit run", "study": "evalkit explore", "survey": "evalkit explore --survey", "worker": "the queue worker"}
 

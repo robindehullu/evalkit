@@ -157,3 +157,20 @@ def test_old_code_refuses_the_migrated_database(old, monkeypatch):
         db.connect(path)
     with pytest.raises(db.SchemaMismatch):
         runqueue.connect(path)
+
+
+def test_on_schema_8_a_running_run_still_stops_step_9_unless_it_is_named(old, monkeypatch):
+    """Before the lease table exists, the rule is the run's status (migrations.refuse_while_running)."""
+    con, _ = old
+    con.execute("INSERT INTO environment VALUES (1, 'e', '{}', 0)")
+    con.execute("INSERT INTO config(id, name, created_at) VALUES (1, 'c', 0)")
+    con.execute("INSERT INTO config_version(id, config_id, version, hash, spec, created_at) VALUES (1, 1, 1, 'h', '{}', 0)")
+    con.execute("INSERT INTO run(id, suite, suite_spec, config_version_id, environment_id, params_hash, started_at)"
+                " VALUES (7, 's', '{}', 1, 1, 'p', 0)")   # status running
+    con.commit()
+    monkeypatch.delenv(migrations.IGNORE_RUNS, raising=False)
+    with pytest.raises(migrations.UnfinishedRuns, match=f"runs 7 are unfinished.*{migrations.IGNORE_RUNS}=7"):
+        migrations.migrate(con, log=lambda *a: None)
+    assert db.schema_version(con) == 8
+    monkeypatch.setenv(migrations.IGNORE_RUNS, "7")   # a crashed run, named on purpose
+    assert [v for v, _ in migrations.migrate(con, log=lambda *a: None)] == [9]

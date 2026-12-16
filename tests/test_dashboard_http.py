@@ -34,8 +34,6 @@ def dash(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "DB", path)
     monkeypatch.setattr(server, "METRICS", root / "data" / "dashboard-metrics.jsonl")
     monkeypatch.setattr(runqueue, "ROOT", root)
-    monkeypatch.setattr(runqueue, "QFILE", root / "data" / "run-queue.json")
-    monkeypatch.setattr(runqueue, "LOCK", root / "data" / "run-queue.lock")
     monkeypatch.setattr(runqueue, "LOGDIR", root / "data" / "logs")
     monkeypatch.setattr(estimate, "_cache", {})   # answer times of an earlier test's database
     return server

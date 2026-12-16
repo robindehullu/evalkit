@@ -2,6 +2,7 @@
 opens, and refuses a database that is not at this code's schema."""
 import json
 import sqlite3
+import time
 
 import pytest
 
@@ -190,7 +191,7 @@ def test_a_failed_step_leaves_the_version_before(tmp_path, monkeypatch):
     assert "note" not in {r[1] for r in raw.execute("PRAGMA table_info(grade)")}
 
 
-def test_no_step_runs_while_a_run_is_unfinished(tmp_path, monkeypatch):
+def test_no_step_runs_while_the_gpu_lease_is_held_and_a_crashed_run_does_not_stop_one(tmp_path, monkeypatch):
     path = tmp_path / "e.sqlite"
     con = migrations.migrated(path)
     con.execute("INSERT INTO environment VALUES (1, 'e', '{}', 0)")
@@ -198,16 +199,22 @@ def test_no_step_runs_while_a_run_is_unfinished(tmp_path, monkeypatch):
     con.execute("INSERT INTO config_version(id, config_id, version, hash, spec, created_at) VALUES (1, 1, 1, 'h', '{}', 0)")
     con.execute("INSERT INTO run(id, suite, suite_spec, config_version_id, environment_id, params_hash, started_at)"
                 " VALUES (7, 's', '{}', 1, 1, 'p', 0)")   # status running
+    now = time.time()
+    con.execute("INSERT INTO lease (resource, holder_pid, purpose, run_id, acquired_at, renewed_at, expires_at)"
+                " VALUES ('gpu', 1, 'run', 7, ?, ?, ?)", (now, now, now + 60))   # run 7 is going
     con.commit()
     con.close()
     new = migrations.LATEST + 1
     monkeypatch.setitem(migrations.STEPS, new, migrations.Step(new, "nothing", lambda con: {}))
     monkeypatch.setattr(migrations, "LATEST", new)
     monkeypatch.delenv(migrations.IGNORE_RUNS, raising=False)
-    with pytest.raises(migrations.UnfinishedRuns, match="runs 7 are unfinished"):
+    with pytest.raises(migrations.UnfinishedRuns, match="run 7 .* holds the GPU"):
         migrations.migrated(path)
-    monkeypatch.setenv(migrations.IGNORE_RUNS, "7")
-    assert db.schema_version(migrations.migrated(path)) == new
+    con = sqlite3.connect(path)
+    con.execute("UPDATE lease SET expires_at = ?", (now - 1,))   # it crashed: nothing renews its lease
+    con.commit()
+    con.close()
+    assert db.schema_version(migrations.migrated(path)) == new   # its row still says running; it stops nothing
 
 
 def test_views_an_older_code_rewrote_are_stored_again(tmp_path):
