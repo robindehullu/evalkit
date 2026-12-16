@@ -1,0 +1,209 @@
+"""What the leaderboard pages used to decide themselves, now answered by the views and evalkit/combined.py: which
+config heads a model variant, which configs are left out (test) or cannot take a suite, and the combined board."""
+import itertools
+import random
+import sqlite3
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from evalkit import combined, migrations, sync
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_dashboard_http import client, dash  # noqa: E402,F401  (fixtures)
+
+
+def set_config(dash, name, **cols):
+    c = sqlite3.connect(dash.DB)
+    c.execute(f"UPDATE config SET {', '.join(f'{k} = ?' for k in cols)} WHERE name = ?", (*cols.values(), name))
+    c.commit()
+    c.close()
+
+
+def lb(client, suite="core"):
+    status, d = client.get(f"/api/leaderboard?suite={suite}")
+    assert status == 200
+    return d
+
+
+# ---------- the model variant's headline config ----------
+
+def test_the_preferred_config_heads_its_variant(client, dash):
+    set_config(dash, "alpha", label="X", status="archived")
+    set_config(dash, "beta", label="X", status="preferred")
+    rank = {r["config"]: r["variant_rank"] for r in lb(client)["rows"]}
+    assert rank["beta"] == 1 and rank["alpha"] == 2 and rank["gamma"] == 1
+
+
+def test_a_config_that_is_not_archived_beats_an_archived_one(client, dash):
+    set_config(dash, "alpha", label="X", status="archived")
+    set_config(dash, "beta", label="X", status="active")
+    rank = {r["config"]: r["variant_rank"] for r in lb(client)["rows"]}
+    assert rank["beta"] == 1 and rank["alpha"] == 2
+
+
+def test_equals_come_in_config_name_order(client, dash):
+    set_config(dash, "alpha", label="X", status="active")
+    set_config(dash, "beta", label="X", status="active")
+    rank = {r["config"]: r["variant_rank"] for r in lb(client)["rows"]}
+    assert rank["alpha"] == 1 and rank["beta"] == 2
+
+
+def test_a_config_without_a_label_is_its_own_variant(client, dash):
+    assert {r["config"]: r["variant_rank"] for r in lb(client)["rows"]} == {"alpha": 1, "beta": 1, "gamma": 1}
+
+
+# ---------- test configs and configs that cannot take a suite ----------
+
+def test_test_configs_are_not_on_the_leaderboard(client, dash):
+    set_config(dash, "gamma", status="test")
+    d = lb(client)
+    assert sorted(r["config"] for r in d["rows"]) == ["alpha", "beta"]
+    assert "gamma" not in {r["config"] for r in d["cannot_take"]}
+
+
+@pytest.fixture
+def vision_suite(dash):
+    """A suite of one question only beta (the config with vision) can take."""
+    (dash.ROOT / "suites" / "seeing.yaml").write_text(yaml.safe_dump(
+        {"description": "images only", "tasks": ["vision.count"], "params": {"max_tokens": 100}}))
+    con = migrations.migrated(dash.DB)
+    sync.run(con, dash.ROOT, log=lambda *a: None)
+    con.close()
+    return "seeing"
+
+
+def test_configs_that_cannot_take_any_question_of_a_suite_are_listed_with_why(client, dash, vision_suite):
+    d = lb(client, vision_suite)
+    assert [r["config"] for r in d["rows"]] == ["beta"]   # it shares core's settings, so beta's answers are its answers
+    assert [(c["config"], c["why"]) for c in d["cannot_take"]] == [("alpha", "no vision"), ("gamma", "no vision")]
+
+
+def test_test_and_archived_configs_are_not_listed_as_unable(client, dash, vision_suite):
+    set_config(dash, "alpha", status="archived")
+    set_config(dash, "gamma", status="test")
+    assert lb(client, vision_suite)["cannot_take"] == []
+
+
+def test_a_config_that_can_take_some_of_a_suite_is_not_listed(client):
+    assert lb(client, "core")["cannot_take"] == []   # alpha cannot take two of its seven questions
+
+
+# ---------- the combined board ----------
+
+def board(client, **q):
+    from urllib.parse import urlencode
+    status, d = client.get("/api/combined?" + urlencode({k: ",".join(v) if isinstance(v, list) else v for k, v in q.items()}))
+    assert status == 200, d
+    return d
+
+
+def test_test_configs_are_not_on_the_combined_board(client, dash):
+    set_config(dash, "gamma", status="test")
+    d = board(client)
+    assert [c["config"] for c in d["configs"]] == ["alpha", "beta"]
+    assert [m["config"] for m in d["models"]] == ["alpha", "beta"]
+
+
+def test_archived_configs_come_with_the_option(client, dash):
+    set_config(dash, "beta", status="archived")
+    d = board(client)
+    assert [c["config"] for c in d["configs"]] == ["alpha", "gamma"] and d["archived_configs"] == 1
+    d = board(client, archived="1")
+    assert [c["config"] for c in d["configs"]] == ["alpha", "beta", "gamma"]
+    assert [m["config"] for m in board(client, archived="1", configs=["beta"])["models"]] == ["beta"]
+
+
+def test_configs_that_share_a_label_show_their_names(client, dash):
+    set_config(dash, "alpha", label="X")
+    set_config(dash, "beta", label="X")
+    assert {c["config"]: c["name"] for c in board(client)["configs"]} == {
+        "alpha": "X · alpha", "beta": "X · beta", "gamma": "Textm Q2"}
+
+
+def test_no_models_ticked_is_an_empty_board(client):
+    d = board(client, configs="")
+    assert d["models"] == [] and d["common"] == 0 and d["pool"] == 7
+    d = board(client, suites="")
+    assert d["pool"] == 0 and not any(s["selected"] for s in d["suites"])
+
+
+@pytest.mark.parametrize("q", [{"view": "nope"}, {"weight": "nope"}, {"suites": "nope"}, {"configs": "nope"},
+                               {"archived": "2"}])
+def test_a_selection_the_board_does_not_have_is_400(client, q):
+    from urllib.parse import urlencode
+    status, body = client.get("/api/combined?" + urlencode(q))
+    assert status == 400 and "error" in body
+
+
+def test_collections_are_not_combined_suites(client):
+    assert [s["name"] for s in board(client)["suites"]] == ["core", "extra"]
+
+
+# ---------- the widest fair comparison ----------
+
+def item(scores, can_not=()):
+    return {"scores": dict(scores), "na": {c: "n/a" for c in can_not}}
+
+
+def brute(cs, pool):
+    """The rule written out: the subset with the most scores on questions every member that can take them answered."""
+    def shared(i, sub):
+        n = 0
+        for c in sub:
+            if c in i["scores"]:
+                n += 1
+            elif not i["na"].get(c):
+                return 0
+        return n
+    best, value = list(cs), sum(shared(i, cs) for i in pool) if len(cs) >= 2 else 0
+    for k in range(1, len(cs) + 1):
+        for sub in itertools.combinations(cs, k):
+            v = sum(shared(i, sub) for i in pool) if len(sub) >= 2 else 0
+            if v > value or (v == value and len(sub) > len(best)):
+                best, value = list(sub), v
+    return set(best), value
+
+
+def can(i, c):
+    return not i["na"].get(c)
+
+
+def test_the_widest_fair_comparison_is_the_most_scores_on_shared_questions():
+    cs = ["a", "b", "c", "d"]
+    pool = [item({"a": 1, "b": 1, "c": 1, "d": 1}), item({"a": 1, "b": 1, "c": 1}), item({"a": 1, "b": 1}),
+            item({"a": 1, "b": 1, "d": 1}), item({"a": 1, "b": 1, "c": 1}, can_not=["d"])]
+    # {a, b}: 2 scores on each of the 5 questions = 10; adding c leaves out the two questions c could take and has not
+    # answered (3 + 3 + 3 = 9); d likewise
+    assert combined._best_set(cs, pool, can) == {"a", "b"}
+
+
+def test_the_widest_fair_comparison_matches_trying_every_subset():
+    rng = random.Random(7)
+    for _ in range(25):
+        cs = [chr(97 + k) for k in range(rng.randint(2, 7))]
+        pool = [item({c: 1 for c in cs if rng.random() < .7}, [c for c in cs if rng.random() < .15]) for _ in range(12)]
+        pool = [{"scores": {c: s for c, s in i["scores"].items() if c not in i["na"]}, "na": i["na"]} for i in pool]
+        got = combined._best_set(cs, pool, can)
+        want, value = brute(cs, pool)
+        assert sum(combined_shared(i, [c for c in cs if c in got]) for i in pool) == value or len(got) < 2 and value == 0
+        assert got == want
+
+
+def combined_shared(i, sub):
+    n = 0
+    for c in sub:
+        if c in i["scores"]:
+            n += 1
+        elif can(i, c):
+            return 0
+    return n
+
+
+def test_beyond_fourteen_configs_the_least_covered_are_dropped_first():
+    cs = [f"c{k:02d}" for k in range(16)]
+    pool = [item({c: 1 for c in cs[: 16 - k]}) for k in range(12)]   # c15 answers the least, c00 the most
+    got = combined._best_set(cs, pool, can)
+    assert len(got) >= 2 and "c00" in got and "c15" not in got

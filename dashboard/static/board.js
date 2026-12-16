@@ -1,6 +1,6 @@
 /* The Leaderboards tab. One row per model variant (a config's label), sorted by what it shows; the configs of a variant
    are a drill-down. Numbers are the rows of /api/leaderboard (the leaderboard views); a variant row shows the numbers of
-   its preferred config (the first by status: preferred, others, archived; then by name), never an average of its configs.
+   its headline config (variant_rank 1, chosen by the leaderboard_variant view), never an average of its configs.
    "All benchmarks combined" is combined.js. The page redraws from the last answer of the server, so sorting, folding and
    the chart's axis do not ask again. */
 import {get} from "./api.js";
@@ -9,7 +9,7 @@ import {$, card, keepScroll} from "./dom.js";
 import {dt, dur, esc, fmt, pct} from "./format.js";
 import {COLUMN, XMETRIC} from "./labels.js";
 import {DAG, archTag, dagNote, impTag, modelCell, naCell, oodTag, supTags} from "./model.js";
-import {cfgLabel, shared, suiteName, suiteOf} from "./names.js";
+import {shared, suiteName, suiteOf} from "./names.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 import {ALL, state, xsel} from "./boardstate.js";
 import {drawCombined, loadCombined, wireCombined} from "./combined.js";
@@ -17,10 +17,7 @@ import {drawCombined, loadCombined, wireCombined} from "./combined.js";
 let sort = {key: "score", dir: -1}, last = null, gen = 0, busy = false;
 const open = new Set();   // variants whose configs are shown
 
-const STATUS_RANK = {preferred: 0, archived: 2};
-const rank = r => STATUS_RANK[r.status] ?? 1;
-
-/** rows grouped by label: [{label, rows (preferred config first), head}] */
+/** rows grouped by label: [{label, rows (headline config first), head}] */
 export function variants(rows) {
   const by = new Map();
   for (const r of rows) {
@@ -28,7 +25,7 @@ export function variants(rows) {
     by.get(r.label).push(r);
   }
   return [...by].map(([label, rs]) => {
-    rs.sort((a, b) => rank(a) - rank(b) || a.config.localeCompare(b.config));
+    rs.sort((a, b) => a.variant_rank - b.variant_rank);
     return {label, rows: rs, head: rs[0]};
   });
 }
@@ -63,17 +60,15 @@ function suiteSelect() {
 
 function draw() {
   const {d, head} = last, desc = suiteOf(state.suite)?.description || "";
-  const shown = d.rows.filter(r => r.status !== "test"), nArch = shown.filter(r => r.status === "archived").length;
-  const vs = variants(shown.filter(r => state.showArchived || r.status !== "archived"));
-  const vis = new Set(shown.map(r => r.config));
+  const nArch = d.rows.filter(r => r.status === "archived").length;
+  const vs = variants(d.rows.filter(r => state.showArchived || r.status !== "archived"));
   const R = sortRows(vs, COLS, sort), heads = vs.map(v => v.head);
   const dag = r => Object.keys(d.na[r.config] || {}).length ? DAG : "";
   const naNote = dagNote(R.filter(v => dag(v.head)).map(v => `${v.label} (${[...new Set(Object.values(d.na[v.head.config]))].join(", ")})`));
-  const cannot = Object.keys(d.na).filter(c => !vis.has(c) && Object.keys(d.na[c]).length >= d.n_tasks && !["test", "archived"].includes(shared.labels[c]?.status ?? "test"));
   const scatterPts = heads.filter(r => r.score != null).map(r => ({k: r.label, y: r.score, x: {time: r.wall, solved: r.score ? r.wall / r.score : null, tokens: r.tokens, tps: r.tps}[state.xmetric]}));
   const unit = XMETRIC[state.xmetric].unit;
   let h = `<div style="display:flex;gap:12px;align-items:center;margin-bottom:14px;flex-wrap:wrap">${head}<span class="muted">${esc(desc)}</span>${nArch ? `<button id="arch" class="pill done" type="button" style="border:0;cursor:pointer;padding:6px 12px">${state.showArchived ? "Hide" : "Show"} ${nArch} archived config${nArch > 1 ? "s" : ""}</button>` : ""}</div>
-    ${cannot.length ? `<p class="muted" style="margin:-4px 0 14px">Not listed, cannot take this suite: ${cannot.map(c => `${esc(cfgLabel(c))} (${esc(Object.values(d.na[c])[0])})`).join(" · ")}</p>` : ""}
+    ${d.cannot_take.length ? `<p class="muted" style="margin:-4px 0 14px">Not listed, cannot take this suite: ${d.cannot_take.map(c => `<span title="config ${esc(c.config)}">${esc(c.label)}</span> (${esc(c.why)})`).join(" · ")}</p>` : ""}
     <div class="grid g2">${card("Score", hbars(heads.filter(r => r.score != null).sort((a, b) => b.score - a.score).map(r => ({k: dag(r) + r.label, v: r.score})), {max: 1, fmtv: pct, color: (i, it) => heat(it.v).replace("--h1", "--green")}) + naNote)}
     ${card("Quality vs speed" + xsel(), scatter(scatterPts, state.xmetric, v => unit === "seconds" ? dur(v) : fmt(v)))}</div>
     ${card("Leaderboard", `<div class="hs"><table data-table="leaderboard"><tr>${header(COLS, sort, "leaderboard")}</tr>${tableRows(R)}</table></div>`, "margin-top:16px")}`;
@@ -96,8 +91,7 @@ export async function loadBoard() {
   shared.suites = await get("/api/suites");
   if (g !== gen) return;
   if (state.suite === ALL) {
-    const overall = await get("/api/overall");
-    if (g === gen) loadCombined(overall, suiteSelect());
+    await loadCombined(suiteSelect());
     return;
   }
   const d = await get("/api/leaderboard?suite=" + encodeURIComponent(state.suite));

@@ -12,6 +12,8 @@ Scopes (a suite or a collection) and their numbers:
   leaderboard_category, leaderboard_task_mean, benchmark_item, benchmark_score, benchmark_config,
   benchmark_coverage
 What a config cannot take and what is still to run: config_task_na, config_na_kind, to_run
+What the dashboard shows: config_summary, scope_summary, leaderboard_variant, scope_cannot_take, usage_day,
+  usage_total, usage_grader, usage_config, usage_variant, run_answer, run_todo, run_progress
 Dimensions: dim_model, dim_config, dim_config_version, dim_task, dim_task_version, dim_suite_version,
   dim_collection, dim_scope_member, dim_environment, dim_grader, dim_date.
 """
@@ -339,6 +341,126 @@ LEFT JOIN config_task_na n ON n.config = cs.name AND n.task_id = sl.task_id
 LEFT JOIN (SELECT DISTINCT config, task_id, params_hash, rep FROM fact_answer WHERE counts AND score IS NOT NULL) g
   ON g.config = cs.name AND g.task_id = sl.task_id AND g.params_hash = sl.params_hash AND g.rep = sl.rep
 GROUP BY bi.suite, cs.name""",
+    # a config's description for the combined board: one row per config over all its versions. imported only when
+    # every version is (imported = 1), has_imported when any is; the other columns are those of its newest version
+    "config_summary": """
+SELECT config, MAX(model) AS model, MAX(developer) AS developer, MAX(quant) AS quant,
+       MIN(COALESCE(imported, 0)) AS imported, MAX(COALESCE(imported, 0)) AS has_imported,
+       MAX(config_status) AS status, MAX(config_label) AS label
+FROM dim_config_version GROUP BY config""",
+    # a scope as the pages list it: its description, reps (suites), number of questions and, for a collection, its
+    # suites in order (a JSON array)
+    "scope_summary": """
+SELECT s.name AS scope, s.kind, s.description, sv.reps,
+       (SELECT COUNT(DISTINCT sl.task_id) FROM scope_slot sl WHERE sl.scope = s.name) AS n_tasks,
+       CASE WHEN s.kind = 'collection' THEN
+            (SELECT json_group_array(suite) FROM (SELECT m.suite FROM dim_scope_member m
+                                                  WHERE m.scope = s.name ORDER BY m.position)) END AS collection
+FROM suite s LEFT JOIN suite_version sv ON sv.id = s.current_version_id""",
+    # the model variants of a scope's leaderboard: a variant is a config's label (its name when it has none). The
+    # config that heads a variant (variant_rank 1) is the preferred one, else any other not archived, else an
+    # archived one; ties by config name. Test configs are not on the leaderboards.
+    "leaderboard_variant": """
+SELECT scope, config, label, ROW_NUMBER() OVER (
+         PARTITION BY scope, label
+         ORDER BY CASE status WHEN 'preferred' THEN 0 WHEN 'archived' THEN 2 ELSE 1 END, config) AS variant_rank
+FROM (SELECT DISTINCT b.scope, b.config, COALESCE(NULLIF(c.config_label, ''), b.config) AS label,
+             c.config_status AS status
+      FROM leaderboard b JOIN dim_config c ON c.config = b.config
+      WHERE COALESCE(c.config_status, '') <> 'test')""",
+    # the configs that cannot take any question of a scope (so they are not on its leaderboard), with why: the
+    # reason of its first question. Test and archived configs are left out.
+    "scope_cannot_take": """
+SELECT scope, config, why
+FROM (SELECT q.scope, n.config, n.na AS why,
+             COUNT(*) OVER (PARTITION BY q.scope, n.config) AS n_na,
+             ROW_NUMBER() OVER (PARTITION BY q.scope, n.config ORDER BY n.task_id) AS first
+      FROM (SELECT DISTINCT scope, task_id FROM scope_slot) q JOIN config_task_na n ON n.task_id = q.task_id) x
+JOIN config c ON c.name = x.config
+WHERE x.first = 1 AND COALESCE(c.status, 'test') NOT IN ('test', 'archived')
+  AND x.n_na = (SELECT COUNT(DISTINCT sl.task_id) FROM scope_slot sl WHERE sl.scope = x.scope)""",
+    # Usage. answers: the answers that still count (fact_answer.valid: not failed, replaced or set aside); errors:
+    # requests that failed; imported: of the answers. The sums of tokens, time and energy cover every reply a server
+    # gave, replaced ones too (the machine made them); wall_hours is the sum of answer wall times, not GPU-busy time.
+    "usage_day": """
+SELECT day, SUM(valid) AS answers, SUM(status = 'error') AS errors, SUM(gen_tokens) AS gen_tokens,
+       SUM(prompt_tokens) AS prompt_tokens, SUM(wall_s) / 3600.0 AS wall_hours, SUM(gpu_energy_j) / 3.6e6 AS kwh,
+       SUM(imported AND valid) AS imported
+FROM fact_answer GROUP BY day""",
+    # one row: everything the Usage page totals. judge_waiting: valid answers whose judge grade is still missing
+    "usage_total": """
+SELECT SUM(valid) AS answers, SUM(status = 'error') AS errors, SUM(gen_tokens) AS gen_tokens,
+       SUM(prompt_tokens) AS prompt_tokens, SUM(wall_s) / 3600.0 AS wall_hours, SUM(gpu_energy_j) / 3.6e6 AS kwh,
+       COUNT(DISTINCT config) AS configs, COUNT(DISTINCT task_id) AS tasks, SUM(imported AND valid) AS imported,
+       (SELECT COUNT(*) FROM run) AS runs, (SELECT COUNT(*) FROM grade) AS grades,
+       COALESCE(SUM(valid AND grading = 'awaiting_judge'), 0) AS judge_waiting
+FROM fact_answer""",
+    "usage_grader": """
+SELECT grader, COUNT(*) AS n FROM grade GROUP BY grader""",
+    # per config over the replies the servers gave (status ok): answers = those that still count, replies = all of
+    # them (the weight of the speed), tps = their mean speed
+    "usage_config": """
+SELECT config, SUM(valid) AS answers, COUNT(*) AS replies, SUM(gen_tokens) AS gen_tokens,
+       SUM(wall_s) / 3600.0 AS hours, AVG(gen_tps) AS tps
+FROM fact_answer WHERE status = 'ok' GROUP BY config""",
+    # per model variant (a config's label): the sums of its configs; its speed is their mean speeds weighted by
+    # replies, archived configs not counted
+    "usage_variant": """
+SELECT COALESCE(NULLIF(c.label, ''), c.name) AS variant, COALESCE(SUM(u.answers), 0) AS answers,
+       COALESCE(SUM(u.gen_tokens), 0) AS gen_tokens, COALESCE(SUM(u.hours), 0) AS hours,
+       CASE WHEN SUM(CASE WHEN u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived' THEN u.replies END) > 0
+            THEN SUM(CASE WHEN u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived' THEN u.tps * u.replies END)
+               / SUM(CASE WHEN u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived' THEN u.replies END) END AS tps
+FROM usage_config u JOIN config c ON c.name = u.config GROUP BY 1""",
+    # A running run shows its answers as one continuous run: run_answer lists, per run, the answers of this exact
+    # config version that count in the run's suite version (kept: made by earlier runs too; an out-of-date answer
+    # format still counts until this run replaces it) and the run's own answers, failed ones too. for_run: the run
+    # that shows the answer; run_id: the run that made it
+    "run_answer": """
+SELECT r.id AS for_run, f.sample_id, f.run_id, f.task_id, f.rep, f.state AS status, f.gen_tokens,
+       f.gen_tps, f.wall_s, f.score, f.passed, f.started_at, f.gpu_power_avg_w,
+       (f.outdated_config OR f.outdated_format) AS out_of_date,
+       (f.config_version_id = r.config_version_id AND f.counts AND EXISTS (
+            SELECT 1 FROM suite_version_slot sl WHERE sl.suite_version_id = r.suite_version_id
+            AND sl.task_version_id = f.task_version_id AND sl.params_hash = f.params_hash AND sl.rep = f.rep)) AS kept
+FROM run r JOIN fact_answer f ON f.run_id = r.id
+UNION ALL
+SELECT r.id, f.sample_id, f.run_id, f.task_id, f.rep, f.state, f.gen_tokens, f.gen_tps, f.wall_s, f.score, f.passed,
+       f.started_at, f.gpu_power_avg_w, (f.outdated_config OR f.outdated_format), 1
+FROM run r JOIN fact_answer f ON f.config_version_id = r.config_version_id AND f.counts AND f.run_id <> r.id
+JOIN suite_version_slot sl ON sl.suite_version_id = r.suite_version_id AND sl.task_version_id = f.task_version_id
+  AND sl.params_hash = f.params_hash AND sl.rep = f.rep""",
+    # what is still to run in a run, in the runner's order (rep, then task): the to_run view for its suite version
+    # and config. failed: an answer failed in this run (the run does not retry it); answered: this config version
+    # has a valid answer already
+    "run_todo": """
+SELECT r.id AS run_id, t.task_id, t.rep, t.outdated_format,
+       EXISTS (SELECT 1 FROM answer_state a WHERE a.run_id = r.id AND a.task_version_id = t.task_version_id
+               AND a.rep = t.rep AND a.status = 'error') AS failed,
+       EXISTS (SELECT 1 FROM answer_state a WHERE a.config_version_id = r.config_version_id
+               AND a.task_version_id = t.task_version_id AND a.params_hash = t.params_hash AND a.rep = t.rep
+               AND a.valid) AS answered
+FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id
+JOIN to_run t ON t.suite_version_id = r.suite_version_id AND t.config = c.name""",
+    # how far a run is. total: the answers its suite version asks of its config (questions it can take x reps);
+    # to_run: of those, still to run (the to_run view, as the runner counts); done = total - to_run;
+    # out_of_date: of to_run, those rerun for the enforced answer format; reused: done by earlier runs and not out
+    # of date; score: mean score of its kept answers; last: when the newest of its answers started
+    "run_progress": """
+SELECT r.id AS run_id,
+       (SELECT COUNT(*) FROM suite_version_slot sl WHERE sl.suite_version_id = r.suite_version_id AND NOT EXISTS
+         (SELECT 1 FROM config_task_na n WHERE n.config = c.name AND n.task_id = sl.task_id)) AS total,
+       (SELECT COUNT(*) FROM to_run t WHERE t.suite_version_id = r.suite_version_id AND t.config = c.name) AS to_run,
+       (SELECT COUNT(*) FROM suite_version_slot sl WHERE sl.suite_version_id = r.suite_version_id AND NOT EXISTS
+         (SELECT 1 FROM config_task_na n WHERE n.config = c.name AND n.task_id = sl.task_id))
+       - (SELECT COUNT(*) FROM to_run t WHERE t.suite_version_id = r.suite_version_id AND t.config = c.name) AS done,
+       (SELECT COUNT(*) FROM to_run t WHERE t.suite_version_id = r.suite_version_id AND t.config = c.name
+        AND t.outdated_format) AS out_of_date,
+       (SELECT COUNT(*) FROM run_answer a WHERE a.for_run = r.id AND a.kept AND a.run_id <> r.id
+        AND NOT a.out_of_date) AS reused,
+       (SELECT AVG(a.score) FROM run_answer a WHERE a.for_run = r.id AND a.kept) AS score,
+       (SELECT MAX(a.started_at) FROM run_answer a WHERE a.for_run = r.id) AS last
+FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id""",
 }
 
 RETIRED = ("v_sample",)   # views older versions created; create_views drops them

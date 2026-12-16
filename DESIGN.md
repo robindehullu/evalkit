@@ -119,6 +119,12 @@ Which answers count, the primary grade, pass, n/a and what is still to run are S
 the report, the leaderboard and the runner cannot disagree about a number. SCHEMA.md ("What counts") has the exact
 definitions; the reasons:
 
+- The dashboard's own questions have owners too: which config heads a model variant, which configs cannot take a suite,
+  the Usage sums and a running run's progress are views (`leaderboard_variant`, `scope_cannot_take`, `usage_*`,
+  `run_progress`); the combined board depends on what the person selects, so `evalkit/combined.py` computes it from
+  the `benchmark_*` views. The page sends the selection and draws the answer, so a rule never has a second copy in
+  a script that could drift from the report.
+
 - Results are append-only, so an answer's state is a column, never an edit of the answer: a rerun that replaces an
   answer points the old row at the new one (`superseded_by`), an answer made under a bug is set aside with a code
   (`invalid_code`), and a failed request keeps `status = error` with its `error_kind`, which the runner sets where

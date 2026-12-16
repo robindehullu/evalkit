@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from evalkit import migrations, report, runner, suites, support, sync, tasks
+from evalkit import combined, migrations, report, runner, suites, support, sync, tasks
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_ledger_fixture as F  # noqa: E402
@@ -180,11 +180,11 @@ def test_leaderboard_of_an_ungraded_suite(dash):
                          "beta": (1, 1, 0, None, None, 25.0, 4.0, 100.0, 1000, 400.0, 0, 0)}
 
 
-def test_combined_view(dash):
-    ov = dash.overall()
-    assert ov["coverage"] == {"alpha": {"core": 0.7, "extra": 1.0}, "beta": {"core": 11 / 14, "extra": 1.0},
+def test_combined_view(history):
+    ov = combined.Data(history[2])
+    assert ov.coverage == {"alpha": {"core": 0.7, "extra": 1.0}, "beta": {"core": 11 / 14, "extra": 1.0},
                               "gamma": {"core": 2 / 12, "extra": 1.0}}
-    items = {i["task_id"]: i for i in ov["items"]}
+    items = {i["task_id"]: i for i in ov.items.values()}
     assert sorted(items) == ["knowledge.capital", "long_context.doc", "math.add", "math.mul", "math.old",
                              "vision.count", "writing.essay"]
     assert items["math.add"]["suites"] == ["core", "extra"]
@@ -195,7 +195,7 @@ def test_combined_view(dash):
     assert items["vision.count"]["na"] == {"alpha": "no vision", "gamma": "no vision"}
     assert items["vision.count"]["kinds"] == ["vision"]
     assert items["long_context.doc"]["na"] == {"alpha": "prompt does not fit in its 4k context"}
-    assert {c: (v["tps"], v["imported"]) for c, v in ov["configs"].items()} == {
+    assert {c: (v["tps"], v["imported"]) for c, v in ov.configs.items()} == {
         "alpha": (40.0, 0), "beta": (20.0, 0), "gamma": (20.0, 1)}
 
 
@@ -224,23 +224,23 @@ def test_runner_to_run(history, suite, config, counts, not_asked):
     assert dry_run(con, root, suite, config) == (counts, not_asked)
 
 
-def live_run(dash, run_id):
+def live_run(dash, run_id, monkeypatch):
     run = dict(dash.rows("SELECT * FROM fact_run WHERE run_id=?", (run_id,))[0], state="running")
-    dash.runs = lambda limit=30: [run]
-    dash.machine = lambda: {}
-    dash.explorations = lambda: []
-    dash.run_eta = lambda r: None
+    monkeypatch.setattr(dash, "runs", lambda limit=30: [run])
+    monkeypatch.setattr(dash, "machine", lambda: {})
+    monkeypatch.setattr(dash, "explorations", lambda: [])
+    monkeypatch.setattr(dash, "run_eta", lambda r: None)
     return dash.live()["active"][0]
 
 
-def test_live_progress_matches_the_runner(dash):
-    a = live_run(dash, 3)   # alpha's current version on core
+def test_live_progress_matches_the_runner(dash, monkeypatch):
+    a = live_run(dash, 3, monkeypatch)   # alpha's current version on core
     assert {k: a["progress"][k] for k in ("done", "total", "reused", "out_of_date")} == \
         {"done": 6, "total": 10, "reused": 0, "out_of_date": 1}
     assert a["progress"]["score"] == pytest.approx(0.55)
     todo = [(x["task_id"], x["rep"], x["status"]) for x in a["recent"] if x["status"] in ("pending", "running")]
     assert todo == [("math.mul", 1, "running")]
-    b = live_run(dash, 4)   # beta
+    b = live_run(dash, 4, monkeypatch)   # beta
     assert {k: b["progress"][k] for k in ("done", "total", "reused", "out_of_date")} == \
         {"done": 11, "total": 14, "reused": 0, "out_of_date": 0}
     todo = sorted((x["task_id"], x["rep"], x["status"]) for x in b["recent"] if x["status"] in ("pending", "running"))

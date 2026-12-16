@@ -156,13 +156,16 @@ def test_leaderboard_rows_say_how_many_answers_are_out_of_date(client, dash):
 
 
 def test_the_combined_board_knows_which_suites_have_out_of_date_answers(client, dash):
-    ov = client.get("/api/overall")[1]
-    want = view_rows(dash, "SELECT config, scope, out_of_date FROM leaderboard WHERE out_of_date > 0 AND scope IN"
-                           " (SELECT suite FROM benchmark_item)")
+    board = client.get("/api/combined")[1]
+    want = {}
+    for r in view_rows(dash, "SELECT config, scope, out_of_date FROM leaderboard WHERE out_of_date > 0 AND scope IN"
+                             " (SELECT suite FROM benchmark_item)"):
+        want[r["config"]] = want.get(r["config"], 0) + r["out_of_date"]
     assert want
-    for r in want:
-        assert ov["configs"][r["config"]]["out_of_date"][r["scope"]] == r["out_of_date"]
-    assert not ov["configs"]["beta"]["out_of_date"]
+    got = {c["config"]: c["out_of_date"] for c in board["configs"]}
+    assert {c: n for c, n in got.items() if n} == want
+    only_core = client.get("/api/combined?suites=core")[1]
+    assert {c["config"]: c["out_of_date"] for c in only_core["configs"]}["alpha"] == 2   # `extra`'s answer is left out
 
 
 def test_a_running_run_flags_its_answers_of_an_older_config_version(dash, monkeypatch):

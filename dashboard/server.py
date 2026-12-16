@@ -38,6 +38,7 @@ STATIC = HERE / "static"
 import machine as host  # noqa: E402  (this machine: GPU, CPU, memory, disks)
 import queue_api  # noqa: E402  (run management)
 from errors import BadRequest, HttpError, NotFound, is_busy  # noqa: E402
+from evalkit import combined  # noqa: E402  (the combined board, the list of suites)
 from evalkit import estimate as est  # noqa: E402  (time estimates)
 from evalkit import views  # noqa: E402
 
@@ -116,11 +117,15 @@ def leaderboard(suite):
     for r in rows("SELECT config, kind, why FROM config_na_kind"):
         missing.setdefault(r["config"], {})[r["kind"]] = r["why"]
     desc = {r["config"]: r for r in rows("SELECT * FROM dim_config")}
+    ranks = {r["config"]: r["variant_rank"] for r in rows("SELECT config, variant_rank FROM leaderboard_variant"
+                                                          " WHERE scope = ?", (suite,))}   # test configs have none
     out = []
     for r in rows("SELECT * FROM leaderboard WHERE scope = ?", (suite,)):
+        if r["config"] not in ranks:
+            continue
         ci = desc.get(r["config"], {})
         out.append({"config": r["config"], "label": ci.get("config_label") or r["config"],
-                    "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"),
+                    "variant_rank": ranks[r["config"]], "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"),
                     "quant": ci.get("quant"), "engine": ci.get("engine"), "imported": r["imported"],
                     "imported_answers": r["imported_answers"], "answers": r["answers"], "expected": r["expected"],
                     "out_of_date": r["out_of_date"], "missing": missing.get(r["config"], {}), "graded": r["graded"], "score": r["score"],
@@ -142,30 +147,15 @@ def leaderboard(suite):
     return {"suite": suite, "suite_version": info["version"], "reps": info["reps"], "n_tasks": len(tids),
             "rows": out, "categories": sorted({r["key"] for r in cat_rows if r["key"]}), "heat": heat,
             "tasks": hardest, "na": na,
+            "cannot_take": [{"config": r["config"], "label": desc.get(r["config"], {}).get("config_label") or r["config"],
+                             "why": r["why"]} for r in rows("SELECT config, why FROM scope_cannot_take WHERE scope = ?"
+                                                           " ORDER BY config", (suite,))],
             "task_categories": {r["id"]: r["category"] for r in rows("SELECT id, category FROM task")}}
 
 
-def suites_list(leaves_only=False):
-    members = {}
-    for r in rows("SELECT scope, suite FROM dim_scope_member WHERE kind = 'collection' ORDER BY scope, position"):
-        members.setdefault(r["scope"], []).append(r["suite"])
-    n_tasks = {r["scope"]: r["n"] for r in rows("SELECT scope, COUNT(DISTINCT task_id) AS n FROM scope_slot"
-                                                " GROUP BY scope")}
-    out = []
-    for r in rows("SELECT s.name, s.description, s.kind, sv.reps FROM suite s"
-                  " LEFT JOIN suite_version sv ON sv.id = s.current_version_id ORDER BY s.name"):
-        if not (ROOT / "suites" / f"{r['name']}.yaml").exists():
-            continue   # suite file removed or renamed
-        kind = r.pop("kind")
-        if kind == "collection":
-            if leaves_only:
-                continue
-            r["collection"] = members.get(r["name"], [])
-        elif r["name"] not in n_tasks:
-            continue
-        r["n_tasks"] = n_tasks.get(r["name"], 0)
-        out.append(r)
-    return out
+def suites_list():
+    with reading() as c:
+        return combined.listed_suites(c, ROOT)
 
 
 def runs(limit=200):
@@ -181,43 +171,17 @@ def runs(limit=200):
     return r
 
 
-LIVE_COLS = ("f.sample_id, f.run_id, f.task_id, f.rep, f.state AS status, f.gen_tokens, f.gen_tps, f.wall_s, f.score,"
-             " f.passed, f.started_at, f.gpu_power_avg_w, (f.outdated_config OR f.outdated_format) AS out_of_date")
-
-
 def live():
     act = [r for r in runs(30) if r["state"] == "running"]
     for r in act:
-        sv = r["suite_version_id"]
-        # a resumed run reuses the answers earlier runs left: show them as if it were one continuous run. kept: the
-        # answers of this exact setup that count in its suite version (an out-of-date answer format still counts
-        # until this run replaces it); own: this run's answers, its errors too
-        slot = ("FROM fact_answer f JOIN suite_version_slot sl ON sl.suite_version_id = ? AND sl.task_version_id ="
-                " f.task_version_id AND sl.params_hash = f.params_hash AND sl.rep = f.rep")
-        kept = rows(f"SELECT {LIVE_COLS} {slot} WHERE f.config_version_id = ? AND f.counts",
-                    (sv, r["config_version_id"]))
-        own = rows(f"SELECT {LIVE_COLS} FROM fact_answer f WHERE f.run_id = ?", (r["run_id"],))
-        seen = {a["sample_id"] for a in kept}
-        allx = kept + [a for a in own if a["sample_id"] not in seen]
-        allx.sort(key=lambda a: a["started_at"] or 0, reverse=True)
+        rid = r["run_id"]
+        # a resumed run reuses the answers earlier runs left: they are shown as if it were one continuous run
+        allx = rows("SELECT * FROM run_answer WHERE for_run = ? ORDER BY COALESCE(started_at, 0) DESC", (rid,))
         # what is still to run, in the runner's order (all tasks of rep 1 first); an answer that failed in this run
         # is not retried in it
-        todo = rows("SELECT t.task_id, t.rep, t.outdated_format, EXISTS (SELECT 1 FROM answer_state a"
-                    " WHERE a.run_id = ? AND a.task_version_id = t.task_version_id AND a.rep = t.rep"
-                    " AND a.status = 'error') AS failed, EXISTS (SELECT 1 FROM answer_state a"
-                    " WHERE a.config_version_id = ? AND a.task_version_id = t.task_version_id"
-                    " AND a.params_hash = t.params_hash AND a.rep = t.rep AND a.valid) AS answered"
-                    " FROM to_run t WHERE t.suite_version_id = ? AND t.config = ? ORDER BY t.rep, t.task_id",
-                    (r["run_id"], r["config_version_id"], sv, r["config"]))
-        prog = rows("SELECT (SELECT COUNT(*) FROM suite_version_slot sl WHERE sl.suite_version_id = ? AND NOT EXISTS"
-                    " (SELECT 1 FROM config_task_na n WHERE n.config = ? AND n.task_id = sl.task_id)) AS total,"
-                    " (SELECT AVG(f.score) " + slot + " WHERE f.config_version_id = ? AND f.counts) AS score",
-                    (sv, r["config"], sv, r["config_version_id"]))[0]
-        done = prog["total"] - len(todo)
-        r["progress"] = {"done": done, "total": prog["total"],
-                         "reused": sum(1 for a in kept if a["run_id"] != r["run_id"] and not a["out_of_date"]),
-                         "out_of_date": sum(1 for t in todo if t["outdated_format"]),
-                         "score": prog["score"], "last": allx[0]["started_at"] if allx else None}
+        todo = rows("SELECT * FROM run_todo WHERE run_id = ? ORDER BY rep, task_id", (rid,))
+        r["progress"] = rows("SELECT total, done, reused, out_of_date, score, last FROM run_progress WHERE run_id = ?",
+                             (rid,))[0]
         # the newest tasks with all their reps, so the dashboard can compare them side by side
         tasks = {}
         for a in allx:
@@ -226,7 +190,7 @@ def live():
         for t in todo:   # reps still to run get an empty row, so every task shows all its reps
             if not t["failed"] and not t["answered"]:
                 tasks.setdefault(t["task_id"], []).append(
-                    {"task_id": t["task_id"], "rep": t["rep"], "run_id": r["run_id"],
+                    {"task_id": t["task_id"], "rep": t["rep"], "run_id": rid,
                      "status": "running" if (t["rep"], t["task_id"]) == nxt else "pending"})
         order = list(tasks)
         if nxt:   # the task being worked on goes on top, also when none of its reps has an answer yet
@@ -284,69 +248,29 @@ def run_eta(r):
 
 
 def usage():
-    """answers: replies the servers gave (status ok, imported ones too); errors: requests that failed. wall_hours: the
-    sum of answer wall times (imported answers have none), not GPU-busy time."""
-    day = rows("SELECT day, SUM(status = 'ok') AS answers, SUM(status = 'error') AS errors, SUM(gen_tokens) AS gen_tokens,"
-               " SUM(prompt_tokens) AS prompt_tokens, SUM(wall_s)/3600.0 AS wall_hours, SUM(gpu_energy_j)/3.6e6 AS kwh,"
-               " SUM(imported AND status = 'ok') AS imported FROM fact_answer GROUP BY day ORDER BY day")
-    tot = rows("SELECT SUM(status = 'ok') AS answers, SUM(status = 'error') AS errors, SUM(gen_tokens) AS gen_tokens,"
-               " SUM(prompt_tokens) AS prompt_tokens, SUM(wall_s)/3600.0 AS wall_hours, SUM(gpu_energy_j)/3.6e6 AS kwh,"
-               " COUNT(DISTINCT config) AS configs, COUNT(DISTINCT task_id) AS tasks,"
-               " SUM(imported AND status = 'ok') AS imported FROM fact_answer")[0]
-    tot["runs"] = rows("SELECT COUNT(*) n FROM run")[0]["n"]
-    tot["grades"] = rows("SELECT COUNT(*) n FROM grade")[0]["n"]
-    graders = rows("SELECT grader, COUNT(*) AS n FROM grade GROUP BY grader ORDER BY n DESC")
-    per_config = rows("SELECT config, COUNT(*) AS answers, SUM(gen_tokens) AS gen_tokens, SUM(wall_s)/3600.0 AS hours,"
-                      " AVG(gen_tps) AS tps FROM fact_answer WHERE status='ok' GROUP BY config ORDER BY hours DESC")
-    waiting = rows("SELECT COUNT(*) n FROM fact_answer WHERE valid AND grading = 'awaiting_judge'")[0]["n"]
-    return {"days": day, "total": tot, "graders": graders, "per_config": per_config, "judge_waiting": waiting}
+    """The Usage page: per day, in total, per grader and per model variant (the usage_* views)."""
+    total = rows("SELECT * FROM usage_total")[0]
+    return {"days": rows("SELECT * FROM usage_day ORDER BY day"), "judge_waiting": total.pop("judge_waiting"),
+            "total": total, "graders": rows("SELECT * FROM usage_grader ORDER BY n DESC, grader"),
+            "variants": rows("SELECT * FROM usage_variant ORDER BY variant")}
 
 
-def overall():
-    """Every gradable benchmark item (task x generation settings, from every suite) with each config's mean score and
-    which reps it has graded. Items no config has answered yet are listed too (no scores), so counts on the page run
-    against whole suites. The page picks suites and configs and compares them on the items they all have."""
-    na = {}
-    for r in rows("SELECT config, task_id, na FROM config_task_na ORDER BY config"):
-        na.setdefault(r["task_id"], {})[r["config"]] = r["na"]
-    items = {}
-    for r in rows("SELECT * FROM benchmark_item ORDER BY suite, task_id"):
-        key = f"{r['task_id']}@{r['params_hash']}"
-        it = items.setdefault(key, {"key": key, "task_id": r["task_id"], "category": r["category"], "suites": [],
-                                    "reps": {}, "kinds": [k for k in ("vision", "long_context") if r[f"needs_{k}"
-                                                          if k == "vision" else k]],
-                                    "na": na.get(r["task_id"], {}), "scores": {}, "graded": {}, "wall": {},
-                                    "tokens": {}})
-        it["suites"].append(r["suite"])
-        it["reps"][r["suite"]] = r["reps"]
-    for r in rows("SELECT * FROM benchmark_score"):
-        it = items[f"{r['task_id']}@{r['params_hash']}"]
-        it["scores"][r["config"]] = r["score"]
-        it["graded"][r["config"]] = json.loads(r["reps"])
-        it["wall"][r["config"]] = r["wall"]
-        it["tokens"][r["config"]] = r["tokens"]
-    cov = {}   # share of the answers (questions x reps) a config can give in a suite that are graded
-    for r in rows("SELECT * FROM benchmark_coverage"):
-        if not r["askable"]:
-            cov.setdefault(r["config"], {})[r["suite"]] = "na"   # it can take none of this suite's questions
-        elif r["graded"]:
-            cov.setdefault(r["config"], {})[r["suite"]] = r["graded"] / r["askable"]
-    missing = {}
-    for r in rows("SELECT config, kind, why FROM config_na_kind"):
-        missing.setdefault(r["config"], {})[r["kind"]] = r["why"]
-    # a config can have several versions (imported answers, older setups): imported only when every version is
-    info = {r["config"]: r for r in rows("SELECT config, MAX(model) AS model, MAX(developer) AS developer,"
-                                         " MAX(quant) AS quant, MIN(COALESCE(imported, 0)) AS imported,"
-                                         " MAX(COALESCE(imported, 0)) AS has_imported, MAX(config_status) AS status,"
-                                         " MAX(config_label) AS label FROM dim_config_version GROUP BY config")}
-    old = {}   # config -> suite -> answers made with an older task, config or answer format (the leaderboard view)
-    for r in rows("SELECT config, scope, out_of_date FROM leaderboard WHERE out_of_date > 0 AND scope IN"
-                  " (SELECT suite FROM benchmark_item)"):
-        old.setdefault(r["config"], {})[r["scope"]] = r["out_of_date"]
-    return {"items": list(items.values()), "coverage": cov, "suites": suites_list(leaves_only=True),
-            "configs": {r["config"]: {**info.get(r["config"], {}), "tps": r["tps"],
-                                      "missing": missing.get(r["config"], {}), "out_of_date": old.get(r["config"], {})}
-                        for r in rows("SELECT config, tps FROM benchmark_config")}}
+def combined_board(q):
+    """The combined board for the suites and configs in the query (absent: every graded suite, the widest fair
+    comparison); a name or option the board does not have is a 400."""
+    def names(key):
+        raw = q.get(key, [None])[0]
+        return None if raw is None else [x for x in raw.split(",") if x]
+    archived = q.get("archived", ["0"])[0]
+    if archived not in ("0", "1"):
+        raise BadRequest("archived must be 0 or 1")
+    try:
+        with reading() as c:
+            return combined.board(c, ROOT, suites=names("suites"), configs=names("configs"),
+                                  view=q.get("view", ["all"])[0], weight=q.get("weight", ["category"])[0],
+                                  archived=archived == "1")
+    except combined.BadSelection as e:
+        raise BadRequest(str(e)) from None
 
 
 def labels():
@@ -378,7 +302,7 @@ def text(q, name):
 
 
 ROUTES = {"/api/history": lambda q: history(number(q, "minutes", 0, 7 * 24 * 60)),
-          "/api/overall": lambda q: overall(), "/api/live": lambda q: live(), "/api/usage": lambda q: usage(),
+          "/api/combined": combined_board, "/api/live": lambda q: live(), "/api/usage": lambda q: usage(),
           "/api/runs": lambda q: runs(), "/api/suites": lambda q: suites_list(), "/api/labels": lambda q: labels(),
           "/api/queue": lambda q: queue_api.queue(request_con(), queue_api.fingerprint(ROOT, DB), ROOT),
           "/api/queue/preview": lambda q: queue_api.preview(request_con(), q.get("suite", [""])[0],
@@ -457,7 +381,7 @@ class H(BaseHTTPRequestHandler):
         path = unquote(u.path)
         if path in ROUTES:
             with reading():
-                return 200, json.dumps(ROUTES[path](parse_qs(u.query)), default=str).encode(), "application/json"
+                return 200, json.dumps(ROUTES[path](parse_qs(u.query, keep_blank_values=True)), default=str).encode(), "application/json"
         if path in ("/", "/index.html"):
             return 200, (HERE / "index.html").read_bytes(), STATIC_TYPES[".html"]
         if path in ("/favicon.svg", "/favicon.ico"):   # browsers ask for /favicon.ico on their own
