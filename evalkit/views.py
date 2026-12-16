@@ -160,8 +160,8 @@ WHERE n = 1""",
     # The state of every answer (SCHEMA.md "What counts"):
     #   valid            the model answered, and the answer was neither replaced by a rerun nor set aside
     #   outdated_task    made for an older version of the question
-    #   outdated_config  made by a version of its config that is not current: an older setup, or any version of a
-    #                    retired config (imported versions are never out of date)
+    #   outdated_config  made by an older version of its config (imported versions are never out of date); a retired
+    #                    config keeps its last current version, so retiring changes no answer's state
     #   imported         made elsewhere (config_version.provenance imported:<source>), provenance beside it
     #   outdated_format  made without the answer format that is now enforced (sample.structured = stale)
     #   na               why its config cannot take the question (evalkit/support.py), NULL when it can
@@ -282,7 +282,7 @@ SELECT sl.suite_version_id, sl.suite, cs.name AS config, sl.task_version_id, sl.
                AND a.params_hash = sl.params_hash AND a.rep = sl.rep AND a.valid AND a.outdated_format
                AND NOT a.outdated_config AND NOT a.imported) AS outdated_format
 FROM suite_version_slot sl JOIN task_version tv ON tv.id = sl.task_version_id CROSS JOIN config_support cs
-WHERE {NA_WHY} IS NULL
+WHERE {NA_WHY} IS NULL AND NOT EXISTS (SELECT 1 FROM config c WHERE c.name = cs.name AND c.retired)
   AND NOT EXISTS (SELECT 1 FROM answer_state a WHERE a.config = cs.name AND a.task_version_id = sl.task_version_id
                   AND a.params_hash = sl.params_hash AND a.rep = sl.rep AND a.done)""",
     # the slots of a scope (suite or collection): its suites' current versions, each (question version, params,
@@ -306,8 +306,8 @@ GROUP BY sl.scope, cs.name""",
 SELECT sl.scope, sl.suite AS scope_suite, sl.position, f.*
 FROM scope_slot sl JOIN fact_answer f ON f.task_id = sl.task_id AND f.params_hash = sl.params_hash AND f.rep = sl.rep""",
     "leaderboard": f"""
-SELECT b.*, e.expected FROM ({leaderboard_sql()}) b
-LEFT JOIN scope_expected e ON e.scope = b.scope AND e.config = b.config""",
+SELECT b.*, e.expected, COALESCE(c.retired, 0) AS retired FROM ({leaderboard_sql()}) b
+LEFT JOIN scope_expected e ON e.scope = b.scope AND e.config = b.config LEFT JOIN config c ON c.id = b.config_id""",
     "leaderboard_task": leaderboard_sql("task"),
     "leaderboard_category": leaderboard_sql("category"),
     # how hard a question is in a scope: the mean over configs of each config's mean score
@@ -371,6 +371,9 @@ def with_yaml_support(con, root):
                 " (name TEXT PRIMARY KEY, vision INTEGER NOT NULL, context INTEGER)")
     con.execute("DELETE FROM temp.config_support")
     con.executemany("INSERT INTO temp.config_support VALUES (?, ?, ?)", support.from_yaml(root))
+    # a retired config has no yaml: what it could take is what the last sync stored before its yaml went
+    con.execute("INSERT OR IGNORE INTO temp.config_support SELECT s.name, s.vision, s.context FROM main.config_support s"
+                " JOIN main.config c ON c.name = s.name WHERE c.retired = 1")
     temp_views(con)
     con.commit()
     return con

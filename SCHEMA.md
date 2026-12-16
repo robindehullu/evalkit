@@ -62,11 +62,11 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `config_task_na` | config × current question it cannot take | why (`na`: "no vision", "prompt does not fit in its 8k context") and `na_kind` (vision, long_context); rule in `support.na_sql` |
 | `config_na_kind` | config × kind of question it cannot take | kind and why |
 | `suite_version_slot` | suite version × question version × rep | params hash, whether the suite grades |
-| `to_run` | suite version × config × slot still to run | the slots of the questions the config can take that have no `done` answer; `outdated_format` when an answer counts but is rerun with the enforced answer format |
+| `to_run` | suite version × config × slot still to run | the slots of the questions the config can take that have no `done` answer, for configs that are not retired; `outdated_format` when an answer counts but is rerun with the enforced answer format |
 | `scope_slot` | scope × slot | each (question version, params, rep) once per scope, under the first member suite that asks it |
 | `scope_expected` | scope × config | answers it can give in the scope (`expected`) and its questions |
 | `scope_answer` | scope × answer in one of its slots | the scope, the member suite that asks it (`scope_suite`) and every `fact_answer` column |
-| `leaderboard`, `leaderboard_task`, `leaderboard_category` | scope × config (× task / category) | over the answers that count: answers, graded, score, pass, tok/s, wall, tokens, VRAM, energy, draft acceptance, out of date, imported; `leaderboard` also `expected` (`views.leaderboard_sql` gives other groupings: suite, label, all versions) |
+| `leaderboard`, `leaderboard_task`, `leaderboard_category` | scope × config (× task / category) | over the answers that count: answers, graded, score, pass, tok/s, wall, tokens, VRAM, energy, draft acceptance, out of date, imported; `leaderboard` also `expected` and `retired` (the config's yaml is gone) (`views.leaderboard_sql` gives other groupings: suite, label, all versions) |
 | `leaderboard_task_mean` | scope × task | the mean over configs of each config's score (how hard the question is) |
 | `benchmark_item`, `benchmark_score`, `benchmark_config`, `benchmark_coverage` | gradable question × params (× config, × suite) | the dashboard's combined view: items from every graded suite, each config's mean score and graded reps, its speed, and the share of its askable answers that are graded |
 
@@ -120,11 +120,13 @@ Exploration studies (`evalkit/explore.py`) have tables of their own, outside the
   ids. Until schema 6 the hash left the name out; step 6 re-keyed every version in place (same id, version and
   current flag).
 - Retired configs and suites: a sync that finds a config's yaml (in `configs/` or `configs/archive/`) gone sets
-  `config.retired` = 1 and makes none of its versions current, so its answers are out of date (`outdated_config`)
-  and nothing is to run for it; a suite or collection whose file is gone gets `suite.retired` = 1, no current
-  version and no members. Rows are never deleted: restoring the file and syncing clears `retired` and makes the
-  version the yaml resolves to current again. A renamed config yaml is a new config; the old name is retired with its
-  answers.
+  `config.retired` = 1. It means the config cannot run again, not that its results are wrong: its last current
+  version stays current, so every answer keeps its state, and its `config_support` row stays, so its n/a and
+  coverage stay; it has nothing in `to_run`, `evalkit run` refuses it (`catalog.Retired`), and the estimate says
+  `retired`. A suite or collection whose file is gone gets `suite.retired` = 1: it keeps its current version, is no
+  scope (`dim_scope_member`), and is not run; a collection loses its members. Rows are never deleted: restoring the
+  file and syncing clears `retired` (a config's only once its yaml resolves) and leaves everything as it was. A
+  renamed config yaml is a new config; the old name is retired with its answers.
 - Answer states: until schema 5 a replaced answer had status `superseded` (the replacing answer named in the text
   of `sample.error`), a set-aside one status `invalid` (its reason in that text), and errors only text.
   `migrations.migrate_answer_state` (step 5) moved them into `superseded_by` + `superseded_note` (the text, kept), `invalid_code` +
@@ -140,9 +142,9 @@ Defined once, in the views (`evalkit/views.py`); DESIGN.md says why.
   aside (`invalid_code` NULL).
 - `is_newest`: the newest valid answer per config, question version, params and rep (a config holds answers of
   several versions: imported rows, older setups).
-- Out of date: `outdated_task` (an older version of the question), `outdated_config` (a version of the config that
-  is not current and not imported: an older setup, or any version of a retired config), `outdated_format` (made
-  before its answer format was enforced, `structured = stale`).
+- Out of date: `outdated_task` (an older version of the question), `outdated_config` (an older, non-imported
+  version of the config; a retired config keeps its last current version), `outdated_format` (made before its answer
+  format was enforced, `structured = stale`).
 - `na`: the config cannot take the question (`config_task_na`).
 - `counts` = valid, newest, not `outdated_task`, not n/a. Leaderboards and `evalkit report` count only these; an
   answer out of date by its config or answer format keeps counting until a rerun replaces it. `counts_all_versions`

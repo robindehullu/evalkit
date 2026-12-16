@@ -6,13 +6,15 @@
 - one provenance field, `native | imported:<source>`, in place of the four labels imported data had.
 On the fixture history (tests/test_ledger_fixture.py) against a stub server: no GPU, no live database."""
 import json
+import re
 import shutil
 import sqlite3
+from pathlib import Path
 
 import pytest
 import yaml
 
-from evalkit import catalog, configs, db, estimate, migrations, runner, sync, views
+from evalkit import catalog, cli, configs, db, estimate, migrations, runner, specs, sync, views
 from test_ledger_errors import stub
 from test_ledger_fixture import build
 from test_ledger_rules import point_alpha_at, reply
@@ -193,55 +195,156 @@ def test_step_6_is_checked_by_state(tmp_path, monkeypatch):
 
 # ---------- retiring deleted configs and suites (#9) ----------
 
+def dump(con):
+    """What retiring and restoring must leave as it was: every answer's state, the leaderboards, coverage, n/a."""
+    q = lambda sql: [tuple(r) for r in con.execute(sql)]
+    return {"state": q("SELECT * FROM answer_state ORDER BY sample_id"),
+            "versions": q("SELECT id, config_id, version, hash, is_current FROM config_version ORDER BY id"),
+            "support": q("SELECT * FROM config_support ORDER BY name"),
+            "na": q("SELECT * FROM config_task_na ORDER BY 1, 2"),
+            "leaderboard": q("SELECT scope, config, answers, expected, score, out_of_date FROM leaderboard"
+                             " ORDER BY scope, config"),
+            "suites": q("SELECT name, current_version_id, kind FROM suite ORDER BY name")}
+
+
+def refused(fn, match):
+    with pytest.raises(catalog.Retired, match=match):
+        fn()
+
+
 def test_a_deleted_config_yaml_retires_its_config_and_restoring_it_brings_it_back(history, tmp_path):
+    """Retired: it cannot run again; its results stay as they were (not out of date), with its n/a and coverage."""
     root, con = history
-    yml = root / "configs" / "beta.yaml"
-    keep = tmp_path / "beta.yaml"
+    yml, keep = root / "configs" / "beta.yaml", tmp_path / "beta.yaml"
+    before = dump(con)
     shutil.move(yml, keep)
-    before = versions(con)
     sync.run(con, root, **QUIET)
+    after = dump(con)
+    assert {k: v for k, v in after.items() if k != "to_run"} == before   # every answer keeps its state
     assert con.execute("SELECT retired FROM config WHERE name = 'beta'").fetchone()[0] == 1
     assert con.execute("SELECT retired FROM dim_config WHERE config = 'beta'").fetchone()[0] == 1
-    assert [r for r in versions(con).values() if r[0] == "beta" and r[2]] == []   # no version of it is current
-    # its answers are out of date (no setup to rerun them with); nothing is to run for it, nothing is deleted
-    assert con.execute("SELECT MIN(outdated_config), COUNT(*) > 0 FROM answer_state WHERE config = 'beta'"
-                       " AND valid").fetchone()[:] == (1, 1)
+    lb = con.execute("SELECT * FROM leaderboard WHERE scope = 'core'").fetchall()
+    assert list(lb[0].keys())[-1] == "retired"
+    assert {r["config"]: r["retired"] for r in lb} == {"alpha": 0, "beta": 1, "gamma": 0}
+    # nothing is to run for it, and the estimate says so
     assert con.execute("SELECT COUNT(*) FROM to_run WHERE config = 'beta'").fetchone()[0] == 0
-    assert con.execute("SELECT COUNT(*) FROM config_support WHERE name = 'beta'").fetchone()[0] == 0
-    assert estimate.plan("core", "beta", con=con)["to_run"] == 0
-    # the other configs are untouched
-    assert {i: r for i, r in versions(con).items() if r[0] != "beta"} == \
-           {i: r for i, r in before.items() if r[0] != "beta"}
+    plan = estimate.plan("core", "beta", con=con)
+    assert (plan["retired"], plan["to_run"]) == (True, 0)
+    assert estimate.plan("core", "alpha", con=con)["retired"] is False
+    # a run or a dry run refuses with a named exception
+    msg = "config beta is retired: its yaml was deleted"
+    refused(lambda: runner.run(con, root, "extra", "beta", auto_grade=False), msg)
+    refused(lambda: runner.run(con, root, "extra", "beta", dry_run=True), msg)
+    # a reader that does not sync keeps what the retired config could take
+    ro = views.with_yaml_support(db.connect(Path(db.db_path(con)), readonly=True), root)
+    assert ro.execute("SELECT * FROM config_support WHERE name = 'beta'").fetchall() != []
+    assert ro.execute("SELECT COUNT(*) FROM to_run WHERE config = 'beta'").fetchone()[0] == 0
+    ro.close()
 
     shutil.move(keep, yml)
     sync.run(con, root, **QUIET)
+    assert dump(con) == before
     assert con.execute("SELECT retired FROM config WHERE name = 'beta'").fetchone()[0] == 0
-    assert versions(con) == before
-    assert con.execute("SELECT MAX(outdated_config) FROM answer_state WHERE config = 'beta'").fetchone()[0] == 0
+
+
+def test_a_restored_yaml_that_does_not_resolve_leaves_the_config_retired(history, tmp_path):
+    root, con = history
+    yml = root / "configs" / "beta.yaml"
+    keep = yml.read_text()
+    yml.unlink()
+    sync.run(con, root, **QUIET)
+    before = dump(con)
+    yml.write_text(yaml.safe_dump({"endpoint": {"type": "llama-server", "binary": str(tmp_path / "no-server"),
+                                                "model": str(tmp_path / "no-model.gguf")}}))
+    lines = []
+    sync.run(con, root, log=lines.append)
+    assert con.execute("SELECT retired FROM config WHERE name = 'beta'").fetchone()[0] == 1
+    assert {k: v for k, v in dump(con).items() if k != "support"} == \
+           {k: v for k, v in before.items() if k != "support"}
+    assert any("beta" in l and "stays retired" in l for l in lines)
+    yml.write_text(keep)
+    sync.run(con, root, **QUIET)
+    assert con.execute("SELECT retired FROM config WHERE name = 'beta'").fetchone()[0] == 0
 
 
 def test_a_deleted_suite_file_retires_its_suite_and_restoring_it_brings_it_back(history, tmp_path):
     root, con = history
+    before = dump(con)
     for name in ("everything", "speed"):   # everything lists speed: both go
         shutil.move(root / "suites" / f"{name}.yaml", tmp_path / f"{name}.yaml")
-    before = dict(con.execute("SELECT name, current_version_id FROM suite").fetchall())
     sync.run(con, root, **QUIET)
-    rows = {r["name"]: dict(r) for r in con.execute("SELECT name, retired, current_version_id FROM suite")}
-    assert {n for n, r in rows.items() if r["retired"]} == {"everything", "speed"}
-    assert rows["speed"]["current_version_id"] is None
-    assert {n: r["current_version_id"] for n, r in rows.items() if not r["retired"]} == \
-           {n: v for n, v in before.items() if n not in ("everything", "speed")}
-    for view in ("dim_scope_member", "scope_slot", "leaderboard"):
+    after = dump(con)
+    assert after["state"] == before["state"] and after["suites"] == before["suites"]   # versions kept
+    assert {r[0] for r in con.execute("SELECT name FROM suite WHERE retired")} == {"everything", "speed"}
+    for view in ("dim_scope_member", "scope_slot", "leaderboard"):   # not offered
         assert con.execute(f"SELECT COUNT(*) FROM {view} WHERE scope IN ('speed', 'everything')").fetchone()[0] == 0
-    assert con.execute("SELECT COUNT(*) FROM suite_version WHERE suite = 'speed'").fetchone()[0] == 1   # kept
+    assert estimate.plan("speed", "alpha", con=con)["retired"] is True
+    refused(lambda: runner.run(con, root, "speed", "alpha", auto_grade=False),
+            "suite speed is retired: its file was deleted")
+    refused(lambda: runner.run(con, root, "speed", "alpha", dry_run=True), "suite speed is retired")
+    refused(lambda: catalog.refuse_retired(con, root, suite="everything"), "suite everything is retired")
 
     for name in ("everything", "speed"):
         shutil.move(tmp_path / f"{name}.yaml", root / "suites" / f"{name}.yaml")
     sync.run(con, root, **QUIET)
-    assert dict(con.execute("SELECT name, current_version_id FROM suite").fetchall()) == before
+    assert dump(con) == before
     assert con.execute("SELECT SUM(retired) FROM suite").fetchone()[0] == 0
-    assert con.execute("SELECT COUNT(*) FROM leaderboard WHERE scope = 'speed'").fetchone()[0] > 0
     assert {r[0] for r in con.execute("SELECT DISTINCT scope FROM dim_scope_member")} >= {"speed", "everything"}
+
+
+def test_the_cli_refuses_a_retired_config_or_suite_without_a_traceback(history, monkeypatch, capsys):
+    root, con = history
+    (root / "configs" / "beta.yaml").unlink()
+    sync.run(con, root, **QUIET)
+    monkeypatch.setenv("EVALKIT_ROOT", str(root))
+    with pytest.raises(SystemExit) as e:
+        cli.main(["run", "-s", "extra", "-c", "beta", "--dry-run"])
+    assert "config beta is retired: its yaml was deleted" in str(e.value.code)
+
+
+def test_deleting_a_file_another_file_lists_stops_the_sync_with_a_message(history, monkeypatch):
+    """A suite a collection lists, or a config a study builds on: the sync names the file still referring to it,
+    the CLI prints that and exits non-zero, and nothing is written."""
+    root, con = history
+    monkeypatch.setenv("EVALKIT_ROOT", str(root))
+    (root / "configs" / "local.yaml").write_text(yaml.safe_dump(
+        {"endpoint": {"type": "llama-server", "binary": "/none/llama-server", "model": "/none/m.gguf"}}))
+    (root / "explore").mkdir()
+    (root / "explore" / "speedup.yaml").write_text(yaml.safe_dump(
+        {"description": "d", "groups": {"g": {"base": "local"}}, "axes": {"kv": {"f16": None}}}))
+    sync.run(con, root, **QUIET)
+    con.commit()
+    path = db.db_path(con)
+    for gone, names in ((root / "suites" / "speed.yaml", "suites/everything.yaml"),
+                        (root / "configs" / "local.yaml", "study speedup")):
+        keep = gone.read_text()
+        gone.unlink()
+        before = sqlite3.connect(path).execute("SELECT value FROM meta WHERE key = 'sync_inputs'").fetchone()
+        with pytest.raises(specs.SpecError, match=re.escape(names)):
+            sync.run(con, root, **QUIET)
+        with pytest.raises(SystemExit) as e:
+            cli.main(["sync"])
+        assert names in str(e.value.code)
+        assert sqlite3.connect(path).execute("SELECT value FROM meta WHERE key = 'sync_inputs'").fetchone() == before
+        gone.write_text(keep)
+
+
+def test_named_exceptions_for_hashes_made_by_another_rule(history, tmp_path, monkeypatch):
+    _, con = history
+    spec = json.loads(con.execute("SELECT spec FROM config_version WHERE id = 4").fetchone()[0])   # beta v1
+    con.execute("UPDATE config SET name = 'zeta' WHERE name = 'beta'")   # renamed by hand: the hash says beta
+    with pytest.raises(db.HashNotByRule, match="config version 4 of zeta"):
+        db.upsert_config_version(con, "beta", spec)
+    con.close()
+    (tmp_path / "b").mkdir()
+    root, path = build(tmp_path / "b")
+    raw = _at_schema_5(root, path, monkeypatch)   # a second alpha version with alpha v3's setup
+    raw.execute("INSERT INTO config_version(id, config_id, version, hash, spec, created_at) SELECT 50, config_id, 9,"
+                " 'other', spec, 0 FROM config_version WHERE id = 3")
+    raw.commit()
+    raw.close()
+    with pytest.raises(migrations.HashCollision, match=r"\[3, 50\]"):
+        migrations.migrated(path)
 
 
 # ---------- provenance ----------

@@ -53,10 +53,11 @@ name + hash of the inputs). Without it, two yamls that resolve to the same setup
 moved it to the config that ran last. So a renamed yaml is a new config: the old name is retired with its answers,
 and the new one runs them again.
 
-Deleting a config yaml or a suite file retires it, as deleting a task folder retires the task: `evalkit sync` marks
-it `retired`, none of its versions is current, and its rows and answers stay as history. A retired config's answers
-are out of date (they keep counting, like those of an older setup, but nothing can rerun them); a retired suite has
-no current version, so no leaderboard. Restoring the file brings it back.
+Deleting a config yaml or a suite file retires it: `evalkit sync` marks it `retired`. Retired means it cannot run
+again, not that its results are wrong, so nothing else changes: a retired config keeps its last current version
+(its answers keep their state and stay on the leaderboards, marked retired) and what it could take (n/a, coverage);
+a retired suite keeps its current version but is no longer a scope or run. Unlike a deleted task folder, whose
+question may have changed, nothing about the answers is in doubt. Restoring the file brings it back as it was.
 
 Answers imported from elsewhere carry one label, their config version's `provenance` (`imported:<source>`). It is
 not part of the identity, and imported versions are never out of date: they cannot be rerun.

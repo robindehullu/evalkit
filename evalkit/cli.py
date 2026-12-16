@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import configs, db, graders, migrations, paths, report, runner, suites, sync, tasks, views
+from . import catalog, configs, db, graders, migrations, paths, report, runner, specs, suites, sync, tasks, views
 
 
 root = paths.root
@@ -111,7 +111,7 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         command(a)
-    except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns) as e:
+    except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns, catalog.Retired, specs.SpecError) as e:
         sys.exit(f"evalkit {a.cmd}: {e}")
 
 
@@ -171,6 +171,7 @@ def command(a):
         structured.status(con_(), R)
     elif a.cmd == "run":
         con = con_(write=not a.dry_run)
+        catalog.refuse_retired(con, R, suite=a.suite, config=a.config)
         defs = suites.load_all(R)
         coll = a.suite if suites.is_collection(a.suite, defs) else None
         ms = suites.members(a.suite, defs)   # a plain suite is its own only member

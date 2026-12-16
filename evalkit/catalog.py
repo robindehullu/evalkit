@@ -24,6 +24,26 @@ CATEGORY_TEXT = {
 }
 
 
+class Retired(RuntimeError):
+    """A config or suite whose file was deleted: it cannot run again. Its results stay as they were."""
+
+    def __init__(self, kind: str, name: str):
+        self.kind, self.name = kind, name
+        super().__init__(f"{kind} {name} is retired: its {'yaml' if kind == 'config' else 'file'} was deleted"
+                         f" (put the file back and run `evalkit sync` to use it again)")
+
+
+def refuse_retired(con, root: Path, suite: str | None = None, config: str | None = None):
+    """Retired when the config or suite named has rows in the database but no file now (retired by the last sync, or
+    deleted since)."""
+    if config is not None and config not in configs.load_all(root) and con.execute(
+            "SELECT 1 FROM config WHERE name = ?", (config,)).fetchone():
+        raise Retired("config", config)
+    if suite is not None and suite not in suites.load_all(root) and con.execute(
+            "SELECT 1 FROM suite WHERE name = ?", (suite,)).fetchone():
+        raise Retired("suite", suite)
+
+
 def sync_models(con, root: Path):
     f = root / "models.yaml"
     if not f.exists():
@@ -100,23 +120,29 @@ def set_config_support(con, name: str, cfg: dict, models: dict):
 def sync_configs(con, root: Path, log=print):
     """For every config yaml: what it can take (config_support), which of its versions is current, and
     config_version_info for each version (a config and its versions get their rows when they first run). A config
-    whose yaml is gone is retired (config.retired = 1): none of its versions is current, so its answers are out of
-    date; its rows stay. Restoring the yaml brings it back.
+    whose yaml is gone is retired (config.retired = 1): it cannot run again, and everything else stays as it was (its
+    current version, so its answers' state, and its config_support, so its n/a and coverage). Restoring the yaml
+    brings it back once the yaml resolves.
 
     Answers imported from elsewhere are filed under the config that reproduces their setup: their versions belong
     to that config, keep their own spec and provenance `imported:<source>`, and get the yaml's `info`, overridden by
     its `imported` block (what differed then, e.g. the llama.cpp build)."""
     models = configs.load_models(root)
     yamls = configs.load_all(root)
-    con.execute(f"DELETE FROM main.config_support WHERE name NOT IN ({','.join('?' * len(yamls))})", list(yamls))
+    retired = {r[0] for r in con.execute("SELECT name FROM config WHERE retired = 1")}
+    stays_retired = []
     for name, c in yamls.items():
-        set_config_support(con, name, c, models)
         try:
             h = config_hash(name, configs.resolve(con, c))
         # a file is missing or unreadable, or the server binary fails or hangs on --version
         except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-            log(f"sync: config {name}: {type(e).__name__}: {e}; its versions stay as they were")
+            log(f"sync: config {name}: {type(e).__name__}: {e}; its versions stay as they were"
+                + ("; it stays retired until its yaml resolves" if name in retired else ""))
             h = None
+        if not h and name in retired:
+            stays_retired.append(name)
+            continue
+        set_config_support(con, name, c, models)
         if h:
             db.set_current(con, name, h)
         con.execute("UPDATE config SET status=?, status_note=?, label=?, retired=0 WHERE name=?",
@@ -128,17 +154,19 @@ def sync_configs(con, root: Path, log=print):
                 set_config_info(con, r["id"], {**(c.get("info") or {}), **(c.get("imported") or {})}, None, models)
             else:
                 set_config_info(con, r["id"], c.get("info") or {}, json.loads(r["spec"]), models)
-    retire_configs(con, list(yamls), log)
+    retire_configs(con, [n for n in yamls if n not in stays_retired], log)
 
 
-def retire_configs(con, on_disk: list[str], log=print):
-    """Retire the configs whose yaml is gone: config.retired = 1 and no version current. Rows are never deleted."""
-    marks = ",".join("?" * len(on_disk))
+def retire_configs(con, active: list[str], log=print):
+    """Retire every config not in `active` (its yaml is gone, or is back but does not resolve yet): config.retired =
+    1. Nothing else changes and no row is deleted; config_support keeps the rows of retired configs and drops those of
+    yamls that are gone and never ran."""
+    marks = ",".join("?" * len(active))
     new = [r[0] for r in con.execute(f"SELECT name FROM config WHERE retired = 0 AND name NOT IN ({marks})"
-                                     " ORDER BY name", on_disk)]
-    con.execute(f"UPDATE config SET retired = 1 WHERE name NOT IN ({marks})", on_disk)
-    con.execute("UPDATE config_version SET is_current = 0 WHERE config_id IN (SELECT id FROM config WHERE retired = 1)"
-                " AND is_current IS NOT 0")
+                                     " ORDER BY name", active)]
+    con.execute(f"UPDATE config SET retired = 1 WHERE name NOT IN ({marks})", active)
+    con.execute(f"DELETE FROM main.config_support WHERE name NOT IN ({marks}) AND name NOT IN (SELECT name FROM config)",
+                active)
     if new:
         log(f"sync: retired (yaml deleted): {', '.join(new)}")
 
@@ -201,8 +229,8 @@ def suite_version_preview(con, s: dict, tv_ids: list[int]) -> int:
 
 def sync_suites(con, root: Path, all_tasks: list[dict], current: dict, log=print):
     """suite, suite_version and suite_member from the suite files. A suite or collection whose file is gone is
-    retired (suite.retired = 1, no current version, no members); its versions stay. Restoring the file brings it
-    back."""
+    retired (suite.retired = 1): it is not run or offered (dim_scope_member), a collection loses its members, and its
+    current version and its answers stay as they were. Restoring the file brings it back."""
     defs = suites.load_all(root)
     con.execute("DELETE FROM suite_member")
     for name, d in defs.items():
@@ -223,7 +251,7 @@ def sync_suites(con, root: Path, all_tasks: list[dict], current: dict, log=print
     marks = ",".join("?" * len(defs))
     new = [r[0] for r in con.execute(f"SELECT name FROM suite WHERE retired = 0 AND name NOT IN ({marks})"
                                      " ORDER BY name", list(defs))]
-    con.execute(f"UPDATE suite SET retired = 1, current_version_id = NULL WHERE name NOT IN ({marks})", list(defs))
+    con.execute(f"UPDATE suite SET retired = 1 WHERE name NOT IN ({marks})", list(defs))
     if new:
         log(f"sync: retired (suite file deleted): {', '.join(new)}")
 

@@ -243,6 +243,11 @@ class SchemaMismatch(RuntimeError):
         super().__init__(msg)
 
 
+class HashNotByRule(RuntimeError):
+    """A stored config version has the hash of another config's setup: the hash was not made by config_hash (a config
+    renamed by hand, or a database that `evalkit migrate` has not re-keyed)."""
+
+
 class CodesMissing(SchemaMismatch):
     """The database is at this code's schema but lacks codes this code may write (error_kind, invalid_reason)."""
 
@@ -368,8 +373,8 @@ def upsert_config_version(con, name: str, spec: dict, provenance: str = NATIVE) 
                       " WHERE cv.hash=?", (h,)).fetchone()
     if row:
         if row["name"] != name:   # the name is part of the hash: only a hash made by another rule gets here
-            raise RuntimeError(f"config version {row['id']} of {row['name']} has the hash of {name}'s setup: its hash"
-                               " was not made by db.config_hash (run `evalkit migrate`)")
+            raise HashNotByRule(f"config version {row['id']} of {row['name']} has the hash of {name}'s setup: its"
+                                " hash was not made by db.config_hash (run `evalkit migrate`)")
         return row["id"]
     cfg = con.execute("SELECT id FROM config WHERE name=?", (name,)).fetchone()
     cfg_id = cfg["id"] if cfg else con.execute("INSERT INTO config(name, created_at) VALUES (?,?)",

@@ -178,8 +178,11 @@ the repo changed since).
     to_run = sum(p["to_run"] for p in parts)
     eta = sum(p["eta_s"] or 0 for p in parts)
     load_s = T.loads.get(config) if load and to_run else None
+    # a retired config or suite (its file was deleted) has nothing to run: to_run and the scopes leave it out
+    retired = bool(con.execute("SELECT 1 FROM config WHERE name = ? AND retired UNION ALL SELECT 1 FROM suite"
+                               " WHERE name = ? AND retired", (config, name)).fetchone())
     return {"to_run": to_run, "reused": sum(p["reused"] for p in parts), "eta_s": eta + (load_s or 0) if to_run else 0,
-            "load_s": load_s, "basis": dict(basis), "parts": parts}
+            "load_s": load_s, "basis": dict(basis), "parts": parts, "retired": retired}
 
 
 def busy_since(con, config):

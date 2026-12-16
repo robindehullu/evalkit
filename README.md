@@ -88,8 +88,8 @@ Two parts: first explore how to run the model best on this machine, then benchma
 before any suite runs: a later change to the setup makes a new config version, all earlier answers count as stale,
 and the next run of their suites makes them again. The config's name is part of each version, so renaming the yaml
 makes a new config that runs everything again, and the old name is retired with its answers. Deleting a config yaml
-or a suite file retires it on the next `evalkit sync` (its answers stay as history, out of date); putting the file
-back brings it back.
+or a suite file retires it on the next `evalkit sync`: it cannot run again, and its answers keep counting as they
+did; putting the file back brings it back.
 
 ### Part 1: explore
 

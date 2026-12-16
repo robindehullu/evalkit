@@ -456,6 +456,7 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
         raise sync.SyncDue(due)
     if due:
         print(f"note: a sync is due ({', '.join(due)} changed): the numbers below are as of the last sync", flush=True)
+    catalog.refuse_retired(con, root, suite=suite_name, config=config_name)
     suite = suites.resolve(suite_name, suites.load_all(root), tasks.index(root))
     cfgs = configs.load_all(root)
     if config_name not in cfgs:

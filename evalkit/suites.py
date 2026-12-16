@@ -48,8 +48,13 @@ def load_all(root: Path, check=True) -> dict:
             errs += specs.check_suite(s, str(f.relative_to(root)))
         if isinstance(s, dict):
             s.setdefault("name", f.stem)
-            out[s["name"]] = s
+            out[s["name"]] = (s, f.relative_to(root))
+    if check:   # a collection that lists a suite whose file is gone (or was never written)
+        errs += [f"{where}: collection member {m!r} has no suite file (suites/{m}.yaml)"
+                 for s, where in out.values() if isinstance(s.get("collection"), list)
+                 for m in s["collection"] if m not in out]
     specs.raise_if(errs)
+    out = {name: s for name, (s, _) in out.items()}
     return out
 
 
