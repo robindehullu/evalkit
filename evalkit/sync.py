@@ -20,7 +20,9 @@ What the fingerprint covers, by part:
   models     models.yaml
   harnesses  every file under harnesses/ (part of the harness tasks' versions and answer keys)
   machine    the files a config's identity hashes (model files, --mmproj, hash_files) and its server binary: path,
-             size and modification time (a rebuilt llama-server, a replaced model file)
+             size and modification time (a rebuilt llama-server, a replaced model file); and site.toml's [server] host
+             and default_port, which are in every config version's argv (the rest of site.toml, and its comments,
+             change nothing a sync writes)
   code       the evalkit modules whose rules decide what a sync writes (CODE)
 Studies (explore/) are checked by a sync but are not in the fingerprint: nothing in the database depends on them.
 """
@@ -29,7 +31,7 @@ from pathlib import Path
 
 import yaml
 
-from . import configs, db
+from . import configs, db, paths, site_config
 
 PARTS = ("tasks", "suites", "configs", "models", "harnesses", "machine", "code")
 CODE = ("tasks.py", "catalog.py", "suites.py", "configs.py", "support.py", "structured.py", "harness.py", "db.py")
@@ -62,8 +64,10 @@ def _stat(p) -> list:
 
 
 def _machine(root: Path) -> str:
-    """Path, size and mtime of the files the configs' identities depend on outside the repo. Read from the yamls as
-    they are, unchecked: a broken yaml changes the `configs` part, and the sync then reports it."""
+    """Path, size and mtime of the files the configs' identities depend on outside the repo, and the parsed server
+    host and default port of site.toml.
+    Read from the yamls as they are, unchecked: a broken yaml changes the `configs` part, and the sync then reports
+    it."""
     out = []
     for f in sorted((root / "configs").glob("*.yaml")) + sorted((root / "configs" / "archive").glob("*.yaml")):
         try:
@@ -75,12 +79,14 @@ def _machine(root: Path) -> str:
             ep = configs.expand(ep)
             files = configs.identity_files(ep) + ([ep["binary"]] if ep.get("binary") else [])
             out.append([f.name, [_stat(p) for p in files]])
+    site = site_config.get()
+    out.append([site_config.FILE, site.server_host, site.server_port])
     return db.sha(out)
 
 
 def fingerprint(root: Path) -> dict:
     """{part: hash} of everything a sync reads (see the module docstring)."""
-    code = Path(__file__).resolve().parent
+    code = paths.PACKAGE   # the code that runs, which EVALKIT_ROOT does not move
     return {
         "tasks": _tree(root, "tasks/**/*"),
         "suites": _tree(root, "suites/*.yaml"),

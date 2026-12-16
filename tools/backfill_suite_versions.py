@@ -3,17 +3,12 @@ The question versions are those the run's answers used; tasks without answers in
 was current when the run started (or the first version, for imported runs older than the task port).
 Run: .venv/bin/python tools/backfill_suite_versions.py"""
 import json
-import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "tools"))
-from evalkit import catalog, db  # noqa: E402
-from names_2026_12 import TASKS  # noqa: E402
+from evalkit import catalog, db, paths
+from names_2026_12 import TASKS   # next to this script, which Python puts on sys.path
 
-con = db.connect(ROOT / "data" / "evalkit.sqlite")
-catalog.sync_all(con, ROOT)
+con = db.connect(paths.db_path())
+catalog.sync_all(con, paths.root())
 runs = con.execute("SELECT * FROM run WHERE suite_version_id IS NULL ORDER BY id").fetchall()
 for r in runs:
     spec = json.loads(r["suite_spec"])

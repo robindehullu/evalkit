@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import code_state, configs, db, graders, structured, suites, tasks
+from . import code_state, configs, db, graders, hw, paths, site_config, structured, suites, tasks
 
 
 class Sampler(threading.Thread):
@@ -39,10 +39,7 @@ class Sampler(threading.Thread):
         last = time.time()
         while not self.stop_ev.is_set():
             try:
-                out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,power.draw,temperature.gpu,"
-                                      "utilization.gpu,clocks.sm", "--format=csv,noheader,nounits"],
-                                     capture_output=True, text=True, timeout=5).stdout
-                rows = [[float(x) for x in line.split(",")] for line in out.strip().splitlines()]
+                rows = hw.gpu_sample(timeout=5)
                 now = time.time()
                 mem, power = sum(r[0] for r in rows), sum(r[1] for r in rows)
                 self.vram = max(self.vram or 0, int(mem))
@@ -57,8 +54,7 @@ class Sampler(threading.Thread):
             except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
                 pass
             try:
-                m = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo")}
-                self.ram = max(self.ram or 0, (m["MemTotal"] - m["MemAvailable"]) // 1024)
+                self.ram = max(self.ram or 0, hw.ram_used_mib())
             except (OSError, KeyError, ValueError):
                 pass
             if self.pid:
@@ -116,6 +112,11 @@ class HarnessError(AnswerError):
 
 
 CONTEXT_FULL_TYPES = ("exceed_context_size_error",)   # llama-server's `error.type` for a prompt that does not fit
+
+
+# What a request to a model server can raise and answer_error can classify; an OSError that is none of its cases
+# (FileNotFoundError, PermissionError) is a bug, and answer_error says so with None.
+REQUEST_ERRORS = (AnswerError, OSError, http.client.HTTPException)
 
 
 def answer_error(e: BaseException) -> AnswerError | None:
@@ -184,16 +185,10 @@ class PortBusy(ServerStartError):
 def gpu_processes():
     """(total used MiB, [(pid, type, name, MiB)]) from nvidia-smi, graphics processes included; (None, []) without
     nvidia-smi."""
-    import re
     try:
-        total = int(subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
-                                   capture_output=True, text=True, timeout=15).stdout.split()[0])
-        table = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=15).stdout
+        return hw.gpu_processes(timeout=15)
     except (OSError, subprocess.SubprocessError, ValueError, IndexError):
         return None, []
-    procs = [(int(pid), typ, name.rsplit("/", 1)[-1], int(mib)) for pid, typ, name, mib in
-             re.findall(r"\|\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(C\+G|C|G)\s+(.+?)\s+(\d+)MiB\s*\|", table)]
-    return total, procs
 
 
 FOREIGN_VRAM_WARN = 300   # MiB; headless, only the driver's own ~25 MiB is left outside llama-server
@@ -212,7 +207,7 @@ def foreign_vram():
 
 
 MANAGED = ("llama-server", "command")   # endpoint types evalkit starts and stops itself
-LLAMA_SWAP = os.environ.get("EVALKIT_LLAMA_SWAP", "http://127.0.0.1:8080")
+LLAMA_SWAP = site_config.llama_swap_url()
 
 
 def free_llama_swap(url=LLAMA_SWAP, timeout=180) -> list[str]:
@@ -334,7 +329,8 @@ class Server:
         self.spec, self.ep, self.proc, self.log, self.load_s = spec, spec["endpoint"], None, None, None
         self.logdir, self.datadir, self.keep, self.pid, self.adopted = logdir, Path(logdir).parent, keep, None, False
         if self.ep["type"] in MANAGED:
-            self.base = f"http://127.0.0.1:{self.ep.get('port', 5910)}"
+            site = site_config.get()
+            self.base = f"http://{site.server_host}:{self.ep.get('port', site.server_port)}"
             self.url = self.base + "/v1/chat/completions"
         else:
             self.base = self.ep["url"].rstrip("/").removesuffix("/v1")
@@ -438,7 +434,7 @@ def build_request(tv, spec, params, rep=1, root=None) -> dict:
         body["chat_template_kwargs"] = {**body.get("chat_template_kwargs", {}),
                                         "reasoning_effort": params["reasoning_effort"]}
     # answer-line grammar on tasks that end with ANSWER lines, for configs that can enforce it (structured.py)
-    body.update(structured.for_task(root or Path(__file__).resolve().parents[1], spec, tv))
+    body.update(structured.for_task(root or paths.root(), spec, tv))
     return {k: v for k, v in body.items() if v is not None}
 
 

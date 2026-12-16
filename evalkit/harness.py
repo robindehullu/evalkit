@@ -34,7 +34,7 @@ def _module(root: Path, name: str):
 def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tuple[dict, dict, object]:
     """(request, harness record, failure): failure is the runner.AnswerError of the harness's last request when that
     request failed (the task ended on it), else None."""
-    from .runner import answer_error
+    from .runner import REQUEST_ERRORS, answer_error
     h = tspec["harness"]
     mod = _module(root, h["module"])
     managed = srv.ep["type"] != "openai"
@@ -62,7 +62,7 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tup
         def watched(*args, **kw):
             try:
                 reply = post(*args, **kw)
-            except Exception as e:
+            except REQUEST_ERRORS as e:
                 err = answer_error(e)
                 if err is None:
                     raise

@@ -3,7 +3,8 @@ the history of a few readings. Nothing here is a benchmark rule; it only reads t
 
 Sizes leave this module in GiB (the page shows one unit). The history file keeps its original MiB columns (`mem`,
 `ram`) so an old file stays readable; `History.points` converts them.
-Machine-specific names (hwmon sensors, disk paths) are collected here until site.toml and evalkit/hw.py own them."""
+The machine's own names (hwmon sensors, disks) are in site.toml and the readings come from evalkit/hw.py; this module
+shapes them for the page."""
 import collections
 import glob
 import json
@@ -15,9 +16,9 @@ import time
 import traceback
 from pathlib import Path
 
+from evalkit import hw, site_config
+
 MIB = 1024
-HWMON_CPU, HWMON_SSD, HWMON_RAM = "coretemp", "nvme", "jc42"   # sensor chip names; jc42 = the DDR5 SPD hub
-DISKS = ("/", "/mnt/nvme")
 EXPECTED_ERRORS = (OSError, subprocess.SubprocessError, ValueError)   # a reading that fails is left empty
 
 _cpu_prev = {}
@@ -37,37 +38,18 @@ def cpu_pct(key=False):
 
 
 def temps():
-    """CPU package, hottest NVMe sensor and hottest RAM stick, in °C, from /sys/class/hwmon."""
-    out = {"cpu": None, "ssd": None, "ram": None}
-    for h in Path("/sys/class/hwmon").glob("hwmon*"):
-        try:
-            name = (h / "name").read_text().strip()
-            vals = {}
-            for t in h.glob("temp*_input"):
-                lab = t.with_name(t.name.replace("_input", "_label"))
-                vals[lab.read_text().strip() if lab.exists() else t.name] = int(t.read_text()) / 1000
-        except OSError:
-            continue
-        if name == HWMON_CPU:
-            out["cpu"] = vals.get("Package id 0", max(vals.values(), default=None))
-        elif name == HWMON_SSD and vals:
-            out["ssd"] = max(out["ssd"] or 0, *vals.values())
-        elif name == HWMON_RAM and vals:
-            out["ram"] = max(out["ram"] or 0, *vals.values())
-    return out
+    """CPU package, hottest NVMe sensor and hottest RAM stick, in °C (evalkit/hw.py)."""
+    return hw.temperatures()
 
 
 def gpus():
     keys = ["name", "util", "mem_used", "mem_total", "power", "power_limit", "temp", "clock", "fan"]
     try:
-        q = subprocess.run(["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,power.draw,"
-                            "power.limit,temperature.gpu,clocks.sm,fan.speed", "--format=csv,noheader,nounits"],
-                           capture_output=True, text=True, timeout=5).stdout.strip().splitlines()
+        q = hw.gpu_status(timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         return []
     out = []
-    for line in q:
-        d = dict(zip(keys, [x.strip() for x in line.split(",")]))
+    for d in q:
         for k in keys[1:]:
             try:
                 d[k] = float(d[k])
@@ -80,12 +62,7 @@ def gpus():
 
 
 def meminfo():
-    mem = {}
-    with open("/proc/meminfo") as f:
-        for line in f:
-            k, v = line.split(":")
-            mem[k] = int(v.split()[0]) // MIB   # MiB
-    return mem
+    return hw.meminfo_mib()
 
 
 def evalkit_processes():
@@ -115,7 +92,7 @@ def snapshot(root, light=False):
     if light:
         return out
     out["disks"] = [{"path": p, "used_gib": (u := shutil.disk_usage(p)).used / 2**30, "total_gib": u.total / 2**30}
-                    for p in DISKS if os.path.exists(p)]
+                    for p in site_config.get().disks if os.path.exists(p)]
     out["procs"] = evalkit_processes()
     logs = sorted(glob.glob(str(Path(root) / "data" / "logs" / "queue-item-*.log")), key=os.path.getmtime)
     if logs:

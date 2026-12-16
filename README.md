@@ -51,6 +51,25 @@ Three steps, each explicit:
   `ui`, `grade --dry-run`, `run --dry-run`, `explore --report`/`--dry-run`/`--survey` and the time estimates open the
   database read-only. A dry run while a sync is due says so and shows the numbers as the database has them.
 
+## Site config
+
+`site.toml` at the repo root holds this machine's values, each once: the default port and host of a server evalkit
+starts itself (`[server]`), the llama-swap URL, the dashboard's port and the disks it shows, the `/sys/class/hwmon`
+chip names for the temperatures, and the files with known model hashes (`~/llm/models*.txt`). `evalkit/site_config.py`
+is the only module that reads it; a missing, unknown or mistyped key is an error, never a default. It is tracked in git
+on purpose: a run records only the commit it ran at, so the machine values it used are in that commit, and a run made
+with an edited `site.toml` is recorded as dirty.
+
+- A root made for a test (`EVALKIT_ROOT`) uses its own `site.toml` if it has one, else the checkout's.
+- `[server] host` and `default_port` are part of every config version's argv: changing either makes new config
+  versions, so earlier answers count as out of date. Set `endpoint.port` in a config to keep it independent.
+  `evalkit sync` notices a changed `[server]` section; the other values and comments do not make a sync due.
+- `EVALKIT_LLAMA_SWAP` replaces the llama-swap URL (the tests point it at a dead port).
+- The hardware is read in one place, `evalkit/hw.py`: `nvidia-smi`, `/proc/meminfo` and the hwmon sensors. Nothing else
+  calls them.
+- Where the repo and the code are comes from `evalkit/paths.py`: `EVALKIT_ROOT` for the data and repo files, else the
+  checkout; the checkout is where the code runs from.
+
 ## The dashboard
 
 ```bash

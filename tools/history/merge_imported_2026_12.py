@@ -1,3 +1,7 @@
+# HISTORY, NOT RUNNABLE: written for the database before schema 4. It reads and writes columns that no longer exist
+# (`config_id`, `config.spec`), so it fails on today's database; the documented undo of what it did fails the same way.
+# Kept as the record of how the imported November answers were filed under the configs that reproduce their setup.
+# Do not run it.
 """One-off (2026-12-14): file the imported November answers under the configs that reproduce their setup.
 
 Evidence (checked 2026-12-14): the llama-swap entries in ~/llm/config.yaml are unchanged since the November rounds

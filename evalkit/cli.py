@@ -40,7 +40,7 @@ def all_samples(con):
     return views.valid_answers(con)
 
 
-HELD_RC = 75   # exit code of a queued run that stopped between suites because the queue was put on hold
+from .runqueue import HELD_RC   # noqa: E402  (the exit code of a queued run that stopped because the queue was put on hold)
 
 
 def _queue_on_hold(path):

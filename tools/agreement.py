@@ -2,12 +2,11 @@
 """Compare evalkit's primary grades with the original November grades on the same answers (disagreements listed).
 
 Reads the database read-only through the views (`answer_state`, `v_primary_grade`), so it never migrates it."""
-import os
 import sqlite3
-from pathlib import Path
 
-ROOT = Path(os.environ.get("EVALKIT_ROOT") or Path(__file__).resolve().parent.parent)
-con = sqlite3.connect(f"file:{ROOT / 'data' / 'evalkit.sqlite'}?mode=ro", uri=True)
+from evalkit import paths
+
+con = sqlite3.connect(f"file:{paths.db_path()}?mode=ro", uri=True)
 con.row_factory = sqlite3.Row
 rows = con.execute("""
     SELECT a.sample_id id, a.task_id, a.config cfg, a.rep, legacy.passed legacy,

@@ -1,14 +1,16 @@
 """Which evalkit code produced a result: the git commit, and whether that code had uncommitted changes.
 
-Only the code that can change an answer or a measurement counts (CODE_PATHS). Tasks, suites and configs are not
-in it: they have versions of their own in the database.
+Only the code that can change an answer or a measurement counts (CODE_PATHS), site.toml included: it holds the
+port, the host and the model lists a run used. Tasks, suites and configs are not in it: they have versions of their
+own in the database.
 """
 import hashlib
 import subprocess
 from pathlib import Path
 
-CODE_PATHS = ("evalkit", "harnesses", "servers", "pyproject.toml", "uv.lock")
 from .paths import CHECKOUT   # the code that runs, wherever EVALKIT_ROOT puts the data
+
+CODE_PATHS = ("evalkit", "harnesses", "servers", "pyproject.toml", "uv.lock", "site.toml")
 
 
 def _git(root: Path, *args) -> subprocess.CompletedProcess:

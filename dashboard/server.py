@@ -1,6 +1,6 @@
 """evalkit dashboard: a web view of data/evalkit.sqlite plus live machine state and the run queue.
 
-  .venv/bin/python dashboard/server.py [--port 8002]
+  .venv/bin/python dashboard/server.py [--port N]          (N: site.toml [dashboard] port, 8002 on this machine)
   laptop: ssh -L 8002:127.0.0.1:8002 desktop, then open http://127.0.0.1:8002
 
 Only the Python standard library; the database is opened read-only. Listens on 127.0.0.1 only and answers only
@@ -26,14 +26,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))   # the evalkit package of this checkout
+# `python dashboard/server.py` has to find this checkout's evalkit before it can ask evalkit.paths where the checkout is
+# (the editable install may point at another checkout). This is the one line that does it.
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from evalkit import paths  # noqa: E402
 
 ROOT = paths.root()
 DB = paths.db_path()
 METRICS = ROOT / "data" / "dashboard-metrics.jsonl"
-STATIC = HERE / "static"
+STATIC = paths.CHECKOUT / "dashboard" / "static"
 
 import machine as host  # noqa: E402  (this machine: GPU, CPU, memory, disks)
 import queue_api  # noqa: E402  (run management)
@@ -41,6 +42,7 @@ from errors import BadRequest, HttpError, NotFound, is_busy  # noqa: E402
 from evalkit import combined  # noqa: E402  (the combined board, the list of suites)
 from evalkit import estimate as est  # noqa: E402  (time estimates)
 from evalkit import graders  # noqa: E402  (what waits for the judge)
+from evalkit import site_config  # noqa: E402  (this machine's values: the default port)
 from evalkit import views  # noqa: E402
 
 HISTORY = None   # host.History, set when the server starts: the machine readings of the last 7 days
@@ -385,7 +387,7 @@ class H(BaseHTTPRequestHandler):
             with reading():
                 return 200, json.dumps(ROUTES[path](parse_qs(u.query, keep_blank_values=True)), default=str).encode(), "application/json"
         if path in ("/", "/index.html"):
-            return 200, (HERE / "index.html").read_bytes(), STATIC_TYPES[".html"]
+            return 200, (paths.CHECKOUT / "dashboard" / "index.html").read_bytes(), STATIC_TYPES[".html"]
         if path in ("/favicon.svg", "/favicon.ico"):   # browsers ask for /favicon.ico on their own
             return (200, *static_file("favicon.svg"))
         if path.startswith("/static/"):
@@ -430,7 +432,7 @@ def make_server(port):
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
-    p.add_argument("--port", type=int, default=8002)
+    p.add_argument("--port", type=int, default=site_config.get().dashboard_port)
     a = p.parse_args()
     HISTORY = host.History(METRICS)
     HISTORY.load()

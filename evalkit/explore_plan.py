@@ -5,7 +5,7 @@ what each option does, what it trades and when it can matter at all is in explor
 start the planner:
 
   1. surveys each group's base setup without loading it: `llama-fit-params --fit-print on` estimates the GPU memory
-     for weights, KV cache and compute with every layer on the GPU, nvidia-smi gives the card, /proc/meminfo the RAM.
+     for weights, KV cache and compute with every layer on the GPU, evalkit/hw.py gives the card and the RAM.
      From that: how much of the model will run from RAM (spill), how big the experts, KV cache and side table are;
   2. keeps the options whose `when` holds for those facts, sizes their levels from the facts (a cache as big as the
      spill, a context that removes it), and records why for every option it keeps or skips;
@@ -44,7 +44,7 @@ from pathlib import Path
 
 import yaml
 
-from . import server_args, specs
+from . import hw, server_args, specs
 
 
 def is_planned(study: dict) -> bool:
@@ -125,28 +125,14 @@ def fit_estimate(binary: str, model: str, args: list, extra=()) -> dict | None:
 
 
 def _gpu():
-    total = int(subprocess.run(["nvidia-smi", "--query-gpu=memory.total", "--format=csv,noheader,nounits"],
-                               capture_output=True, text=True, timeout=30).stdout.split()[0])
+    total = hw.gpu_memory_total(timeout=30)
     other, servers = 0, 0
-    apps = subprocess.run(["nvidia-smi", "--query-compute-apps=process_name,used_memory", "--format=csv,noheader,nounits"],
-                          capture_output=True, text=True, timeout=30).stdout
-    for line in apps.splitlines():
-        if "," not in line:
-            continue
-        name, mib = line.rsplit(",", 1)
+    for name, mib in hw.gpu_compute_apps(timeout=30):
         if "llama-server" in name:   # a model server: stopped before the candidates start
-            servers += int(mib)
+            servers += mib
         else:
-            other += int(mib)
+            other += mib
     return total, other, servers
-
-
-def _meminfo():
-    m = {}
-    for line in Path("/proc/meminfo").read_text().splitlines():
-        k, v = line.split(":", 1)
-        m[k] = int(v.split()[0]) // 1024
-    return m
 
 
 def survey(study: dict, cfgs: dict, root: Path) -> dict:
@@ -155,7 +141,7 @@ def survey(study: dict, cfgs: dict, root: Path) -> dict:
     cat = catalogue(root)
     sv = cat.get("survey") or {}
     total, other, servers = _gpu()
-    mem = _meminfo()
+    mem = hw.meminfo_mib()
     facts = {}
     for group in study["groups"]:
         cfg = explore.group_base(study, cfgs, group)

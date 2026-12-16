@@ -2,16 +2,13 @@
 Run from the repo root on the desktop: .venv/bin/python tools/rename_2026_12.py [--apply]. Without --apply: dry run."""
 import subprocess
 import sys
-from pathlib import Path
 
 import yaml
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from evalkit import db, suites, tasks  # noqa: E402
-from names_2026_12 import CONFIGS, GRADERS, SET_LABEL, SUITES, TASKS  # noqa: E402
+from evalkit import db, paths, suites, tasks
+from names_2026_12 import CONFIGS, GRADERS, SET_LABEL, SUITES, TASKS   # next to this script, on sys.path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = paths.root()
 APPLY = "--apply" in sys.argv
 OLD_LABELS = {"round1", "perf", "reasoning", "coding", "writing", "knowledge", "honesty", "instructions", "vision"}
 
@@ -70,7 +67,7 @@ def main():
         print("dry run; pass --apply")
         return
     # database: names only; samples, grades and versions are untouched
-    con = db.connect(ROOT / "data" / "evalkit.sqlite")
+    con = db.connect(paths.db_path())
     for old, (new, _) in CONFIGS.items():
         con.execute("UPDATE config SET name=? WHERE name=?", (new, old))
     for old, (new, _) in SUITES.items():

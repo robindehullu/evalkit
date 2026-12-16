@@ -159,7 +159,7 @@ def test_other_errors_in_a_condition_are_not_swallowed(tmp_path):
 def test_a_survey_returns_exactly_the_facts_the_conditions_may_use(tmp_path, monkeypatch):
     est = {"gpu_model": 100, "gpu_ctx": 10, "gpu_compute": 5, "host_model": 0, "host_ctx": 0, "host_compute": 0}
     monkeypatch.setattr(explore_plan, "_gpu", lambda: (24000, 0, 0))
-    monkeypatch.setattr(explore_plan, "_meminfo", lambda: {"MemTotal": 64000, "MemAvailable": 40000})
+    monkeypatch.setattr(explore_plan.hw, "meminfo_mib", lambda: {"MemTotal": 64000, "MemAvailable": 40000})
     monkeypatch.setattr(explore_plan, "fit_estimate", lambda *a, **k: est)
     (tmp_path / "explore" / "options").mkdir(parents=True)
     (tmp_path / "explore" / "options" / "llama-server.yaml").write_text(yaml.safe_dump({"options": {}}))
