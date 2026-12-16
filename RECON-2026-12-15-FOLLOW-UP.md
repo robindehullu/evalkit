@@ -196,7 +196,8 @@ lists (§3), and the planner swallowing typos (§2).
 
 ### 4.7 Site config and one hardware module
 
-**Status: not started.** Cause 1.
+**Status: done on `wave3-integration`** (§8, wave 3). Left: `/proc/stat` and `/proc/<pid>/status` readers, and a few
+values outside evalkit (datasette's port, `servers/flung_server.py`, the harnesses' defaults). Cause 1.
 
 - `evalkit/paths.py` is the only place that finds the repo root, honouring `EVALKIT_ROOT`. Today `report.py`,
   `runqueue.py`, `estimate.py` and `dashboard/server.py` still use `__file__` (read, #12).
@@ -258,8 +259,8 @@ Bugs that fall outside the changes above can be fixed on their own. Each fix sta
 | 9 | fixed on `wave2b-integration` ✔ | A deleted config yaml or suite file retires it at sync; restoring the file brings it back. |
 | 10 | fixed on `wave2b-integration` ✔ | Config identity is name + setup; migration step 6 re-keyed the 28 versions in place. |
 | 11 | fixed on `wave1-integration` ✔ | Lint rejects a `contains` grader that lists nothing. Grading-time validation comes with 4.4's sync. |
-| 12 | open (read) | 4.7. |
-| 13–17 | not rechecked | #15 (tools using pre-schema-4 columns): move them to `tools/history/` and mark them as not runnable. |
+| 12 | fixed on `wave3-integration` ✔ | `build_request` takes the root from `paths.root()`; the test fails on the old line. |
+| 13–17 | not rechecked | #15 done on `wave3-integration`: `tools/port_hard_coding.py` and `tools/merge_imported_2026_12.py` are in `tools/history/`, marked not runnable; `tools/history/invalidate_missing_sampling.py` and `data/peek.py` have the same problem. |
 
 ---
 
@@ -273,7 +274,7 @@ wave write the same files. A wave starts from the previous wave's integration br
 | 1 | 4.2 + 4.1 ledger with #7, #8 (Opus) · 4.9 tests (Sonnet) · 4.6 specs with #6, #11 (Sonnet) | **done**, on `wave1-integration` |
 | 2 | 4.4 lifecycle (Opus) · 4.8 dashboard (Sonnet) | **done**, deployed to `master` 2026-12-16 |
 | 2b | 4.3 configs, suites, provenance (Opus) · 4.3 graders, judges, `grade_override` (Opus) · dashboard rules into `evalkit/views.py` (Sonnet) | **done**, deployed to `master` 2026-12-16 |
-| 3 | 4.7 paths and hardware, #15 tools (Sonnet) · `golden` → `answer`/`reference` through the graders, all 57 task versions unchanged (Opus) | **running**, from `master` at the wave 3 base commit |
+| 3 | 4.7 paths and hardware, #15 tools (Sonnet) · `golden` → `expected`/`reference` through the graders, all 57 task versions unchanged (Opus) | **done**, on `wave3-integration` |
 | 3b | the variant-name pair onto one owner · Usage shows one judge line (Sonnet) | after wave 3 |
 | 4 | 4.5 the queue owns the GPU (Opus) | after wave 3 |
 
@@ -460,12 +461,12 @@ Against the backup: row counts equal except `grade` (+1040) ✔, the 1,445 prima
 136 out of date ✔. 676 tests pass on `master` ✔, lint clean ✔. The judge skill is installed from `judging/SKILL.md` ✔.
 The worker and the dashboard were not running; whatever starts next runs this code. Not checked: the pages in a browser.
 
-### Wave 3 (running, from `master`)
+### Wave 3 (done, `wave3-integration`, from `master` at `b054485`)
 
 | Session | Model | Files it owns |
 |---|---|---|
 | paths-hw: 4.7 paths, `site.toml`, `evalkit/hw.py`, #12, #15, `harness.py`'s catch | Sonnet | new `evalkit/hw.py`, the module that reads `site.toml`, `site.toml`; `evalkit/{paths,runner,configs,explore,explore_plan,runqueue,report,estimate,sync,code_state,harness}.py`; in `cli.py` only the root and `HELD_RC`; `dashboard/{server,machine,queue_api}.py`; `tools/` (not `tools/history/` beyond the two moved files); README's new site section, DESIGN.md; new `tests/test_site_*`, `tests/test_hw_*` |
-| answer-reference: `golden` → `answer` / `reference` (§4.6, §5 "the meaning of `golden`") | Opus | `evalkit/{tasks,specs,lint,structured,db,migrations,views}.py`, `evalkit/graders/`, `judging/` (templates only, not RULES.md), every `tasks/*/task.yaml`, SCHEMA.md, NAMING.md, CLAUDE.md's task.yaml lines, README's task.yaml section; new `tests/test_answer_reference_*` |
+| answer-reference: `golden` → `expected` / `reference` (§4.6, §5 "the meaning of `golden`") | Opus | `evalkit/{tasks,specs,lint,structured,db,migrations,views}.py`, `evalkit/graders/`, `judging/` (templates only, not RULES.md), every `tasks/*/task.yaml`, SCHEMA.md, NAMING.md, CLAUDE.md's task.yaml lines, README's task.yaml section; new `tests/test_answer_reference_*` |
 
 **Decided.** The split goes through to the graders: a grader receives the exact `answer` or the judge's `reference`
 by name, not one `golden` argument whose meaning depends on the grader. Grader versions may change; `evalkit grade`
@@ -476,3 +477,61 @@ what the model receives nor the answer key, so the version hash maps `answer`/`r
 rows stay unchanged (same argv, same captured values). The 2b "Left open" items `configs.display_name` /
 `views.variant_sql` and Usage's three judge lines go to wave 3b, because they cross files both wave 3 sessions own.
 `runqueue._stop_kept`'s catch waits for 4.5.
+
+**Names.** The answer-reference session chose `expected` over `answer` (approved): in the Words table "answer" is a
+model reply (`fact_answer`, `answer_format`, exact's details), so a column `task_version.answer` would mean the opposite.
+
+**Branches.** paths-hw `claude/wave3-paths-hw-182a7e` (`1f3713c`, `7075dea`, `bffc32c`, `44cf53b`, review fix
+`df65cb8`); answer-reference `claude/wave3-answer-reference-f6eb02` (`d54f54e`, `ee14f42`: fixtures in four test files
+it didn't own, approved after the fact).
+
+**What changed.** `evalkit/paths.py` is the only place that finds the root and the running checkout (the dashboard's
+start-up `sys.path` line is the one other `__file__`); #12: `build_request` honours `EVALKIT_ROOT`. A tracked `site.toml`
+holds the default port and host, the llama-swap URL (`EVALKIT_LLAMA_SWAP` still replaces it), the dashboard port and
+disks, the hwmon chips and the model hash lists; `evalkit/site_config.py` is its only, strict reader (`SiteError`).
+`evalkit/hw.py` is the only caller of `nvidia-smi` and reader of `/proc/meminfo` and `/sys/class/hwmon`; source-scan tests
+hold all three. `HELD_RC` is `runqueue.HELD_RC`. The sync fingerprint covers site.toml's `[server]` values only;
+`code_state.CODE_PATHS` lists site.toml, so a run with an uncommitted edit is dirty. `harness.run`'s `watched` catches
+`runner.REQUEST_ERRORS`. task.yaml's `golden` is `expected` (or `expected_script`; exact, numeric) or `reference` (the
+judge); `graders.TASK_KEYS` says which grader reads which and `specs.check_task` holds every task to it (exact and
+numeric need `expected`, `reference` must be text, `golden` is refused). Step 8 adds `task_version.expected` and
+`.reference`, filled from `golden` by what the version's graders read it as (`migrations.GOLDEN_READ_AS`, frozen);
+`golden` stays, no longer read, NULL in new versions. The version hash reads the new keys as `golden` (`tasks.HASHED_AS`).
+Graders get `expected` / `reference` by name; the judge's unused `reference: true|false` option is gone.
+
+**Review.** One independent reviewer per branch, on copies of the live database, old code against new.
+- paths-hw: 15 config versions and the environment identical, a sync on the new code writes no config or environment
+  row, 36 dry runs and 20 reports identical, `REQUEST_ERRORS` checked over 18 exception types, nothing new reaches the
+  machine from tests ✔. Found: any byte of site.toml (a comment, the dashboard port) made a sync due and failed every
+  queued run with SyncDue. Fixed in `df65cb8` (test fails without it).
+- answer-reference: all 57 task versions identical; 1040 regraded grades with 0 differences in score or passed;
+  `fact_answer`, `fact_grade`, `leaderboard`, `to_run`, `config_task_na` row for row and every report identical; 1596
+  request bodies (380 with a grammar) and every judge input byte-identical; step 8 idempotent and recovers from a
+  half-run; master's code refuses the schema-8 database for `grade` and `sync` ✔. Found nothing to fix; it named two
+  version changes (below).
+
+**Grader and judge versions.** Every automatic grader that took the unused 4th argument has a new version (exact,
+check, harness_cases, python_tests, regex), so `evalkit grade` writes 1040 grades, all with the same score and passed.
+`judge_cc` and `judge_api` versions change for all 3 judge specs because `judge.inputs`'s code changed; what the judge is
+shown is byte-identical. No `judge_cc` or `judge_api` grade exists yet, so nothing goes out of date; anything judged on
+`master` before this deploys would.
+
+**Integration** (`9046f6c`, `544822a` merges, no conflicts; the README sections merged on their own): CLAUDE.md owner rows
+for `paths.py`, `site.toml`/`site_config.py`, `hw.py` and `graders.TASK_KEYS`; DESIGN.md's two "golden" lines; the
+`db.py` schema comment; paths to the moved tools in README, SCHEMA, `models.yaml`, `migrations.py`, a test docstring.
+**763 fast and 4 slow tests pass ✔, lint clean ✔.** On a copy of the live database, the merged code: step 8 (2 columns,
+17 `expected`, 5 `reference`), `sync` (tasks, models, machine, code changed; 51 tasks current, no new task version), `grade`
+1040; a second migrate, sync and grade do nothing ✔. Against master on its own copy: task versions (id, hash, current),
+config versions (28), environment (6), answers (1736) equal, grades +1040; `fact_answer`, `leaderboard`, `to_run` and the
+reports of all 23 suites identical ✔; `judge status` 14 never judged, 136 out of date ✔. Not run: the pages in a browser.
+
+**To deploy** (WORKING.md §7, with the user's go-ahead, queue idle): back up; merge `wave3-integration` into `master`;
+`evalkit migrate` (step 8), `evalkit sync`, `evalkit grade` once; restart the worker and the dashboard. A worker on older
+code refuses the schema-8 database. `site.toml` must stay in the checkout: `runner` fails at import without it.
+
+**Left open:** `tasks._hashed_spec` hashes `reference` as itself only beside `expected`, as `golden` beside
+`expected_script` (no collision; uneven); `cuda_driver` is always None (driver 620's banner doesn't match the pattern;
+fixing it changes environment rows); `test_runqueue_*` stall when two full test runs share the machine; the
+`/proc/stat` and `/proc/<pid>/status` readers; datasette's port and `servers/flung_server.py`'s 5910; `runqueue.ROOT` is
+read at import, now also when `cli` is imported; `tools/history/invalidate_missing_sampling.py` and `data/peek.py`
+(#15). Wave 3b: `configs.display_name` / `views.variant_sql`, Usage's three judge lines.
