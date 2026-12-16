@@ -5,7 +5,7 @@ labels:
 answer_format: answer_line
 prompt: 'What number is written in this image? Answer with the digits only.'
 image: image.png
-golden: '48270'
+expected: '48270'
 grader:
   type: exact
   field: answer

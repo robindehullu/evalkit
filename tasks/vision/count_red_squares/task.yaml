@@ -5,7 +5,7 @@ labels:
 answer_format: answer_line
 prompt: 'This image is a 5 by 5 grid of coloured squares. How many squares are red?'
 image: image.png
-golden: 13
+expected: 13
 grader:
   type: exact
   field: answer

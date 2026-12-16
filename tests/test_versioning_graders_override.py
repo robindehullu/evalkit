@@ -26,12 +26,13 @@ def test_step_7_adds_the_table_to_a_database_at_the_version_before(tmp_path, mon
     path = tmp_path / "e.sqlite"
     con = db.open_raw(path)
     with monkeypatch.context() as m:   # the code before step 7
-        m.delitem(migrations.STEPS, 7)
+        for v in [v for v in migrations.STEPS if v >= 7]:
+            m.delitem(migrations.STEPS, v)
         m.setattr(migrations, "LATEST", max(migrations.STEPS))
         migrations.migrate(con, log=lambda *a: None)
     assert not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'grade_override'").fetchone()
     done = migrations.migrate(con, log=lambda *a: None)
-    assert done == [(7, {"tables added": 1})] and db.schema_version(con) == 7
+    assert done[0] == (7, {"tables added": 1}) and db.schema_version(con) == migrations.LATEST
     assert migrations.migrate(con, log=lambda *a: None) == []   # nothing left to do
     con.close()
 
@@ -47,11 +48,11 @@ def test_a_correction_changes_what_counts_and_keeps_the_grade(history):
     _, con = history
     before = grades(con)
     assert primary(con, 5) == ("exact", 1.0, 1, 0)
-    graders.override(con, 5, 0.0, None, "the golden answer was wrong for this rep", "robin")
+    graders.override(con, 5, 0.0, None, "the expected answer was wrong for this rep", "robin")
     assert grades(con) == before                                     # the grade itself is never changed
     assert primary(con, 5) == ("exact", 0.0, 0, 1)
     fg = con.execute("SELECT score, passed, override_reason FROM fact_grade WHERE sample_id = 5").fetchone()
-    assert tuple(fg) == (0.0, 0, "the golden answer was wrong for this rep")
+    assert tuple(fg) == (0.0, 0, "the expected answer was wrong for this rep")
     assert con.execute("SELECT score FROM fact_answer WHERE sample_id = 5").fetchone()[0] == 0.0
     graders.override(con, 5, 1.0, None, "no, it was right", "robin")   # the latest correction counts
     assert primary(con, 5) == ("exact", 1.0, 1, 1)
@@ -109,7 +110,7 @@ def test_regrade_never_overrides_a_persons_correction(history):
     """The review's repro: a person corrects a grade, then a regrade with the same raw result put the score back."""
     _, con = history
     graders.grade_sample(con, 5)
-    graders.override(con, 5, 0.0, None, "the golden answer was wrong", "robin")
+    graders.override(con, 5, 0.0, None, "the expected answer was wrong", "robin")
     assert graders.regrade(con, [5], "exact", "python upgrade", "robin") == (0, 0, 1, 0)   # same as the raw grade
     assert primary(con, 5) == ("exact", 0.0, 0, 1)
     ver = graders.version_of("exact", {"type": "exact"})
@@ -237,18 +238,18 @@ def test_one_rule_for_what_waits_for_the_judge(history, capsys):
 def test_a_correction_moves_to_a_new_version_only_when_the_result_is_the_same(history):
     _, con = history
     graders.grade_sample(con, 5)
-    graders.override(con, 5, 0.0, None, "the golden answer was wrong", "robin")
+    graders.override(con, 5, 0.0, None, "the expected answer was wrong", "robin")
     raw = graders.raw(con, con.execute("SELECT id FROM v_grade_latest WHERE sample_id = 5 AND grader = 'exact'")
                       .fetchone()[0])
     graders._insert(con, 5, "exact", "exact@11111111", *raw)            # the grader re-versioned, same result
     assert primary(con, 5) == ("exact", 0.0, 0, 1)                       # the correction came along
     o = con.execute("SELECT reason, made_by, carried_from FROM grade_override ORDER BY id DESC").fetchone()
-    assert (o[0], o[1], o[2]) == ("the golden answer was wrong", "robin", 1)
+    assert (o[0], o[1], o[2]) == ("the expected answer was wrong", "robin", 1)
     assert graders.stranded_corrections(con) == []
     graders._insert(con, 5, "exact", "exact@22222222", 1.0, True, {"other": "details"})   # a different result
     assert primary(con, 5) == ("exact", 1.0, 1, 0)
     assert [(r["sample_id"], r["grader"], r["reason"]) for r in graders.stranded_corrections(con)] == \
-        [(5, "exact", "the golden answer was wrong")]
+        [(5, "exact", "the expected answer was wrong")]
 
 
 def test_a_correction_of_an_old_judge_grade_is_listed_once_judged_again(history, capsys):

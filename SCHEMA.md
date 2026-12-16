@@ -41,7 +41,7 @@ erDiagram
 | `dim_model` | model | family, developer (+ country), architecture, total/active params, context, modalities, license |
 | `dim_config` | config (one per `configs/<name>.yaml`) | current version (else its newest), number of versions, display label (its model variant), status (preferred / archived / test / active) and its note, `retired` (its yaml is gone), the current version's model, quant, variant, engine + build, context, and what it can take (`vision`, `support_context`, from `config_support`) |
 | `dim_config_version` | one exact setup of a config (v1, v2 ...) | config, version, is_current, `config_retired`, model, quant, variant, engine + build, context, sampling, argv, `provenance` and `imported` (provenance is not `native`) |
-| `dim_task` / `dim_task_version` | question / one version of it | category, title, old name (`aka`), prompt, reference answer, grader spec, harness; what it needs (`needs_vision`, `needs_context` in tokens, `long_context`) and `gradable` (a grader that grades) |
+| `dim_task` / `dim_task_version` | question / one version of it | category, title, old name (`aka`), prompt, the answer key (`expected`, `reference`, and `golden` as stored before schema 8), grader spec, harness; what it needs (`needs_vision`, `needs_context` in tokens, `long_context`) and `gradable` (a grader that grades) |
 | `dim_suite_version` | exact question set | suite, version, description, reps, generation params, number of questions |
 | `dim_collection` | collection member | collection, position, member suite and its current version |
 | `dim_scope_member` | member of a scope | a scope is a suite (its own only member) or a collection (its member suites, in order); kind, position, suite, its current version. A retired suite is no scope |
@@ -92,7 +92,7 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `grade` | every grade (automatic, judge, human, imported original): `grader` is the grader name (`exact`, ..., `judge_api`, `judge_cc`; `judge` for judgements from before those two), `grader_version` its version (`<grader>@<hash8>`, NAMING.md; older forms on older grades), score, passed, details, and for a judge its model, raw reply, tokens and cost. Unique per answer, grader and version. Never changed: a correction goes into `grade_override` |
 | `grade_override` | a correction of one grade (`grade_id`): the corrected `score`, `passed` and `details` (NULL when none were given), the `reason`, who made it (`made_by`: a user name, or `claude-code:<model>` for `judge import --fix`) and when (`created_at`). The views read the latest correction of a grade instead of the grade. Written by `evalkit override`, `evalkit regrade` and `evalkit judge import --fix`; `carried_from` names the correction of the replaced grade when a new grade gave the same result and took it over (`graders._insert`). Grades corrected before this table have a `+fix…` or `+r…` version suffix |
 | `run` | one `evalkit run` of one plain suite (or an import): suite, `suite_version_id`, `collection` (when started through one), config, environment, argv, git commit; `evalkit_dirty` 1 when evalkit's code had uncommitted changes (NULL: not recorded, before 2026-12-15) and `evalkit_diff_sha`, a hash of those changes (`evalkit/code_state.py`) |
-| `task_version` | a question's full content at one version (all files, prompt, reference answer); hash = content without names |
+| `task_version` | a question's full content at one version (all files, prompt, answer key); hash = content without names. The answer key: `expected` (JSON: what an automatic grader compares an answer against, task.yaml `expected` or what `expected_script` printed) and `reference` (JSON text: the prose the judge is shown, task.yaml `reference`); NULL when the task has none. `golden` is the one key both were before schema 8, kept as stored and no longer read; versions made since leave it NULL |
 | `task`, `category`, `task_label` | the question, its category and labels (current names) |
 | `suite`, `suite_version`, `suite_version_task` | a suite (`kind` suite or collection; `retired` 1 when its file is gone: no current version, no members), each exact set of question versions + params it has had, and the link to those questions |
 | `suite_member` | the member suites of each collection, in order |
@@ -140,6 +140,11 @@ Exploration studies (`evalkit/explore.py`) have tables of their own, outside the
   scope (`dim_scope_member`), and is not run; a collection loses its members. Rows are never deleted: restoring the
   file and syncing clears `retired` (a config's only once its yaml resolves) and leaves everything as it was. A
   renamed config yaml is a new config; the old name is retired with its answers.
+- Answer key: until schema 8 a task had one key, `golden`, that exact and numeric compared answers with and the judge
+  showed as its reference. `migrations._expected_reference` (step 8) added `task_version.expected` and
+  `task_version.reference` and filled them from `golden` by what the version's graders read it as (exact, numeric:
+  `expected`; judge: `reference`; both when its graders did both). Task versions keep their ids and hashes: the hash
+  reads `expected` and `reference` as `golden` (`tasks.HASHED_AS`).
 - Answer states: until schema 5 a replaced answer had status `superseded` (the replacing answer named in the text
   of `sample.error`), a set-aside one status `invalid` (its reason in that text), and errors only text.
   `migrations.migrate_answer_state` (step 5) moved them into `superseded_by` + `superseded_note` (the text, kept), `invalid_code` +

@@ -3,7 +3,7 @@
 import json
 
 
-def harness_cases(sample, tv, gspec, golden):
+def harness_cases(sample, tv, gspec):
     rec = json.loads(sample["extra"] or "{}").get("harness_record") or {}
     res = rec.get("results") or []
     info = {"stop": rec.get("stop"), "refused": rec.get("refused") or None, "turns": rec.get("turns")}

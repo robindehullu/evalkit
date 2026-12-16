@@ -40,7 +40,8 @@ def task_root(tmp_path, tasks_by_id):
     for tid, prompt in tasks_by_id.items():
         folder = tmp_path / "tasks" / tid.replace(".", "_")
         folder.mkdir(parents=True)
-        (folder / "task.yaml").write_text(yaml.safe_dump({"id": tid, "prompt": prompt, "grader": {"type": "exact"}}))
+        (folder / "task.yaml").write_text(yaml.safe_dump({"id": tid, "prompt": prompt, "grader": {"type": "exact"},
+                                                     "expected": 1}))
     return tmp_path
 
 

@@ -236,7 +236,7 @@ GRADERS = {
                          "per_test_s": Num(min=0, min_open=True), "mem_mb": Int(min=1)}),
     "check": Obj({"type": Any(), "file": Str(), "field": FIELD}),
     "harness_cases": Obj({"type": Any()}),
-    "judge": Obj({"type": Any(), "rubric": Str(), "reference": Bool(), "show_reasoning": Bool()}),
+    "judge": Obj({"type": Any(), "rubric": Str(), "show_reasoning": Bool()}),
     "human": Obj({"type": Any()}),
     "none": Obj({"type": Any()}),
     "original_grade": Obj({"type": Any()}),
@@ -268,17 +268,46 @@ def check_graders(spec, where="grader") -> list[str]:
 TASK = Obj({
     "id": Str(), "title": Str(), "labels": List(Str()), "difficulty": Str(), "description": Str(), "aka": Str(),
     "prompt": Str(), "prompt_file": Str(), "system": Str(), "answer_format": Enum("answer_line"),
-    "golden": Any(), "golden_script": Str(),
+    "expected": Any(), "expected_script": Str(), "reference": Str(),
     "image": Str(), "limits": Obj({"max_tokens": Int(min=1), "timeout_s": Num(min=0, min_open=True)}),
     "harness": Obj({"module": Str(), "task": Str(), "files": List(Str())}, required=("module", "task")),
     "grader": Any(),
-}, required=("id", "grader"), extra_check=_all(_one_of("prompt", "prompt_file"), _one_of("golden", "golden_script", required=False)))
+}, required=("id", "grader"), extra_check=_all(_one_of("prompt", "prompt_file"),
+                                               _one_of("expected", "expected_script", required=False)))
+GOLDEN = ("golden", "golden_script")   # the one answer key of task.yaml before `expected` and `reference`
+
+
+def _answer_key(spec: dict, where: str) -> list[str]:
+    """The answer key goes with the graders that read it (graders.TASK_KEYS): `expected` (or `expected_script`) with
+    exact and numeric, which need it; `reference` with the judge, which shows it when it is there."""
+    from .graders import TASK_KEYS
+    g = spec["grader"] if isinstance(spec["grader"], list) else [spec["grader"]]
+    types = [x["type"] for x in g if isinstance(x, dict) and x.get("type") in GRADERS]
+    reads = {TASK_KEYS[t][0] for t in types if t in TASK_KEYS}
+    errs = []
+    given_keys = {"expected": "expected" in spec or "expected_script" in spec, "reference": "reference" in spec}
+    for key, given in given_keys.items():
+        users = [t for t, (k, _) in TASK_KEYS.items() if k == key]
+        if given and key not in reads:
+            errs.append(f"{where}: `{key}` is read only by the {' and '.join(users)} grader"
+                        f"{'s' if len(users) > 1 else ''}, and this task has none")
+        need = [t for t in types if TASK_KEYS.get(t) == (key, True)]
+        if need and not given:
+            errs.append(f"{where}: the {need[0]} grader needs `{key}`" +
+                        (" (or `expected_script`)" if key == "expected" else ""))
+    return errs
 
 
 def check_task(spec, where="task") -> list[str]:
-    errs = run(TASK, spec, where)
+    errs = []
+    if isinstance(spec, dict) and any(k in spec for k in GOLDEN):
+        errs.append(f"{where}: `golden` is gone: write what exact or numeric compares against as `expected` (or"
+                    f" `expected_script`), and the prose the judge is shown as `reference`")
+        spec = {k: v for k, v in spec.items() if k not in GOLDEN}
+    errs += run(TASK, spec, where)
     if isinstance(spec, dict) and "grader" in spec:
-        errs += check_graders(spec["grader"], f"{where}.grader")
+        grader_errs = check_graders(spec["grader"], f"{where}.grader")
+        errs += grader_errs or _answer_key(spec, where)
     return errs
 
 

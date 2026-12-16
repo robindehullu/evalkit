@@ -6,7 +6,7 @@ answer_format: answer_line
 prompt: 'This image is a 5 by 5 grid of coloured squares. What colour is the square in row 2, column 4, counting
   rows from the top and columns from the left, both starting at 1? Answer with one colour word.'
 image: image.png
-golden: green
+expected: green
 grader:
   type: exact
   field: answer

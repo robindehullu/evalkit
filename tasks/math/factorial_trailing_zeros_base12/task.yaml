@@ -4,7 +4,7 @@ labels:
 - math
 answer_format: answer_line
 prompt: 'How many trailing zeros does 1000! have when written in base 12?'
-golden: 497
+expected: 497
 grader:
   type: exact
   field: answer

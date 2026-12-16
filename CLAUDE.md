@@ -98,8 +98,8 @@ copy.
 
 - Changing what the model receives, the answer key or any other file in a task folder makes a new task version, and
   editing a config's setup makes a new config version. Earlier answers then count as out of date and get run again. Say so before you make such an edit.
-- Keep one task.yaml style: `answer_format` plus `golden` (or `golden_script`), with the grader in `grader:`. Don't
-  write the answer instructions into the prompt.
+- Keep one task.yaml style: `answer_format` plus `expected` (or `expected_script`) for exact and numeric, or
+  `reference` for the judge, with the grader in `grader:`. Don't write the answer instructions into the prompt.
 - Each question exists once. To use a question in another suite or with other settings, list the existing task in
   that suite. Never copy a task or its prompt into a new task. `evalkit lint` fails on a repeated question.
 - Suites list task ids under `tasks:` (no label selection). Labels are topic words and never name a suite. A task
@@ -113,6 +113,8 @@ Use these words in code, the UI and the docs. Database names stay as they are.
 |---|---|---|
 | task | one thing asked, with its grader | item, benchmark item |
 | answer | one model reply (stored in table `sample`) | sample (in the UI and docs) |
+| expected | what an automatic grader compares an answer against (task.yaml `expected`) | golden |
+| reference | prose the judge is shown beside the rubric (task.yaml `reference`) | golden |
 | config | one `configs/<name>.yaml`: a named way to run a model | setup |
 | config version | one exact resolved setup of a config | config (when you mean the version) |
 | model variant | a config's `label`, the name the leaderboards show | top config, label (in the UI) |

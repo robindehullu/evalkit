@@ -4,7 +4,7 @@ labels:
 - math
 answer_format: answer_line
 prompt: 'How many distinct arrangements of the letters of BANANA have no two A''s next to each other?'
-golden: 12
+expected: 12
 grader:
   type: exact
   field: answer

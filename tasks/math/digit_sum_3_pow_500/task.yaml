@@ -4,7 +4,7 @@ labels:
 - math
 answer_format: answer_line
 prompt: 'What is the sum of the decimal digits of 3^500?'
-golden: 1035
+expected: 1035
 grader:
   type: exact
   field: answer

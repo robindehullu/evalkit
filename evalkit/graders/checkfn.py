@@ -9,7 +9,7 @@ import json
 from .deterministic import answer_of
 
 
-def check(sample, tv, gspec, golden):
+def check(sample, tv, gspec):
     src = json.loads(tv["files"]).get(gspec.get("file", "check.py"))
     if src is None:
         return 0.0, False, {"error": f"check file {gspec.get('file', 'check.py')} missing in task version"}

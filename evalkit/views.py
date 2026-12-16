@@ -125,10 +125,13 @@ LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id LEFT JOIN dim_m
 SELECT t.id AS task_id, t.category, cat.description AS category_description, t.title, t.aka, t.path,
        t.current_version_id
 FROM task t LEFT JOIN category cat ON cat.name = t.category""",
-    # needs_*: what the question needs as input (evalkit/support.py); gradable: it has a grader that grades
+    # needs_*: what the question needs as input (evalkit/support.py); gradable: it has a grader that grades.
+    # expected / reference: the answer key (what automatic graders compare against / the prose the judge is shown);
+    # golden: the one answer key of versions made before schema 8, kept as stored (NULL in later versions)
     "dim_task_version": f"""
 SELECT tv.id AS task_version_id, tv.task_id, tv.version AS task_version, tv.is_current, tv.difficulty, tv.labels,
-       t.category, t.title, tv.prompt, tv.golden, json_extract(tv.spec, '$.grader') AS grader_spec,
+       t.category, t.title, tv.prompt, tv.golden, tv.expected, tv.reference,
+       json_extract(tv.spec, '$.grader') AS grader_spec,
        json_extract(tv.spec, '$.harness.module') AS harness, tv.created_at AS task_version_created_at,
        {NEEDS['vision']} AS needs_vision, {NEEDS['context']} AS needs_context, {NEEDS['long_context']} AS long_context,
        EXISTS (SELECT 1 FROM {SPEC_GRADERS.format(tv='tv')} j

@@ -123,7 +123,7 @@ def test_the_task_index_reads_task_yaml_only(tmp_path):
     folder = tmp_path / "tasks" / "math" / "q"
     folder.mkdir(parents=True)
     (folder / "task.yaml").write_text(yaml.safe_dump({"id": "math.q", "grader": {"type": "exact"},
-                                                       "prompt_file": "prompt.md"}))
+                                                       "expected": 1, "prompt_file": "prompt.md"}))
     # no prompt.md: discover() has to read it, index() does not
     assert [t["task_id"] for t in tasks.index(tmp_path)] == ["math.q"]
     with pytest.raises(FileNotFoundError):

@@ -4,7 +4,7 @@ labels:
 - reasoning
 answer_format: answer_line
 prompt: 'How many times does the letter r appear in this text: "strawberry raspberry cranberry refrigerator"?'
-golden: 13
+expected: 13
 grader:
   type: exact
   field: answer

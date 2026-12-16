@@ -107,17 +107,17 @@ CONFIGS = {
 }
 RUBRIC = "1. Mentions the moon.\nPass bar: item 1 met."
 TASKS = {
-    "math.add": {"prompt": "What is 2+2?", "answer_format": "answer_line", "golden": 4, "grader": {"type": "exact"}},
-    "math.mul": {"prompt": "What is 2*3?", "answer_format": "answer_line", "golden": 6, "grader": {"type": "exact"}},
+    "math.add": {"prompt": "What is 2+2?", "answer_format": "answer_line", "expected": 4, "grader": {"type": "exact"}},
+    "math.mul": {"prompt": "What is 2*3?", "answer_format": "answer_line", "expected": 6, "grader": {"type": "exact"}},
     "writing.essay": {"prompt": "Write about tides.", "grader": {"type": "judge", "rubric": RUBRIC}},
-    "knowledge.capital": {"prompt": "Name the capital of France.", "golden": "Paris",
+    "knowledge.capital": {"prompt": "Name the capital of France.", "reference": "Paris",
                           "grader": [{"type": "judge", "rubric": RUBRIC}, {"type": "regex", "pattern": "Paris"}]},
     "vision.count": {"prompt": "How many squares?", "image": "img.png", "answer_format": "answer_line",
-                     "golden": 3, "grader": {"type": "exact"}},
+                     "expected": 3, "grader": {"type": "exact"}},
     # 12,000 characters = 5,106 tokens + 1,000 for the reply: more than alpha's 4096-token context
     "long_context.doc": {"prompt": "x " * 6000 + "What is the code?", "answer_format": "answer_line",
-                         "golden": 7, "grader": {"type": "exact"}},
-    "math.old": {"prompt": "What is 1+1?", "answer_format": "answer_line", "golden": 2, "grader": {"type": "exact"}},
+                         "expected": 7, "grader": {"type": "exact"}},
+    "math.old": {"prompt": "What is 1+1?", "answer_format": "answer_line", "expected": 2, "grader": {"type": "exact"}},
     "speed.probe": {"prompt": "Count to ten.", "grader": {"type": "none"}},
 }
 SUITES = {
@@ -171,6 +171,8 @@ def build(tmp_path):
 
     # math.old has two versions: v1 answered once, then its prompt changed
     old_yaml = root / "tasks" / "math" / "old" / "task.yaml"
+    for col in ("expected", "reference"):   # today's sync writes them; schema 4 held both in golden
+        con.execute(f"ALTER TABLE task_version ADD COLUMN {col} TEXT")
     tasks.sync(con, root)
     tv_old1 = con.execute("SELECT id FROM task_version WHERE task_id='math.old'").fetchone()[0]
     old_yaml.write_text(yaml.safe_dump({"id": "math.old", **TASKS["math.old"], "prompt": "What is 1+1, exactly?"}))
@@ -308,6 +310,9 @@ def build(tmp_path):
     for state, ids in (("unenforced", (1, 2, 40, 41)), ("stale", (6, 15)),
                        ("enforced", (3, 5, 7, 20, 21, 22, 23, 27, 28, 29, 31))):
         con.executemany("UPDATE sample SET structured=? WHERE id=?", [(state, i) for i in ids])
+    con.execute("UPDATE task_version SET golden = COALESCE(expected, reference, 'null')")   # as sync wrote it then
+    for col in ("expected", "reference"):
+        con.execute(f"ALTER TABLE task_version DROP COLUMN {col}")
     con.commit()
     con.close()
     return root, path

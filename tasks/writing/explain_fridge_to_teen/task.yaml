@@ -6,7 +6,7 @@ labels:
 - writing
 difficulty: easy
 prompt: Explain to a curious teenager how a refrigerator moves heat from inside to outside. About 300 words.
-golden: 'A good answer explains the vapour-compression cycle: a refrigerant evaporates in the evaporator inside
+reference: 'A good answer explains the vapour-compression cycle: a refrigerant evaporates in the evaporator inside
   the fridge
 
   and absorbs heat (latent heat of evaporation) at low pressure; the compressor raises its pressure and temperature;

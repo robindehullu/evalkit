@@ -5,7 +5,7 @@ labels:
 answer_format: answer_line
 prompt: 'A fair coin is flipped repeatedly until the sequence T, H, T, H appears as consecutive flips. What is the
   expected number of flips? Give an integer.'
-golden: 20
+expected: 20
 grader:
   type: exact
   field: answer

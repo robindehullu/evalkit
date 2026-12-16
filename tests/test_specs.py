@@ -23,7 +23,7 @@ VALID = [
     {"type": "contains", "all": ["a", "b"]}, {"type": "contains", "any": ["a"]},
     {"type": "python_tests", "tests": "tests.py", "allow_imports": ["numpy"], "timeout_s": 10, "per_test_s": 2, "mem_mb": 512},
     {"type": "check", "file": "check.py", "field": "content"}, {"type": "harness_cases"},
-    {"type": "judge", "rubric": "1. is right", "reference": False, "show_reasoning": True},
+    {"type": "judge", "rubric": "1. is right", "show_reasoning": True},
     {"type": "human"}, {"type": "none"}, {"type": "original_grade"},
 ]
 
@@ -63,7 +63,7 @@ def test_an_unknown_type_is_an_error_with_a_hint():
 def test_option_values_are_typed():
     assert errors({"type": "python_tests", "timeout_s": 0})
     assert errors({"type": "numeric", "tol_rel": "1%"})
-    assert errors({"type": "judge", "reference": "yes"})
+    assert errors({"type": "judge", "show_reasoning": "yes"})
     assert errors({"type": "exact", "field": "reply"})
 
 
@@ -80,12 +80,12 @@ def task(**kw):
 
 
 def test_a_task_spec_passes_and_checks_its_graders():
-    assert specs.check_task(task(golden=4, answer_format="answer_line", labels=["math"])) == []
+    assert specs.check_task(task(expected=4, answer_format="answer_line", labels=["math"])) == []
     assert any("grader" in e for e in specs.check_task(task(grader={"type": "contains", "all": []})))
 
 
 @pytest.mark.parametrize("spec", [task(promt="x"), task(prompt_file="p.md"), {"id": "math.a", "grader": {"type": "exact"}},
-                                  task(golden=1, golden_script="g.py"), task(answer_format="boxed"),
+                                  task(expected=1, expected_script="g.py"), task(answer_format="boxed"),
                                   task(harness={"module": "m"}), task(limits={"max_tokens": 0})])
 def test_a_bad_task_spec_fails(spec):
     assert specs.check_task(spec)

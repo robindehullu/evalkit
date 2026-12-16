@@ -4,11 +4,11 @@ Task grader spec:
   - type: judge
     rubric: |                       # what a good answer must do; the pass bar
       1. ...
-    reference: true                 # include the task's golden answer as the reference (default true if golden set)
     show_reasoning: false           # also show the model's reasoning text to the judge (default false)
 
 Judge options (CLI / env): model (default claude-opus-5-5), effort (default high), concurrency, batch.
-The judge is blind: it sees the task, the reference, the rubric and the answer, never the model or config name.
+The judge is blind: it sees the task, the task's `reference` (when it has one), the rubric and the answer, never the
+model or config name.
 Credentials: ANTHROPIC_API_KEY, or ~/.config/evalkit/env with a line ANTHROPIC_API_KEY=..., or `ant auth login`.
 """
 import json
@@ -80,12 +80,12 @@ def version(gspec: dict, o: dict) -> str:
 
 
 def inputs(sample, tv, gspec) -> dict:
-    """What both judges show of an answer: the task (with its system prompt), the reference, the rubric, the model's
-    reasoning when the spec asks for it, and the answer; each already wrapped in its tags."""
-    golden = json.loads(tv["golden"]) if tv["golden"] else None
-    use_ref = gspec.get("reference", golden is not None)
-    ref = f"<reference_answer>\n{golden if isinstance(golden, str) else json.dumps(golden)}\n</reference_answer>\n" \
-        if use_ref and golden is not None else ""
+    """What both judges show of an answer: the task (with its system prompt), the task's reference (prose for the judge,
+    when it has one), the rubric, the model's reasoning when the spec asks for it, and the answer; each already wrapped
+    in its tags."""
+    reference = None if tv["reference"] is None else json.loads(tv["reference"])
+    ref = f"<reference_answer>\n{reference if isinstance(reference, str) else json.dumps(reference)}\n" \
+          f"</reference_answer>\n" if reference is not None else ""
     reasoning = f"<model_reasoning>\n{sample['reasoning']}\n</model_reasoning>\n" \
         if gspec.get("show_reasoning") and sample["reasoning"] else ""
     task = (f"[system prompt]\n{tv['system']}\n\n" if tv["system"] else "") + tv["prompt"]

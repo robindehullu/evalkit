@@ -6,7 +6,7 @@ answer_format: answer_line
 prompt: 'Five runners A, B, C, D, E finish a race in places 1 to 5 with no ties. A is neither first nor last. B
   finishes immediately ahead of D. C finishes somewhere behind A. E is not first. A and E finish in adjacent places,
   with A ahead of E. D is not last. Who finishes third? Answer with one letter.'
-golden: A
+expected: A
 grader:
   type: exact
   field: answer
