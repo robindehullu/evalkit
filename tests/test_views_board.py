@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from evalkit import combined, migrations, sync
+from evalkit import combined, db, migrations, sync
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_dashboard_http import client, dash  # noqa: E402,F401  (fixtures)
@@ -226,3 +226,19 @@ def test_a_config_that_cannot_take_a_suite_comes_with_its_variant(client, dash, 
     set_config(dash, "alpha", label="Seen-less")
     assert [(c["config"], c["label"]) for c in lb(client, vision_suite)["cannot_take"]] == [
         ("alpha", "Seen-less"), ("gamma", "Textm Q2")]
+
+
+# ---------- retired configs ----------
+
+def test_a_retired_config_stays_on_its_leaderboard_marked_retired(client, dash):
+    before = {r["config"]: r for r in lb(client)["rows"]}
+    assert not any(r["retired"] for r in before.values())
+    (dash.ROOT / "configs" / "gamma.yaml").unlink()   # its yaml is gone: sync retires it
+    con = db.connect(dash.DB)
+    sync.run(con, dash.ROOT, log=lambda *a: None)
+    con.commit()
+    con.close()
+    after = {r["config"]: r for r in lb(client)["rows"]}
+    assert after["gamma"]["retired"] and not after["alpha"]["retired"]
+    assert after["gamma"]["answers"] == before["gamma"]["answers"]   # its answers still count
+    assert after["gamma"]["score"] == before["gamma"]["score"]
