@@ -146,7 +146,7 @@ def test_step_6_rekeys_the_versions_in_place_and_changes_no_answer(tmp_path, mon
     raw.close()
 
     con = migrations.migrated(path)
-    assert db.schema_version(con) == 6
+    assert db.schema_version(con) == migrations.LATEST   # step 6 and every later one ran
     new = {r["id"]: dict(r) for r in con.execute("SELECT * FROM config_version")}
     assert new.keys() == old.keys()
     names = dict(con.execute("SELECT id, name FROM config").fetchall())

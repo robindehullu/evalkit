@@ -18,6 +18,7 @@ const NOSUP = {vision: "no vision", long_context: "no long context"};
 export const supTags = missing => Object.entries(missing || {}).map(([k, why]) =>
   " " + tag(IC[k] ? k : "vision", NOSUP[k] || k, `${NOSUP[k] || k} (${why}): ${WORD.naTip(why)}`)).join("");
 export const archTag = () => " " + tag("archived", WORD.archived, WORD.archivedTip);
+export const retTag = () => " " + tag("archived", WORD.retired, WORD.retiredTip);
 export const impTag = (imported, n) => imported ? " " + tag("imported", WORD.imported, WORD.importedTip())
   : n ? " " + tag("imported", `${n} ${WORD.imported}`, WORD.importedTip(n)) : "";
 /** answers made with an older task version, config version or answer format (the leaderboard view's out_of_date) */

@@ -11,7 +11,6 @@ The dashboard calls `board` and draws what it returns."""
 import json
 from collections import Counter
 
-from . import suites as suite_files
 
 VIEWS = ("all", "core", "full", "vision", "long_context")
 WEIGHTS = ("category", "task")
@@ -23,15 +22,12 @@ class BadSelection(ValueError):
     """A request for a view, weight, suite or config the board does not have."""
 
 
-def listed_suites(con, root, leaves_only=False) -> list[dict]:
+def listed_suites(con, leaves_only=False) -> list[dict]:
     """The suites and collections the pages offer, by name: description, reps, number of questions, and for a
-    collection its suites. Only those whose file exists under root (a suite file removed or renamed is gone from the
-    list, its numbers stay in the database); a suite without questions is left out. leaves_only: no collections."""
-    present = set(suite_files.load_all(root, check=False))
+    collection its suites. Retired suites (their file is gone, evalkit sync) are not in scope_summary; their numbers
+    stay in the database. A suite without questions is left out. leaves_only: no collections."""
     out = []
     for r in con.execute("SELECT * FROM scope_summary ORDER BY scope"):
-        if r["scope"] not in present:
-            continue
         s = {"name": r["scope"], "description": r["description"], "reps": r["reps"]}
         if r["kind"] == "collection":
             if leaves_only:
@@ -99,7 +95,7 @@ class Data:
                                          "out_of_date": old.get(r["config"], {})}
 
 
-def board(con, root, suites=None, configs=None, view="all", weight="category", archived=False) -> dict:
+def board(con, suites=None, configs=None, view="all", weight="category", archived=False) -> dict:
     """The combined board. suites: the suites to include (default: every suite with a graded answer); configs: the
     configs to compare (default: the widest fair comparison, see `_best_set`); view: which questions and models
     (VIEWS); weight: score by category or by question (WEIGHTS); archived: list archived configs too. Raises
@@ -109,7 +105,7 @@ def board(con, root, suites=None, configs=None, view="all", weight="category", a
     if weight not in WEIGHTS:
         raise BadSelection(f"weight must be one of {', '.join(WEIGHTS)}")
     d = Data(con)
-    leaf = listed_suites(con, root, leaves_only=True)
+    leaf = listed_suites(con, leaves_only=True)
     graded = [s for s in leaf if any(s["name"] in i["suites"] and i["scores"] for i in d.items.values())]
     graded_names = [s["name"] for s in graded]
     if suites is None:

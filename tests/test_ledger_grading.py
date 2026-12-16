@@ -36,7 +36,6 @@ def test_valid_answers(history):
 
 def test_pending_leaves_out_replaced_and_set_aside_answers(history):
     root, con = history
-    (root / "judging").mkdir()
     (root / "judging" / "RULES.md").write_text("the rules")
     every = [r[0] for r in con.execute("SELECT id FROM sample")]
     # the fixture's judge grades are from before the judge split: every valid answer of a judge task is pending

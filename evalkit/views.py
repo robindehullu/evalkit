@@ -407,7 +407,8 @@ SELECT s.name AS scope, s.kind, s.description, sv.reps,
        CASE WHEN s.kind = 'collection' THEN
             (SELECT json_group_array(suite) FROM (SELECT m.suite FROM dim_scope_member m
                                                   WHERE m.scope = s.name ORDER BY m.position)) END AS collection
-FROM suite s LEFT JOIN suite_version sv ON sv.id = s.current_version_id""",
+FROM suite s LEFT JOIN suite_version sv ON sv.id = s.current_version_id
+WHERE NOT s.retired""",
     # the model variants of a scope's leaderboard: a variant is a config's label (its name when it has none). The
     # config that heads a variant (variant_rank 1) is the preferred one, else any other not archived, else an
     # archived one; ties by config name. Test configs are not on the leaderboards.
@@ -439,13 +440,13 @@ SELECT day, SUM(valid) AS answers, SUM(status = 'error') AS errors, SUM(gen_toke
        SUM(prompt_tokens) AS prompt_tokens, SUM(wall_s) / 3600.0 AS wall_hours, SUM(gpu_energy_j) / 3.6e6 AS kwh,
        SUM(imported AND valid) AS imported
 FROM fact_answer GROUP BY day""",
-    # one row: everything the Usage page totals. judge_waiting: valid answers whose judge grade is still missing
+    # one row: everything the Usage page totals. What waits for the judge is graders.judge_waiting, not a view: its
+    # current version is a hash of code and judging/RULES.md
     "usage_total": """
 SELECT SUM(valid) AS answers, SUM(status = 'error') AS errors, SUM(gen_tokens) AS gen_tokens,
        SUM(prompt_tokens) AS prompt_tokens, SUM(wall_s) / 3600.0 AS wall_hours, SUM(gpu_energy_j) / 3.6e6 AS kwh,
        COUNT(DISTINCT config) AS configs, COUNT(DISTINCT task_id) AS tasks, SUM(imported AND valid) AS imported,
-       (SELECT COUNT(*) FROM run) AS runs, (SELECT COUNT(*) FROM grade) AS grades,
-       COALESCE(SUM(valid AND grading = 'awaiting_judge'), 0) AS judge_waiting
+       (SELECT COUNT(*) FROM run) AS runs, (SELECT COUNT(*) FROM grade) AS grades
 FROM fact_answer""",
     "usage_grader": """
 SELECT grader, COUNT(*) AS n FROM grade GROUP BY grader""",

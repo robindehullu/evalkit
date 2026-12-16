@@ -39,6 +39,8 @@ export const WORD = {
   naTip: why => `n/a (${why}): this model cannot take this task, so it is not part of its score.`,
   archived: "archived",
   archivedTip: "An archived config of this model variant, kept for reference.",
+  retired: "retired",
+  retiredTip: "Its config yaml is gone: these answers still count, but it cannot run again until the yaml is back.",
   incomplete: "incomplete",
   incompleteTip: "Not every selected suite is fully answered for this model variant.",
   imported: "imported",

@@ -40,6 +40,7 @@ import queue_api  # noqa: E402  (run management)
 from errors import BadRequest, HttpError, NotFound, is_busy  # noqa: E402
 from evalkit import combined  # noqa: E402  (the combined board, the list of suites)
 from evalkit import estimate as est  # noqa: E402  (time estimates)
+from evalkit import graders  # noqa: E402  (what waits for the judge)
 from evalkit import views  # noqa: E402
 
 HISTORY = None   # host.History, set when the server starts: the machine readings of the last 7 days
@@ -154,7 +155,7 @@ def leaderboard(suite):
 
 def suites_list():
     with reading() as c:
-        return combined.listed_suites(c, ROOT)
+        return combined.listed_suites(c)
 
 
 def runs(limit=200):
@@ -249,7 +250,9 @@ def run_eta(r):
 def usage():
     """The Usage page: per day, in total, per grader and per model variant (the usage_* views)."""
     total = rows("SELECT * FROM usage_total")[0]
-    return {"days": rows("SELECT * FROM usage_day ORDER BY day"), "judge_waiting": total.pop("judge_waiting"),
+    with reading() as c:
+        waiting = len(graders.judge_waiting(c, ROOT))   # its one rule: graders, not a view (see usage_total)
+    return {"days": rows("SELECT * FROM usage_day ORDER BY day"), "judge_waiting": waiting,
             "total": total, "graders": rows("SELECT * FROM usage_grader ORDER BY n DESC, grader"),
             "variants": rows("SELECT * FROM usage_variant ORDER BY variant")}
 
@@ -265,7 +268,7 @@ def combined_board(q):
         raise BadRequest("archived must be 0 or 1")
     try:
         with reading() as c:
-            return combined.board(c, ROOT, suites=names("suites"), configs=names("configs"),
+            return combined.board(c, suites=names("suites"), configs=names("configs"),
                                   view=q.get("view", ["all"])[0], weight=q.get("weight", ["category"])[0],
                                   archived=archived == "1")
     except combined.BadSelection as e:

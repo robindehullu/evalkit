@@ -549,7 +549,7 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
                 msg = (f"[{i}/{len(todo)}] {t['task_id']} rep{t['rep']}: {s['status']} {s['gen_tokens']} tok"
                        f" {s['gen_tps']} tok/s {s['wall_s']}s")
                 if auto_grade and s["status"] == "ok":
-                    g = graders.grade_sample(con, sid, include_judge=False)
+                    g = graders.grade_sample(con, sid)
                     if g:
                         msg += f" score={g}"
                 if s["status"] == "error":

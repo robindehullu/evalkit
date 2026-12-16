@@ -696,7 +696,7 @@
      "n": 3
     }
    ],
-   "judge_waiting": 4,
+   "judge_waiting": 8,
    "total": {
     "answers": 27,
     "configs": 3,

@@ -34,7 +34,6 @@ def frozen(tmp_path_factory):
     root, path = build(tmp_path_factory.mktemp("ro"))
     (root / "configs" / "base.yaml").write_text(yaml.safe_dump(
         {"endpoint": {"type": "llama-server", "binary": "/none/llama-server", "model": "/none/m.gguf"}}))
-    (root / "judging").mkdir()
     for name in ("SKILL.md", "RULES.md"):
         shutil.copy(Path(__file__).parents[1] / "judging" / name, root / "judging" / name)
     (root / "explore").mkdir()

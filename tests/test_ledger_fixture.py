@@ -140,6 +140,8 @@ def write_root(root):
     (root / "configs").mkdir(parents=True)
     for name, c in CONFIGS.items():
         (root / "configs" / f"{name}.yaml").write_text(yaml.safe_dump(c))
+    (root / "judging").mkdir()
+    (root / "judging" / "RULES.md").write_text("the judging rules")   # judge_cc's version hashes it
     (root / "suites").mkdir()
     for name, s in SUITES.items():
         (root / "suites" / f"{name}.yaml").write_text(yaml.safe_dump({"description": f"suite {name}", **s}))

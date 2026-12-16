@@ -212,7 +212,7 @@ def test_a_module_used_as_a_namespace_is_refused(tmp_path):
 
 def judging(root):
     """The judge's rules, and the skill that runs it, in a repo root."""
-    (root / "judging").mkdir()
+    (root / "judging").mkdir(exist_ok=True)
     (root / "judging" / "RULES.md").write_text("the rules")
     (root / "judging" / "SKILL.md").write_text("how to run a batch")
     return root
