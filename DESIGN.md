@@ -6,7 +6,7 @@ Everything lands in one SQLite database, so results can be queried, compared, re
 ## Goals
 
 1. Tests are easy to add and edit: one folder per task, plain YAML plus optional files.
-2. Golden answers and every run are stored: raw request, raw response, timings, memory.
+2. Each task's answer key (`expected` or `reference`) and every run are stored: raw request, raw response, timings, memory.
 3. Grading is separate from generation and can be recomputed at any time (bug in a grader -> `regrade`).
 4. A task is one question and exists once; suites list the tasks they run, each with its own reps and params, and
    collections combine suites. Work is never repeated: a sample is keyed by task version + config + generation
@@ -99,7 +99,7 @@ what the leaderboards read.
 - `exact`, `numeric`, `regex`, `contains`: deterministic, run automatically after generation.
 - `python_tests`: extracts the last ```python block, runs the task's `tests.py` against it under resource limits and an
   import allow-list; score = fraction of tests passed.
-- `judge`: Claude with the task's rubric and the golden/reference answer. Blind: the judge never sees the model or
+- `judge`: Claude with the task's rubric and its `reference` (when it has one). Blind: the judge never sees the model or
   config name. Graded in a Claude Code session by the rules in `judging/RULES.md` (`evalkit judge export`/`import`, grader
   `judge_cc`: the judge decides per rubric item, evalkit computes the score), or through the API (grader `judge_api`,
   default `claude-opus-5-5`, effort `high`, structured JSON output; costs money, so not run automatically:

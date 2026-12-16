@@ -64,7 +64,7 @@ CREATE TABLE IF NOT EXISTS task_version (
   spec        TEXT NOT NULL,             -- full task.yaml as JSON
   prompt      TEXT NOT NULL,             -- rendered user prompt (incl. answer-format suffix)
   system      TEXT,
-  golden      TEXT,                      -- JSON (computed by golden_script if given)
+  golden      TEXT,                      -- JSON; the answer key before schema 8 (now expected, reference), no longer read
   files       TEXT NOT NULL,             -- JSON {relpath: content} of the folder at this version
   created_at  REAL NOT NULL,
   is_current  INTEGER NOT NULL DEFAULT 1,

@@ -121,7 +121,7 @@ Exploration studies (`evalkit/explore.py`) have tables of their own, outside the
   `imported:<source>`. The views derive every `imported` column from it (`fact_answer`, `fact_run`,
   `dim_config_version`, the leaderboards) and show it as `provenance` beside it. The two November imports are
   `imported:h2h-round-1` (`tools/history/h2h_round1.py`, endpoint type `legacy` in their spec) and
-  `imported:h2h-rounds-2-3` (`tools/port_hard_coding.py`, endpoint type `imported`); step 6 set them from those
+  `imported:h2h-rounds-2-3` (`tools/history/port_hard_coding.py`, endpoint type `imported`); step 6 set them from those
   endpoint types, which stay in the hashed specs. Imported answers have no resource measurements.
 - Config versions: a config (`config`, one per yaml) has one `config_version` per exact setup it has had: v1, v2 ...
   in the order they first ran (imported answers are versions too). A version's identity is the config's name and its

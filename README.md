@@ -321,11 +321,11 @@ stale answers. Details: `evalkit/structured.py`.
   `tests/test_core_skills_graders.py` checks the graders; `tools/agreement.py` compares evalkit's grades with the
   original ones. Text-only models run `core-skills-text`.
 - `hard-coding-32k`, `hard-coding-oneshot-64k`, `hard-coding-64k` (were rounds 2 and 3): harness tasks that run the
-  original scripts in `harnesses/h2h/` (patches in `PATCHES.md`), ported by `tools/port_hard_coding.py`.
+  original scripts in `harnesses/h2h/` (patches in `PATCHES.md`), ported by `tools/history/port_hard_coding.py`.
 - The original answers live under the llama-swap configs that reproduce their setup (`gemma-4-26b-a4b-q4km-mtp-llamaswap`,
   `qwen3.8-27b-q4km-mtp-llamaswap`, `nemotron-3.5-bolt-74b-a9b-24gb-dflash-llamaswap`,
   `qwen3.8-flash-next-gsq-rco-q2-llamaswap`) as separate versions with provenance `imported:h2h-round-1` or
   `imported:h2h-rounds-2-3` (`imported = 1` in the views) and their own llama.cpp build
   (v0.9.0; the `imported:` block of each config yaml), with their grades as grader `original_grade`. Until
-  2026-12-14 they were configs `<model>-imported-2026-11` (`tools/merge_imported_2026_12.py`). New runs never reuse
+  2026-12-14 they were configs `<model>-imported-2026-11` (`tools/history/merge_imported_2026_12.py`). New runs never reuse
   them; where both exist, reports and the dashboard count the newest answer (`fact_answer.is_newest`).

@@ -41,5 +41,5 @@ models:
     {family: test stub, developer: evalkit, notes: tests/fake_server.py}
 
 # Answers imported from elsewhere are filed under the config that reproduces their setup: see the `imported:` block
-# in configs/*.yaml (since 2026-12-14, tools/merge_imported_2026_12.py). Imported answers with no such config would
+# in configs/*.yaml (since 2026-12-14, tools/history/merge_imported_2026_12.py). Imported answers with no such config would
 # be listed here instead, as `imported_configs: {<model>-imported-<yyyy-mm>: {model: ..., quant: ..., variant: ...}}`.

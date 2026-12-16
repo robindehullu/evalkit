@@ -56,6 +56,10 @@ rule in the report, the dashboard, the runner or the estimate.
 | Suite and collection resolution | `evalkit/suites.py` (`members`, `resolve`) |
 | What a config yaml resolves to | `evalkit/configs.py` (`resolve`) |
 | Names | NAMING.md, checked by `evalkit/lint.py` |
+| Where the repo root and the running checkout are | `evalkit/paths.py` (`root()`, `CHECKOUT`, `PACKAGE`) |
+| This machine's values (default port and host, llama-swap URL, dashboard port and disks, hwmon chips, model hash lists) | `site.toml`, read only by `evalkit/site_config.py` |
+| Hardware readings (`nvidia-smi`, `/proc/meminfo`, `/sys/class/hwmon`) | `evalkit/hw.py` |
+| Which task.yaml answer key a grader reads (`expected`, `reference`) | `graders.TASK_KEYS` |
 
 Known duplicates exist today: "a model variant is its config's label, else its name" is in `configs.display_name`
 and, for SQL, in `views.variant_sql`; the dashboard still decides whether a run is running or stalled (`runs()`, from
@@ -79,8 +83,8 @@ copy.
 - **Catch narrowly.** Don't turn `except Exception` into data ("failed candidate", "condition does not hold"). A
   bug should crash with a traceback.
 - **Machine-specific values** (paths like `/mnt/nvme`, ports, the llama-swap URL, hwmon names, model list files)
-  belong in one place each. Don't add another copy of port 5910, `HELD_RC` or the repo root. Resolve the root
-  from `EVALKIT_ROOT` the way `cli.py` does.
+  belong in `site.toml` (read through `evalkit/site_config.py`). Don't add another copy of port 5910, `HELD_RC`
+  (`runqueue.HELD_RC`) or the repo root; take the root from `evalkit/paths.py`.
 - **One way in.** New commands go under `evalkit` (`evalkit/cli.py`), not into a new `python -m` entry point.
 - **The dashboard computes nothing of its own.** `dashboard/server.py` returns what evalkit's owners give it.
   Signal errors with an HTTP status, not `{"error": …}` with 200. The page is `index.html` plus one ES module per

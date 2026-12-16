@@ -398,7 +398,7 @@ def migrate_answer_state(con) -> dict:
 # ---------- step 6: config identity by name + setup, retiring, provenance ----------
 
 # The two imports of November 2026 labelled their config versions by endpoint type: tools/history/h2h_round1.py
-# wrote `legacy` (h2h round 1), tools/port_hard_coding.py `imported` (the November head-to-head, rounds 2 and 3).
+# wrote `legacy` (h2h round 1), tools/history/port_hard_coding.py `imported` (the November head-to-head, rounds 2 and 3).
 LEGACY_PROVENANCE = {"legacy": "imported:h2h-round-1", "imported": "imported:h2h-rounds-2-3"}
 RETIRED_COLUMN = "retired INTEGER NOT NULL DEFAULT 0"   # config, suite: its file is gone (evalkit sync)
 
