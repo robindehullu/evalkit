@@ -456,6 +456,7 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
         raise sync.SyncDue(due)
     if due:
         print(f"note: a sync is due ({', '.join(due)} changed): the numbers below are as of the last sync", flush=True)
+    catalog.refuse_retired(con, root, suite=suite_name, config=config_name)
     suite = suites.resolve(suite_name, suites.load_all(root), tasks.index(root))
     cfgs = configs.load_all(root)
     if config_name not in cfgs:
@@ -470,13 +471,14 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     reps = reps or suite["reps"]
     tv_ids = [current[t] for t in suite["task_ids"]]
     if dry_run:
-        row = con.execute("SELECT id, version FROM config_version WHERE hash=?", (db.config_hash(spec),)).fetchone()
+        row = con.execute("SELECT id, version FROM config_version WHERE hash=?",
+                          (db.config_hash(config_name, spec),)).fetchone()
         config_version_id, version = (row["id"], row["version"]) if row else (None, None)
         suite_version_id = catalog.suite_version_preview(con, {**suite, "reps": reps}, tv_ids)
     else:
         config_version_id = db.upsert_config_version(con, config_name, spec)
         version = con.execute("SELECT version FROM config_version WHERE id=?", (config_version_id,)).fetchone()[0]
-        if db.set_current(con, config_name, db.config_hash(spec)):
+        if db.set_current(con, config_name, db.config_hash(config_name, spec)):
             print(f"note: config {config_name} resolves to v{version}, not the version the last sync found (a"
                   " server build or file the sync does not watch changed): its older answers are out of date now",
                   flush=True)

@@ -625,7 +625,7 @@ def _register(con, run_id, study, cands, stage, drop=True):
     ids = {}
     for c in cands:
         spec = configs.resolve(con, c["cfg"])
-        h_cfg = db.config_hash(spec)
+        h_cfg = db.setup_hash(spec)
         # the same setup measured before in this run, maybe under another name (an axis was dropped or renamed)
         row = con.execute("SELECT id, name FROM explore_candidate WHERE explore_run_id=? AND grp=? AND hash=?",
                           (run_id, c["group"], h_cfg)).fetchone()

@@ -83,7 +83,7 @@ SELECT c.id AS config_id, c.name AS config, cv.id AS current_version_id, cv.vers
        ci.quant, ci.variant, ci.engine, ci.engine_build, ci.context,
        m.model_id, m.model, m.family, m.developer, m.architecture, m.params_b, m.active_params_b, m.license,
        c.label AS config_label, c.status AS config_status, c.status_note AS config_status_note,
-       c.created_at AS config_created_at, cs.vision, cs.context AS support_context
+       c.created_at AS config_created_at, cs.vision, cs.context AS support_context, c.retired
 FROM config c
 LEFT JOIN config_version cv ON cv.id = (SELECT v.id FROM config_version v WHERE v.config_id = c.id
                                         ORDER BY COALESCE(v.is_current, 1) DESC, v.version DESC LIMIT 1)
@@ -93,10 +93,12 @@ LEFT JOIN config_support cs ON cs.name = c.name""",
     "dim_config_version": """
 SELECT cv.id AS config_version_id, cv.config_id, c.name AS config, cv.version AS config_version,
        COALESCE(cv.is_current, 1) AS is_current, cv.hash AS config_hash, ci.quant, ci.variant, ci.engine,
-       ci.engine_build, ci.context, ci.imported, json_extract(cv.spec, '$.endpoint.type') AS endpoint_type,
+       ci.engine_build, ci.context, (cv.provenance <> 'native') AS imported, cv.provenance,
+       json_extract(cv.spec, '$.endpoint.type') AS endpoint_type,
        COALESCE(ci.sampling, json_extract(cv.spec, '$.sampling')) AS sampling, json_extract(cv.spec, '$.argv') AS argv,
        m.model_id, m.model, m.family, m.developer, m.architecture, m.params_b, m.active_params_b, m.license,
-       c.label AS config_label, c.status AS config_status, cv.created_at AS config_version_created_at
+       c.label AS config_label, c.status AS config_status, c.retired AS config_retired,
+       cv.created_at AS config_version_created_at
 FROM config_version cv JOIN config c ON c.id = cv.config_id
 LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id LEFT JOIN dim_model m ON m.model_id = ci.model_id""",
     "dim_task": """
@@ -125,7 +127,7 @@ FROM suite_member sm JOIN suite c ON c.name = sm.collection JOIN suite m ON m.na
     # flattened, in order)
     "dim_scope_member": """
 SELECT s.name AS scope, s.kind, s.description, 1 AS position, s.name AS suite, s.current_version_id AS suite_version_id
-FROM suite s WHERE s.kind = 'suite'
+FROM suite s WHERE s.kind = 'suite' AND NOT s.retired
 UNION ALL
 SELECT sm.collection, 'collection', c.description, sm.position, sm.member, m.current_version_id
 FROM suite_member sm JOIN suite c ON c.name = sm.collection JOIN suite m ON m.name = sm.member""",
@@ -134,7 +136,10 @@ SELECT e.id AS environment_id, json_extract(e.spec, '$.hostname') AS hostname, j
        json_extract(e.spec, '$.cpu') AS cpu, json_extract(e.spec, '$.mem_gib') AS mem_gib,
        json_extract(e.spec, '$.gpus[0].name') AS gpu, json_extract(e.spec, '$.gpus[0].driver') AS gpu_driver,
        json_extract(e.spec, '$.gpus[0].power_limit') AS gpu_power_limit, json_extract(e.spec, '$.cuda_driver') AS cuda,
-       json_extract(e.spec, '$.legacy') AS imported_from, e.spec, e.created_at AS environment_created_at
+       json_extract(e.spec, '$.legacy') AS imported_from,
+       COALESCE((SELECT MIN(cv.provenance) FROM run r JOIN config_version cv ON cv.id = r.config_version_id
+                 WHERE r.environment_id = e.id AND cv.provenance <> 'native'), 'native') AS provenance,
+       e.spec, e.created_at AS environment_created_at
 FROM environment e""",
     "dim_grader": f"""
 SELECT DISTINCT grader, grader_version, judge_model, {kind_sql('grader')} AS grader_kind,
@@ -164,28 +169,29 @@ WHERE n = 1""",
     # The state of every answer (SCHEMA.md "What counts"):
     #   valid            the model answered, and the answer was neither replaced by a rerun nor set aside
     #   outdated_task    made for an older version of the question
-    #   outdated_config  made by an older version of its config (imported versions are never out of date)
+    #   outdated_config  made by an older version of its config (imported versions are never out of date); a retired
+    #                    config keeps its last current version, so retiring changes no answer's state
+    #   imported         made elsewhere (config_version.provenance imported:<source>), provenance beside it
     #   outdated_format  made without the answer format that is now enforced (sample.structured = stale)
     #   na               why its config cannot take the question (evalkit/support.py), NULL when it can
     #   done             valid, by the config's current version, the current question and format: nothing to rerun
     "answer_state": f"""
 SELECT s.id AS sample_id, s.run_id, cv.config_id, c.name AS config, s.config_version_id, cv.version AS config_version,
        s.task_version_id, tv.task_id, s.params_hash, s.rep, s.started_at, s.status, s.error_kind, s.superseded_by,
-       s.invalid_code, s.structured, COALESCE(ci.imported, 0) AS imported,
+       s.invalid_code, s.structured, (cv.provenance <> 'native') AS imported, cv.provenance,
        CASE WHEN s.status = 'error' THEN 'error' WHEN s.superseded_by IS NOT NULL THEN 'superseded'
             WHEN s.invalid_code IS NOT NULL THEN 'invalid' ELSE 'ok' END AS state,
        (s.status = 'ok' AND s.superseded_by IS NULL AND s.invalid_code IS NULL) AS valid,
        (tv.is_current = 0) AS outdated_task,
-       (COALESCE(cv.is_current, 1) = 0 AND COALESCE(ci.imported, 0) = 0) AS outdated_config,
+       (COALESCE(cv.is_current, 1) = 0 AND cv.provenance = 'native') AS outdated_config,
        (COALESCE(s.structured, '') = 'stale') AS outdated_format,
        {NA_WHY} AS na, {NA_KIND} AS na_kind,
        (s.status = 'ok' AND s.superseded_by IS NULL AND s.invalid_code IS NULL AND tv.is_current = 1
         AND COALESCE(s.structured, '') <> 'stale' AND COALESCE(cv.is_current, 1) = 1
-        AND COALESCE(ci.imported, 0) = 0) AS done
+        AND cv.provenance = 'native') AS done
 FROM sample s
 JOIN config_version cv ON cv.id = s.config_version_id
 JOIN config c ON c.id = cv.config_id
-LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id
 JOIN task_version tv ON tv.id = s.task_version_id
 LEFT JOIN config_support cs ON cs.name = c.name""",
     # is_newest: the newest valid answer per config, question version, params and rep (a config holds answers of
@@ -220,7 +226,7 @@ SELECT a.sample_id, a.run_id, r.suite, r.collection, r.suite_version_id, a.confi
        CASE WHEN s.gen_tokens > 0 THEN s.gpu_energy_j / s.gen_tokens END AS gpu_joule_per_token,
        s.gpu_temp_peak_c, s.gpu_util_avg_pct, s.gpu_clock_avg_mhz,
        pg.grader, pg.score, pg.passed, pg.judge_model,
-       s.content, s.reasoning
+       s.content, s.reasoning, a.provenance
 FROM (SELECT x.*, x.valid AND x.is_newest AND NOT x.outdated_task AND x.na IS NULL AS counts,
              x.valid AND x.is_newest AND x.na IS NULL AS counts_all_versions
       FROM (SELECT st.*, st.valid AND ROW_NUMBER() OVER (
@@ -244,7 +250,7 @@ JOIN config_version cv ON cv.id = s.config_version_id LEFT JOIN v_grade_latest l
     # (invalid_code); samples_failed: failed when they ran (error). score: mean primary score of the run's answers.
     "fact_run": """
 SELECT r.id AS run_id, r.suite, r.collection, r.suite_version_id, cv.config_id, c.name AS config,
-       r.config_version_id, cv.version AS config_version, COALESCE(ci.imported, 0) AS imported,
+       r.config_version_id, cv.version AS config_version, (cv.provenance <> 'native') AS imported,
        (SELECT COUNT(*) FROM config_version v WHERE v.config_id = cv.config_id) AS config_versions,
        r.environment_id, r.params_hash,
        r.status, r.evalkit_commit, r.evalkit_dirty, r.notes, date(r.started_at, 'unixepoch', 'localtime') AS day, r.started_at,
@@ -254,9 +260,9 @@ SELECT r.id AS run_id, r.suite, r.collection, r.suite_version_id, cv.config_id, 
        COALESCE(SUM(s.superseded_by IS NOT NULL OR s.invalid_code IS NOT NULL), 0) AS samples_replaced,
        COALESCE(SUM(s.status = 'error'), 0) AS samples_failed, SUM(s.gen_tokens) AS gen_tokens,
        SUM(s.gpu_energy_j) AS gpu_energy_j, MAX(s.vram_peak_mib) AS vram_peak_mib,
-       AVG(CASE WHEN s.status = 'ok' THEN pg.score END) AS score, MAX(s.started_at) AS last_sample
+       AVG(CASE WHEN s.status = 'ok' THEN pg.score END) AS score, MAX(s.started_at) AS last_sample,
+       cv.provenance
 FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id
-LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id
 LEFT JOIN sample s ON s.run_id = r.id
 LEFT JOIN v_primary_grade pg ON pg.sample_id = s.id
 GROUP BY r.id""",
@@ -285,7 +291,7 @@ SELECT sl.suite_version_id, sl.suite, cs.name AS config, sl.task_version_id, sl.
                AND a.params_hash = sl.params_hash AND a.rep = sl.rep AND a.valid AND a.outdated_format
                AND NOT a.outdated_config AND NOT a.imported) AS outdated_format
 FROM suite_version_slot sl JOIN task_version tv ON tv.id = sl.task_version_id CROSS JOIN config_support cs
-WHERE {NA_WHY} IS NULL
+WHERE {NA_WHY} IS NULL AND NOT EXISTS (SELECT 1 FROM config c WHERE c.name = cs.name AND c.retired)
   AND NOT EXISTS (SELECT 1 FROM answer_state a WHERE a.config = cs.name AND a.task_version_id = sl.task_version_id
                   AND a.params_hash = sl.params_hash AND a.rep = sl.rep AND a.done)""",
     # the slots of a scope (suite or collection): its suites' current versions, each (question version, params,
@@ -309,8 +315,8 @@ GROUP BY sl.scope, cs.name""",
 SELECT sl.scope, sl.suite AS scope_suite, sl.position, f.*
 FROM scope_slot sl JOIN fact_answer f ON f.task_id = sl.task_id AND f.params_hash = sl.params_hash AND f.rep = sl.rep""",
     "leaderboard": f"""
-SELECT b.*, e.expected FROM ({leaderboard_sql()}) b
-LEFT JOIN scope_expected e ON e.scope = b.scope AND e.config = b.config""",
+SELECT b.*, e.expected, COALESCE(c.retired, 0) AS retired FROM ({leaderboard_sql()}) b
+LEFT JOIN scope_expected e ON e.scope = b.scope AND e.config = b.config LEFT JOIN config c ON c.id = b.config_id""",
     "leaderboard_task": leaderboard_sql("task"),
     "leaderboard_category": leaderboard_sql("category"),
     # how hard a question is in a scope: the mean over configs of each config's mean score
@@ -498,6 +504,9 @@ def with_yaml_support(con, root):
                 " (name TEXT PRIMARY KEY, vision INTEGER NOT NULL, context INTEGER)")
     con.execute("DELETE FROM temp.config_support")
     con.executemany("INSERT INTO temp.config_support VALUES (?, ?, ?)", support.from_yaml(root))
+    # a retired config has no yaml: what it could take is what the last sync stored before its yaml went
+    con.execute("INSERT OR IGNORE INTO temp.config_support SELECT s.name, s.vision, s.context FROM main.config_support s"
+                " JOIN main.config c ON c.name = s.name WHERE c.retired = 1")
     temp_views(con)
     con.commit()
     return con

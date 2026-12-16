@@ -85,7 +85,7 @@ CREATE TABLE IF NOT EXISTS config_version (   -- one exact setup of a config: wh
   id          INTEGER PRIMARY KEY,
   config_id   INTEGER NOT NULL REFERENCES config(id),
   version     INTEGER NOT NULL,          -- 1, 2, 3 ... per config, in the order the setups first ran
-  hash        TEXT NOT NULL UNIQUE,      -- config_hash(spec)
+  hash        TEXT NOT NULL UNIQUE,      -- config_hash(name, spec)
   spec        TEXT NOT NULL,             -- resolved spec incl. file hashes, server version, argv
   created_at  REAL NOT NULL,
   is_current  INTEGER                    -- 1 = the setup the yaml resolves to now (catalog.sync_configs); NULL = not synced yet
@@ -243,6 +243,11 @@ class SchemaMismatch(RuntimeError):
         super().__init__(msg)
 
 
+class HashNotByRule(RuntimeError):
+    """A stored config version has the hash of another config's setup: the hash was not made by config_hash (a config
+    renamed by hand, or a database that `evalkit migrate` has not re-keyed)."""
+
+
 class CodesMissing(SchemaMismatch):
     """The database is at this code's schema but lacks codes this code may write (error_kind, invalid_reason)."""
 
@@ -306,9 +311,28 @@ def connect(path: Path, readonly: bool = False) -> sqlite3.Connection:
     return con
 
 
-def config_hash(spec: dict) -> str:
-    """A config's identity is its setup, not its name (renaming keeps its results)."""
+def setup_hash(spec: dict) -> str:
+    """The hash of a setup alone, whatever config holds it: the resolved spec without its name and description.
+    explore matches its candidates by it (a renamed candidate keeps its measurements)."""
     return sha({k: v for k, v in spec.items() if k not in ("name", "description")})
+
+
+def config_hash(name: str, spec: dict) -> str:
+    """A config version's identity: the config's name and its resolved setup (configs.resolve). Two config yamls
+    that resolve to the same setup are two configs with versions of their own. The name is the config's, not the
+    one a stored spec carries (a config renamed before this rule keeps the old name in its stored specs)."""
+    return sha({"config": name, "setup": {k: v for k, v in spec.items() if k not in ("name", "description")}})
+
+
+NATIVE = "native"            # config_version.provenance: made by this evalkit
+IMPORTED = "imported:"       # + <source>: imported from elsewhere (no exact spec, cannot be rerun)
+
+
+def check_provenance(provenance: str) -> str:
+    """provenance itself when it is `native` or `imported:<source>`; ValueError otherwise."""
+    if provenance != NATIVE and not (provenance.startswith(IMPORTED) and len(provenance) > len(IMPORTED)):
+        raise ValueError(f"provenance is {NATIVE!r} or '{IMPORTED}<source>', not {provenance!r}")
+    return provenance
 
 
 def seed_codes(con):
@@ -339,35 +363,32 @@ def legacy_error_kind(text: str, default: str = "request") -> str:
     return default
 
 
-def upsert_config_version(con, name: str, spec: dict) -> int:
-    """The config_version id of this exact setup of config `name`. A setup not seen before becomes the config's
-    next version (the config itself is created on its first version)."""
-    h = config_hash(spec)
-    row = con.execute("SELECT cv.id, cv.config_id, c.name FROM config_version cv JOIN config c ON c.id = cv.config_id"
+def upsert_config_version(con, name: str, spec: dict, provenance: str = NATIVE) -> int:
+    """The config_version id of this exact setup of config `name` (config_hash). A setup not seen before becomes the
+    config's next version (the config itself is created on its first version). provenance: where the version's
+    answers come from, `native` or `imported:<source>` (check_provenance); not part of the identity."""
+    check_provenance(provenance)
+    h = config_hash(name, spec)
+    row = con.execute("SELECT cv.id, c.name FROM config_version cv JOIN config c ON c.id = cv.config_id"
                       " WHERE cv.hash=?", (h,)).fetchone()
     if row:
-        if name and row["name"] != name:   # renamed config file: the config keeps its versions under the new name
-            other = con.execute("SELECT id FROM config WHERE name=?", (name,)).fetchone()
-            if other:   # the name belongs to another config already: this setup becomes its next version
-                con.execute("UPDATE config_version SET config_id=?, version=? WHERE id=?",
-                            (other["id"], _next_version(con, other["id"]), row["id"]))
-            else:
-                con.execute("UPDATE config SET name=? WHERE id=?", (name, row["config_id"]))
-            con.execute("UPDATE config_version SET spec=? WHERE id=?", (jdump(spec), row["id"]))
-            con.commit()
+        if row["name"] != name:   # the name is part of the hash: only a hash made by another rule gets here
+            raise HashNotByRule(f"config version {row['id']} of {row['name']} has the hash of {name}'s setup: its"
+                                " hash was not made by db.config_hash (run `evalkit migrate`)")
         return row["id"]
     cfg = con.execute("SELECT id FROM config WHERE name=?", (name,)).fetchone()
     cfg_id = cfg["id"] if cfg else con.execute("INSERT INTO config(name, created_at) VALUES (?,?)",
                                                (name, time.time())).lastrowid
-    cur = con.execute("INSERT INTO config_version(config_id, version, hash, spec, created_at) VALUES (?,?,?,?,?)",
-                      (cfg_id, _next_version(con, cfg_id), h, jdump(spec), time.time()))
+    cur = con.execute("INSERT INTO config_version(config_id, version, hash, spec, created_at, provenance)"
+                      " VALUES (?,?,?,?,?,?)",
+                      (cfg_id, _next_version(con, cfg_id), h, jdump(spec), time.time(), provenance))
     con.commit()
     return cur.lastrowid
 
 
 def set_current(con, config_name: str, version_hash: str) -> bool:
-    """Which version of a config is current: the one whose hash is what the yaml resolves to now (config_hash), and
-    no other. A version that has not run yet has no row, so then none is current. Answers of the versions that are
+    """Which version of a config is current: the one whose hash is what the yaml resolves to now (config_hash of its
+    name and setup), and no other. A version that has not run yet has no row, so then none is current. Answers of the versions that are
     not current are out of date (fact_answer.outdated_config). Returns whether another version was current."""
     other = con.execute("SELECT 1 FROM config_version cv JOIN config c ON c.id = cv.config_id WHERE c.name = ?"
                         " AND cv.is_current = 1 AND cv.hash <> ?", (config_name, version_hash)).fetchone()

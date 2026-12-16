@@ -178,8 +178,11 @@ the repo changed since).
     to_run = sum(p["to_run"] for p in parts)
     eta = sum(p["eta_s"] or 0 for p in parts)
     load_s = T.loads.get(config) if load and to_run else None
+    # a retired config or suite (its file was deleted) has nothing to run: to_run and the scopes leave it out
+    retired = bool(con.execute("SELECT 1 FROM config WHERE name = ? AND retired UNION ALL SELECT 1 FROM suite"
+                               " WHERE name = ? AND retired", (config, name)).fetchone())
     return {"to_run": to_run, "reused": sum(p["reused"] for p in parts), "eta_s": eta + (load_s or 0) if to_run else 0,
-            "load_s": load_s, "basis": dict(basis), "parts": parts}
+            "load_s": load_s, "basis": dict(basis), "parts": parts, "retired": retired}
 
 
 def busy_since(con, config):
@@ -197,9 +200,8 @@ def backtest(con=None):
     con = con or connect()
     runs = con.execute("SELECT r.id, r.suite, c.name AS config, r.started_at, COUNT(s.id) AS n, SUM(s.wall_s) AS wall"
                        " FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id JOIN sample s ON s.run_id = r.id"
-                       " LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id"
                        " JOIN answer_state a ON a.sample_id = s.id"
-                       " WHERE r.status IN ('done', 'interrupted') AND COALESCE(ci.imported, 0) = 0 AND a.valid"
+                       " WHERE r.status IN ('done', 'interrupted') AND NOT a.imported AND a.valid"
                        " GROUP BY r.id HAVING n >= 3 ORDER BY r.started_at").fetchall()
     print(f"{'run':>4} {'suite':24} {'config':44} {'n':>3} {'actual':>8} {'new':>8} {'old':>8}  rules")
     errs_new, errs_old = [], []

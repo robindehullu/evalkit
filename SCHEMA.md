@@ -35,17 +35,17 @@ erDiagram
 
 | View | Grain | Holds |
 |---|---|---|
-| `fact_answer` | one model answer (a sample) | ids of every dimension, `imported`, the answer's state and what counts (see [What counts](#what-counts)): `state`, `valid`, `is_newest`, `counts`, `counts_all_versions`, `done`, `outdated_task`, `outdated_config`, `outdated_format`, `na` (why it is n/a) and `na_kind`, `grading`; status, `error_kind`, `error_detail`, `superseded_by`, `superseded_note`, `invalid_code`, `invalid_note`; tokens, tok/s, wall time, draft acceptance, VRAM/RSS/RAM peaks, CPU %, GPU power avg/peak, GPU energy (J) and J/token, GPU temp peak, GPU util and clock, the primary grade (score, passed, grader), answer text and reasoning |
+| `fact_answer` | one model answer (a sample) | ids of every dimension, `imported` and `provenance` (of its config version), the answer's state and what counts (see [What counts](#what-counts)): `state`, `valid`, `is_newest`, `counts`, `counts_all_versions`, `done`, `outdated_task`, `outdated_config`, `outdated_format`, `na` (why it is n/a) and `na_kind`, `grading`; status, `error_kind`, `error_detail`, `superseded_by`, `superseded_note`, `invalid_code`, `invalid_note`; tokens, tok/s, wall time, draft acceptance, VRAM/RSS/RAM peaks, CPU %, GPU power avg/peak, GPU energy (J) and J/token, GPU temp peak, GPU util and clock, the primary grade (score, passed, grader), answer text and reasoning |
 | `fact_grade` | one grade | sample, grader + version, judge model, score, passed (by the grader's pass rule), details, `is_latest` |
-| `fact_run` | one run | suite version, config and config version (and how many versions the config has), environment, duration, load time, samples (`samples_ok` still valid, `samples_replaced` superseded or invalid, `samples_failed` error), tokens, energy, VRAM peak, mean score of its answers, time of its last answer |
+| `fact_run` | one run | suite version, config and config version (and how many versions the config has), `imported` and `provenance`, environment, duration, load time, samples (`samples_ok` still valid, `samples_replaced` superseded or invalid, `samples_failed` error), tokens, energy, VRAM peak, mean score of its answers, time of its last answer |
 | `dim_model` | model | family, developer (+ country), architecture, total/active params, context, modalities, license |
-| `dim_config` | config (one per `configs/<name>.yaml`) | current version, number of versions, display label (its model variant), status (preferred / archived / test / active) and its note, the current version's model, quant, variant, engine + build, context, and what it can take (`vision`, `support_context`, from `config_support`) |
-| `dim_config_version` | one exact setup of a config (v1, v2 ...) | config, version, is_current, model, quant, variant, engine + build, context, sampling, argv, imported or not |
+| `dim_config` | config (one per `configs/<name>.yaml`) | current version (else its newest), number of versions, display label (its model variant), status (preferred / archived / test / active) and its note, `retired` (its yaml is gone), the current version's model, quant, variant, engine + build, context, and what it can take (`vision`, `support_context`, from `config_support`) |
+| `dim_config_version` | one exact setup of a config (v1, v2 ...) | config, version, is_current, `config_retired`, model, quant, variant, engine + build, context, sampling, argv, `provenance` and `imported` (provenance is not `native`) |
 | `dim_task` / `dim_task_version` | question / one version of it | category, title, old name (`aka`), prompt, reference answer, grader spec, harness; what it needs (`needs_vision`, `needs_context` in tokens, `long_context`) and `gradable` (a grader that grades) |
 | `dim_suite_version` | exact question set | suite, version, description, reps, generation params, number of questions |
 | `dim_collection` | collection member | collection, position, member suite and its current version |
-| `dim_scope_member` | member of a scope | a scope is a suite (its own only member) or a collection (its member suites, in order); kind, position, suite, its current version |
-| `dim_environment` | machine state | host, kernel, CPU, RAM, GPU, driver, power limit, CUDA |
+| `dim_scope_member` | member of a scope | a scope is a suite (its own only member) or a collection (its member suites, in order); kind, position, suite, its current version. A retired suite is no scope |
+| `dim_environment` | machine state | host, kernel, CPU, RAM, GPU, driver, power limit, CUDA; `provenance` (imported when the runs made in it are) and `imported_from` (the import's own description, `$.legacy` in its spec) |
 | `dim_grader` | grader version | grader kind (automatic, judge, human, imported: `graders.KIND`), pass rule (`graders.PASS_RULE`) |
 | `dim_date` | day | week, month |
 
@@ -58,15 +58,15 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 
 | View | One row per | Holds |
 |---|---|---|
-| `answer_state` | answer | the state columns of `fact_answer` without the measurements (cheap to join) |
+| `answer_state` | answer | the state columns of `fact_answer` without the measurements (cheap to join), and the `provenance` of its config version |
 | `config_task_na` | config × current question it cannot take | why (`na`: "no vision", "prompt does not fit in its 8k context") and `na_kind` (vision, long_context); rule in `support.na_sql` |
 | `config_na_kind` | config × kind of question it cannot take | kind and why |
 | `suite_version_slot` | suite version × question version × rep | params hash, whether the suite grades |
-| `to_run` | suite version × config × slot still to run | the slots of the questions the config can take that have no `done` answer; `outdated_format` when an answer counts but is rerun with the enforced answer format |
+| `to_run` | suite version × config × slot still to run | the slots of the questions the config can take that have no `done` answer, for configs that are not retired; `outdated_format` when an answer counts but is rerun with the enforced answer format |
 | `scope_slot` | scope × slot | each (question version, params, rep) once per scope, under the first member suite that asks it |
 | `scope_expected` | scope × config | answers it can give in the scope (`expected`) and its questions |
 | `scope_answer` | scope × answer in one of its slots | the scope, the member suite that asks it (`scope_suite`) and every `fact_answer` column |
-| `leaderboard`, `leaderboard_task`, `leaderboard_category` | scope × config (× task / category) | over the answers that count: answers, graded, score, pass, tok/s, wall, tokens, VRAM, energy, draft acceptance, out of date, imported; `leaderboard` also `expected` (`views.leaderboard_sql` gives other groupings: suite, label, all versions) |
+| `leaderboard`, `leaderboard_task`, `leaderboard_category` | scope × config (× task / category) | over the answers that count: answers, graded, score, pass, tok/s, wall, tokens, VRAM, energy, draft acceptance, out of date, imported; `leaderboard` also `expected` and `retired` (the config's yaml is gone) (`views.leaderboard_sql` gives other groupings: suite, label, all versions) |
 | `leaderboard_task_mean` | scope × task | the mean over configs of each config's score (how hard the question is) |
 | `benchmark_item`, `benchmark_score`, `benchmark_config`, `benchmark_coverage` | gradable question × params (× config, × suite) | the combined board's input (`evalkit/combined.py` picks the questions and scores them for the models selected): items from every graded suite, each config's mean score and graded reps, its speed, and the share of its askable answers that are graded |
 | `config_variant` | config | its model variant (label, else config name; the one SQL copy of `configs.display_name`'s fallback) and status |
@@ -90,11 +90,11 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `run` | one `evalkit run` of one plain suite (or an import): suite, `suite_version_id`, `collection` (when started through one), config, environment, argv, git commit; `evalkit_dirty` 1 when evalkit's code had uncommitted changes (NULL: not recorded, before 2026-12-15) and `evalkit_diff_sha`, a hash of those changes (`evalkit/code_state.py`) |
 | `task_version` | a question's full content at one version (all files, prompt, reference answer); hash = content without names |
 | `task`, `category`, `task_label` | the question, its category and labels (current names) |
-| `suite`, `suite_version`, `suite_version_task` | a suite (`kind` suite or collection), each exact set of question versions + params it has had, and the link to those questions |
+| `suite`, `suite_version`, `suite_version_task` | a suite (`kind` suite or collection; `retired` 1 when its file is gone: no current version, no members), each exact set of question versions + params it has had, and the link to those questions |
 | `suite_member` | the member suites of each collection, in order |
-| `config` | one config: its name (the yaml file) |
+| `config` | one config: its name (the yaml file), its role (`status`, `status_note`), its model variant (`label`) and `retired` (1 when its yaml is gone; the last role and label stay) |
 | `config_support` | per config yaml (also configs that never ran): what it can take, from `support.config_support`: `vision`, `context` (tokens). Refreshed by every sync. A reader that does not sync (report, estimate, dashboard) calls `views.with_yaml_support`: on its connection only, a TEMP table of the same name holds what the yamls say now, and TEMP copies of the views read it. Nothing is written |
-| `config_version`, `config_version_info` | one exact setup of a config: version number, resolved spec (incl. model file hashes, server build, argv), hash, is_current; and what it is (model, quant, variant, engine, imported) |
+| `config_version`, `config_version_info` | one exact setup of a config: version number, resolved spec (incl. model file hashes, server build, argv), hash = `db.config_hash(config name, spec)`, is_current, `provenance` (`native`, or `imported:<source>` for answers imported from elsewhere; not part of the hash); and what it is (model, quant, variant, engine; `imported`, a copy of provenance ≠ `native` that sync writes for readers outside evalkit) |
 | `model`, `developer` | from `models.yaml` |
 | `environment` | hardware/OS/driver snapshot per run |
 | `file_hash` | cache of model file sha256s |
@@ -113,13 +113,29 @@ Exploration studies (`evalkit/explore.py`) have tables of their own, outside the
   Anything else using the GPU at the same time is included; the queue runs one job at a time to keep them clean.
 - Energy is GPU board power only (not CPU, RAM or the rest of the PC); for very short answers it is dominated by
   the 0.5 s sampling step.
-- Imported answers (`imported = 1` in `fact_answer`, `fact_run`, `dim_config_version`) have no resource measurements.
+- Provenance: where answers come from is one field, `config_version.provenance`: `native` (made by evalkit here) or
+  `imported:<source>`. The views derive every `imported` column from it (`fact_answer`, `fact_run`,
+  `dim_config_version`, the leaderboards) and show it as `provenance` beside it. The two November imports are
+  `imported:h2h-round-1` (`tools/history/h2h_round1.py`, endpoint type `legacy` in their spec) and
+  `imported:h2h-rounds-2-3` (`tools/port_hard_coding.py`, endpoint type `imported`); step 6 set them from those
+  endpoint types, which stay in the hashed specs. Imported answers have no resource measurements.
 - Config versions: a config (`config`, one per yaml) has one `config_version` per exact setup it has had: v1, v2 ...
-  in the order they first ran (imported answers are versions too, `imported = 1`). Changing the yaml (args, files,
-  server build) makes the next version on its first run; answers and runs point at the version that made them
-  (`config_version_id`). Every sync and run start sets `config_version.is_current` = 1 on the version the yaml
-  resolves to now. Until 2026-12-14 (schema 4) each setup was its own `config` row; `migrations.split_config_versions`
-  (step 4) converted that, keeping the ids as version ids.
+  in the order they first ran (imported answers are versions too). A version's identity is the config's name and its
+  resolved setup (`db.config_hash`), so two yamls that resolve to the same setup are two configs with versions of
+  their own. Changing the yaml (args, files, server build) makes the next version on its first run; answers and runs
+  point at the version that made them (`config_version_id`). Every sync and run start sets
+  `config_version.is_current` = 1 on the version the yaml resolves to now. Until 2026-12-14 (schema 4) each setup
+  was its own `config` row; `migrations.split_config_versions` (step 4) converted that, keeping the ids as version
+  ids. Until schema 6 the hash left the name out; step 6 re-keyed every version in place (same id, version and
+  current flag).
+- Retired configs and suites: a sync that finds a config's yaml (in `configs/` or `configs/archive/`) gone sets
+  `config.retired` = 1. It means the config cannot run again, not that its results are wrong: its last current
+  version stays current, so every answer keeps its state, and its `config_support` row stays, so its n/a and
+  coverage stay; it has nothing in `to_run`, `evalkit run` refuses it (`catalog.Retired`), and the estimate says
+  `retired`. A suite or collection whose file is gone gets `suite.retired` = 1: it keeps its current version, is no
+  scope (`dim_scope_member`), and is not run; a collection loses its members. Rows are never deleted: restoring the
+  file and syncing clears `retired` (a config's only once its yaml resolves) and leaves everything as it was. A
+  renamed config yaml is a new config; the old name is retired with its answers.
 - Answer states: until schema 5 a replaced answer had status `superseded` (the replacing answer named in the text
   of `sample.error`), a set-aside one status `invalid` (its reason in that text), and errors only text.
   `migrations.migrate_answer_state` (step 5) moved them into `superseded_by` + `superseded_note` (the text, kept), `invalid_code` +
@@ -136,7 +152,8 @@ Defined once, in the views (`evalkit/views.py`); DESIGN.md says why.
 - `is_newest`: the newest valid answer per config, question version, params and rep (a config holds answers of
   several versions: imported rows, older setups).
 - Out of date: `outdated_task` (an older version of the question), `outdated_config` (an older, non-imported
-  version of the config), `outdated_format` (made before its answer format was enforced, `structured = stale`).
+  version of the config; a retired config keeps its last current version), `outdated_format` (made before its answer
+  format was enforced, `structured = stale`).
 - `na`: the config cannot take the question (`config_task_na`).
 - `counts` = valid, newest, not `outdated_task`, not n/a. Leaderboards and `evalkit report` count only these; an
   answer out of date by its config or answer format keeps counting until a rerun replaces it. `counts_all_versions`

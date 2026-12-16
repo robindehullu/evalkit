@@ -93,7 +93,10 @@ labels and grader settings are not part of the version. Deleting the folder reti
 
 Two parts: first explore how to run the model best on this machine, then benchmark that one setup. Finish part 1
 before any suite runs: a later change to the setup makes a new config version, all earlier answers count as stale,
-and the next run of their suites makes them again.
+and the next run of their suites makes them again. The config's name is part of each version, so renaming the yaml
+makes a new config that runs everything again, and the old name is retired with its answers. Deleting a config yaml
+or a suite file retires it on the next `evalkit sync`: it cannot run again, and its answers keep counting as they
+did; putting the file back brings it back.
 
 ### Part 1: explore
 
@@ -262,7 +265,8 @@ stale answers. Details: `evalkit/structured.py`.
   original scripts in `harnesses/h2h/` (patches in `PATCHES.md`), ported by `tools/port_hard_coding.py`.
 - The original answers live under the llama-swap configs that reproduce their setup (`gemma-4-26b-a4b-q4km-mtp-llamaswap`,
   `qwen3.8-27b-q4km-mtp-llamaswap`, `nemotron-3.5-bolt-74b-a9b-24gb-dflash-llamaswap`,
-  `qwen3.8-flash-next-gsq-rco-q2-llamaswap`) as separate rows with `imported = 1` and their own llama.cpp build
+  `qwen3.8-flash-next-gsq-rco-q2-llamaswap`) as separate versions with provenance `imported:h2h-round-1` or
+  `imported:h2h-rounds-2-3` (`imported = 1` in the views) and their own llama.cpp build
   (v0.9.0; the `imported:` block of each config yaml), with their grades as grader `original_grade`. Until
   2026-12-14 they were configs `<model>-imported-2026-11` (`tools/merge_imported_2026_12.py`). New runs never reuse
   them; where both exist, reports and the dashboard count the newest answer (`fact_answer.is_newest`).

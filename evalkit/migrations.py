@@ -231,7 +231,7 @@ def rehash(con) -> int:
     tables = {t for k in missing for t in HASH_RULES[k]}
     n = 0
     for table, col, fn, order in (("task_version", "files", content_hash, "is_current DESC, id DESC"),
-                                  ("config_version", "spec", db.config_hash, "id DESC")):
+                                  ("config_version", "spec", db.setup_hash, "id DESC")):
         if table not in tables:
             continue
         rows = con.execute(f"SELECT id, {col}, hash FROM {table} ORDER BY {order}").fetchall()
@@ -393,6 +393,53 @@ def migrate_answer_state(con) -> dict:
         con.execute("ROLLBACK")
         raise
     return n
+
+
+# ---------- step 6: config identity by name + setup, retiring, provenance ----------
+
+# The two imports of November 2026 labelled their config versions by endpoint type: tools/history/h2h_round1.py
+# wrote `legacy` (h2h round 1), tools/port_hard_coding.py `imported` (the November head-to-head, rounds 2 and 3).
+LEGACY_PROVENANCE = {"legacy": "imported:h2h-round-1", "imported": "imported:h2h-rounds-2-3"}
+RETIRED_COLUMN = "retired INTEGER NOT NULL DEFAULT 0"   # config, suite: its file is gone (evalkit sync)
+
+
+class HashCollision(RuntimeError):
+    """Two versions of one config would get the same hash: they hold the same setup, which no rule allowed."""
+
+
+@step(6, "config versions keyed by config name + setup; retired configs and suites; provenance")
+def _identity_retired_provenance(con) -> dict:
+    """Schema 6:
+    - config.retired and suite.retired (0 or 1): sync sets them when the yaml is deleted, and clears them when it is
+      back;
+    - config_version.provenance, `native | imported:<source>`: imported versions get it from their endpoint type
+      (LEGACY_PROVENANCE), the label in their hashed spec, which stays as it is;
+    - config_version.hash re-keyed in place to db.config_hash(config name, spec): same rows, ids, versions and
+      current flags, so no answer changes state.
+    Checked by state: missing columns, imported versions still `native`, hashes not by the rule."""
+    n = {}
+    for table, col, typ in (("config", "retired", RETIRED_COLUMN), ("suite", "retired", RETIRED_COLUMN),
+                            ("config_version", "provenance", f"provenance TEXT NOT NULL DEFAULT '{db.NATIVE}'")):
+        if col not in {r[1] for r in con.execute(f"PRAGMA table_info({table})")}:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {typ}")
+            n["columns added"] = n.get("columns added", 0) + 1
+    prov = 0
+    for kind, value in LEGACY_PROVENANCE.items():
+        prov += con.execute("UPDATE config_version SET provenance = ? WHERE provenance = ? AND"
+                            " json_extract(spec, '$.endpoint.type') = ?", (value, db.NATIVE, kind)).rowcount
+    n["provenance set"] = prov
+    rows = con.execute("SELECT cv.id, cv.hash, cv.spec, c.name FROM config_version cv JOIN config c"
+                       " ON c.id = cv.config_id ORDER BY cv.id").fetchall()
+    new = {r[0]: db.config_hash(r[3], json.loads(r[2])) for r in rows}
+    if len(set(new.values())) != len(new):   # two versions of one config with one setup: the old rule forbade it
+        raise HashCollision("config versions that hash the same under the new rule: "
+                           f"{sorted(i for i, h in new.items() if list(new.values()).count(h) > 1)}")
+    todo = [(new[r[0]], r[0]) for r in rows if r[1] != new[r[0]]]
+    if todo:
+        con.executemany("UPDATE config_version SET hash = 'migrating-' || id WHERE id = ?", [(i,) for _, i in todo])
+        con.executemany("UPDATE config_version SET hash = ? WHERE id = ?", todo)
+    n["hashes re-keyed"] = len(todo)
+    return {k: v for k, v in n.items() if v}
 
 
 LATEST = max(STEPS)

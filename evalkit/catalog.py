@@ -24,6 +24,26 @@ CATEGORY_TEXT = {
 }
 
 
+class Retired(RuntimeError):
+    """A config or suite whose file was deleted: it cannot run again. Its results stay as they were."""
+
+    def __init__(self, kind: str, name: str):
+        self.kind, self.name = kind, name
+        super().__init__(f"{kind} {name} is retired: its {'yaml' if kind == 'config' else 'file'} was deleted"
+                         f" (put the file back and run `evalkit sync` to use it again)")
+
+
+def refuse_retired(con, root: Path, suite: str | None = None, config: str | None = None):
+    """Retired when the config or suite named has rows in the database but no file now (retired by the last sync, or
+    deleted since)."""
+    if config is not None and config not in configs.load_all(root) and con.execute(
+            "SELECT 1 FROM config WHERE name = ?", (config,)).fetchone():
+        raise Retired("config", config)
+    if suite is not None and suite not in suites.load_all(root) and con.execute(
+            "SELECT 1 FROM suite WHERE name = ?", (suite,)).fetchone():
+        raise Retired("suite", suite)
+
+
 def sync_models(con, root: Path):
     f = root / "models.yaml"
     if not f.exists():
@@ -47,10 +67,7 @@ def sync_models(con, root: Path):
     for cfg_name, info in (data.get("imported_configs") or {}).items():
         for r in con.execute("SELECT cv.id FROM config_version cv JOIN config c ON c.id = cv.config_id WHERE c.name=?",
                              (cfg_name,)).fetchall():
-            set_config_info(con, r["id"], {**info, "engine": "imported"}, None, data.get("models") or {})
-
-
-IMPORTED_ENDPOINTS = ("legacy", "imported")   # rows of answers imported from elsewhere (no exact spec, cannot rerun)
+            set_config_info(con, r["id"], info, None, data.get("models") or {})
 
 
 def served_builds(con, config_version_id) -> str | None:
@@ -64,7 +81,8 @@ def served_builds(con, config_version_id) -> str | None:
 
 def set_config_info(con, config_version_id, info: dict, spec: dict | None, models: dict):
     """config_version_info of one config version: model, quant, engine and build, context (support.py's rule),
-    sampling, imported. models: models.yaml `models`."""
+    sampling, and imported, a copy of config_version.provenance <> 'native' for readers outside evalkit (the views
+    read provenance). models: models.yaml `models`."""
     m = con.execute("SELECT id FROM model WHERE name=?", (info.get("model"),)).fetchone()
     server = (spec or {}).get("server") or {}
     ep = (spec or {}).get("endpoint") or {}
@@ -83,8 +101,13 @@ def set_config_info(con, config_version_id, info: dict, spec: dict | None, model
                 " context=COALESCE(excluded.context, config_version_info.context), sampling=excluded.sampling,"
                 " imported=excluded.imported",
                 (config_version_id, m["id"] if m else None, info.get("quant"), info.get("variant"), engine, build,
-                 ctx, jdump(sampling) if sampling or spec else None,
-                 int(bool(info.get("imported")) or info.get("engine") == "imported")))
+                 ctx, jdump(sampling) if sampling or spec else None, int(imported(con, config_version_id))))
+
+
+def imported(con, config_version_id) -> bool:
+    """Were this config version's answers imported from elsewhere (config_version.provenance)?"""
+    row = con.execute("SELECT provenance FROM main.config_version WHERE id = ?", (config_version_id,)).fetchone()
+    return bool(row) and row[0] != db.NATIVE
 
 
 def set_config_support(con, name: str, cfg: dict, models: dict):
@@ -96,35 +119,56 @@ def set_config_support(con, name: str, cfg: dict, models: dict):
 
 def sync_configs(con, root: Path, log=print):
     """For every config yaml: what it can take (config_support), which of its versions is current, and
-    config_version_info for each version (a config and its versions get their rows when they first run).
+    config_version_info for each version (a config and its versions get their rows when they first run). A config
+    whose yaml is gone is retired (config.retired = 1): it cannot run again, and everything else stays as it was (its
+    current version, so its answers' state, and its config_support, so its n/a and coverage). Restoring the yaml
+    brings it back once the yaml resolves.
 
     Answers imported from elsewhere are filed under the config that reproduces their setup: their versions belong
-    to that config, keep their own spec (endpoint type legacy/imported) and get the yaml's `info`, overridden by its
-    `imported` block (what differed then, e.g. the llama.cpp build), with imported=1."""
+    to that config, keep their own spec and provenance `imported:<source>`, and get the yaml's `info`, overridden by
+    its `imported` block (what differed then, e.g. the llama.cpp build)."""
     models = configs.load_models(root)
     yamls = configs.load_all(root)
-    con.execute(f"DELETE FROM main.config_support WHERE name NOT IN ({','.join('?' * len(yamls))})", list(yamls))
+    retired = {r[0] for r in con.execute("SELECT name FROM config WHERE retired = 1")}
+    stays_retired = []
     for name, c in yamls.items():
-        set_config_support(con, name, c, models)
         try:
-            h = config_hash(configs.resolve(con, c))
+            h = config_hash(name, configs.resolve(con, c))
         # a file is missing or unreadable, or the server binary fails or hangs on --version
         except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
-            log(f"sync: config {name}: {type(e).__name__}: {e}; its versions stay as they were")
+            log(f"sync: config {name}: {type(e).__name__}: {e}; its versions stay as they were"
+                + ("; it stays retired until its yaml resolves" if name in retired else ""))
             h = None
+        if not h and name in retired:
+            stays_retired.append(name)
+            continue
+        set_config_support(con, name, c, models)
         if h:
             db.set_current(con, name, h)
-        con.execute("UPDATE config SET status=?, status_note=?, label=? WHERE name=?",
+        con.execute("UPDATE config SET status=?, status_note=?, label=?, retired=0 WHERE name=?",
                     (c["status"], c.get("preferred") or c.get("archived") or c.get("test"),
                      configs.display_name(c, models), name))
-        for r in con.execute("SELECT cv.id, cv.spec FROM config_version cv JOIN config c ON c.id = cv.config_id"
-                             " WHERE c.name=?", (name,)).fetchall():
-            spec = json.loads(r["spec"])
-            if (spec.get("endpoint") or {}).get("type") in IMPORTED_ENDPOINTS:
-                set_config_info(con, r["id"], {**(c.get("info") or {}), **(c.get("imported") or {}), "imported": True},
-                                None, models)
+        for r in con.execute("SELECT cv.id, cv.spec, cv.provenance FROM config_version cv JOIN config c"
+                             " ON c.id = cv.config_id WHERE c.name=?", (name,)).fetchall():
+            if r["provenance"] != db.NATIVE:
+                set_config_info(con, r["id"], {**(c.get("info") or {}), **(c.get("imported") or {})}, None, models)
             else:
-                set_config_info(con, r["id"], c.get("info") or {}, spec, models)
+                set_config_info(con, r["id"], c.get("info") or {}, json.loads(r["spec"]), models)
+    retire_configs(con, [n for n in yamls if n not in stays_retired], log)
+
+
+def retire_configs(con, active: list[str], log=print):
+    """Retire every config not in `active` (its yaml is gone, or is back but does not resolve yet): config.retired =
+    1. Nothing else changes and no row is deleted; config_support keeps the rows of retired configs and drops those of
+    yamls that are gone and never ran."""
+    marks = ",".join("?" * len(active))
+    new = [r[0] for r in con.execute(f"SELECT name FROM config WHERE retired = 0 AND name NOT IN ({marks})"
+                                     " ORDER BY name", active)]
+    con.execute(f"UPDATE config SET retired = 1 WHERE name NOT IN ({marks})", active)
+    con.execute(f"DELETE FROM main.config_support WHERE name NOT IN ({marks}) AND name NOT IN (SELECT name FROM config)",
+                active)
+    if new:
+        log(f"sync: retired (yaml deleted): {', '.join(new)}")
 
 
 def sync_tasks(con, root: Path, all_tasks: list[dict]):
@@ -183,14 +227,17 @@ def suite_version_preview(con, s: dict, tv_ids: list[int]) -> int:
     return sid
 
 
-def sync_suites(con, root: Path, all_tasks: list[dict], current: dict):
+def sync_suites(con, root: Path, all_tasks: list[dict], current: dict, log=print):
+    """suite, suite_version and suite_member from the suite files. A suite or collection whose file is gone is
+    retired (suite.retired = 1): it is not run or offered (dim_scope_member), a collection loses its members, and its
+    current version and its answers stay as they were. Restoring the file brings it back."""
     defs = suites.load_all(root)
     con.execute("DELETE FROM suite_member")
     for name, d in defs.items():
         if suites.is_collection(name, defs):
             con.execute("INSERT INTO suite(name, description, aka, current_version_id, kind) VALUES (?,?,?,NULL,"
                         "'collection') ON CONFLICT(name) DO UPDATE SET description=excluded.description,"
-                        " aka=excluded.aka, current_version_id=NULL, kind='collection'",
+                        " aka=excluded.aka, current_version_id=NULL, kind='collection', retired=0",
                         (name, d.get("description"), d.get("aka")))
             con.executemany("INSERT INTO suite_member(collection, position, member) VALUES (?,?,?)",
                             [(name, i, m) for i, m in enumerate(suites.members(name, defs), 1)])
@@ -199,8 +246,14 @@ def sync_suites(con, root: Path, all_tasks: list[dict], current: dict):
         svid = suite_version_id(con, s, [current[t] for t in s["task_ids"]])
         con.execute("INSERT INTO suite(name, description, aka, current_version_id) VALUES (?,?,?,?)"
                     " ON CONFLICT(name) DO UPDATE SET description=excluded.description, aka=excluded.aka,"
-                    " current_version_id=excluded.current_version_id, kind='suite'",
+                    " current_version_id=excluded.current_version_id, kind='suite', retired=0",
                     (name, d.get("description"), d.get("aka"), svid))
+    marks = ",".join("?" * len(defs))
+    new = [r[0] for r in con.execute(f"SELECT name FROM suite WHERE retired = 0 AND name NOT IN ({marks})"
+                                     " ORDER BY name", list(defs))]
+    con.execute(f"UPDATE suite SET retired = 1 WHERE name NOT IN ({marks})", list(defs))
+    if new:
+        log(f"sync: retired (suite file deleted): {', '.join(new)}")
 
 
 def sync_all(con, root: Path, current: dict | None = None, all_tasks: list[dict] | None = None, log=print):
@@ -210,6 +263,6 @@ def sync_all(con, root: Path, current: dict | None = None, all_tasks: list[dict]
     current = current or tasks.sync(con, root, all_tasks)
     sync_models(con, root)
     sync_tasks(con, root, all_tasks)
-    sync_suites(con, root, all_tasks, current)
+    sync_suites(con, root, all_tasks, current, log)
     sync_configs(con, root, log)
     con.commit()

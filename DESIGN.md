@@ -22,7 +22,7 @@ Everything lands in one SQLite database, so results can be queried, compared, re
 |---|---|---|
 | Task | `tasks/<category>/<subject>/task.yaml` (+ files) | `id` in the YAML; **version = sha256 of the prompt as the model receives it and every other file in the folder** |
 | Suite | `suites/<name>.yaml` | name; a list of task ids + reps + generation params (`grade: false` for speed) |
-| Config | `configs/<name>.yaml` | name; **fingerprint = hash of the resolved spec** (incl. file hashes, server version) |
+| Config | `configs/<name>.yaml` | name; **version = hash of the name + the resolved spec** (incl. file hashes, server version) |
 | Environment | captured at run time | hash of the hardware/software snapshot |
 | Run | one `evalkit run` invocation | id |
 | Sample | one model answer | `(task_version, config version, params_hash, rep)` - unique among valid answers |
@@ -47,7 +47,20 @@ A config describes how answers are produced:
   `service: <unit>` next to `endpoint` names the systemd user service behind it (`llama-swap.service`): evalkit starts
   it when the endpoint does not answer and leaves it running. It is not part of the config's identity.
 The fingerprint includes sha256 of every `.gguf` referenced (cached; known hashes from `~/llm/models*.txt` are used),
-`llama-server --version`, the full argv and the sampling defaults. Changing any of these makes a new config row.
+`llama-server --version`, the full argv and the sampling defaults. Changing any of these makes a new config version.
+The config's name is part of each version's identity (one rule for everything that affects a result: identity =
+name + hash of the inputs). Without it, two yamls that resolve to the same setup shared one version, and every run
+moved it to the config that ran last. So a renamed yaml is a new config: the old name is retired with its answers,
+and the new one runs them again.
+
+Deleting a config yaml or a suite file retires it: `evalkit sync` marks it `retired`. Retired means it cannot run
+again, not that its results are wrong, so nothing else changes: a retired config keeps its last current version
+(its answers keep their state and stay on the leaderboards, marked retired) and what it could take (n/a, coverage);
+a retired suite keeps its current version but is no longer a scope or run. Unlike a deleted task folder, whose
+question may have changed, nothing about the answers is in doubt. Restoring the file brings it back as it was.
+
+Answers imported from elsewhere carry one label, their config version's `provenance` (`imported:<source>`). It is
+not part of the identity, and imported versions are never out of date: they cannot be rerun.
 
 ### Graders
 Graders are registered Python classes; `grader_version` = hash of the grader's source (plus, for the judge, the
