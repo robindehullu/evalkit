@@ -105,14 +105,33 @@ def test_the_known_hashes_come_from_the_lists_site_toml_names(root, tmp_path):
     assert configs._known_hashes() == {"a.gguf": (10, "aaa"), "b.gguf": (20, "bbb")}
 
 
-def test_a_sync_is_due_when_site_toml_changes(root):
-    """The default port and host are in every config version's argv: a changed site.toml needs a sync."""
+def test_a_sync_is_due_when_the_server_default_port_or_host_changes(root):
+    """The default port and host are in every config version's argv: changing either needs a sync."""
     site_at(root)
     before = sync.fingerprint(root)
     assert sync.fingerprint(root) == before
     site_at(root, **{"default_port = 5910": "default_port = 7001"})
     now = sync.fingerprint(root)
     assert [p for p in sync.PARTS if before[p] != now[p]] == ["machine"]
+    site_at(root, **{'host = "127.0.0.1"': 'host = "10.0.0.2"'})
+    assert sync.fingerprint(root)["machine"] != before["machine"]
+
+
+def test_a_sync_is_not_due_for_a_site_value_no_config_version_depends_on(root):
+    """A comment, the dashboard port and disks, the hwmon names and the model lists change nothing a sync writes: a
+    queued run must not fail with SyncDue for them."""
+    site_at(root)
+    before = sync.fingerprint(root)
+    site_at(
+        root,
+        **{
+            "[dashboard]": "# a comment\n[dashboard]",
+            "port = 8002": "port = 8003",
+            'cpu = "coretemp"': 'cpu = "k10temp"',
+            '["~/llm/models*.txt"]': '["~/llm/other*.txt"]',
+        },
+    )
+    assert sync.fingerprint(root) == before
 
 
 def test_a_run_made_with_a_changed_site_toml_is_recorded_as_dirty(tmp_path):

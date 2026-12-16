@@ -162,9 +162,9 @@ forgotten when it changes.
 - **The machine's values** (`site.toml`, read by `evalkit/site_config.py`): ports, URLs, disks, sensor names and model
   lists are a fact about this desktop, not about evalkit's rules. The file is tracked in git because a run records
   only the commit it ran at; then the values a run used are recoverable from that commit, and `code_state` marks a run
-  made with an edited `site.toml` as dirty. The default port and host are in every config version's argv, so a value
-  here that changes a config's identity is also in the sync fingerprint. Parsing is strict: a typo must not turn into
-  a default.
+  made with an edited `site.toml` as dirty. The default port and host are in every config version's argv, so those two
+  values (parsed, not the file's bytes) are in the sync fingerprint, and nothing else in the file is. Parsing is
+  strict: a typo must not turn into a default.
 - **The hardware** (`evalkit/hw.py`): the only caller of `nvidia-smi` and the only reader of `/proc/meminfo` and
   `/sys/class/hwmon`. The runner, the exploration planner, the environment capture and the dashboard used to
   each carry their own parser, with slightly different timeouts and failure behaviour; those differences are kept as

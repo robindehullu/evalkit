@@ -20,8 +20,9 @@ What the fingerprint covers, by part:
   models     models.yaml
   harnesses  every file under harnesses/ (part of the harness tasks' versions and answer keys)
   machine    the files a config's identity hashes (model files, --mmproj, hash_files) and its server binary: path,
-             size and modification time (a rebuilt llama-server, a replaced model file); and site.toml, whose
-             default port and host are in every config version's argv
+             size and modification time (a rebuilt llama-server, a replaced model file); and site.toml's [server] host
+             and default_port, which are in every config version's argv (the rest of site.toml, and its comments,
+             change nothing a sync writes)
   code       the evalkit modules whose rules decide what a sync writes (CODE)
 Studies (explore/) are checked by a sync but are not in the fingerprint: nothing in the database depends on them.
 """
@@ -63,7 +64,8 @@ def _stat(p) -> list:
 
 
 def _machine(root: Path) -> str:
-    """Path, size and mtime of the files the configs' identities depend on outside the repo, and the hash of site.toml.
+    """Path, size and mtime of the files the configs' identities depend on outside the repo, and the parsed server
+    host and default port of site.toml.
     Read from the yamls as they are, unchecked: a broken yaml changes the `configs` part, and the sync then reports
     it."""
     out = []
@@ -77,7 +79,8 @@ def _machine(root: Path) -> str:
             ep = configs.expand(ep)
             files = configs.identity_files(ep) + ([ep["binary"]] if ep.get("binary") else [])
             out.append([f.name, [_stat(p) for p in files]])
-    out.append([site_config.FILE, db.sha(site_config.path().read_bytes())])
+    site = site_config.get()
+    out.append([site_config.FILE, site.server_host, site.server_port])
     return db.sha(out)
 
 

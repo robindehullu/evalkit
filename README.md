@@ -63,7 +63,7 @@ with an edited `site.toml` is recorded as dirty.
 - A root made for a test (`EVALKIT_ROOT`) uses its own `site.toml` if it has one, else the checkout's.
 - `[server] host` and `default_port` are part of every config version's argv: changing either makes new config
   versions, so earlier answers count as out of date. Set `endpoint.port` in a config to keep it independent.
-  `evalkit sync` notices a changed `site.toml`.
+  `evalkit sync` notices a changed `[server]` section; the other values and comments do not make a sync due.
 - `EVALKIT_LLAMA_SWAP` replaces the llama-swap URL (the tests point it at a dead port).
 - The hardware is read in one place, `evalkit/hw.py`: `nvidia-smi`, `/proc/meminfo` and the hwmon sensors. Nothing else
   calls them.
