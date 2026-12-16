@@ -176,7 +176,9 @@ def build(tmp_path):
     all_tasks = tasks.discover(root)
     catalog.sync_models(con, root)
     catalog.sync_tasks(con, root, all_tasks)
-    catalog.sync_suites(con, root, all_tasks, current)
+    con.execute("ALTER TABLE suite ADD COLUMN retired INTEGER NOT NULL DEFAULT 0")   # today's sync writes it;
+    catalog.sync_suites(con, root, all_tasks, current, log=lambda *a: None)
+    con.execute("ALTER TABLE suite DROP COLUMN retired")                                # schema 4 has none
 
     cfgs = configs.load_all(root)
     t = 1_000_000.0
@@ -185,7 +187,7 @@ def build(tmp_path):
 
     def version(name, v, spec, imported=False, info=None):
         info = info or CONFIGS[name]["info"]
-        vid = _row(con, "config_version", config_id=cid[name], version=v, hash=db.config_hash(spec),
+        vid = _row(con, "config_version", config_id=cid[name], version=v, hash=db.setup_hash(spec),
                    spec=db.jdump(spec), created_at=t + v)
         _row(con, "config_version_info", config_version_id=vid, model_id=model_id[info["model"]],
              quant=info["quant"], engine="imported" if imported else "external endpoint",

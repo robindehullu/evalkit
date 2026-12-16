@@ -32,7 +32,7 @@ import yaml
 from . import configs, db
 
 PARTS = ("tasks", "suites", "configs", "models", "harnesses", "machine", "code")
-CODE = ("tasks.py", "catalog.py", "suites.py", "configs.py", "support.py", "structured.py", "harness.py")
+CODE = ("tasks.py", "catalog.py", "suites.py", "configs.py", "support.py", "structured.py", "harness.py", "db.py")
 SKIP = {"__pycache__", ".pytest_cache"}
 
 

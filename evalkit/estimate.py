@@ -197,9 +197,8 @@ def backtest(con=None):
     con = con or connect()
     runs = con.execute("SELECT r.id, r.suite, c.name AS config, r.started_at, COUNT(s.id) AS n, SUM(s.wall_s) AS wall"
                        " FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id JOIN sample s ON s.run_id = r.id"
-                       " LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id"
                        " JOIN answer_state a ON a.sample_id = s.id"
-                       " WHERE r.status IN ('done', 'interrupted') AND COALESCE(ci.imported, 0) = 0 AND a.valid"
+                       " WHERE r.status IN ('done', 'interrupted') AND NOT a.imported AND a.valid"
                        " GROUP BY r.id HAVING n >= 3 ORDER BY r.started_at").fetchall()
     print(f"{'run':>4} {'suite':24} {'config':44} {'n':>3} {'actual':>8} {'new':>8} {'old':>8}  rules")
     errs_new, errs_old = [], []
