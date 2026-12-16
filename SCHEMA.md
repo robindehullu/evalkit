@@ -46,7 +46,7 @@ erDiagram
 | `dim_collection` | collection member | collection, position, member suite and its current version |
 | `dim_scope_member` | member of a scope | a scope is a suite (its own only member) or a collection (its member suites, in order); kind, position, suite, its current version |
 | `dim_environment` | machine state | host, kernel, CPU, RAM, GPU, driver, power limit, CUDA |
-| `dim_grader` | grader version | grader kind (automatic, judge, human, imported: `graders.KIND`), pass rule (`graders.PASS_RULE`), `current_format` (1: a `<grader>@<hash8>` version; 0: an older form, or a human or imported grade) |
+| `dim_grader` | grader version | grader kind (automatic, judge, human, imported: `graders.KIND`), pass rule (`graders.PASS_RULE`) |
 | `dim_date` | day | week, month |
 
 The primary grade in `fact_answer` (view `v_primary_grade`) is the first grader in the task's spec that has a grade
@@ -81,7 +81,7 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `invalid_reason` | the codes an answer can be set aside with, and what each means (`db.INVALID_REASONS`) |
 | `error_kind` | the kinds an answer can fail with, and what each means. Every connect adds the kinds of `db.ERROR_KINDS`, so a new kind needs no schema change |
 | `grade` | every grade (automatic, judge, human, imported original): `grader` is the grader name (`exact`, ..., `judge_api`, `judge_cc`; `judge` for judgements from before those two), `grader_version` its version (`<grader>@<hash8>`, NAMING.md; older forms on older grades), score, passed, details, and for a judge its model, raw reply, tokens and cost. Unique per answer, grader and version. Never changed: a correction goes into `grade_override` |
-| `grade_override` | a correction of one grade (`grade_id`): the corrected `score`, `passed` and `details` (NULL when none were given), the `reason`, who made it (`made_by`: a user name, or `claude-code:<model>` for `judge import --fix`) and when (`created_at`). The views read the latest correction of a grade instead of the grade. Written by `evalkit override`, `evalkit regrade` and `evalkit judge import --fix`. Grades corrected before this table have a `+fix…` or `+r…` version suffix |
+| `grade_override` | a correction of one grade (`grade_id`): the corrected `score`, `passed` and `details` (NULL when none were given), the `reason`, who made it (`made_by`: a user name, or `claude-code:<model>` for `judge import --fix`) and when (`created_at`). The views read the latest correction of a grade instead of the grade. Written by `evalkit override`, `evalkit regrade` and `evalkit judge import --fix`; `carried_from` names the correction of the replaced grade when a new grade gave the same result and took it over (`graders._insert`). Grades corrected before this table have a `+fix…` or `+r…` version suffix |
 | `run` | one `evalkit run` of one plain suite (or an import): suite, `suite_version_id`, `collection` (when started through one), config, environment, argv, git commit; `evalkit_dirty` 1 when evalkit's code had uncommitted changes (NULL: not recorded, before 2026-12-15) and `evalkit_diff_sha`, a hash of those changes (`evalkit/code_state.py`) |
 | `task_version` | a question's full content at one version (all files, prompt, reference answer); hash = content without names |
 | `task`, `category`, `task_label` | the question, its category and labels (current names) |
@@ -140,7 +140,9 @@ Defined once, in the views (`evalkit/views.py`); DESIGN.md says why.
   current, non-imported version. `to_run` = a suite version's slots × config, minus n/a, minus `done`.
 - `grading`: graded, awaiting_judge, awaiting_human (that grader of its task has not graded it), awaiting_grader (no
   grade yet), not_graded (its suite does not grade or its task has no grader); NULL when it is not valid (an
-  error, replaced or set aside).
+  error, replaced or set aside). An answer judged only by an older judge version is `graded` here: what waits for
+  the judge, out-of-date judgements included, is `graders.judge_waiting` (the current version is a hash of code and
+  rules that SQL cannot compute).
 
 ## Example queries
 

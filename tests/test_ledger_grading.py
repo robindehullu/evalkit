@@ -37,7 +37,7 @@ def test_valid_answers(history):
 def test_pending_leaves_out_replaced_and_set_aside_answers(history):
     root, con = history
     (root / "judging").mkdir()
-    (root / "judging" / "SKILL.md").write_text("the rules")
+    (root / "judging" / "RULES.md").write_text("the rules")
     every = [r[0] for r in con.execute("SELECT id FROM sample")]
     # the fixture's judge grades are from before the judge split: every valid answer of a judge task is pending
     judge_tasks = {11, 12, 24, 25, 26, 42}
@@ -50,7 +50,7 @@ def test_grade_sample_skips_them(history):
     before = con.execute("SELECT COUNT(*) FROM grade").fetchone()[0]
     for sid in (4, 6, 9, 13, 8):
         assert graders.grade_sample(con, sid) is None
-    assert graders.regrade(con, [4, 6, 9, 13, 8], "exact", "test", "me") == (0, 0, 0)
+    assert graders.regrade(con, [4, 6, 9, 13, 8], "exact", "test", "me") == (0, 0, 0, 0)
     assert con.execute("SELECT COUNT(*) FROM grade").fetchone()[0] == before
     assert graders.grade_sample(con, 5)   # a valid answer is graded (its fixture grade has an old version)
 

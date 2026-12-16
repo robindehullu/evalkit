@@ -24,8 +24,7 @@ def test_every_automatic_grader_has_the_one_format(name):
 
 
 def test_the_judges_have_the_one_format(tmp_path):
-    (tmp_path / "judging").mkdir()
-    (tmp_path / "judging" / "SKILL.md").write_text("rules")
+    judging(tmp_path)
     spec = {"type": "judge", "rubric": "1. x"}
     assert graders.version_of("judge_api", spec).startswith("judge_api@")
     assert graders.version_of("judge_cc", spec, {"model": "m", "root": tmp_path}).startswith("judge_cc@")
@@ -35,6 +34,12 @@ def test_the_judges_have_the_one_format(tmp_path):
 def test_people_and_imports_keep_their_version():
     assert graders.version_of("human", {"type": "human"}) == "human"
     assert graders.version_of("original_grade", {"type": "original_grade"}) == "original_grade"
+
+
+@pytest.mark.parametrize("name", ["none", "judge", "exactt"])
+def test_a_name_without_a_version_is_an_error(name):
+    with pytest.raises(KeyError, match=name):
+        graders.version_of(name, {"type": name})
 
 
 # ---------- what a version hashes: the grader's own code ----------
@@ -106,8 +111,84 @@ def test_a_comment_elsewhere_in_deterministic_leaves_the_versions_alone():
     assert names["check"] == reads_answer | {"check"}   # follows answer_of into deterministic.py
     assert names["harness_cases"] == {"harness_cases"}
     assert names["python_tests"] == {"python_tests", "check", "strip_main", "_limits", "ALLOW", "BANNED_NAMES",
-                                     "BLOCK", "HARNESS"}
+                                     "BLOCK", "HARNESS", "<default 0>"}   # check(code, extra_allow=())
     assert all("__doc__" not in n for n in names)
+
+
+UNFOLLOWABLE = {
+    "a function inside a constant": """
+def helper(x):
+    return x
+
+
+TABLE = {"h": helper}
+
+
+def grader(sample, tv, gspec, golden):
+    return TABLE["h"](1), True, {}
+""",
+    "a cached helper": """
+import functools
+
+
+@functools.lru_cache
+def helper(x):
+    return x
+
+
+def grader(sample, tv, gspec, golden):
+    return helper(1), True, {}
+""",
+    "an object that is not data": """
+import threading
+
+LOCK = threading.Lock()
+
+
+def grader(sample, tv, gspec, golden):
+    with LOCK:
+        return 1.0, True, {}
+""",
+    "a wrapped grader": """
+import functools
+
+
+def deco(fn):
+    @functools.wraps(fn)
+    def inner(*a):
+        return fn(*a)
+    return inner
+
+
+@deco
+def grader(sample, tv, gspec, golden):
+    return 1.0, True, {}
+""",
+}
+
+
+@pytest.mark.parametrize("case", sorted(UNFOLLOWABLE))
+def test_what_cannot_be_followed_is_refused(tmp_path, case):
+    """Never a fallback to repr (a function's address changes every process) and never a silent skip."""
+    mod = load(tmp_path, "u.py", UNFOLLOWABLE[case])
+    with pytest.raises(version.Unfollowable):
+        version.code(mod.grader, package="vmod")
+
+
+def test_a_helper_given_as_a_default_argument_is_followed(tmp_path):
+    src = "def helper(x):\n    return x\n\n\ndef grader(sample, tv, gspec, golden, h=helper):\n    return h(1), True, {}\n"
+    mod = load(tmp_path, "d.py", src)
+    assert [k for k, _ in version.code(mod.grader, package="vmod")] == ["vmod.grader", "vmod.helper"]
+    mod2 = load(tmp_path, "e.py", src.replace("return x", "return x + 0"))
+    assert graders.db.sha(version.code(mod.grader, package="vmod")) != \
+        graders.db.sha(version.code(mod2.grader, package="vmod"))
+
+
+def test_data_constants_are_hashed_by_value(tmp_path):
+    src = "TABLE = {'a': (1, 2.5, None), 'b': frozenset({'y', 'x'})}\n\n\ndef grader(s, tv, g, golden):\n    return TABLE, True, {}\n"
+    one = version.code(load(tmp_path, "c1.py", src).grader, package="vmod")
+    assert one == version.code(load(tmp_path, "c2.py", src).grader, package="vmod")
+    assert "0x" not in json.dumps(one)
 
 
 def test_a_module_used_as_a_namespace_is_refused(tmp_path):
@@ -129,11 +210,17 @@ def test_a_module_used_as_a_namespace_is_refused(tmp_path):
 
 # ---------- the judge split ----------
 
+def judging(root):
+    """The judge's rules, and the skill that runs it, in a repo root."""
+    (root / "judging").mkdir()
+    (root / "judging" / "RULES.md").write_text("the rules")
+    (root / "judging" / "SKILL.md").write_text("how to run a batch")
+    return root
+
+
 @pytest.fixture
 def rules(tmp_path):
-    (tmp_path / "judging").mkdir()
-    (tmp_path / "judging" / "SKILL.md").write_text("the rules")
-    return tmp_path
+    return judging(tmp_path)
 
 
 SPEC = {"type": "judge", "rubric": "1. x\nPass bar: 1."}
@@ -152,9 +239,24 @@ def test_editing_the_api_prompt_leaves_claude_code_judgements_current(rules, mon
     assert api2 != api and cc2 == cc
 
 
+def test_editing_how_to_run_a_batch_leaves_judgements_current(rules):
+    before = both(rules)
+    (rules / "judging" / "SKILL.md").write_text("how to run a batch, edited")
+    assert both(rules) == before
+
+
+@pytest.mark.parametrize("name, value", [("ITEM", "\n### Answer {n}\n\n<answer>\n{answer}\n</answer>\n"),
+                                         ("GROUP", "\n\n## Task {g}\n\n{head}\n"),
+                                         ("HEADER", "# Batch {name}\n")])
+def test_how_an_answer_is_shown_is_part_of_the_judgement_version(rules, monkeypatch, name, value):
+    api, cc = both(rules)
+    monkeypatch.setattr(CC, name, value)
+    assert both(rules) == (api, both(rules)[1]) and both(rules)[1] != cc
+
+
 def test_editing_the_rules_or_the_item_format_leaves_api_judgements_current(rules, monkeypatch):
     api, cc = both(rules)
-    (rules / "judging" / "SKILL.md").write_text("the rules, edited")
+    (rules / "judging" / "RULES.md").write_text("the rules, edited")
     assert both(rules)[0] == api and both(rules)[1] != cc
     cc = both(rules)[1]
     monkeypatch.setattr(CC, "HEAD", CC.HEAD + "\n")
@@ -196,8 +298,7 @@ def test_spec_types_and_grader_names():
 @pytest.fixture
 def history(tmp_path, monkeypatch):
     root, path = build(tmp_path)
-    (root / "judging").mkdir()
-    (root / "judging" / "SKILL.md").write_text("the rules")
+    judging(root)
     con = migrations.migrated(path)
     sync.run(con, root, log=lambda *a: None)
     monkeypatch.setenv("EVALKIT_ROOT", str(root))
@@ -254,9 +355,8 @@ def test_fact_answer_grading_reads_the_judge_names(history):
 def test_kinds_and_pass_rules_of_the_new_names(history):
     _, con = history
     add(con, 11, "judge_cc", 0.65, 1, at=10 ** 10)
-    g = con.execute("SELECT grader_kind, pass_rule, current_format FROM dim_grader WHERE grader = 'judge_cc'").fetchone()
-    assert tuple(g) == ("judge", "verdict", 1)
-    assert con.execute("SELECT current_format FROM dim_grader WHERE grader = 'judge'").fetchone()[0] == 0
+    g = con.execute("SELECT grader_kind, pass_rule FROM dim_grader WHERE grader = 'judge_cc'").fetchone()
+    assert tuple(g) == ("judge", "verdict")
     assert con.execute("SELECT passed FROM fact_grade WHERE grader = 'judge_cc'").fetchone()[0] == 1   # verdict
 
 

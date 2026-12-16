@@ -34,7 +34,8 @@ def frozen(tmp_path_factory):
     (root / "configs" / "base.yaml").write_text(yaml.safe_dump(
         {"endpoint": {"type": "llama-server", "binary": "/none/llama-server", "model": "/none/m.gguf"}}))
     (root / "judging").mkdir()
-    shutil.copy(Path(__file__).parents[1] / "judging" / "SKILL.md", root / "judging" / "SKILL.md")
+    for name in ("SKILL.md", "RULES.md"):
+        shutil.copy(Path(__file__).parents[1] / "judging" / name, root / "judging" / name)
     (root / "explore").mkdir()
     (root / "explore" / "grid.yaml").write_text(yaml.safe_dump(
         {"description": "a grid", "groups": {"g": {"base": "base"}},

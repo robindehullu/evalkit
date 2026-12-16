@@ -10,8 +10,8 @@ Steps before 5 were not numbered: the code of that time ran all of them on every
 number whatever it had done. So a stamp below 5 says little, and a database stamped 4 or lower runs step 4 again
 (it only adds what is missing). From 5 on, the stamp is written by the step that did the work.
 
-Adding a migration (the next one is 6):
-  @step(6, "what it changes, in a few words")
+Adding a migration (take the next free number, one above the highest step below):
+  @step(N, "what it changes, in a few words")
   def _something(con):
       if <the state is already there>:   # checked by state: a column, a table, rows in the old shape
           return {}
@@ -405,7 +405,9 @@ GRADE_OVERRIDE = """CREATE TABLE grade_override (
   details     TEXT,                    -- JSON: the corrected judgement, or the regrade's details; NULL = none given
   reason      TEXT NOT NULL CHECK (trim(reason) <> ''),
   made_by     TEXT NOT NULL CHECK (trim(made_by) <> ''),   -- who: a user name, or claude-code:<model>
-  created_at  REAL NOT NULL
+  created_at  REAL NOT NULL,
+  carried_from INTEGER REFERENCES grade_override(id)   -- the correction of the grade this one replaced, carried over
+                                                       -- because the new grade gave the same result
 )"""
 
 

@@ -147,12 +147,9 @@ SELECT e.id AS environment_id, json_extract(e.spec, '$.hostname') AS hostname, j
        json_extract(e.spec, '$.gpus[0].power_limit') AS gpu_power_limit, json_extract(e.spec, '$.cuda_driver') AS cuda,
        json_extract(e.spec, '$.legacy') AS imported_from, e.spec, e.created_at AS environment_created_at
 FROM environment e""",
-    # current_format: a version of the form <grader>@<hash8> (graders.version_of); older grades have other forms, and
-    # human and imported grades keep the version they were given
     "dim_grader": f"""
 SELECT DISTINCT grader, grader_version, judge_model, {kind_sql('grader')} AS grader_kind,
-       CASE grader {' '.join(f"WHEN '{g}' THEN '{r}'" for g, r in graders.PASS_RULE.items())} END AS pass_rule,
-       (grader_version LIKE grader || '@%') AS current_format
+       CASE grader {' '.join(f"WHEN '{g}' THEN '{r}'" for g, r in graders.PASS_RULE.items())} END AS pass_rule
 FROM grade""",
     "dim_date": """
 SELECT DISTINCT date(started_at, 'unixepoch', 'localtime') AS day,

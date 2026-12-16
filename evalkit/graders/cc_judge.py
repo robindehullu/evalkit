@@ -4,17 +4,18 @@ Its grades are stored as grader judge_cc.
   evalkit judge status                          what waits: never judged, and judged only by an older version
   evalkit judge export [-s SUITE] [-c CONFIG] [--regrade] [--limit N]
                                                 -> data/judge/<batch>/items.md + key.json + grades.jsonl
-  (Claude grades the items in the session following judging/SKILL.md, one JSON object per line in grades.jsonl)
+  (Claude grades the items in the session by judging/RULES.md, one JSON object per line in grades.jsonl)
   evalkit judge import data/judge/<batch> --model claude-opus-5-5
   evalkit judge import data/judge/<batch> --fix --reason "..."
                                                 after correcting lines in grades.jsonl: records a correction
                                                 (grade_override) only for the lines whose judgement differs from the
                                                 answer's grade as it stands
 
-The rules live in judging/SKILL.md (also installed as the Claude Code skill evalkit-judge). The version of a judgement,
-judge_cc@<hash8>, hashes the rules' text, how an item is shown (item_head), how the score is computed (score_of), the
-task's judge spec and the judge model; the API judge's prompt is not part of it. Changing the rules makes every
-earlier judgement out of date (export --regrade grades them again).
+The rules the judge reads to judge live in judging/RULES.md; judging/SKILL.md (installed as the Claude Code skill
+evalkit-judge) says how to run a batch and points to them. The version of a judgement, judge_cc@<hash8>, hashes the
+rules, how a batch shows each answer (HEADER, GROUP, HEAD, ITEM), how the score is computed (score_of), the task's
+judge spec and the judge model; neither SKILL.md nor the API judge's prompt is part of it. Changing the rules makes
+every earlier judgement out of date (export --regrade grades them again).
 
 The judge only decides, per rubric item, met / partial / not met, and lists minor issues. evalkit computes score
 and passed from that with one formula (score_of), so the same judgements always give the same score.
@@ -34,8 +35,20 @@ from .judge import inputs
 from .version import code
 
 NAME = "judge_cc"   # the grader name its grades are stored under (graders.GRADES_AS)
+DEFAULT_MODEL = "claude-opus-5-5"   # the model judging in Claude Code, unless --model says otherwise
 MINOR_STEP, MINOR_MAX = 0.05, 3
-# what an item group shows before its answers
+# What the judge sees of a batch (items.md): its header, then per task a group (GROUP, with HEAD) and its answers
+# (ITEM). All of it is part of a judgement's version.
+HEADER = """# Judge batch {name}: {n} items in {groups} groups
+
+Grade following the evalkit judging rules, {rules} (judging/RULES.md). Judge model: {model} via Claude Code.
+Write one JSON object per item to grades.jsonl in this folder:
+`{{"item": N, "criteria": [{{"item": 1, "met": true|"partial"|false, "note": "..."}}, ...], "minor": ["..."], \
+"summary": "..."}}`
+
+Do not open key.json.
+"""
+GROUP = "\n\n## Group {g}: {count} answers to one task\n\nRubric items {items}, pass bar {bar}.\n\n{head}\n"
 HEAD = """<task>
 {task}
 </task>
@@ -43,10 +56,14 @@ HEAD = """<task>
 {rubric}
 </rubric>
 {reasoning}"""
+ITEM = "\n### Item {n} (group {g}, {words} words)\n\n<answer>\n{answer}\n</answer>\n"
+KEY_FORMAT = 2   # key.json: 2 = judge_cc versions; batches without it were exported before them
 
 
 def rules_path(root: Path) -> Path:
-    return root / "judging" / "SKILL.md"
+    """The rules the judge reads to judge. judging/SKILL.md, the skill that runs a batch, points to them; it is not
+    part of a judgement's version."""
+    return root / "judging" / "RULES.md"
 
 
 def rules_version(root: Path) -> str:
@@ -54,7 +71,19 @@ def rules_version(root: Path) -> str:
 
 
 def version(gspec: dict, model: str, root: Path) -> str:
-    return f"{NAME}@{db.sha([rules_path(root).read_text(), code(item_head, score_of), gspec, model])[:8]}"
+    """judge_cc@<hash8>: the rules, how a batch shows an answer (header_text, group_text, item_head, item_text), how
+    the score is computed (score_of), the task's judge spec and the judge model."""
+    shown = code(header_text, group_text, item_head, item_text, score_of)
+    return f"{NAME}@{db.sha([rules_path(root).read_text(), shown, gspec, model])[:8]}"
+
+
+def header_text(name: str, n: int, groups: int, rules: str, model: str) -> str:
+    return HEADER.format(name=name, n=n, groups=groups, rules=rules, model=model)
+
+
+def group_text(g: int, count: int, gspec: dict, head: str) -> str:
+    items, bar = rubric_items(gspec.get("rubric", ""))
+    return GROUP.format(g=g, count=count, items=items, bar=sorted(bar), head=head)
 
 
 def item_head(sample, tv, gspec) -> str:
@@ -93,6 +122,10 @@ def words(text: str) -> int:
     return len(re.findall(r"\S+", text or ""))
 
 
+def item_text(n: int, g: int, content) -> str:
+    return ITEM.format(n=n, g=g, words=words(content), answer=content or "(empty answer)")
+
+
 def export(con, todo, load, outroot: Path, model: str, root: Path, limit=None) -> Path:
     rnd = random.Random(time.time_ns())
     todo = list(todo)
@@ -113,23 +146,16 @@ def export(con, todo, load, outroot: Path, model: str, root: Path, limit=None) -
     for g, (task_id, ts) in enumerate(groups.items(), 1):
         s0, tv0 = load(con, ts[0][0])
         gspec = ts[0][1]
-        head = item_head(s0, tv0, gspec)
-        items, bar = rubric_items(gspec.get("rubric", ""))
-        parts.append(f"\n\n## Group {g}: {len(ts)} answers to one task\n\nRubric items {items}, pass bar "
-                     f"{sorted(bar)}.\n\n{head}\n")
+        parts.append(group_text(g, len(ts), gspec, item_head(s0, tv0, gspec)))
         for sid, gs, ver, state in ts:
             n += 1
             s, tv = load(con, sid)
             key[n] = {"sample_id": sid, "grader_version": ver, "gspec": gs, "group": g, "state": state}
-            parts.append(f"\n### Item {n} (group {g}, {words(s['content'])} words)\n\n<answer>\n"
-                         f"{s['content'] or '(empty answer)'}\n</answer>\n")
-    hdr = (f"# Judge batch {d.name}: {n} items in {len(groups)} groups\n\n"
-           f"Grade with the evalkit-judge skill, {rv} (judging/SKILL.md). Judge model: {model} via Claude Code.\n"
-           "Write one JSON object per item to grades.jsonl in this folder:\n"
-           '`{"item": N, "criteria": [{"item": 1, "met": true|"partial"|false, "note": "..."}, ...], '
-           '"minor": ["..."], "summary": "..."}`\n\nDo not open key.json.\n')
+            parts.append(item_text(n, g, s["content"]))
+    hdr = header_text(d.name, n, len(groups), rv, model)
     (d / "items.md").write_text(hdr + "".join(parts) + "\n")
-    (d / "key.json").write_text(json.dumps({"rules": rv, "items": key}, indent=1))
+    (d / "key.json").write_text(json.dumps({"format": KEY_FORMAT, "grader": NAME, "rules": rv, "items": key},
+                                           indent=1))
     (d / "grades.jsonl").touch()
     return d
 
@@ -187,7 +213,7 @@ def import_(con, d: Path, model: str, root: Path, fix=False, reason=None) -> tup
     adds one correction and leaves the other answers' grades as they are."""
     from . import add_override, effective, _grade_id, _insert
     k = json.loads((d / "key.json").read_text())
-    if "items" not in k or not all(e["grader_version"].startswith(NAME + "@") for e in k["items"].values()):
+    if k.get("format") != KEY_FORMAT:
         raise SystemExit(f"{d} is an old-format batch (before judge_cc versions): export again")
     if k["rules"] != rules_version(root):
         raise SystemExit(f"batch was exported under {k['rules']}, the rules are now {rules_version(root)}: export again")

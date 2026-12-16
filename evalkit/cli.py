@@ -78,7 +78,7 @@ def main(argv=None):
     g.add_argument("--dry-run", action="store_true", help="show what would be judged and stop")
     rg = sp.add_parser("regrade", help="run a grader again at its current version; a result that differs is recorded"
                        " as a correction of the grade (grade_override)")
-    rg.add_argument("--grader", required=True, choices=[*graders.REGISTRY, "judge_api"])
+    rg.add_argument("--grader", required=True, choices=[*graders.REGISTRY, graders.judge.NAME])
     rg.add_argument("--reason", required=True, help="why the answers are graded again")
     rg.add_argument("--by", help="who regrades (default: your user name)")
     rg.add_argument("-s", "--suite"); rg.add_argument("-c", "--config")
@@ -101,12 +101,15 @@ def main(argv=None):
     jd = sp.add_parser("judge", help="LLM judging through a Claude Code session (no API key)")
     jd.add_argument("action", choices=["status", "export", "preview", "import"]); jd.add_argument("batch", nargs="?")
     jd.add_argument("-s", "--suite"); jd.add_argument("-c", "--config"); jd.add_argument("--limit", type=int)
-    jd.add_argument("--model", default="claude-opus-5-5", help="the model doing the grading in Claude Code")
+    jd.add_argument("--model", default=graders.cc_judge.DEFAULT_MODEL, help="the model doing the grading in Claude Code")
     jd.add_argument("--regrade", action="store_true",
                     help="also export answers judged only by an older version (older rules, or before judge_cc)")
     jd.add_argument("--fix", action="store_true", help="import as corrections (grade_override) of grades already"
                     " imported; only lines that differ from the answer's grade as it stands are recorded")
     jd.add_argument("--reason", help="with --fix: why the judgements are corrected")
+    co = sp.add_parser("corrections", help="list grade corrections (grade_override); read-only")
+    co.add_argument("--stranded", action="store_true",
+                    help="only those that no longer count because their grade was replaced, to carry forward by hand")
     sh = sp.add_parser("show"); sh.add_argument("sample_id", type=int)
     ex = sp.add_parser("explore", help="exploration study: the fastest way to run a model locally (explore/*.yaml)")
     ex.add_argument("study", nargs="?"); ex.add_argument("--report", action="store_true")
@@ -219,18 +222,19 @@ def command(a):
         ids = suite_samples(con, a.suite, a.config) if a.suite else all_samples(con)
         jo = {"model": a.judge_model, "effort": a.judge_effort, "concurrency": getattr(a, "concurrency", None)}
         if a.cmd == "regrade":
-            new, fixed, same = graders.regrade(con, ids, a.grader, a.reason, a.by or getpass.getuser(), jo)
-            print(f"{a.grader}: {new} new grades, {fixed} corrections, {same} unchanged")
+            new, fixed, same, conflicts = graders.regrade(con, ids, a.grader, a.reason, a.by or getpass.getuser(), jo)
+            print(f"{a.grader}: {new} new grades, {fixed} corrections, {same} unchanged"
+                  + (f", {conflicts} corrected grades left as they are" if conflicts else ""))
             return
         if a.batch_id:
             from .graders import judge as J
             _, client = J._client()
-            todo = graders.pending(con, ids, "judge_api", jo)
+            todo = graders.pending(con, ids, J.NAME, jo)
             reqs = {sid: (None, ver) for sid, _, ver, _ in todo}
             J.collect_batch(con, client, a.batch_id, reqs, J.opts(jo), graders._record_grade)
             return
         if a.dry_run:
-            todo = graders.pending(con, ids, "judge_api", jo)
+            todo = graders.pending(con, ids, graders.judge.NAME, jo)
             print(f"{len(ids)} samples in scope; judge would grade {len(todo)} (model {jo['model'] or 'default'})")
             return
         graders.grade_many(con, ids, judge=a.judge, batch=a.batch, judge_opts=jo)
@@ -284,18 +288,22 @@ def command(a):
                   + (f"; {len(errs)} errors:\n  " + "\n  ".join(errs) if errs else ""))
             return
         ids = suite_samples(con, a.suite, a.config) if a.suite else all_samples(con)
-        todo = graders.pending(con, ids, CC.NAME, {"model": a.model, "root": R})
+        todo = graders.judge_waiting(con, R, ids, a.model)
         if a.action == "status":
             by = {}
             for sid, _, _, state in todo:
                 t = graders._load(con, sid)[1]["task_id"]
                 by.setdefault(state, {}).setdefault(t, 0)
                 by[state][t] += 1
-            print(f"judging rules {CC.rules_version(R)} (judging/SKILL.md)")
+            print(f"judging rules {CC.rules_version(R)} (judging/RULES.md)")
             for state, label in (("new", "never judged"),
                                  ("out_of_date", "judged only by an older version (export --regrade)")):
                 b = by.get(state, {})
                 print(f"{sum(b.values())} answers {label}" + (": " + ", ".join(f"{k} {v}" for k, v in sorted(b.items())) if b else ""))
+            st = graders.stranded_corrections(con)
+            if st:
+                print(f"{len(st)} correction{' no longer counts' if len(st) == 1 else 's no longer count'}: their grade"
+                      " was replaced (evalkit corrections --stranded)")
         else:
             if not a.regrade:
                 todo = [t for t in todo if t[3] == "new"]
@@ -320,6 +328,19 @@ def command(a):
                     survey=a.survey, notes=a.notes)
         if not (a.dry_run or a.survey):
             explore.report(con, a.study)
+    elif a.cmd == "corrections":
+        con = con_()
+        if a.stranded:
+            for r in graders.stranded_corrections(con):
+                print(f"answer {r['sample_id']}: correction {r['id']} of {r['grader']} {r['grader_version']} by"
+                      f" {r['made_by']} (score {r['score']}, passed {r['passed']}: {r['reason']}) no longer counts;"
+                      f" now {r['now_grader']} {r['now_version']} (grade {r['now_grade_id']})")
+            return
+        for r in con.execute("SELECT o.*, g.sample_id, g.grader, g.grader_version FROM grade_override o"
+                             " JOIN grade g ON g.id = o.grade_id ORDER BY o.id"):
+            print(f"{r['id']:5} answer {r['sample_id']} {r['grader']} {r['grader_version']}: score {r['score']} passed"
+                  f" {r['passed']} by {r['made_by']}" + (f" (carried from {r['carried_from']})" if r["carried_from"] else "")
+                  + f"  {r['reason']}")
     elif a.cmd == "show":
         con = con_()
         s, tv = graders._load(con, a.sample_id)

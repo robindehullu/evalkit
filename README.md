@@ -189,18 +189,25 @@ that is due a sync refuses to start, so it cannot run on a broken file either).
   then the newest older grade counts.
 - **Judges.** A task's `type: judge` is graded by a Claude Code session (`evalkit judge export`/`import`, grader
   `judge_cc`) or by the API (`evalkit grade --judge`, grader `judge_api`). Each judge's version covers only its own
-  prompt and settings: for `judge_cc` the rules in `judging/SKILL.md`, the item format, the score formula, the
+  prompt and settings: for `judge_cc` the rules in `judging/RULES.md`, the item format, the score formula, the
   rubric and the judge model. Grades from before the two names, stored as `judge`, still count until the answer is
   judged again; `evalkit judge status` lists those answers as judged only by an older version, and
-  `evalkit judge export --regrade` puts them in a batch.
+  `evalkit judge export --regrade` puts them in a batch. What waits for the judge (never judged, or judged only by an
+  older version) has one rule, `graders.judge_waiting`; in the views, `grading = 'awaiting_judge'` is only its first
+  half (no judgement at all), because the current version is a hash of code and of `judging/RULES.md`.
 - **Corrections.** A grade is never edited and never re-versioned by hand. `evalkit override <answer> --score S
   [--passed yes|no] --reason "..."` records a correction of the grade the answer is scored by (`--grader` for another
   of its graders; `--passed` is needed for a judge or an imported grade, which pass by their verdict). The views
   read the latest correction instead of the grade, and `evalkit show` lists both. A judgement found wrong after
   import: correct its line in `grades.jsonl` and run `evalkit judge import <batch> --fix --reason "..."`.
   `evalkit regrade --grader G --reason "..."` runs an automatic grader (or `judge_api`) again at its current version
-  and records a result that differs as a correction. Grades corrected the old way, with a `+fix…` or `+r…` version
-  suffix, stay as they are.
+  and records a result that differs as a correction; it never writes over a grade that already has a correction (it
+  reports those as conflicts). Grades corrected the old way, with a `+fix…` or `+r…` version suffix, stay as they
+  are.
+- **When a grader re-versions,** a correction moves to the new grade only when the new grade gives the same result as
+  the one it corrected. Otherwise it stops counting: `evalkit corrections --stranded` lists those (and
+  `evalkit judge status` counts them), for you to carry forward with `evalkit override` if it still holds.
+  `evalkit corrections` lists every correction.
 - **Not remade:** `human` grades and the `original_grade` an imported answer came with keep their versions; nothing
   can grade them again from the stored answer.
 
