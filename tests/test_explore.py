@@ -38,3 +38,38 @@ def test_survey_shows_the_plan_and_writes_nothing(planned_root, monkeypatch):
     assert explore.run(con, planned_root, "plan", dry_run=True, survey=True) is None
     assert stopped == [planned_root / "data"]
     assert con.execute("SELECT COUNT(*) FROM explore_run").fetchone()[0] == 0
+
+
+# ---------- the queue's hold ----------
+
+def a_study_run(con, names=("c1", "c2", "c3")):
+    rid = con.execute("INSERT INTO explore_run(study, study_hash, spec, rounds, started_at, status)"
+                      " VALUES ('grid', 'h', '{}', 1, 0, 'running')").lastrowid
+    ids = {("g", n): (con.execute("INSERT INTO explore_candidate(explore_run_id, grp, name) VALUES (?, 'g', ?)",
+                                  (rid, n)).lastrowid, {}) for n in names}
+    con.commit()
+    return rid, ids, [{"group": "g", "name": n} for n in names]
+
+
+@pytest.mark.parametrize("queued", [True, False])
+def test_the_hold_stops_a_queued_study_between_candidates(queue_root, monkeypatch, queued):
+    rq = queue_root
+    con = migrations.db.connect(rq.db_file())
+    rid, ids, cands = a_study_run(con)
+    monkeypatch.setattr(explore, "_register", lambda *a: ids)
+    ran = []
+
+    def candidate(con, root, spec, cid, rnd, params, label):
+        ran.append(label)
+        rq.hold()                                    # put on hold while the first candidate runs
+        return "ok"
+    monkeypatch.setattr(explore, "run_candidate", candidate)
+    if queued:
+        monkeypatch.setenv(rq.ITEM_ENV, "7")
+        with pytest.raises(SystemExit) as e:
+            explore._run_stage(con, rq.ROOT, rid, {"race": False}, cands, 1, 1, {})
+        assert e.value.code == rq.HELD_RC and ran == ["g/c1"]
+        assert con.execute("SELECT status FROM explore_run WHERE id = ?", (rid,)).fetchone()[0] == "interrupted"
+    else:                                            # a study started by hand is not the queue's
+        assert explore._run_stage(con, rq.ROOT, rid, {"race": False}, cands, 1, 1, {}) == "done"
+        assert ran == ["g/c1", "g/c2", "g/c3"]

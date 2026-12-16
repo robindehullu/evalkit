@@ -22,8 +22,10 @@ leaves the database at the version before. A step that has to manage its own tra
 which SQLite only changes outside one) passes own_transaction=True and writes its version itself (stamp). Then
 document the new shape in SCHEMA.md, and add a test that runs the step on a database at the version before.
 
-No step runs while a run is unfinished: code from before the step could still be writing the old shape
-(UnfinishedRuns; crashed runs can be named in EVALKIT_MIGRATE_IGNORE_RUNS).
+No step runs while a process holds the GPU lease (runqueue.Lease), since code from before the step could still be
+writing the old shape (UnfinishedRuns). A run that crashed holds no lease once it has expired, so it does not stop a
+migration. On a database from before the lease (schema 8), a run with status running stops it instead; crashed runs
+can be named in EVALKIT_MIGRATE_IGNORE_RUNS.
 """
 import json
 import os
@@ -61,17 +63,32 @@ def step(version: int, title: str, own_transaction: bool = False):
 class UnfinishedRuns(RuntimeError):
     """A migration would run while runs are unfinished: code from before it may still be writing."""
 
-    def __init__(self, run_ids, version=None):
-        self.run_ids = run_ids
+    def __init__(self, run_ids, version=None, holder=None):
+        self.run_ids, self.holder = run_ids, holder
         ids = ",".join(map(str, run_ids))
-        super().__init__(
-            f"runs {ids} are unfinished (status running): the database moves to schema {version or LATEST} only when"
-            f" no run is going, because a run on older evalkit code would keep writing the old shape. Let them"
-            f" finish or stop them. If they crashed and will never finish, run this once with {IGNORE_RUNS}={ids}.")
+        if holder:
+            from . import runqueue
+            msg = (f"{runqueue.describe(holder)} holds the GPU: the database moves to schema {version or LATEST} only"
+                   " when no run is going, because a run on older evalkit code would keep writing the old shape. Let"
+                   " it finish or stop it (`evalkit queue stop`)")
+        else:
+            msg = (f"runs {ids} are unfinished (status running): the database moves to schema {version or LATEST} only"
+                   " when no run is going, because a run on older evalkit code would keep writing the old shape. Let"
+                   f" them finish or stop them. If they crashed and will never finish, run this once with"
+                   f" {IGNORE_RUNS}={ids}.")
+        super().__init__(msg)
 
 
 def refuse_while_running(con, version=None):
-    """UnfinishedRuns when a run is unfinished, except the ones named in EVALKIT_MIGRATE_IGNORE_RUNS."""
+    """UnfinishedRuns while a process holds the GPU lease (runqueue.live_sql). On a database without the lease
+    table (before schema 9): while a run has status running, except the ones named in EVALKIT_MIGRATE_IGNORE_RUNS."""
+    from . import runqueue
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lease'").fetchone():
+        h = con.execute(f"SELECT * FROM lease l WHERE resource = 'gpu' AND {runqueue.live_sql('l')}").fetchone()
+        if h:
+            raise UnfinishedRuns([h["run_id"]] if h["run_id"] is not None else [], version,
+                                 dict(zip(h.keys(), tuple(h))))
+        return
     if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'run'").fetchone():
         return
     running = [r[0] for r in con.execute("SELECT id FROM run WHERE status = 'running' ORDER BY id")]
@@ -499,6 +516,147 @@ def _expected_reference(con) -> dict:
             n[f"{col} filled"] = n.get(f"{col} filled", 0) + 1
         if not types & set(GOLDEN_READ_AS):
             n["golden no grader read"] = n.get("golden no grader read", 0) + 1
+    return n
+
+
+# ---------- step 9: the queue, the GPU lease and the kept server ----------
+
+QUEUE_TABLES = {
+    "queue_item": """CREATE TABLE queue_item (   -- one item of the run queue (evalkit/runqueue.py)
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,   -- never reused: data/logs/queue-item-<id>.log
+  kind        TEXT NOT NULL CHECK (kind IN ('suite_run', 'study')),
+  suite       TEXT,                    -- suite_run: the suite or collection
+  config      TEXT,                    -- suite_run: the config
+  study       TEXT,                    -- study: explore/<study>.yaml
+  reps        INTEGER,
+  notes       TEXT,
+  state       TEXT NOT NULL CHECK (state IN ('waiting', 'paused', 'running', 'done', 'failed', 'cancelled',
+                                             'interrupted')),
+  position    INTEGER NOT NULL,        -- its place in line, among the items on the list
+  front       INTEGER NOT NULL DEFAULT 0,   -- added with --front: grouping does not jump it
+  stop_asked  TEXT CHECK (stop_asked IN ('pause', 'cancel')),   -- what a person asked of it while it ran
+  pid         INTEGER,                 -- the process of its running part (Ctrl-C goes there)
+  added_at    REAL NOT NULL,
+  started_at  REAL,                    -- its latest start
+  finished_at REAL,
+  paused_at   REAL,
+  resumed_at  REAL,
+  held_at     REAL,                    -- the hold sent it back in line
+  starts      INTEGER NOT NULL DEFAULT 0,
+  ran_s       REAL,                    -- running time over all its parts
+  rc          INTEGER,                 -- the exit code of its latest part
+  log         TEXT,                    -- data/logs/queue-item-<id>.log, relative to the root
+  estimate    TEXT,                    -- JSON: the estimate stored with it (to_run, reused, eta_s ...)
+  removed_at  REAL                     -- taken off the list (remove, clear); the row stays, runs point at it
+)""",
+    "queue_control": """CREATE TABLE queue_control (   -- the queue as a whole: one row
+  id          INTEGER PRIMARY KEY CHECK (id = 1),
+  on_hold     INTEGER NOT NULL DEFAULT 0,   -- 1: nothing new starts, the running item stops at its next boundary
+  changed_at  REAL
+)""",
+    "lease": """CREATE TABLE lease (   -- who holds a resource now: one row per resource, live while not expired
+  resource    TEXT PRIMARY KEY CHECK (resource IN ('gpu', 'worker')),
+  holder_pid  INTEGER NOT NULL,
+  purpose     TEXT NOT NULL CHECK (purpose IN ('queue_item', 'run', 'study', 'survey', 'worker')),
+  queue_item_id INTEGER REFERENCES queue_item(id),   -- the queue item it is held for
+  run_id      INTEGER REFERENCES run(id),            -- the run it is held for now
+  explore_run_id INTEGER REFERENCES explore_run(id), -- the study run it is held for now
+  acquired_at REAL NOT NULL,
+  renewed_at  REAL NOT NULL,
+  expires_at  REAL NOT NULL
+)""",
+    "kept_server": """CREATE TABLE kept_server (   -- the model server a --keep-server run left running: one row at most
+  id          INTEGER PRIMARY KEY CHECK (id = 1),
+  pid         INTEGER NOT NULL,        -- its process group
+  argv        TEXT NOT NULL,           -- JSON: its command; a next run with the same one takes it over
+  config      TEXT,
+  log         TEXT,
+  since       REAL NOT NULL
+)""",
+}
+QUEUE_FILE = "run-queue.json"   # the queue before schema 9, next to the database
+STALE_HEARTBEAT_S = 30          # the old worker wrote its heartbeat every few seconds
+
+
+class QueueBusy(RuntimeError):
+    """The queue file still has a running item or a live worker: step 9 waits for an idle queue."""
+
+
+def _alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except (OSError, TypeError):
+        return False
+
+
+def _old_item(x: dict, pos: int) -> dict:
+    """A queue item of run-queue.json as a queue_item row. A running item whose process is gone becomes what the
+    old worker made of it at its next start: paused when a pause was asked, interrupted otherwise."""
+    study = x.get("kind") == "explore"
+    stop = "cancel" if x.get("cancel") else "pause" if x.get("pause") else None
+    state, finished, paused_at = x["state"], x.get("finished"), x.get("paused_at")
+    if state == "running":
+        state = "paused" if stop == "pause" else "interrupted"
+        stop = None if stop == "pause" else stop
+        if state == "paused":
+            paused_at = paused_at or x.get("started")
+        else:
+            finished = finished or x.get("started")
+    est = x.get("estimate")
+    return {"id": x["id"], "kind": "study" if study else "suite_run", "suite": None if study else x.get("suite"),
+            "config": None if study else x.get("config"), "study": x.get("study") if study else None,
+            "reps": x.get("reps"), "notes": x.get("notes"), "state": state, "position": pos,
+            "front": int(bool(x.get("front"))), "stop_asked": stop, "pid": None,
+            "added_at": x.get("added") or 0.0, "started_at": x.get("started"), "finished_at": finished,
+            "paused_at": paused_at, "resumed_at": x.get("resumed"), "held_at": x.get("held_at"),
+            "starts": x.get("starts") or 0, "ran_s": x.get("ran_s"), "rc": x.get("rc"), "log": x.get("log"),
+            "estimate": json.dumps(est) if est is not None else None, "removed_at": None}
+
+
+@step(9, "the run queue, the GPU lease and the kept server in the database")
+def _queue_lease(con) -> dict:
+    """Schema 9: tables queue_item, queue_control, lease and kept_server, and run.queue_item_id and
+    explore_run.queue_item_id. The items of data/run-queue.json are copied with their ids, its hold and its next id;
+    the file stays where it is and is no longer read. Refuses (QueueBusy) while the file has a running item whose
+    process is alive or a worker whose heartbeat is fresh. data/kept-server.json is not copied: the step runs with no
+    server kept. Checked by state: missing tables and columns, items of the file not in queue_item yet."""
+    n = {}
+    path = Path(db.db_path(con)).parent / QUEUE_FILE if db.db_path(con) else None
+    old = json.loads(path.read_text()) if path and path.exists() else {}
+    items = old.get("items") or []
+    w = old.get("worker") or {}
+    if w and time.time() - (w.get("seen") or 0) < STALE_HEARTBEAT_S:
+        raise QueueBusy(f"the queue worker of {path} is alive (pid {w.get('pid')}, heartbeat"
+                        f" {time.time() - w['seen']:.0f} s ago): stop it, then migrate")
+    running = [x["id"] for x in items if x.get("state") == "running" and _alive(x.get("pid"))]
+    if running:
+        raise QueueBusy(f"queue item {running[0]} of {path} is running: let it finish or stop it, then migrate")
+    have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    for name, sql in QUEUE_TABLES.items():
+        if name not in have:
+            con.execute(sql)
+            n["tables added"] = n.get("tables added", 0) + 1
+    for table in ("run", "explore_run"):
+        if "queue_item_id" not in {r[1] for r in con.execute(f"PRAGMA table_info({table})")}:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN queue_item_id INTEGER REFERENCES queue_item(id)")
+            n["columns added"] = n.get("columns added", 0) + 1
+    con.execute("CREATE INDEX IF NOT EXISTS ix_queue_item_line ON queue_item(removed_at, position)")
+    if not con.execute("SELECT 1 FROM queue_control WHERE id = 1").fetchone():
+        con.execute("INSERT INTO queue_control (id, on_hold, changed_at) VALUES (1, ?, ?)",
+                    (int(bool(old.get("paused"))), time.time() if old else None))
+    there = {r[0] for r in con.execute("SELECT id FROM queue_item")}
+    rows = [_old_item(x, i) for i, x in enumerate(items) if x["id"] not in there]
+    for r in rows:
+        con.execute(f"INSERT INTO queue_item ({','.join(r)}) VALUES ({','.join('?' * len(r))})", list(r.values()))
+    if rows:
+        n["queue items copied"] = len(rows)
+    last = max([old.get("next_id", 1) - 1, *(x["id"] for x in items)], default=0)
+    seq = con.execute("SELECT seq FROM sqlite_sequence WHERE name = 'queue_item'").fetchone()
+    if seq is None and last > 0:
+        con.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('queue_item', ?)", (last,))
+    elif seq is not None and seq[0] < last:
+        con.execute("UPDATE sqlite_sequence SET seq = ? WHERE name = 'queue_item'", (last,))
     return n
 
 

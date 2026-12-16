@@ -1,9 +1,11 @@
-"""The queue worker with real `evalkit run` processes: pausing and resuming a run, one model server per group of items,
-and the hold between the suites of a collection.
+"""The queue worker with real `evalkit run` processes: pausing, stopping and resuming a run, a run killed outright, one
+model server per group of items (the kept server, table kept_server), and the hold between the suites of a collection.
 
 Everything runs in a throwaway evalkit root (its own new database, queue and logs; tasks are linked from the repo)
 and against stub servers from tests/fake_server.py on free ports, so no GPU and no live database. Each test takes
 several seconds to a minute; leave them out with `-m "not slow"`."""
+import os
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -14,7 +16,7 @@ import pytest
 import yaml
 
 from conftest import free_port, listening, write_yaml
-from evalkit import migrations, runner
+from evalkit import db, runner
 import fake_server
 
 pytestmark = pytest.mark.slow
@@ -43,13 +45,10 @@ def run_root(queue_worker, monkeypatch, tmp_path):
     write_yaml(d / "suites" / f"{SUITE}-seed43.yaml", {**base, "params": {**base["params"], "seed": 43}})
     write_yaml(d / "suites" / "pipeline-pair.yaml", {"description": "a collection of two suites",
                                                      "collection": [SUITE, f"{SUITE}-seed43"]})
-    # not named "evalkit": the machine's own queue worker treats any `evalkit run` process as a run outside its queue
-    # and waits for it, and these runs are not that
-    wrapper = d / "data" / "cli-under-test"
+    wrapper = d / "data" / "cli-under-test"   # `evalkit` from this checkout
     wrapper.write_text(WRAPPER)
     wrapper.chmod(0o755)
     monkeypatch.setattr(rq, "EVALKIT", wrapper)
-    migrations.migrated(d / "data" / "evalkit.sqlite").close()   # `evalkit migrate`: runs never create the database
     monkeypatch.setenv("EVALKIT_ROOT", str(d))                       # the worker's `evalkit run` children inherit these
     monkeypatch.setenv("EVALKIT_LLAMA_SWAP", "http://127.0.0.1:9")   # never touch the real llama-swap
     yield queue_worker
@@ -83,6 +82,26 @@ def answers(root, table_filter="status='ok'"):
         return {r[0] for r in con.execute(f"SELECT id FROM sample WHERE {table_filter}")}
     except sqlite3.OperationalError:     # the run has not made its tables yet
         return set()
+    finally:
+        con.close()
+
+
+def query(root, sql, args=()):
+    con = sqlite3.connect(Path(root) / "data" / "evalkit.sqlite")
+    try:
+        return con.execute(sql, args).fetchall()
+    finally:
+        con.close()
+
+
+def kept_row(root):
+    return query(root, "SELECT pid, config FROM kept_server")
+
+
+def fact_runs(root):
+    con = db.connect(Path(root) / "data" / "evalkit.sqlite", readonly=True)
+    try:
+        return [dict(r) for r in con.execute("SELECT run_id, status, live, notes FROM fact_run ORDER BY run_id")]
     finally:
         con.close()
 
@@ -132,6 +151,60 @@ def test_a_paused_run_keeps_its_answers_and_a_resumed_one_continues_from_them(ru
         srv.shutdown()
 
 
+def test_stop_pauses_the_running_item_and_holds_the_queue_and_resume_continues_it(run_root, tmp_path):
+    w, rq = run_root, run_root.rq
+    srv = serve_stub(tmp_path, delay=0.3)
+    try:
+        stub_openai_config(tmp_path, srv)
+        a = rq.add(SUITE, STUB, reps=6, notes="first")["id"]
+        b = rq.add(SUITE, STUB)["id"]
+        w.start()
+        w.wait(a, "running")
+        w.wait_until("the first answers", lambda: answers(tmp_path), limit=120)
+        assert rq.stop() == a
+        x = w.wait(a, "paused", "done", "failed", "cancelled", limit=60)
+        kept = answers(tmp_path)
+        assert x["state"] == "paused" and 0 < len(kept) < 18
+        assert fact_runs(tmp_path)[-1]["status"] == "interrupted" and fact_runs(tmp_path)[-1]["notes"] == "first"
+        time.sleep(3)
+        assert w.item(b)["state"] == "waiting"            # on hold: the next item does not start either
+        rq.release()
+        rq.resume(a)
+        x = w.wait(a, "done", "failed", "cancelled", limit=180)
+        assert x["state"] == "done" and x["starts"] == 2
+        assert len(answers(tmp_path)) == 18 and kept <= answers(tmp_path)   # its answers were reused
+        w.wait(b, "done", "failed", "cancelled", limit=180)
+    finally:
+        srv.shutdown()
+
+
+# ---------- a run killed outright ----------
+
+def test_a_killed_run_is_not_live_and_the_worker_starts_the_next_item(run_root, tmp_path):
+    w, rq = run_root, run_root.rq
+    srv = serve_stub(tmp_path, delay=0.3)
+    try:
+        stub_openai_config(tmp_path, srv)
+        a = rq.add(SUITE, STUB, reps=6)["id"]
+        b = rq.add(SUITE, STUB, reps=6)["id"]
+        w.start()
+        w.wait_until("the first answers", lambda: answers(tmp_path), limit=120)
+        pid = w.item(a)["pid"]
+        h = rq.holder("gpu")
+        assert (h["holder_pid"], h["purpose"], h["queue_item_id"]) == (pid, "run", a)   # the run took the lease over
+        run = fact_runs(tmp_path)[-1]
+        assert h["run_id"] == run["run_id"] and run["live"] == 1
+        os.kill(pid, signal.SIGKILL)
+        x = w.wait(a, "failed", "done", limit=60)
+        assert x["state"] == "failed" and x["rc"] == -signal.SIGKILL
+        killed = next(r for r in fact_runs(tmp_path) if r["run_id"] == run["run_id"])
+        assert killed["status"] == "running" and killed["live"] == 0   # its row stays as it was left; not live
+        x = w.wait(b, "done", "failed", limit=180)
+        assert x["state"] == "done"
+    finally:
+        srv.shutdown()
+
+
 # ---------- one model server per group ----------
 
 def test_items_that_need_the_same_model_server_load_it_once(run_root, tmp_path):
@@ -161,9 +234,10 @@ def test_items_that_need_the_same_model_server_load_it_once(run_root, tmp_path):
     loads = [r[0] for r in con.execute("SELECT load_s FROM run ORDER BY id")]
     con.close()
     assert len(loads) == 4 and loads.count(0.0) == 2     # the collection's second suite and stub-b reused the server
+    assert [r[0] for r in query(tmp_path, "SELECT queue_item_id FROM run ORDER BY id")] == [i1, i1, i2, i3]
 
     w.wait_until("the worker to free the GPU", lambda: not listening(po) and not listening(pa)
-                 and not (tmp_path / "data" / "kept-server.json").exists(), limit=30)
+                 and not kept_row(tmp_path), limit=30)
 
 
 def test_a_paused_run_stops_its_server_instead_of_keeping_it(run_root, tmp_path, monkeypatch):
@@ -179,7 +253,7 @@ def test_a_paused_run_stops_its_server_instead_of_keeping_it(run_root, tmp_path,
     rq.pause(a)
     w.wait(a, "paused", "done", "failed", "cancelled", limit=60)
     w.wait_until("the server to stop", lambda: not listening(port), limit=30)
-    assert w.item(a)["state"] == "paused" and not (tmp_path / "data" / "kept-server.json").exists()
+    assert w.item(a)["state"] == "paused" and not kept_row(tmp_path)
 
 
 # ---------- hold between the suites of a collection ----------
@@ -198,7 +272,7 @@ def test_the_hold_stops_a_collection_between_its_suites_and_it_continues_when_re
     assert x["state"] == "waiting" and "held_at" in x          # back in line at its place, not failed
     assert len(answers(tmp_path)) == 24                        # the suite in progress finished, the next did not start
     time.sleep(3)
-    assert w.item(i)["state"] == "waiting" and not listening(port) and not (tmp_path / "data" / "kept-server.json").exists()
+    assert w.item(i)["state"] == "waiting" and not listening(port) and not kept_row(tmp_path)
 
     first = answers(tmp_path)
     rq.set_paused(False)

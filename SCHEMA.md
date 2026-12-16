@@ -37,7 +37,7 @@ erDiagram
 |---|---|---|
 | `fact_answer` | one model answer (a sample) | ids of every dimension, `imported` and `provenance` (of its config version), the answer's state and what counts (see [What counts](#what-counts)): `state`, `valid`, `is_newest`, `counts`, `counts_all_versions`, `done`, `outdated_task`, `outdated_config`, `outdated_format`, `na` (why it is n/a) and `na_kind`, `grading`; status, `error_kind`, `error_detail`, `superseded_by`, `superseded_note`, `invalid_code`, `invalid_note`; tokens, tok/s, wall time, draft acceptance, VRAM/RSS/RAM peaks, CPU %, GPU power avg/peak, GPU energy (J) and J/token, GPU temp peak, GPU util and clock, the primary grade (score, passed, grader), answer text and reasoning |
 | `fact_grade` | one grade | sample, grader + version, judge model, score, passed (by the grader's pass rule), details, `is_latest`; score, passed and details with the grade's latest correction applied, `override_id` and `override_reason` naming it (NULL: not corrected) |
-| `fact_run` | one run | suite version, config and config version (and how many versions the config has), `imported` and `provenance`, environment, duration, load time, samples (`samples_ok` still valid, `samples_replaced` superseded or invalid, `samples_failed` error), tokens, energy, VRAM peak, mean score of its answers, time of its last answer |
+| `fact_run` | one run | suite version, config and config version (and how many versions the config has), `imported` and `provenance`, environment, duration, load time, samples (`samples_ok` still valid, `samples_replaced` superseded or invalid, `samples_failed` error), tokens, energy, VRAM peak, mean score of its answers, time of its last answer; `live`: status running and the GPU lease held for it (a crashed run keeps status running and is not live) |
 | `dim_model` | model | family, developer (+ country), architecture, total/active params, context, modalities, license |
 | `dim_config` | config (one per `configs/<name>.yaml`) | current version (else its newest), number of versions, display label (its model variant), status (preferred / archived / test / active) and its note, `retired` (its yaml is gone), the current version's model, quant, variant, engine + build, context, and what it can take (`vision`, `support_context`, from `config_support`) |
 | `dim_config_version` | one exact setup of a config (v1, v2 ...) | config, version, is_current, `config_retired`, model, quant, variant, engine + build, context, sampling, argv, `provenance` and `imported` (provenance is not `native`) |
@@ -91,7 +91,7 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `error_kind` | the kinds an answer can fail with, and what each means. Every connect adds the kinds of `db.ERROR_KINDS`, so a new kind needs no schema change |
 | `grade` | every grade (automatic, judge, human, imported original): `grader` is the grader name (`exact`, ..., `judge_api`, `judge_cc`; `judge` for judgements from before those two), `grader_version` its version (`<grader>@<hash8>`, NAMING.md; older forms on older grades), score, passed, details, and for a judge its model, raw reply, tokens and cost. Unique per answer, grader and version. Never changed: a correction goes into `grade_override` |
 | `grade_override` | a correction of one grade (`grade_id`): the corrected `score`, `passed` and `details` (NULL when none were given), the `reason`, who made it (`made_by`: a user name, or `claude-code:<model>` for `judge import --fix`) and when (`created_at`). The views read the latest correction of a grade instead of the grade. Written by `evalkit override`, `evalkit regrade` and `evalkit judge import --fix`; `carried_from` names the correction of the replaced grade when a new grade gave the same result and took it over (`graders._insert`). Grades corrected before this table have a `+fix…` or `+r…` version suffix |
-| `run` | one `evalkit run` of one plain suite (or an import): suite, `suite_version_id`, `collection` (when started through one), config, environment, argv, git commit; `evalkit_dirty` 1 when evalkit's code had uncommitted changes (NULL: not recorded, before 2026-12-15) and `evalkit_diff_sha`, a hash of those changes (`evalkit/code_state.py`) |
+| `run` | one `evalkit run` of one plain suite (or an import): suite, `suite_version_id`, `collection` (when started through one), config, environment, argv, git commit; `evalkit_dirty` 1 when evalkit's code had uncommitted changes (NULL: not recorded, before 2026-12-15) and `evalkit_diff_sha`, a hash of those changes (`evalkit/code_state.py`); `queue_item_id`, the queue item it ran for (NULL: started by hand, or before schema 9, when the worker wrote "queue item N" into `notes` instead); `status` stays `running` in the row of a run that crashed: whether it is going is `fact_run.live` |
 | `task_version` | a question's full content at one version (all files, prompt, answer key); hash = content without names. The answer key: `expected` (JSON: what an automatic grader compares an answer against, task.yaml `expected` or what `expected_script` printed) and `reference` (JSON text: the prose the judge is shown, task.yaml `reference`); NULL when the task has none. `golden` is the one key both were before schema 8, kept as stored and no longer read; versions made since leave it NULL |
 | `task`, `category`, `task_label` | the question, its category and labels (current names) |
 | `suite`, `suite_version`, `suite_version_task` | a suite (`kind` suite or collection; `retired` 1 when its file is gone: no current version, no members), each exact set of question versions + params it has had, and the link to those questions |
@@ -107,9 +107,25 @@ Exploration studies (`evalkit/explore.py`) have tables of their own, outside the
 
 | Table | One row per | Holds |
 |---|---|---|
-| `explore_run` | one run of a study (`explore/<name>.yaml`) | study, hash of its candidates, spec incl. probe settings, rounds, environment, git commit with `evalkit_dirty` and `evalkit_diff_sha` (as in `run`), status (running / done / interrupted / failed) |
+| `explore_run` | one run of a study (`explore/<name>.yaml`) | study, hash of its candidates, spec incl. probe settings, rounds, environment, git commit with `evalkit_dirty` and `evalkit_diff_sha` (as in `run`), status (running / done / interrupted / failed), `queue_item_id` (the queue item that started it; a resumed study keeps its row). View `study_run`: every column of `explore_run` and `live` (running, and the GPU lease is held for it, as in `fact_run`) |
 | `explore_candidate` | one combination of the study's options in one group | group (`grp`), name, axes, `is_reference`, base config, config hash and resolved spec (argv, file hashes) |
 | `explore_measure` | one probe of one candidate in one round | probe (`load`, `first`, `decode:<prompt>`, `long`, `prefill:<tokens>`, `end`, `abort`), status/error, load time, prompt/gen tokens and tok/s, draft counts, VRAM, RSS (`rss_anon_mib` own memory, `rss_file_mib` mapped files), system RAM in use, model files in the page cache (`resident_mib`, per file in `extra`), GPU power, the greedy answer text (`text`), and in `extra` the server's weight/KV buffer split |
+
+## The queue and the GPU
+
+The run queue and who uses the GPU (`evalkit/runqueue.py`, `evalkit queue ...`; README "The run queue"). Since
+schema 9; before it they were `data/run-queue.json` with its lock, `data/kept-server.json` and process lookups.
+
+| Table | One row per | Holds |
+|---|---|---|
+| `queue_item` | queue item | `kind` (`suite_run` with `suite` and `config`, or `study` with `study`), `reps`, `notes`, `state` (waiting, paused, running, done, failed, cancelled, interrupted), `position` (its place in line), `front` (added with `--front`), `stop_asked` (pause or cancel, asked while it ran), `pid` (the process of its running part), times (`added_at`, `started_at` of its latest part, `finished_at`, `paused_at`, `resumed_at`, `held_at`), `starts`, `ran_s` (over all its parts), `rc` (the exit code of its latest part), `log`, `estimate` (JSON, stored when added or resumed), `removed_at` (taken off the list by remove or clear; the row stays, runs point at it). Ids are never reused (AUTOINCREMENT): `data/logs/queue-item-<id>.log` |
+| `queue_control` | the queue (one row) | `on_hold` (1: nothing new starts, the running item stops at its next boundary), `changed_at` |
+| `lease` | resource (`gpu`, `worker`) | who holds it: `holder_pid`, `purpose` (`queue_item`: reserved by the worker for the item it starts; `run`, `study`, `survey`; `worker`), `queue_item_id`, the `run_id` or `explore_run_id` it is held for now, `acquired_at`, `renewed_at`, `expires_at`. Live while `expires_at` is ahead (`runqueue.live_sql`); a holder renews it every 5 s, one that stops renewing loses it after 30 s. Taken with one conditional write, so a resource has one holder |
+| `kept_server` | the model server a `--keep-server` run left running (one row at most) | `pid` (its process group), `argv` (JSON), `config`, `log`, `since`; the next run with the same `argv` takes it over (`runner.Server`) |
+
+Migration step 9 (`migrations._queue_lease`) made these tables and copied the items of `data/run-queue.json` (ids,
+order, hold and next id kept; an item left running by a crash became paused or interrupted, as the old worker would
+have made it). The file stays and is no longer read. It refuses while that queue has a running item or a live worker.
 
 ## Measurement notes
 
@@ -148,9 +164,11 @@ Exploration studies (`evalkit/explore.py`) have tables of their own, outside the
 - Answer states: until schema 5 a replaced answer had status `superseded` (the replacing answer named in the text
   of `sample.error`), a set-aside one status `invalid` (its reason in that text), and errors only text.
   `migrations.migrate_answer_state` (step 5) moved them into `superseded_by` + `superseded_note` (the text, kept), `invalid_code` +
-  `invalid_note` and `error_kind`, in one transaction that writes `schema_version` 5 last. It refuses to start while
-  a run has status running (code from before would keep writing the old states); `EVALKIT_MIGRATE_IGNORE_RUNS=<ids>`
-  names crashed runs it may leave.
+  `invalid_note` and `error_kind`, in one transaction that writes `schema_version` 5 last.
+- Migrations and running work: no step runs while a process holds the GPU lease (code from before the step would keep
+  writing the old shape); a crashed run holds none once its lease has expired. On a database from before the lease
+  (schema 8 and older) the rule is a run with status running; `EVALKIT_MIGRATE_IGNORE_RUNS=<ids>` names crashed runs
+  it may leave.
 
 ## What counts
 

@@ -148,8 +148,8 @@ candidate: options that only move data must give the same text; one that changes
 picked on speed alone. `evalkit explore <name> --report` shows the table, a pick per group (fastest;
 within 3%, the one holding the least RAM) and the trade-offs against it. Results live in `explore_*` tables, never in `sample`, so
 candidates do not become configs or leaderboard rows; the pick is then written into the real config by hand (a new
-config version). A study is one queue item (`runqueue add -e <name>`), resumes where it stopped, and stops between
-candidates when the queue is put on hold. Details: `evalkit/explore.py`.
+config version). A study is one queue item (`evalkit queue add -e <name>`), resumes where it stopped, and stops
+between candidates when the queue is put on hold. Details: `evalkit/explore.py`.
 
 ## Paths, the site and the hardware
 Three things about "where" and "on what" each have one owner, because every copy of such a fact is one that gets
@@ -206,8 +206,19 @@ definitions; the reasons:
   due. A migration step is checked by the state it creates and stamps its number, so a database at any older
   version reaches the newest and a second `migrate` changes nothing.
 - The run queue syncs inside each item (`evalkit run --sync`), not as a separate step of the worker: the worker
-  holds the queue lock while it starts an item, a sync that hashes a new model file can take minutes, and a separate
+  starts an item inside one write transaction, a sync that hashes a new model file can take minutes, and a separate
   step would be a state pause and cancel would have to know about. The item's log shows what the sync did.
+- One process at a time runs models, and "is it running" has one rule: the GPU lease (`evalkit/runqueue.py`, table
+  `lease`). Before, the queue, the dashboard and the migrations each guessed it from `pgrep` matches, a JSON
+  heartbeat and a 4-hour freshness, and a crashed run stayed "running" until someone named it in an environment
+  variable. A lease is taken with one conditional write (two holders can't exist) and renewed every few seconds; one
+  that is not renewed expires, so a crashed run stops being live by itself while its row keeps the status it was left
+  with (results are append-only). A direct `evalkit run` takes the lease or refuses, rather than queue itself, so the
+  commands keep doing what they say; queueing is `evalkit queue add`. The worker reserves the lease for the item it
+  starts and the item's process takes it over, so nothing can slip in between.
+- The queue's two queue-wide actions are named for what they do: `hold` lets the running item reach its next clean
+  boundary (between the suites of a collection, between the candidates of a study) and starts nothing new; `stop`
+  holds and pauses the running item now. Both keep every answer made, and resuming reuses them.
 - A reader that does not sync reads what each config can take from the yamls as they are now
   (`views.with_yaml_support`), so a yaml edited since the last sync, or a database just migrated, shows the right
   n/a and the right work left.
@@ -232,4 +243,5 @@ evalkit human [--suite S]
 evalkit report -s SUITE [-c CONFIG ...] [--by label|task]
 evalkit show SAMPLE_ID
 evalkit explore [STUDY] [--report] [--rounds N] [--only GROUP[/CANDIDATE]] [--new] [--dry-run] [--survey]
+evalkit queue add|list|pause|resume|cancel|retry|remove|move|regroup|clear|hold|stop|release|work|start
 ```

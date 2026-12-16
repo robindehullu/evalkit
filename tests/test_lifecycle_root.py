@@ -13,7 +13,7 @@ def where(env_root):
     if env_root:
         env["EVALKIT_ROOT"] = str(env_root)
     code = ("from evalkit import cli, estimate, runqueue; "
-            "print(cli.root(), estimate.ROOT, estimate.DB, runqueue.ROOT, runqueue.QFILE, runqueue.LOCK, runqueue.LOGDIR)")
+            "print(cli.root(), estimate.ROOT, estimate.DB, runqueue.ROOT, runqueue.db_file(), runqueue.LOGDIR)")
     out = subprocess.run([sys.executable, "-c", code], cwd=CHECKOUT, env={**env, "PYTHONPATH": str(CHECKOUT)},
                          capture_output=True, text=True, check=True).stdout.split()
     return [Path(p) for p in out]
@@ -21,8 +21,7 @@ def where(env_root):
 
 def test_the_queue_and_the_estimates_use_evalkit_root(tmp_path):
     r = tmp_path / "root"
-    assert where(r) == [r, r, r / "data" / "evalkit.sqlite", r, r / "data" / "run-queue.json",
-                        r / "data" / "run-queue.lock", r / "data" / "logs"]
+    assert where(r) == [r, r, r / "data" / "evalkit.sqlite", r, r / "data" / "evalkit.sqlite", r / "data" / "logs"]
 
 
 def test_without_evalkit_root_it_is_the_checkout():

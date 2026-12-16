@@ -1,0 +1,214 @@
+"""The GPU lease (runqueue.Lease): one holder at a time, taken by one conditional write, freed when it expires; a direct
+`evalkit run` takes it or refuses; a run or study run is live while the lease is held for it (fact_run.live,
+study_run.live); the estimate and the migrations read it."""
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from conftest import drop_lease, hold_lease, queue_db
+from evalkit import cli, db, estimate, migrations, sync
+
+REPO = Path(__file__).resolve().parent.parent
+
+RACER = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+from evalkit import runqueue
+start = float(sys.argv[3])
+while time.time() < start:
+    pass
+print(runqueue.Lease(sys.argv[2], "gpu", "run").take())
+"""
+
+
+def test_two_processes_taking_the_gpu_lease_at_once_one_wins(queue_root):
+    path, start = str(queue_root.db_file()), time.time() + 1.5
+    ps = [subprocess.Popen([sys.executable, "-c", RACER, str(REPO), path, str(start)], stdout=subprocess.PIPE, text=True)
+          for _ in range(6)]
+    won = [p.communicate(timeout=60)[0].strip() for p in ps]
+    assert sorted(won) == ["False"] * 5 + ["True"]
+    h = queue_root.holder("gpu")
+    assert h["holder_pid"] in {p.pid for p in ps} and h["purpose"] == "run"
+
+
+def test_a_held_lease_is_not_taken_and_an_expired_one_is(queue_root):
+    rq = queue_root
+    hold_lease(rq, "gpu", "run")
+    assert not rq.Lease(rq.db_file(), "gpu", "study").take()
+    hold_lease(rq, "gpu", "run", expires_in=-0.1)       # nothing renewed it
+    assert rq.holder("gpu") is None
+    mine = rq.Lease(rq.db_file(), "gpu", "study")
+    assert mine.take()
+    assert rq.holder("gpu")["holder_pid"] == os.getpid() and rq.holder("gpu")["purpose"] == "study"
+    mine.release()
+    assert rq.holder("gpu") is None
+
+
+def test_renewing_keeps_it_and_a_lease_taken_over_is_lost(queue_root, monkeypatch):
+    rq = queue_root
+    monkeypatch.setattr(rq, "LEASE_S", 0.5)
+    mine = rq.Lease(rq.db_file(), "gpu", "run")
+    assert mine.take()
+    for _ in range(4):
+        time.sleep(0.2)
+        assert mine.renew()
+    assert rq.holder("gpu") is not None              # held past its first expiry because it was renewed
+    time.sleep(0.6)
+    assert rq.holder("gpu") is None                   # not renewed: free
+    other = rq.Lease(rq.db_file(), "gpu", "study")
+    assert other.take()
+    assert not mine.renew()                           # ours no more
+    mine.release()                                    # and releasing it leaves the other holder alone
+    assert rq.holder("gpu")["purpose"] == "study"
+
+
+def test_the_lease_is_renewed_from_a_thread_while_the_block_runs(queue_root, monkeypatch):
+    rq = queue_root
+    monkeypatch.setattr(rq, "LEASE_S", 0.6)
+    monkeypatch.setattr(rq, "RENEW_S", 0.1)
+    with rq.gpu_lease(rq.db_file(), "run") as lease:
+        time.sleep(1.5)
+        assert rq.holder("gpu")["acquired_at"] == lease.acquired and not lease.lost
+    assert rq.holder("gpu") is None                   # released at the end
+
+
+def test_an_items_process_takes_over_what_the_worker_reserved_for_it_only(queue_root):
+    rq = queue_root
+    a, b = rq.add("s1", "a"), rq.add("s1", "o")
+    hold_lease(rq, "gpu", "queue_item", queue_item_id=a["id"])
+    with pytest.raises(rq.GpuBusy, match=f"reserved by the queue worker for queue item {a['id']}"):
+        with rq.gpu_lease(rq.db_file(), "run", queue_item_id=b["id"]):
+            pass
+    with rq.gpu_lease(rq.db_file(), "run", queue_item_id=a["id"]):
+        h = rq.holder("gpu")
+        assert (h["holder_pid"], h["purpose"], h["queue_item_id"]) == (os.getpid(), "run", a["id"])
+
+
+# ---------- a direct evalkit run ----------
+
+@pytest.fixture
+def synced(queue_root, monkeypatch):
+    """queue_root with the repo's tasks, synced, and the command line pointed at it."""
+    root = queue_root.ROOT
+    for n in ("tasks", "harnesses", "models.yaml"):
+        (root / n).symlink_to(REPO / n)
+    monkeypatch.setenv("EVALKIT_ROOT", str(root))
+    con = db.connect(root / "data" / "evalkit.sqlite")
+    sync.run(con, root, log=lambda *a: None)
+    con.close()
+    return queue_root
+
+
+def runs(rq):
+    con = queue_db(rq)
+    n = con.execute("SELECT COUNT(*) FROM run").fetchone()[0]
+    con.close()
+    return n
+
+
+def test_a_direct_run_refuses_while_a_queue_item_holds_the_gpu(synced, capsys):
+    rq = synced
+    item = rq.add("s1", "a")
+    hold_lease(rq, "gpu", "run", queue_item_id=item["id"], run_id=None)
+    with pytest.raises(SystemExit) as e:
+        cli.main(["run", "-s", "s1", "-c", "a"])
+    assert f"the GPU is in use: evalkit run of queue item {item['id']} (pid {os.getppid()}" in str(e.value)
+    assert runs(rq) == 0 and rq.holder("gpu")["holder_pid"] == os.getppid()   # nothing written, nothing taken
+
+
+def test_a_dry_run_needs_no_lease(synced, capsys):
+    hold_lease(synced, "gpu", "run")
+    cli.main(["run", "-s", "s1", "-c", "a", "--dry-run"])
+    assert "to run" in capsys.readouterr().out
+
+
+def test_a_direct_study_refuses_too(synced):
+    hold_lease(synced, "gpu", "queue_item", queue_item_id=None)
+    with pytest.raises(SystemExit, match="the GPU is in use"):
+        cli.main(["explore", "grid"])
+
+
+# ---------- live ----------
+
+def a_run(rq, status="running"):
+    con = queue_db(rq)
+    con.execute("INSERT OR IGNORE INTO environment VALUES (1, 'e', '{}', 0)")
+    con.execute("INSERT OR IGNORE INTO config(id, name, created_at) VALUES (1, 'a', 0)")
+    con.execute("INSERT OR IGNORE INTO config_version(id, config_id, version, hash, spec, created_at)"
+                " VALUES (1, 1, 1, 'h', '{}', 0)")
+    rid = con.execute("INSERT INTO run(suite, suite_spec, config_version_id, environment_id, params_hash, started_at,"
+                      " status) VALUES ('s1', '{}', 1, 1, 'p', ?, ?)", (time.time() - 100, status)).lastrowid
+    sid = con.execute("INSERT INTO explore_run(study, study_hash, spec, started_at, status) VALUES"
+                      " ('grid', 'h', '{}', 0, ?)", (status,)).lastrowid
+    con.close()
+    return rid, sid
+
+
+def live(rq, rid, sid):
+    con = db.connect(rq.db_file(), readonly=True)
+    try:
+        return (con.execute("SELECT live FROM fact_run WHERE run_id = ?", (rid,)).fetchone()[0],
+                con.execute("SELECT live FROM study_run WHERE id = ?", (sid,)).fetchone()[0])
+    finally:
+        con.close()
+
+
+def test_a_run_is_live_while_the_lease_is_held_for_it(queue_root):
+    rq = queue_root
+    rid, sid = a_run(rq)
+    assert live(rq, rid, sid) == (0, 0)                              # status running, but nobody holds the GPU
+    hold_lease(rq, "gpu", "run", run_id=rid)
+    assert live(rq, rid, sid) == (1, 0)
+    hold_lease(rq, "gpu", "study", explore_run_id=sid)
+    assert live(rq, rid, sid) == (0, 1)
+    hold_lease(rq, "gpu", "study", explore_run_id=sid, expires_in=-1)   # crashed: its lease is not renewed
+    assert live(rq, rid, sid) == (0, 0)
+
+
+def test_a_finished_run_is_not_live_whatever_the_lease_says(queue_root):
+    rq = queue_root
+    rid, sid = a_run(rq, status="done")
+    hold_lease(rq, "gpu", "run", run_id=rid)
+    assert live(rq, rid, sid) == (0, 0)
+
+
+def test_the_estimate_counts_down_only_for_a_live_run(queue_root):
+    rq = queue_root
+    rid, _ = a_run(rq)
+    con = db.connect(rq.db_file(), readonly=True)
+    assert estimate.busy_since(con, "a") is None                    # running in its row, but not live
+    hold_lease(rq, "gpu", "run", run_id=rid)
+    assert estimate.busy_since(con, "a") == pytest.approx(time.time() - 100, abs=5)
+    con.close()
+
+
+# ---------- migrations ----------
+
+def next_step(monkeypatch):
+    new = migrations.LATEST + 1
+    monkeypatch.setitem(migrations.STEPS, new, migrations.Step(new, "nothing", lambda con: {}))
+    monkeypatch.setattr(migrations, "LATEST", new)
+    return new
+
+
+def test_a_crashed_run_does_not_stop_a_migration(queue_root, monkeypatch):
+    rq = queue_root
+    a_run(rq)                                         # status running, no lease: it crashed
+    new = next_step(monkeypatch)
+    monkeypatch.delenv(migrations.IGNORE_RUNS, raising=False)
+    assert db.schema_version(migrations.migrated(rq.db_file())) == new
+
+
+def test_a_live_lease_stops_a_migration(queue_root, monkeypatch):
+    rq = queue_root
+    rid, _ = a_run(rq)
+    hold_lease(rq, "gpu", "run", run_id=rid)
+    next_step(monkeypatch)
+    with pytest.raises(migrations.UnfinishedRuns, match=f"evalkit run, run {rid} .* holds the GPU"):
+        migrations.migrated(rq.db_file())
+    drop_lease(rq)
+    migrations.migrated(rq.db_file()).close()

@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -265,7 +266,6 @@ def ensure_service(unit, url, timeout=60):
         time.sleep(1)
 
 
-KEPT = "kept-server.json"   # in data/: the server a --keep-server run left running for the next run
 _procs = {}                 # servers started by this process, so stopping one also reaps it
 
 
@@ -293,15 +293,44 @@ def _stop_pid(pid, wait=60):
         os.killpg(pid, signal.SIGKILL)
 
 
-def kept(datadir: Path):
-    """The server a --keep-server run left running ({pid, argv, config, log, since}), or None."""
-    try:
-        k = json.loads((Path(datadir) / KEPT).read_text())
-        os.killpg(k["pid"], 0)
-        return k
-    except (OSError, ValueError, KeyError, TypeError):
-        (Path(datadir) / KEPT).unlink(missing_ok=True)
+def _kept_db(datadir: Path):
+    """A connection to the database in datadir, for the kept_server row; None when there is no database."""
+    path = Path(datadir) / "evalkit.sqlite"
+    if not path.exists():
         return None
+    con = sqlite3.connect(path, timeout=60, isolation_level=None)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def kept(datadir: Path):
+    """The server a --keep-server run left running ({pid, argv, config, log, since}, table kept_server), or None. A
+    row whose process is gone is deleted."""
+    con = _kept_db(datadir)
+    if con is None:
+        return None
+    try:
+        r = con.execute("SELECT * FROM kept_server WHERE id = 1").fetchone()
+        if not r:
+            return None
+        try:
+            os.killpg(r["pid"], 0)
+        except OSError:
+            con.execute("DELETE FROM kept_server WHERE id = 1 AND pid = ?", (r["pid"],))
+            return None
+        return {"pid": r["pid"], "argv": json.loads(r["argv"]), "config": r["config"], "log": r["log"],
+                "since": r["since"]}
+    finally:
+        con.close()
+
+
+def _forget_kept(datadir: Path, pid):
+    con = _kept_db(datadir)
+    if con is not None:
+        try:
+            con.execute("DELETE FROM kept_server WHERE id = 1 AND pid = ?", (pid,))
+        finally:
+            con.close()
 
 
 def stop_kept(datadir: Path):
@@ -309,7 +338,7 @@ def stop_kept(datadir: Path):
     k = kept(datadir)
     if not k:
         return None
-    (Path(datadir) / KEPT).unlink(missing_ok=True)
+    _forget_kept(datadir, k["pid"])
     print(f"stopping the server kept for {k.get('config')} (pid {k['pid']})", flush=True)
     _stop_pid(k["pid"])
     return k.get("config")
@@ -318,8 +347,8 @@ def stop_kept(datadir: Path):
 class Server:
     """Starts llama-server for a config (or points at an existing OpenAI-compatible endpoint).
 
-    keep=True leaves a server evalkit started running when the run ends without an error, and notes it in
-    data/kept-server.json. The next run whose server command (argv) is identical takes it over instead of loading
+    keep=True leaves a server evalkit started running when the run ends without an error, and notes it in table
+    kept_server of the database in data/. The next run whose server command (argv) is identical takes it over instead of loading
     the model again; any other run stops it first. A run that fails or is interrupted always stops its server.
 
     service: the systemd user service behind an existing endpoint (config `service:`), started when it is down."""
@@ -351,7 +380,7 @@ class Server:
             return self
         k = kept(self.datadir)
         if k and k.get("argv") == self.spec["argv"] and self._healthy():
-            (self.datadir / KEPT).unlink(missing_ok=True)   # this run owns it now
+            _forget_kept(self.datadir, k["pid"])   # this run owns it now
             self.pid, self.log, self.load_s, self.adopted = k["pid"], Path(k["log"]) if k.get("log") else None, 0.0, True
             print(f"server kept from the previous run ({k.get('config')}, pid {self.pid}): no reload", flush=True)
             return self
@@ -397,11 +426,14 @@ class Server:
     def __exit__(self, exc_type, *a):
         if self.pid is None:
             return
-        if self.keep and exc_type is None and self._healthy():
-            tmp = self.datadir / (KEPT + ".tmp")
-            tmp.write_text(json.dumps({"pid": self.pid, "argv": self.spec["argv"], "config": self.spec.get("name"),
-                                       "log": str(self.log or ""), "since": time.time()}))
-            os.replace(tmp, self.datadir / KEPT)
+        con = _kept_db(self.datadir) if self.keep and exc_type is None and self._healthy() else None
+        if con is not None:
+            try:
+                con.execute("INSERT OR REPLACE INTO kept_server (id, pid, argv, config, log, since) VALUES (1,?,?,?,?,?)",
+                            (self.pid, json.dumps(self.spec["argv"]), self.spec.get("name"), str(self.log or ""),
+                             time.time()))
+            finally:
+                con.close()
             print(f"server kept running for a following run with the same server (pid {self.pid})", flush=True)
             return
         _stop_pid(self.pid)
@@ -439,9 +471,13 @@ def build_request(tv, spec, params, rep=1, root=None) -> dict:
 
 
 def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=False, notes=None,
-        auto_grade=True, collection=None, keep=False):
+        auto_grade=True, collection=None, keep=False, lease=None):
     """Run one plain suite on one config: ask what is still to run (the to_run view), store and grade the answers.
     Refuses to start while a sync is due (sync.SyncDue): the database must know the repo's tasks, suites and configs.
+
+    lease: the GPU lease the caller holds (runqueue.gpu_lease; a collection holds one for all its suites). Without
+    one, the run takes it itself before it starts, or refuses (runqueue.GpuBusy). The run row records the lease's
+    queue item, and the lease the run, so the run is live (fact_run.live) while the lease is held.
 
     dry_run: show what would run and stop. It writes nothing (a read-only connection will do): a config version or
     suite version the database does not hold yet is looked up, not stored, and a due sync is reported, not
@@ -512,7 +548,18 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
         print(f"  not asked: {t} ({why})", flush=True)
     if dry_run or not todo:
         return None
+    if lease is None:
+        from . import runqueue
+        with runqueue.gpu_lease(db.db_path(con), "run", queue_item_id=runqueue.queue_item_env()) as own:
+            return _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_name, cfgs, spec,
+                             config_version_id, suite_version_id, params, ph, todo, notes, auto_grade, keep, own)
+    return _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_name, cfgs, spec,
+                     config_version_id, suite_version_id, params, ph, todo, notes, auto_grade, keep, lease)
 
+
+def _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_name, cfgs, spec, config_version_id,
+              suite_version_id, params, ph, todo, notes, auto_grade, keep, lease):
+    """The part of run() that makes answers, holding the GPU lease."""
     env_id = configs.environment_id(con)
     code = code_state.code_state()
     if code["dirty"]:
@@ -520,11 +567,13 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
               f" + changes {code['diff_sha'][:12]}", flush=True)
     run_id = con.execute(
         "INSERT INTO run(suite, suite_spec, suite_version_id, collection, config_version_id, environment_id, params_hash,"
-        " argv, evalkit_commit, evalkit_dirty, evalkit_diff_sha, started_at, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        " argv, evalkit_commit, evalkit_dirty, evalkit_diff_sha, started_at, notes, queue_item_id)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (suite_name, db.jdump({**suite, "reps": reps, **({"skipped": skipped} if skipped else {})}), suite_version_id,
          collection, config_version_id, env_id, ph, db.jdump(sys.argv), code["commit"], code["dirty"],
-         code["diff_sha"], time.time(), notes)).lastrowid
+         code["diff_sha"], time.time(), notes, lease.queue_item_id)).lastrowid
     con.commit()
+    lease.attach(run_id=run_id)
     foreign, holders = foreign_vram()
     con.execute("UPDATE run SET foreign_vram_mib=? WHERE id=?", (foreign, run_id))
     con.commit()

@@ -101,8 +101,9 @@ Deploy only when the queue is idle, and only with the user's go-ahead:
 1. Back up `data/evalkit.sqlite`.
 2. Merge the integration branch into `master`.
 3. Run `evalkit migrate` once, then `evalkit sync` once.
-4. The user restarts the worker and the dashboard. A worker started on older code keeps its old command line (wave
-   2: without `--sync`), so its runs fail until it is restarted.
+4. The user restarts the worker (`evalkit queue start`, or `evalkit queue work` in tmux `evalkit-queue`) and the
+   dashboard. A worker started on older code keeps its old command line (wave 2: without `--sync`; wave 4: the old
+   queue file instead of the database), so its runs fail until it is restarted.
 
 ## 8. Write down each wave
 

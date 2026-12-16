@@ -12,8 +12,9 @@ uv sync --extra judge --extra ui        # once
 .venv/bin/evalkit migrate                              # after pulling new code: bring the database to its schema
 .venv/bin/evalkit sync                                 # after editing tasks, suites, configs or models.yaml
 .venv/bin/evalkit list suites
-.venv/bin/evalkit run -s speed-memory -c qwen4-35b-a3b-q4kxl-ngram-iq4nl-ssd
-.venv/bin/evalkit run -s quality-easy -c gemma-4-26b          # starts llama-swap if it is down (config `service:`)
+.venv/bin/evalkit queue add -s quality-easy -c gemma-4-26b    # every real run goes through the queue
+.venv/bin/evalkit queue list                           # the items, the worker and who holds the GPU
+.venv/bin/evalkit run -s speed-memory -c qwen4-35b-a3b-q4kxl-ngram-iq4nl-ssd   # by hand: refuses while the GPU is in use
 .venv/bin/evalkit grade                                # grade answers that lack a grade at the grader's current version
 .venv/bin/evalkit judge status                         # answers waiting for an LLM judge
 .venv/bin/evalkit judge export [-s SUITE]              # blind batch -> data/judge/<batch>/items.md (graded in Claude Code)
@@ -25,7 +26,7 @@ uv sync --extra judge --extra ui        # once
 
 Which way of running a model is fastest on this machine (table in RAM or on SSD, cache sizes, flags) is an
 exploration study, not a set of extra configs: `explore/<name>.yaml`, run with `evalkit explore <name>` or queued
-with `python -m evalkit.runqueue add -e <name>`, read with `evalkit explore <name> --report` (DESIGN.md).
+with `evalkit queue add -e <name>`, read with `evalkit explore <name> --report` (DESIGN.md).
 
 ## The database: migrate, sync, read
 
@@ -33,8 +34,8 @@ Three steps, each explicit:
 
 - **`evalkit migrate`** brings `data/evalkit.sqlite` to the schema the code needs: numbered steps in
   `evalkit/migrations.py`, each run once and recorded in `meta.schema_version`. Back up the database first
-  (`sqlite3 data/evalkit.sqlite ".backup data/evalkit-before-<what>-<date>.sqlite"`). It refuses while a run is
-  unfinished. `evalkit migrate --status` shows the version and the pending steps and changes nothing. Every other
+  (`sqlite3 data/evalkit.sqlite ".backup data/evalkit-before-<what>-<date>.sqlite"`). It refuses while a process
+  holds the GPU (a crashed run does not count once its lease has expired). `evalkit migrate --status` shows the version and the pending steps and changes nothing. Every other
   command refuses a database whose schema is behind the code (and says to run `evalkit migrate`); a new database is
   made by `evalkit migrate` too. `migrate` refuses a database newer than the code (update evalkit instead).
 - **`evalkit sync`** reads the repo (tasks, suites, configs, `models.yaml`, harnesses, the model files' and server
@@ -44,12 +45,43 @@ Three steps, each explicit:
   to start while a sync is due; `evalkit run --sync` syncs first, and the run queue always runs items that way, so
   a queued run uses the files as they are when it starts (its log shows the sync).
 - **After merging new evalkit code** (ask first: the queue may be running): back up the database, run
-  `evalkit migrate`, run `evalkit sync` once, then restart the queue worker. When a grader's code changed, run
-  `evalkit grade` too (see Grading). A worker started on older code keeps
-  launching runs without `--sync`, and each of them fails while a sync is due.
+  `evalkit migrate`, run `evalkit sync` once, then restart the queue worker (`evalkit queue start`). When a grader's
+  code changed, run `evalkit grade` too (see Grading). A worker started on older code keeps launching runs with its
+  old command line, and each of them fails (a sync is due, or the schema is newer than that code).
 - **Reading changes nothing.** `lint`, `list`, `report`, `show`, `structured`, `judge status`/`export`/`preview`,
   `ui`, `grade --dry-run`, `run --dry-run`, `explore --report`/`--dry-run`/`--survey` and the time estimates open the
   database read-only. A dry run while a sync is due says so and shows the numbers as the database has them.
+
+## The run queue
+
+Every real run goes through the queue (`evalkit/runqueue.py`; the tables in SCHEMA.md "The queue and the GPU"). One
+worker runs the items one at a time, each as `evalkit run -s SUITE -c CONFIG --keep-server --sync` (a study:
+`evalkit explore STUDY`), with its output in `data/logs/queue-item-<id>.log`.
+
+```bash
+.venv/bin/evalkit queue start                       # the worker, in tmux session evalkit-queue (or: evalkit queue work)
+.venv/bin/evalkit queue add -s everything -c <config> [--reps N] [--notes ".."] [--front]
+.venv/bin/evalkit queue add -e <study>              # a study (explore/<study>.yaml)
+.venv/bin/evalkit queue list                        # items, worker, who holds the GPU
+.venv/bin/evalkit queue pause ID | resume ID | cancel ID | retry ID | remove ID | move ID -1|+1
+.venv/bin/evalkit queue regroup | clear             # same-server items together | finished items off the list
+.venv/bin/evalkit queue hold                        # the running item stops at its next boundary; nothing new starts
+.venv/bin/evalkit queue stop                        # hold, and pause the running item now
+.venv/bin/evalkit queue release                     # end the hold
+```
+
+- **Pause, resume, cancel.** Pausing a running item stops it with Ctrl-C: the run is marked interrupted, its server
+  stops, and every answer made so far is kept. Resuming puts it back at its place, and its next run reuses those
+  answers. Cancel stops it for good the same way.
+- **Hold and stop.** `hold` lets the running item finish its current suite (a collection then waits before its next
+  suite, a study before its next candidate) and goes back in line; `stop` also pauses the running item at once.
+  `release` ends either.
+- **One model load per group.** Items that need the same model server are kept next to each other, and the worker
+  keeps a llama-server loaded from one item to the next when the next one uses the same server command.
+- **The GPU lease.** Whoever runs models holds the GPU lease: the queue's item, or an `evalkit run`, `evalkit
+  explore` or `--survey` started by hand. A run by hand refuses while someone else holds it and names the holder; the
+  worker waits while someone outside the queue holds it. A process that dies stops renewing its lease and loses it
+  within 30 s, so a crashed run is shown as stalled (`fact_run.live` 0), never as running.
 
 ## Site config
 
@@ -163,7 +195,7 @@ did; putting the file back brings it back.
      study if no group is left.
    - **Model-specific options** that are not in `explore/options/llama-server.yaml` (another table file, a draft
      model) go in the study's `options:` block, or in the catalogue when other models can use them too.
-4. **Run it and read the report.** `python -m evalkit.runqueue add -e <model>`, later
+4. **Run it and read the report.** `evalkit queue add -e <model>`, later
    `evalkit explore <model> --report`. Each server start takes about 4 minutes. The report gives a pick per group: the
    fastest, or within 3% the one holding the least RAM. A candidate marked `DIFFER` changes the model's predictions
    and needs a quality suite before it can be chosen.
@@ -175,7 +207,7 @@ How studies work: DESIGN.md, "Exploration studies".
 ### Part 2: benchmark
 
 1. Run `evalkit lint`, then `evalkit run -s everything -c <name> --dry-run` (text-only models: `everything-text`).
-2. Queue it: `python -m evalkit.runqueue add -s everything -c <name>`. Check the first answers in
+2. Queue it: `evalkit queue add -s everything -c <name>`. Check the first answers in
    `data/logs/queue-item-<id>.log`, then VRAM with `nvidia-smi`.
 3. Grade the answers that wait for a judge (`evalkit judge status`).
 

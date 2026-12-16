@@ -22,7 +22,7 @@ import time
 from collections import defaultdict
 from statistics import mean, median
 
-from . import db, paths, views
+from . import db, paths, runqueue, views
 
 
 ROOT = paths.root()
@@ -186,9 +186,12 @@ the repo changed since).
 
 
 def busy_since(con, config):
-    """When the answer in progress of config's running run started: the end of its last answer, else its start."""
-    r = con.execute("SELECT r.id, r.started_at, r.load_s FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id"
-                    " WHERE c.name = ? AND r.status = 'running' ORDER BY r.started_at DESC LIMIT 1", (config,)).fetchone()
+    """When the answer in progress of config's live run started (the run the GPU lease is held for): the end of its
+    last answer, else its start. None when no run of config is live."""
+    r = con.execute("SELECT r.id, r.started_at, r.load_s FROM lease l JOIN run r ON r.id = l.run_id"
+                    " JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id"
+                    f" WHERE l.resource = 'gpu' AND {runqueue.live_sql('l')} AND r.status = 'running' AND c.name = ?",
+                    (config,)).fetchone()
     if not r:
         return None
     end = con.execute("SELECT MAX(started_at + COALESCE(wall_s, 0)) FROM sample WHERE run_id = ?", (r["id"],)).fetchone()[0]

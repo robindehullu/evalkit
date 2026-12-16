@@ -6,7 +6,8 @@ them in the file too (create_views), for readers outside evalkit (Datasette, sql
 The answer ledger (one row per answer, see SCHEMA.md "What counts"):
   answer_state     the state of every answer: valid, out of date (task, config, answer format), n/a, done
   fact_answer      answer_state + newest + counts + primary grade + grading state + measurements
-  fact_grade, fact_run, v_grade_latest, v_primary_grade
+  fact_grade, fact_run (with live: the GPU lease is held for it), v_grade_latest, v_primary_grade
+Studies: study_run (explore_run with live)
 Scopes (a suite or a collection) and their numbers:
   suite_version_slot, scope_slot, scope_expected, scope_answer, leaderboard, leaderboard_task,
   leaderboard_category, leaderboard_task_mean, benchmark_item, benchmark_score, benchmark_config,
@@ -19,8 +20,9 @@ Dimensions: dim_model, dim_config, dim_config_version, dim_task, dim_task_versio
 """
 import json
 
-from . import graders, support
+from . import graders, runqueue, support
 
+LIVE = runqueue.live_sql("l")   # the lease `l` is held
 NA_WHY, NA_KIND = support.na_sql("cs", "tv")
 NEEDS = support.needs_sql("tv")
 # the graders of a task version, one row per grader in spec order (j.key) and its type
@@ -286,7 +288,8 @@ JOIN config_version cv ON cv.id = s.config_version_id LEFT JOIN v_grade_latest l
 LEFT JOIN grade_override o ON o.id = {LATEST_OVERRIDE.format(grade='g')}""",
     # samples_ok: answers still valid now; samples_replaced: replaced by a later rerun (superseded_by) or set aside
     # (invalid_code); samples_failed: failed when they ran (error). score: mean primary score of the run's answers.
-    "fact_run": """
+    # live: running, and the GPU lease is held for it (runqueue); a crashed run keeps status running, not live.
+    "fact_run": f"""
 SELECT r.id AS run_id, r.suite, r.collection, r.suite_version_id, cv.config_id, c.name AS config,
        r.config_version_id, cv.version AS config_version, (cv.provenance <> 'native') AS imported,
        (SELECT COUNT(*) FROM config_version v WHERE v.config_id = cv.config_id) AS config_versions,
@@ -299,11 +302,18 @@ SELECT r.id AS run_id, r.suite, r.collection, r.suite_version_id, cv.config_id, 
        COALESCE(SUM(s.status = 'error'), 0) AS samples_failed, SUM(s.gen_tokens) AS gen_tokens,
        SUM(s.gpu_energy_j) AS gpu_energy_j, MAX(s.vram_peak_mib) AS vram_peak_mib,
        AVG(CASE WHEN s.status = 'ok' THEN pg.score END) AS score, MAX(s.started_at) AS last_sample,
-       cv.provenance
+       cv.provenance,
+       (r.status = 'running' AND EXISTS (SELECT 1 FROM lease l WHERE l.resource = 'gpu' AND l.run_id = r.id
+                                         AND {LIVE})) AS live
 FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id
 LEFT JOIN sample s ON s.run_id = r.id
 LEFT JOIN v_primary_grade pg ON pg.sample_id = s.id
 GROUP BY r.id""",
+    # one run of a study (explore_run), live like fact_run's runs
+    "study_run": f"""
+SELECT e.*, (e.status = 'running' AND EXISTS (SELECT 1 FROM lease l WHERE l.resource = 'gpu'
+                                              AND l.explore_run_id = e.id AND {LIVE})) AS live
+FROM explore_run e""",
     # questions a config cannot take (evalkit/support.py), for every config yaml and every current question
     "config_task_na": f"""
 SELECT cs.name AS config, tv.task_id, tv.id AS task_version_id, {NA_WHY} AS na, {NA_KIND} AS na_kind

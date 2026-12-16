@@ -1,13 +1,20 @@
-"""The run queue's items (a throwaway queue file; the repo's suites, configs and studies are only read)."""
+"""Retrying the repo's own studies and suites (a throwaway root and database that link the repo's suites, configs and
+studies; they are only read)."""
+from pathlib import Path
+
 import pytest
 
-from evalkit import explore, runqueue
+from evalkit import explore, migrations, runqueue
+
+REPO = Path(__file__).resolve().parent.parent
 
 
 @pytest.fixture
 def queue(tmp_path, monkeypatch):
-    monkeypatch.setattr(runqueue, "QFILE", tmp_path / "q.json")
-    monkeypatch.setattr(runqueue, "LOCK", tmp_path / "q.lock")
+    for d in ("suites", "configs", "explore", "tasks", "models.yaml"):
+        (tmp_path / d).symlink_to(REPO / d)
+    migrations.migrated(tmp_path / "data" / "evalkit.sqlite").close()
+    monkeypatch.setattr(runqueue, "ROOT", tmp_path)
     return runqueue
 
 
