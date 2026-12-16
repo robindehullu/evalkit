@@ -270,8 +270,8 @@ wave write the same files. A wave starts from the previous wave's integration br
 | Wave | Sessions (model) | Status |
 |---|---|---|
 | 1 | 4.2 + 4.1 ledger with #7, #8 (Opus) · 4.9 tests (Sonnet) · 4.6 specs with #6, #11 (Sonnet) | **done**, on `wave1-integration` |
-| 2 | 4.4 lifecycle (Opus) · 4.8 dashboard (Sonnet) | **done**, on `wave2-integration` |
-| 2b | 4.3 versioning (Opus) · dashboard rules into `evalkit/views.py` | next |
+| 2 | 4.4 lifecycle (Opus) · 4.8 dashboard (Sonnet) | **done**, deployed to `master` 2026-12-16 |
+| 2b | 4.3 configs, suites, provenance (Opus) · 4.3 graders, judges, `grade_override` (Opus) · dashboard rules into `evalkit/views.py` (Sonnet) | briefed, from `master` at `7f2ea60` |
 | 3 | 4.7 paths and hardware (Sonnet) · `golden` → `answer`/`reference`, all 51 task versions unchanged (Opus) | after wave 2 |
 | 4 | 4.5 the queue owns the GPU (Opus) | after wave 3 |
 
@@ -368,3 +368,27 @@ in GiB on the page. A `--version` that hangs is logged and that config's version
   "can't take this suite" filters, the per-variant sums on Usage, `live()`'s to-run arithmetic and the
   running/stalled rule in `runs()`, and Usage's "Answers" total, which counts replaced and set-aside answers.
 - `cc_judge.pending` (4.3); `harness.py:65` and `runqueue._stop_kept` catch `Exception`; `cli.py` is large.
+
+**Deployed** to `master` on 2026-12-16 (fast-forward to `7f2ea60`, queue worker paused, nothing running). Backup
+`data/evalkit-before-wave2-20261216.sqlite` (integrity ok). `evalkit migrate` went from schema 4 to 5 (superseded
+252, invalid 56, error 160) and a second run found nothing to do ✔; `evalkit sync` ran once, then reported up to
+date ✔. Row counts of `sample` (1,736), `grade` (2,031), `run`, `config_version`, `task_version`, `suite_version`,
+`config` and `task` match the backup ✔. 549 tests pass on `master` ✔, `evalkit lint` clean ✔, a core-skills dry run
+leaves the database byte-identical ✔, `evalkit report -s core-skills` shows the two Prelude configs' 60 out-of-date
+answers the review predicted ✔. The judge skill matches `judging/SKILL.md` ✔. Worker and dashboard were not running,
+so whatever starts next runs the new code.
+
+### Wave 2b (briefed, from `master` at `7f2ea60`)
+
+| Session | Model | Files it owns |
+|---|---|---|
+| configs: 4.3 configs, suites, provenance, #9, #10 | Opus | `evalkit/{db,configs,catalog,suites,sync,support,runner,estimate,structured,specs,lint,tasks}.py`, `models.yaml`, migration step 6; in `views.py` `dim_config`, `dim_config_version`, `dim_environment`, `answer_state`'s `imported` |
+| graders: 4.3 graders, judges, `grade_override`, `cc_judge.pending` | Opus | `evalkit/graders/`, `cli.py`, `judging/`, migration step 7; in `views.py` `dim_grader`, `v_grade_latest`, `v_primary_grade`, `fact_grade`, `kind_sql`, `passed_sql` |
+| views: dashboard rules into `views.py` (wave 2 "Left open"), Usage "Answers" bug, `report.primary_grades` | Sonnet | `dashboard/`, `evalkit/report.py`; new views appended to `views.py`, `leaderboard_sql`, `AGGREGATES`, `GROUPS` |
+
+**Decided:** three sessions instead of two. Old grades are **not** carried over to the `<grader>@<hash8>` format: the
+deterministic ones get regraded, the 422 Claude Code judgements wait for a re-judge, and `original_grade` and
+`human` keep their versions because they can't be remade. Existing config versions are re-keyed in place under the
+name + spec identity, so no answer goes out of date from that rule alone. Nobody removes or renames a view column.
+No session edits a task or config yaml. The graders session doesn't copy `judging/SKILL.md` to `~/.claude/skills/`;
+that happens at deploy.
