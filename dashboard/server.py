@@ -3,25 +3,49 @@
   .venv/bin/python dashboard/server.py [--port 8002]
   laptop: ssh -L 8002:127.0.0.1:8002 desktop, then open http://127.0.0.1:8002
 
-Only the Python standard library; the database is opened read-only. Listens on 127.0.0.1 only.
-The only writes are run-queue changes (dashboard/queue_api.py, evalkit/runqueue.py)."""
+Only the Python standard library; the database is opened read-only. Listens on 127.0.0.1 only and answers only
+requests addressed to a local host name. Every number comes from evalkit's views (evalkit/views.py), its estimate
+and its queue; this file only picks the rows and shapes them for the page. The only writes are run-queue changes
+(dashboard/queue_api.py, evalkit/runqueue.py), and every POST needs the token in data/dashboard-token (created on first
+start, mode 0600; read it on this machine and paste it into the page once).
+
+Errors are HTTP status codes with {"error": message}: 400 a bad request, 401/403 not allowed, 404 not found, 500 a bug
+(its traceback goes to the server log)."""
 import argparse
-import collections
-import glob
+import contextlib
+import hmac
 import json
 import os
-import shutil
+import secrets
 import sqlite3
-import subprocess
+import sys
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlsplit
 
-ROOT = Path(__file__).resolve().parents[1]
-DB = ROOT / "data" / "evalkit.sqlite"
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))   # the evalkit package of this checkout
+import paths  # noqa: E402
+
+ROOT = paths.ROOT
+DB = ROOT / "data" / "evalkit.sqlite"
+METRICS = ROOT / "data" / "dashboard-metrics.jsonl"
+STATIC = HERE / "static"
+
+import machine as host  # noqa: E402  (this machine: GPU, CPU, memory, disks)
+import queue_api  # noqa: E402  (run management)
+from errors import BadRequest, HttpError, NotFound, is_busy  # noqa: E402
+from evalkit import estimate as est  # noqa: E402  (time estimates)
+from evalkit import views  # noqa: E402
+
+HISTORY = None   # host.History, set when the server starts: the machine readings of the last 7 days
+
+
+# ---------- the database, read-only: one connection per request ----------
+_local = threading.local()
 
 
 def con():
@@ -31,171 +55,40 @@ def con():
     return views.with_yaml_support(c, ROOT)
 
 
+@contextlib.contextmanager
+def reading():
+    """One connection for everything a request reads (the views are created once per connection)."""
+    if getattr(_local, "con", None) is not None:
+        yield _local.con
+        return
+    c = con()
+    _local.con = c
+    try:
+        yield c
+    finally:
+        _local.con = None
+        c.close()
+
+
+def request_con():
+    """The connection of the request being served (inside `reading()`)."""
+    return _local.con
+
+
 def rows(sql, args=()):
-    with con() as c:
+    with reading() as c:
         return [dict(r) for r in c.execute(sql, args)]
 
 
-# ---------- live machine state ----------
-_cpu_prev = {}
-
-
-def cpu_pct(key=False):
-    """CPU use since the previous call with the same key (the sampler and the page each keep their own)."""
-    with open("/proc/stat") as f:
-        v = [int(x) for x in f.readline().split()[1:]]
-    idle, total = v[3] + v[4], sum(v)
-    pct, prev = None, _cpu_prev.get(key)
-    if prev:
-        dt = total - prev[1]
-        pct = round(100 * (1 - (idle - prev[0]) / dt), 1) if dt else None
-    _cpu_prev[key] = (idle, total)
-    return pct
-
-
-def temps():
-    """CPU package, hottest NVMe sensor and hottest RAM stick (DDR5 SPD hub, jc42), in °C, from /sys/class/hwmon."""
-    out = {"cpu": None, "ssd": None, "ram": None}
-    for h in Path("/sys/class/hwmon").glob("hwmon*"):
-        try:
-            name = (h / "name").read_text().strip()
-            vals = {}
-            for t in h.glob("temp*_input"):
-                lab = t.with_name(t.name.replace("_input", "_label"))
-                vals[lab.read_text().strip() if lab.exists() else t.name] = int(t.read_text()) / 1000
-        except OSError:
-            continue
-        if name == "coretemp":
-            out["cpu"] = vals.get("Package id 0", max(vals.values(), default=None))
-        elif name == "nvme" and vals:
-            out["ssd"] = max(out["ssd"] or 0, *vals.values())
-        elif name == "jc42" and vals:
-            out["ram"] = max(out["ram"] or 0, *vals.values())
-    return out
-
-
 def machine(light=False):
-    out = {"time": time.time()}
-    try:
-        q = subprocess.run(["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total,power.draw,"
-                            "power.limit,temperature.gpu,clocks.sm,fan.speed", "--format=csv,noheader,nounits"],
-                           capture_output=True, text=True, timeout=5).stdout.strip().splitlines()
-        keys = ["name", "util", "mem_used", "mem_total", "power", "power_limit", "temp", "clock", "fan"]
-        out["gpus"] = []
-        for line in q:
-            d = dict(zip(keys, [x.strip() for x in line.split(",")]))
-            for k in keys[1:]:
-                try:
-                    d[k] = float(d[k])
-                except ValueError:
-                    d[k] = None
-            out["gpus"].append(d)
-    except (OSError, subprocess.TimeoutExpired):
-        out["gpus"] = []
-    mem = {}
-    for line in open("/proc/meminfo"):
-        k, v = line.split(":")
-        mem[k] = int(v.split()[0]) // 1024
-    out["ram"] = {"used": mem["MemTotal"] - mem["MemAvailable"], "total": mem["MemTotal"]}
-    out["cpu"] = cpu_pct(light)
-    out["temps"] = temps()
-    out["load"] = list(os.getloadavg())
-    out["cores"] = os.cpu_count()
-    out["swap"] = {"used": mem["SwapTotal"] - mem["SwapFree"], "total": mem["SwapTotal"]}
-    if light:
-        return out
-    out["load"] = os.getloadavg()
-    out["disks"] = []
-    for p in ("/", "/mnt/nvme"):
-        if os.path.exists(p):
-            u = shutil.disk_usage(p)
-            out["disks"].append({"path": p, "used": u.used / 2**30, "total": u.total / 2**30})
-    ps = subprocess.run(["pgrep", "-af", "evalkit run|llama-server|flung_server"], capture_output=True, text=True).stdout
-    out["procs"] = [l[:200] for l in ps.splitlines() if "pgrep" not in l]
-    logs = sorted(glob.glob(str(ROOT / "data" / "logs" / "queue-item-*.log")), key=os.path.getmtime)  # the run queue's
-    if logs:
-        lines = Path(logs[-1]).read_text(errors="replace").splitlines()
-        out["log"] = {"file": os.path.basename(logs[-1]), "age_s": time.time() - os.path.getmtime(logs[-1]),
-                      "steps": [l for l in lines if l.startswith("===")][-20:], "tail": lines[-12:]}
-    return out
+    return host.snapshot(ROOT, light)
 
 
-# ---------- machine history: sampled in the background, kept 7 days in data/dashboard-metrics.jsonl ----------
-METRICS = ROOT / "data" / "dashboard-metrics.jsonl"
-KEEP_S, EVERY_S = 7 * 86400, 5
-HIST = collections.deque()
-_hist_lock = threading.Lock()
-
-
-def _load_history():
-    if not METRICS.exists():
-        return
-    cut = time.time() - KEEP_S
-    with open(METRICS) as f:
-        for line in f:
-            try:
-                r = json.loads(line)
-            except ValueError:
-                continue
-            if r["t"] >= cut:
-                HIST.append(r)
-    with open(METRICS, "w") as f:   # rewrite without the expired lines
-        f.writelines(json.dumps(r) + "\n" for r in HIST)
-
-
-def _sampler():
-    n = 0
-    while True:
-        try:
-            m = machine(light=True)
-            g = (m.get("gpus") or [{}])[0]
-            r = {"t": round(m["time"], 1), "util": g.get("util"), "power": g.get("power"), "mem": g.get("mem_used"),
-                 "temp": g.get("temp"), "cpu": m.get("cpu"), "ram": m["ram"]["used"],
-                 "cpu_t": m["temps"]["cpu"], "ssd_t": m["temps"]["ssd"], "ram_t": m["temps"]["ram"]}
-            with _hist_lock:
-                HIST.append(r)
-                while HIST and HIST[0]["t"] < time.time() - KEEP_S:
-                    HIST.popleft()
-            with open(METRICS, "a") as f:
-                f.write(json.dumps(r) + "\n")
-            n += 1
-            if n % 17280 == 0:   # once a day: drop expired lines from the file
-                with _hist_lock, open(METRICS, "w") as f:
-                    f.writelines(json.dumps(x) + "\n" for x in HIST)
-        except Exception:
-            pass
-        time.sleep(EVERY_S)
-
-
-def _avg(xs):
-    xs = [x for x in xs if x is not None]
-    return sum(xs) / len(xs) if xs else None
-
-
-def history(minutes, points=300):
-    """Machine readings averaged over equal time buckets, at most `points` of them."""
-    t1 = time.time()
-    t0 = t1 - minutes * 60
-    with _hist_lock:
-        xs = [r for r in HIST if r["t"] >= t0]
-    if not xs:
-        return {"minutes": minutes, "points": []}
-    width = max(EVERY_S, minutes * 60 / points)
-    buckets = {}
-    for r in xs:
-        buckets.setdefault(int((r["t"] - t0) // width), []).append(r)
-    out = []
-    for k in sorted(buckets):
-        b = buckets[k]
-        out.append({"t": t0 + (k + .5) * width, **{f: _avg([r.get(f) for r in b]) for f in
-                                                    ("util", "power", "mem", "temp", "cpu", "ram", "cpu_t", "ssd_t", "ram_t")},
-                    "power_max": max((r.get("power") or 0) for r in b)})
-    return {"minutes": minutes, "bucket_s": width, "points": out}
+def history(minutes):
+    return HISTORY.points(minutes) if HISTORY else {"minutes": minutes, "points": []}
 
 
 # ---------- database views ----------
-# Every number comes from evalkit's views (evalkit/views.py: which answers count, scores, pass, n/a, what is still to
-# run); this file only shapes them for the page.
 def place(xs):
     return ",".join("?" * len(xs))
 
@@ -212,7 +105,7 @@ def scope_info(scope):
 def leaderboard(suite):
     info = scope_info(suite)
     if not info:
-        return {"error": f"unknown suite {suite}"}
+        raise NotFound(f"unknown suite {suite}")
     tids = [r["task_id"] for r in rows("SELECT DISTINCT task_id FROM scope_slot WHERE scope = ? ORDER BY task_id",
                                        (suite,))]
     na = {}   # config -> {task: why it cannot take it}, for every config that could be on a leaderboard
@@ -230,8 +123,9 @@ def leaderboard(suite):
                     "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"),
                     "quant": ci.get("quant"), "engine": ci.get("engine"), "imported": r["imported"],
                     "imported_answers": r["imported_answers"], "answers": r["answers"], "expected": r["expected"],
-                    "missing": missing.get(r["config"], {}), "graded": r["graded"], "score": r["score"],
+                    "out_of_date": r["out_of_date"], "missing": missing.get(r["config"], {}), "graded": r["graded"], "score": r["score"],
                     "pass": r["pass"], "tps": r["tps"], "wall": r["wall"], "tokens": r["tokens"], "vram": r["vram"],
+                    "vram_gib": None if r["vram"] is None else r["vram"] / host.MIB,
                     "energy_j": r["energy_j"], "last": r["last"]})
     out.sort(key=lambda r: (r["score"] is None, -(r["score"] or 0)))
     cat_rows = rows("SELECT config, key, score FROM leaderboard_category WHERE scope = ?", (suite,))
@@ -276,7 +170,7 @@ def suites_list(leaves_only=False):
 
 def runs(limit=200):
     r = rows("SELECT * FROM fact_run ORDER BY started_at DESC LIMIT ?", (limit,))
-    alive = subprocess.run(["pgrep", "-f", "evalkit run"], capture_output=True).returncode == 0
+    alive = host.run_alive()
     newest = max((x["run_id"] for x in r if x["status"] == "running"), default=None)
     for x in r:
         if x["status"] == "running":   # one GPU, one run at a time: only the newest unfinished run can be live
@@ -288,7 +182,7 @@ def runs(limit=200):
 
 
 LIVE_COLS = ("f.sample_id, f.run_id, f.task_id, f.rep, f.state AS status, f.gen_tokens, f.gen_tps, f.wall_s, f.score,"
-             " f.passed, f.started_at, f.gpu_power_avg_w, f.outdated_format AS stale")
+             " f.passed, f.started_at, f.gpu_power_avg_w, (f.outdated_config OR f.outdated_format) AS stale")
 
 
 def live():
@@ -352,8 +246,7 @@ def live():
 def explorations():
     """Exploration studies (evalkit/explore.py) being run now. They are not in fact_run, so live() lists them apart.
     Running = marked running in the database and an `evalkit explore` process exists (not a --report)."""
-    out = subprocess.run(["pgrep", "-af", "evalkit explore "], capture_output=True, text=True).stdout.splitlines()
-    alive = any("--report" not in l and "pgrep" not in l for l in out)
+    alive = host.explore_alive()
     res = []
     for r in rows("SELECT id, study, rounds, notes, started_at FROM explore_run WHERE status='running'"
                   " ORDER BY id DESC LIMIT 3"):
@@ -377,12 +270,14 @@ def explorations():
 
 def run_eta(r):
     """Time left for a running run, per question (evalkit/estimate.py): this suite, and the whole collection."""
-    try:
-        with est.connect() as con:
-            p = est.plan(r["collection"] or r["suite"], r["config"], con=con, load=False,
-                         busy_since=est.busy_since(con, r["config"]))
-    except Exception as e:   # an estimate is a nicety: never break the live view for it
-        return {"error": str(e)}
+    with reading() as c:
+        try:
+            p = est.plan(r["collection"] or r["suite"], r["config"], con=c, load=False,
+                         busy_since=est.busy_since(c, r["config"]))
+        except sqlite3.OperationalError as e:
+            if not is_busy(e):
+                raise
+            return None   # the database is busy: the run card shows without a time left
     part = next((x for x in p["parts"] if x["suite"] == r["suite"]), None)
     return {"suite_s": part and part["eta_s"], "suite_left": part and part["to_run"], "total_s": p["eta_s"],
             "total_left": p["to_run"], "basis": p["basis"]}
@@ -444,9 +339,13 @@ def overall():
                                          " MAX(quant) AS quant, MIN(COALESCE(imported, 0)) AS imported,"
                                          " MAX(COALESCE(imported, 0)) AS has_imported, MAX(config_status) AS status,"
                                          " MAX(config_label) AS label FROM dim_config_version GROUP BY config")}
+    old = {}   # config -> suite -> answers made with an older task, config or answer format (the leaderboard view)
+    for r in rows("SELECT config, scope, out_of_date FROM leaderboard WHERE out_of_date > 0 AND scope IN"
+                  " (SELECT suite FROM benchmark_item)"):
+        old.setdefault(r["config"], {})[r["scope"]] = r["out_of_date"]
     return {"items": list(items.values()), "coverage": cov, "suites": suites_list(leaves_only=True),
             "configs": {r["config"]: {**info.get(r["config"], {}), "tps": r["tps"],
-                                      "missing": missing.get(r["config"], {})}
+                                      "missing": missing.get(r["config"], {}), "out_of_date": old.get(r["config"], {})}
                         for r in rows("SELECT config, tps FROM benchmark_config")}}
 
 
@@ -456,68 +355,161 @@ def labels():
             for r in rows("SELECT name, label, status FROM config")}
 
 
-ROUTES = {"/api/history": lambda q: history(float(q.get("minutes", ["10"])[0])), "/api/overall": lambda q: overall(),"/api/live": lambda q: live(), "/api/usage": lambda q: usage(), "/api/runs": lambda q: runs(),
-          "/api/suites": lambda q: suites_list(),
-          "/api/labels": lambda q: labels(),
-          "/api/queue": lambda q: queue_api.queue(),
-          "/api/queue/preview": lambda q: queue_api.preview(q.get("suite", [""])[0], q.get("config", [""])[0]),
-          "/api/leaderboard": lambda q: leaderboard(q.get("suite", ["core-skills"])[0])}
+# ---------- requests ----------
+def number(q, name, lo, hi):
+    """Query parameter `name` as a number in (lo, hi]."""
+    raw = q.get(name, [None])[0]
+    if raw is None:
+        raise BadRequest(f"{name} is needed")
+    try:
+        x = float(raw)
+    except ValueError:
+        raise BadRequest(f"{name} must be a number") from None
+    if not lo < x <= hi:
+        raise BadRequest(f"{name} must be above {lo:g} and at most {hi:g}")
+    return x
 
 
-import queue_api  # noqa: E402  (run management)
-from evalkit import estimate as est  # noqa: E402  (time estimates; queue_api puts evalkit on sys.path)
-from evalkit import views  # noqa: E402
+def text(q, name):
+    v = q.get(name, [""])[0]
+    if not v:
+        raise BadRequest(f"{name} is needed")
+    return v
+
+
+ROUTES = {"/api/history": lambda q: history(number(q, "minutes", 0, 7 * 24 * 60)),
+          "/api/overall": lambda q: overall(), "/api/live": lambda q: live(), "/api/usage": lambda q: usage(),
+          "/api/runs": lambda q: runs(), "/api/suites": lambda q: suites_list(), "/api/labels": lambda q: labels(),
+          "/api/queue": lambda q: queue_api.queue(request_con(), queue_api.fingerprint(ROOT, DB), ROOT),
+          "/api/queue/preview": lambda q: queue_api.preview(request_con(), q.get("suite", [""])[0],
+                                                             q.get("config", [""])[0]),
+          "/api/leaderboard": lambda q: leaderboard(text(q, "suite"))}
+STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                ".svg": "image/svg+xml", ".html": "text/html; charset=utf-8"}
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
+TOKEN_HEADER = "X-Evalkit-Token"
+MAX_BODY = 1 << 20
+
+
+def token_file():
+    return ROOT / "data" / "dashboard-token"
+
+
+def load_token():
+    """The token POSTs need: created on first start, readable only by this user (a file left open is closed)."""
+    f = token_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        os.chmod(f, 0o600)
+        if f.read_text().strip():
+            return f.read_text().strip()
+        fd = os.open(f, os.O_WRONLY | os.O_TRUNC, 0o600)   # an empty file would let an empty header in: make a token
+    token = secrets.token_urlsafe(32)
+    with os.fdopen(fd, "w") as out:
+        out.write(token + "\n")
+    return token
+
+
+def static_file(rel):
+    try:
+        f = (STATIC / rel).resolve()
+    except ValueError:   # a NUL byte in the name
+        raise NotFound(f"no file {rel!r}") from None
+    if STATIC.resolve() not in f.parents or not f.is_file() or f.suffix not in STATIC_TYPES:
+        raise NotFound(f"no file {rel}")
+    return f.read_bytes(), STATIC_TYPES[f.suffix]
 
 
 class H(BaseHTTPRequestHandler):
+    token = ""   # set by make_server
+
+    def do_GET(self):
+        self.serve(self.get)
+
     def do_POST(self):
-        u = urlparse(self.path)
-        if not u.path.startswith("/api/queue/") or self.headers.get("X-Evalkit") != "1":
-            self.send_error(403)
-            return
+        self.serve(self.post)
+
+    def serve(self, handler):
         try:
-            n = int(self.headers.get("Content-Length") or 0)
-            res = {"ok": True, "result": queue_api.post(u.path, json.loads(self.rfile.read(n) or b"{}"))}
-        except Exception as e:
-            res = {"error": f"{type(e).__name__}: {e}"}
-        body = json.dumps(res, default=str).encode()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
+            host_name = urlsplit("//" + (self.headers.get("Host") or "")).hostname
+            if host_name not in LOCAL_HOSTS:
+                raise HttpError(403, "this dashboard answers only on a local host name (use the SSH tunnel)")
+            status, body, ctype = handler(urlsplit(self.path))
+        except BadRequest as e:
+            status, body, ctype = 400, json.dumps({"error": str(e)}).encode(), "application/json"
+        except NotFound as e:
+            status, body, ctype = 404, json.dumps({"error": str(e)}).encode(), "application/json"
+        except HttpError as e:
+            status, body, ctype = e.status, json.dumps({"error": e.message}).encode(), "application/json"
+        except Exception as e:   # a bug: say so to the caller (500) and in the log; never as data with a 200
+            traceback.print_exc()
+            status, body, ctype = 500, json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), "application/json"
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
-    def do_GET(self):
-        u = urlparse(self.path)
+    def get(self, u):
+        path = unquote(u.path)
+        if path in ROUTES:
+            with reading():
+                return 200, json.dumps(ROUTES[path](parse_qs(u.query)), default=str).encode(), "application/json"
+        if path in ("/", "/index.html"):
+            return 200, (HERE / "index.html").read_bytes(), STATIC_TYPES[".html"]
+        if path in ("/favicon.svg", "/favicon.ico"):   # browsers ask for /favicon.ico on their own
+            return (200, *static_file("favicon.svg"))
+        if path.startswith("/static/"):
+            return (200, *static_file(path[len("/static/"):]))
+        raise NotFound(f"no such path {path}")
+
+    def post(self, u):
+        path = unquote(u.path)
+        if not path.startswith("/api/queue/"):
+            raise NotFound(f"no such path {path}")
+        if self.headers.get("X-Evalkit") != "1":
+            raise HttpError(403, "missing X-Evalkit header")
+        origin = self.headers.get("Origin")
+        if origin is not None and urlsplit(origin).netloc != self.headers.get("Host"):
+            raise HttpError(403, "a POST from another site")
+        if not hmac.compare_digest((self.headers.get(TOKEN_HEADER) or "").encode(), self.token.encode()):
+            raise HttpError(401, f"the dashboard token is missing or wrong (it is in {token_file()})")
         try:
-            if u.path in ROUTES:
-                body, ctype = json.dumps(ROUTES[u.path](parse_qs(u.query)), default=str).encode(), "application/json"
-            elif u.path in ("/", "/index.html"):
-                body, ctype = (HERE / "index.html").read_bytes(), "text/html; charset=utf-8"
-            elif u.path in ("/queue.js", "/icons.js"):
-                body, ctype = (HERE / u.path[1:]).read_bytes(), "text/javascript; charset=utf-8"
-            elif u.path in ("/favicon.svg", "/favicon.ico"):  # browsers ask for /favicon.ico on their own
-                body, ctype = (HERE / "favicon.svg").read_bytes(), "image/svg+xml"
-            else:
-                self.send_error(404)
-                return
-        except Exception as e:  # show errors in the page instead of a dead connection
-            body, ctype = json.dumps({"error": f"{type(e).__name__}: {e}"}).encode(), "application/json"
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            raise BadRequest("bad Content-Length") from None
+        if n < 0:
+            raise BadRequest("bad Content-Length")
+        if n > MAX_BODY:
+            raise HttpError(413, "the body is too large")
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            raise BadRequest("the body is not JSON") from None
+        with reading() as c:
+            result = queue_api.post(c, path, body, ROOT)
+        return 200, json.dumps({"ok": True, "result": result}, default=str).encode(), "application/json"
 
     def log_message(self, *a):
         pass
+
+
+def make_server(port):
+    """The HTTP server on 127.0.0.1:port (0 = any free port), with the token loaded or created."""
+    return ThreadingHTTPServer(("127.0.0.1", port), type("Handler", (H,), {"token": load_token()}))
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--port", type=int, default=8002)
     a = p.parse_args()
-    _load_history()
-    threading.Thread(target=_sampler, daemon=True).start()
-    print(f"evalkit dashboard on http://127.0.0.1:{a.port} (database {DB}, read-only)", flush=True)
-    ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()
+    HISTORY = host.History(METRICS)
+    HISTORY.load()
+    threading.Thread(target=HISTORY.run, args=(ROOT,), daemon=True).start()
+    httpd = make_server(a.port)
+    print(f"evalkit dashboard on http://127.0.0.1:{a.port} (database {DB}, read-only); POSTs need the token in "
+          f"{token_file()}", flush=True)
+    httpd.serve_forever()
