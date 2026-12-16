@@ -3,7 +3,7 @@
 This follows [RECON-2026-12-15.md](RECON-2026-12-15.md). That review only listed problems. This document proposes
 what to change and records what has already changed. Section and bug numbers (§3, #9) refer to the review.
 
-Status is as of `master` at `499172e`, plus wave 1 on the branch `wave1-integration` (`b4d6178`, worktree
+Status is as of `master` at `499172e`, plus waves 1 and 2 on the branch `wave2-integration` (worktree
 `.claude/worktrees/wave1-integration`), which is **not merged into `master`** (see §8 for why). **✔** means I checked it by running something: the tests, `git status`, a
 query. **(read)** means I checked it by reading the source.
 
@@ -140,7 +140,9 @@ imported-data labels (all §3). It also fixes the `+fixN` doc drift (§6).
 
 ### 4.4 Explicit lifecycle instead of side effects
 
-**Status: not started.** Cause 4.
+**Status: done on `wave2-integration`** (§8, wave 2). Left: `harness.py:65` and `runqueue._stop_kept` still catch
+`Exception`; a yaml edited between the queue's sync and the run's start is still possible (seconds); `cli.py` is
+still large. Cause 4.
 
 - `db.connect()` only opens the database. Read commands open it read-only.
 - `evalkit migrate` applies numbered migrations and checks the schema version. It replaces the `SCHEMA` string +
@@ -206,7 +208,8 @@ lists (§3), and the planner swallowing typos (§2).
 
 ### 4.8 Dashboard as a thin client
 
-**Status: not started.** Needs 4.1. Causes 1 and 2.
+**Status: done on `wave2-integration`** (§8, wave 2), except the rules the dashboard still computes, which need
+owners in `evalkit/views.py` (listed under wave 2, "Left open"). Causes 1 and 2.
 
 - The API serves rows from the canonical views and uses real HTTP status codes.
 - The front end becomes ES modules, one per tab. The Runs tab moves into `index.html`, and the hidden "Run
@@ -247,7 +250,7 @@ Bugs that fall outside the changes above can be fixed on their own. Each fix sta
 | 2 | fixed | `exclude` no longer exists. |
 | 3 | fixed ✔ | `retry` queues a study again; 4.5 still replaces the fake `suite = "explore"`. |
 | 4 | fixed ✔ | 5 of 7 new tests failed on the old code. All flag spellings now match. |
-| 5 | fixed ✔ | `--dry-run` stops nothing; the survey is `--survey`. The dry run still migrates the database when it opens it (4.4). |
+| 5 | fixed ✔ | `--dry-run` stops nothing; the survey is `--survey`. Since wave 2 the dry run opens the database read-only and leaves the file byte-identical ✔. |
 | 6 | fixed on `wave1-integration` ✔ | `estimate_starts` counts the options a planned study considers; it needs the repo root. |
 | 7 | fixed on `wave1-integration` (read) | `def collections()` is gone from `dashboard/server.py` with the dashboard's own scoring. |
 | 8 | fixed on `wave1-integration` (read) | `catalog.py` takes the context from `support.config_support`. |
@@ -267,7 +270,8 @@ wave write the same files. A wave starts from the previous wave's integration br
 | Wave | Sessions (model) | Status |
 |---|---|---|
 | 1 | 4.2 + 4.1 ledger with #7, #8 (Opus) · 4.9 tests (Sonnet) · 4.6 specs with #6, #11 (Sonnet) | **done**, on `wave1-integration` |
-| 2 | 4.4 → 4.3 lifecycle and versioning (Opus) · 4.8 dashboard (Sonnet) | **running**: 4.4 and 4.8 started; 4.3 after 4.4's review |
+| 2 | 4.4 lifecycle (Opus) · 4.8 dashboard (Sonnet) | **done**, on `wave2-integration` |
+| 2b | 4.3 versioning (Opus) · dashboard rules into `evalkit/views.py` | next |
 | 3 | 4.7 paths and hardware (Sonnet) · `golden` → `answer`/`reference`, all 51 task versions unchanged (Opus) | after wave 2 |
 | 4 | 4.5 the queue owns the GPU (Opus) | after wave 3 |
 
@@ -311,14 +315,56 @@ that may not be graded.
 time (4.4); broad `except Exception` in `explore.py` and `catalog.sync_configs` (4.4/4.5); `suites.py` repeating
 the suite schema (4.4).
 
-### Wave 2 (running, `wave2-integration` from `wave1-integration` at `305a4a7`)
+### Wave 2 (done, `wave2-integration` at `65f79a1`, from `wave1-integration` at `305a4a7`)
 
-| Session | Branch | Files it owns |
-|---|---|---|
-| Lifecycle, 4.4 (Opus) | `claude/lifecycle-…` | `evalkit/` except `graders/`, `tests/conftest.py`, existing tests it must adapt, `tests/test_lifecycle_*`, README, DESIGN, SCHEMA, CLAUDE.md (Commands, Safety), `tools/` scripts that call `db.connect` |
-| Dashboard, 4.8 (Sonnet) | `claude/dashboard-…` | `dashboard/`, `tests/test_dashboard_*` |
+| Session | Branch | Commits | Files it owned |
+|---|---|---|---|
+| Lifecycle, 4.4 (Opus) | `claude/lifecycle-55a3a3` | `382ea7e`, review fixes `28f28c7` | `evalkit/` except `graders/`, `tests/conftest.py`, existing tests it had to adapt, `tests/test_lifecycle_*`, README, DESIGN, SCHEMA, CLAUDE.md (Commands, Safety), `tools/` scripts that call `db.connect` |
+| Dashboard, 4.8 (Sonnet) | `claude/dashboard-38c21a` | `810abdd`, `cd9e695`, review fixes `d778b48` | `dashboard/`, `tests/test_dashboard_*` |
 
-Decided in the briefs: the queue worker runs `evalkit sync` explicitly before each item, while a manual `run` refuses
-when a sync is due. The run preview reads the `to_run` view; 4.4 exposes a sync-due function that the orchestrator
-wires into the preview at integration. The dashboard's doc changes are applied at integration. 4.3 (versioning,
-`evalkit/graders/`, `cc_judge.pending`) starts after 4.4 is reviewed and builds on its migrations.
+**What changed.** `evalkit migrate` applies numbered steps (`evalkit/migrations.py`) and is the only command that
+changes the schema; every other command refuses a database that is behind, and `migrate` refuses one that is ahead.
+`evalkit sync` (`evalkit/sync.py`) runs on demand, cached by a fingerprint of tasks, suites, configs, models,
+harnesses, the files outside the repo that config identities hash, and the sync's own code. `run` refuses while a
+sync is due (`sync.SyncDue`); the queue runs every item with `--sync`. Read-only commands open the database
+read-only. Tasks load from an index. Stored views count as current when their SQL matches the code. One root rule,
+`evalkit/paths.py`, for the CLI, the queue, the estimates and the dashboard. The dashboard serves the views with real
+HTTP statuses, needs a token (`data/dashboard-token`) for POSTs, is ES modules per tab, caches the queue's estimates,
+shows out-of-date answers, and its run preview reads the `to_run` view plus `sync.due`.
+
+**Decided in the briefs:** the queue syncs before each item, a manual `run` refuses; the dashboard's doc text and
+the sync-due wiring were left to integration.
+
+**Integration** (`65f79a1`): `dashboard/paths.py` removed in favour of `evalkit/paths.py`, and `queue_api.check_root`
+with it; the preview's `sync_due` is `sync.due(con, root)`, shown in the Runs tab; `live()`'s `stale` keys renamed
+`out_of_date` with the golden test; the dashboard tests build their database with `migrations.migrated` +
+`sync.run`; README (dashboard), CLAUDE.md (deploy steps, no `queue.js`) and WORKING.md §7 updated. **549 tests
+pass (slow ones included) ✔, `evalkit lint` clean ✔.** The Runs tab's sync-due tag was read, not rendered.
+
+**Review.** Two independent reviewers, one per branch.
+- Lifecycle, on copies of the live database: old and new code gave identical content in all 23 tables, 13 report
+  variants, 28 dry-run pairs and 30 estimates; interrupted migrations leave the earlier version; a second `migrate`
+  writes nothing ✔. Found and fixed in `28f28c7`, each with a failing test first: a collection dry run crashed on a
+  second new suite version; stored views could be stale behind a `views_hash` marker (now checked by state); a dry
+  run of a new config version showed it as reused; wrong messages for missing codes and newer databases; an older
+  `migrate` overwrote a newer database's views; two copies of "which version is current" (now `db.set_current`);
+  the running-run check outside the write lock; a hanging `--version` crashed the sync; `runqueue` and `estimate`
+  took their root from `__file__`.
+- Dashboard, against a migrated copy: answer counts and scores match `evalkit report` for all 21 suites ✔. Found and
+  fixed in `d778b48`: out-of-date answers were hidden (the two Prelude configs' 60 core-skills answers, made with
+  `-c 32768` before the config moved to `65536`); an empty token file turned the check off; negative
+  Content-Length; a NUL in a static path gave 500; `OperationalError` treated as busy (now by error code only); the
+  dashboard and queue could use different roots; `queue.js` deleted.
+
+**Behaviour changes to know before deploying:** after the merge into `master`, run `evalkit migrate` and
+`evalkit sync` once, then restart the queue worker and the dashboard (WORKING.md §7). A worker left running keeps
+launching runs without `--sync`, and each fails while a sync is due. A missing database is no longer created by any
+command but `migrate`. Suites need a description and a non-empty `tasks:`. `/api/leaderboard` needs `suite`. VRAM is
+in GiB on the page. A `--version` that hangs is logged and that config's versions are left as they were.
+
+**Left open:**
+- Rules the dashboard still computes, which need owners in `evalkit/views.py`: the combined board's scoring and its
+  out-of-date sum (`static/combined.js`), the variant headline config (`static/board.js`), the test-config and
+  "can't take this suite" filters, the per-variant sums on Usage, `live()`'s to-run arithmetic and the
+  running/stalled rule in `runs()`, and Usage's "Answers" total, which counts replaced and set-aside answers.
+- `cc_judge.pending` (4.3); `harness.py:65` and `runqueue._stop_kept` catch `Exception`; `cli.py` is large.
