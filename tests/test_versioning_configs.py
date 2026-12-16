@@ -106,8 +106,8 @@ def test_two_configs_with_the_same_setup_never_share_or_take_a_version(history):
 def test_a_setup_another_config_holds_becomes_a_version_of_its_own(history):
     _, con = history
     spec = json.loads(con.execute("SELECT spec FROM config_version WHERE id = 4").fetchone()[0])   # beta v1
-    assert db.upsert_config_version(con, "beta", spec) == 4
-    other = db.upsert_config_version(con, "alpha", spec)   # alpha with beta's setup: a version of alpha's own
+    assert db.upsert_config_version(con, "beta", spec, label="B") == 4
+    other = db.upsert_config_version(con, "alpha", spec, label="A")   # alpha with beta's setup: a version of alpha's own
     assert other != 4 and versions(con)[4][0] == "beta" and versions(con)[other][0] == "alpha"
 
 
@@ -334,7 +334,7 @@ def test_named_exceptions_for_hashes_made_by_another_rule(history, tmp_path, mon
     spec = json.loads(con.execute("SELECT spec FROM config_version WHERE id = 4").fetchone()[0])   # beta v1
     con.execute("UPDATE config SET name = 'zeta' WHERE name = 'beta'")   # renamed by hand: the hash says beta
     with pytest.raises(db.HashNotByRule, match="config version 4 of zeta"):
-        db.upsert_config_version(con, "beta", spec)
+        db.upsert_config_version(con, "beta", spec, label="B")
     con.close()
     (tmp_path / "b").mkdir()
     root, path = build(tmp_path / "b")
@@ -398,10 +398,10 @@ def test_new_versions_are_native_and_provenance_is_not_part_of_the_identity(hist
     assert row["provenance"] == "native"
     assert row["hash"] == db.config_hash("alpha", json.loads(row["spec"]))
     imp = db.upsert_config_version(con, "gamma", {"name": "gamma", "endpoint": {"type": "imported"}, "note": "n"},
-                                   provenance="imported:elsewhere")
+                                   provenance="imported:elsewhere", label="G")
     assert con.execute("SELECT provenance FROM config_version WHERE id = ?", (imp,)).fetchone()[0] == "imported:elsewhere"
     with pytest.raises(ValueError, match="provenance"):
-        db.upsert_config_version(con, "gamma", {"name": "gamma", "endpoint": {"type": "x"}}, provenance="elsewhere")
+        db.upsert_config_version(con, "gamma", {"name": "gamma", "endpoint": {"type": "x"}}, provenance="elsewhere", label="G")
 
 
 def test_models_yaml_imported_configs_no_longer_write_engine_imported(history):

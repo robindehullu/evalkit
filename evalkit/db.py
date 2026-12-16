@@ -363,11 +363,14 @@ def legacy_error_kind(text: str, default: str = "request") -> str:
     return default
 
 
-def upsert_config_version(con, name: str, spec: dict, provenance: str = NATIVE) -> int:
+def upsert_config_version(con, name: str, spec: dict, provenance: str = NATIVE, *, label: str) -> int:
     """The config_version id of this exact setup of config `name` (config_hash). A setup not seen before becomes the
-    config's next version (the config itself is created on its first version). provenance: where the version's
-    answers come from, `native` or `imported:<source>` (check_provenance); not part of the identity."""
+    config's next version (the config itself is created on its first version, with `label`, its model variant as
+    configs.display_name gives it; sync keeps it current). provenance: where the version's answers come from,
+    `native` or `imported:<source>` (check_provenance); not part of the identity."""
     check_provenance(provenance)
+    if not label:
+        raise ValueError(f"config {name}: no label (configs.display_name gives the model variant)")
     h = config_hash(name, spec)
     row = con.execute("SELECT cv.id, c.name FROM config_version cv JOIN config c ON c.id = cv.config_id"
                       " WHERE cv.hash=?", (h,)).fetchone()
@@ -377,8 +380,8 @@ def upsert_config_version(con, name: str, spec: dict, provenance: str = NATIVE) 
                                 " hash was not made by db.config_hash (run `evalkit migrate`)")
         return row["id"]
     cfg = con.execute("SELECT id FROM config WHERE name=?", (name,)).fetchone()
-    cfg_id = cfg["id"] if cfg else con.execute("INSERT INTO config(name, created_at) VALUES (?,?)",
-                                               (name, time.time())).lastrowid
+    cfg_id = cfg["id"] if cfg else con.execute("INSERT INTO config(name, label, created_at) VALUES (?,?,?)",
+                                               (name, label, time.time())).lastrowid
     cur = con.execute("INSERT INTO config_version(config_id, version, hash, spec, created_at, provenance)"
                       " VALUES (?,?,?,?,?,?)",
                       (cfg_id, _next_version(con, cfg_id), h, jdump(spec), time.time(), provenance))
@@ -403,10 +406,10 @@ def _next_version(con, config_id) -> int:
 
 
 def upsert_hashed(con, table: str, name_or_none, spec: dict) -> int:
-    """Insert an environment row keyed by the hash of its spec; return its id. table="config" (older callers)
-    means a config version: see upsert_config_version."""
+    """Insert an environment row keyed by the hash of its spec; return its id. A config version is
+    upsert_config_version."""
     if table == "config":
-        return upsert_config_version(con, name_or_none, spec)
+        raise ValueError("a config version is db.upsert_config_version, with its label")
     h = sha(spec)
     row = con.execute(f"SELECT id FROM {table} WHERE hash=?", (h,)).fetchone()
     if row:

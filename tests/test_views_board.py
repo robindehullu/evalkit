@@ -209,17 +209,16 @@ def test_beyond_fourteen_configs_the_least_covered_are_dropped_first():
     assert len(got) >= 2 and "c00" in got and "c15" not in got
 
 
-# ---------- the variant name: one rule (label, else the config's name) ----------
+# ---------- the variant name: the stored label (configs.display_name), read through config_variant ----------
 
 def test_every_page_names_a_variant_the_same_way(client, dash):
-    set_config(dash, "alpha", label="")   # an empty label is no label
+    set_config(dash, "alpha", label="Other")
     set_config(dash, "beta", label="Shown")
-    assert {c: v["label"] for c, v in client.get("/api/labels")[1].items()} == {
-        "alpha": "alpha", "beta": "Shown", "gamma": "Textm Q2"}
-    assert {r["config"]: r["label"] for r in lb(client)["rows"]} == {"alpha": "alpha", "beta": "Shown", "gamma": "Textm Q2"}
-    assert {c["config"]: c["label"] for c in board(client)["configs"]} == {
-        "alpha": "alpha", "beta": "Shown", "gamma": "Textm Q2"}
-    assert {v["variant"] for v in client.get("/api/usage")[1]["variants"]} == {"alpha", "Shown", "Textm Q2"}
+    want = {"alpha": "Other", "beta": "Shown", "gamma": "Textm Q2"}
+    assert {c: v["label"] for c, v in client.get("/api/labels")[1].items()} == want
+    assert {r["config"]: r["label"] for r in lb(client)["rows"]} == want
+    assert {c["config"]: c["label"] for c in board(client)["configs"]} == want
+    assert {v["variant"] for v in client.get("/api/usage")[1]["variants"]} == set(want.values())
 
 
 def test_a_config_that_cannot_take_a_suite_comes_with_its_variant(client, dash, vision_suite):

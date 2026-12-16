@@ -73,3 +73,19 @@ def test_an_archived_config_does_not_count_for_the_speed_of_its_variant(client, 
 def test_graders_with_the_same_count_come_in_name_order(client):
     g = client.get("/api/usage")[1]["graders"]
     assert [x["grader"] for x in g] == ["exact", "judge", "original_grade", "regex"]
+
+
+def test_the_judges_grades_are_one_judge_line(client, dash):
+    """Grades of the judge spec type are stored as `judge`, `judge_api` or `judge_cc` (graders.GRADES_AS): Usage shows
+    one `judge` line with their sum; the other graders keep their own lines."""
+    before = {x["grader"]: x["n"] for x in client.get("/api/usage")[1]["graders"]}
+    c = sqlite3.connect(dash.DB)
+    sid = c.execute("SELECT id FROM sample WHERE status = 'ok' ORDER BY id LIMIT 1").fetchone()[0]
+    for name, n in (("judge_api", 2), ("judge_cc", 3)):
+        for i in range(n):
+            c.execute("INSERT INTO grade(sample_id, grader, grader_version, score, passed, created_at)"
+                      " VALUES (?, ?, ?, 1, 1, 0)", (sid, name, f"{name}@{i}"))
+    c.commit()
+    c.close()
+    after = {x["grader"]: x["n"] for x in client.get("/api/usage")[1]["graders"]}
+    assert after == {**before, "judge": before["judge"] + 5}

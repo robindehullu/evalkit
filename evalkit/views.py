@@ -34,11 +34,11 @@ def kind_sql(grader: str) -> str:
     return f"CASE {grader} {cases} END"
 
 
-def variant_sql(label: str, name: str) -> str:
-    """SQL for the model variant of a config: its label, else its name. Mirrors configs.display_name, whose result
-    (`info.label`, else the model, quant and mode) sync stores as config.label; every view reads it through
-    config_variant."""
-    return f"COALESCE(NULLIF({label}, ''), {name})"
+def spec_type_sql(grader: str) -> str:
+    """SQL for the spec type whose grades are stored under grader name `grader` (graders.GRADES_AS: judge_api and
+    judge_cc grade `judge`); a name no spec type lists is its own."""
+    cases = " ".join(f"WHEN '{n}' THEN '{t}'" for t in graders.GRADES_AS for n in graders.names_of(t))
+    return f"CASE {grader} {cases} ELSE {grader} END"
 
 
 def passed_sql(grader: str, score: str, passed: str) -> str:
@@ -392,9 +392,11 @@ LEFT JOIN config_task_na n ON n.config = cs.name AND n.task_id = sl.task_id
 LEFT JOIN (SELECT DISTINCT config, task_id, params_hash, rep FROM fact_answer WHERE counts AND score IS NOT NULL) g
   ON g.config = cs.name AND g.task_id = sl.task_id AND g.params_hash = sl.params_hash AND g.rep = sl.rep
 GROUP BY bi.suite, cs.name""",
-    # the model variant of every config (variant_sql) and its status: the one place views take them from
-    "config_variant": f"""
-SELECT c.name AS config, {variant_sql('c.label', 'c.name')} AS variant, c.status FROM config c""",
+    # the model variant of every config and its status: the one place views take them from. The variant is
+    # config.label, which configs.display_name decides wherever a config row is made (db.upsert_config_version)
+    # and sync keeps current
+    "config_variant": """
+SELECT c.name AS config, c.label AS variant, c.status FROM config c""",
     # a config's description for the combined board: one row per config over all its versions. imported only when
     # every version is (imported = 1), has_imported when any is; the other columns are those of its newest version
     "config_summary": """
@@ -412,7 +414,7 @@ SELECT s.name AS scope, s.kind, s.description, sv.reps,
                                                   WHERE m.scope = s.name ORDER BY m.position)) END AS collection
 FROM suite s LEFT JOIN suite_version sv ON sv.id = s.current_version_id
 WHERE NOT s.retired""",
-    # the model variants of a scope's leaderboard: a variant is a config's label (its name when it has none). The
+    # the model variants of a scope's leaderboard: a variant is a config's label (config_variant). The
     # config that heads a variant (variant_rank 1) is the preferred one, else any other not archived, else an
     # archived one; ties by config name. Test configs are not on the leaderboards.
     "leaderboard_variant": """
@@ -451,8 +453,9 @@ SELECT SUM(valid) AS answers, SUM(status = 'error') AS errors, SUM(gen_tokens) A
        COUNT(DISTINCT config) AS configs, COUNT(DISTINCT task_id) AS tasks, SUM(imported AND valid) AS imported,
        (SELECT COUNT(*) FROM run) AS runs, (SELECT COUNT(*) FROM grade) AS grades
 FROM fact_answer""",
-    "usage_grader": """
-SELECT grader, COUNT(*) AS n FROM grade GROUP BY grader""",
+    # grades per spec type: the grader names a type's grades are stored under (graders.GRADES_AS) are one line
+    "usage_grader": f"""
+SELECT {spec_type_sql('grader')} AS grader, COUNT(*) AS n FROM grade GROUP BY 1""",
     # per config over the replies the servers gave (status ok): answers = those that still count, replies = all of
     # them (the weight of the speed), tps = their mean speed
     "usage_config": """

@@ -472,14 +472,15 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
         config_version_id, version = (row["id"], row["version"]) if row else (None, None)
         suite_version_id = catalog.suite_version_preview(con, {**suite, "reps": reps}, tv_ids)
     else:
-        config_version_id = db.upsert_config_version(con, config_name, spec)
+        models = configs.load_models(root)
+        config_version_id = db.upsert_config_version(con, config_name, spec,
+                                                     label=configs.display_name(cfgs[config_name], models))
         version = con.execute("SELECT version FROM config_version WHERE id=?", (config_version_id,)).fetchone()[0]
         if db.set_current(con, config_name, db.config_hash(config_name, spec)):
             print(f"note: config {config_name} resolves to v{version}, not the version the last sync found (a"
                   " server build or file the sync does not watch changed): its older answers are out of date now",
                   flush=True)
-        catalog.set_config_info(con, config_version_id, cfgs[config_name].get("info") or {}, spec,
-                                configs.load_models(root))
+        catalog.set_config_info(con, config_version_id, cfgs[config_name].get("info") or {}, spec, models)
         # the exact question versions, reps and params this run asks (another --reps is another suite version)
         suite_version_id = catalog.suite_version_id(con, {**suite, "reps": reps}, tv_ids)
         con.commit()
