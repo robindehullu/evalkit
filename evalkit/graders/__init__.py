@@ -1,32 +1,52 @@
 """Grader registry. A task's `grader:` is one spec or a list of specs: {type: exact|numeric|regex|contains|
-python_tests|judge|human, ...options}. Each grader returns (score 0..1 | None, passed bool | None, details dict).
+python_tests|check|harness_cases|judge|human|none, ...options}. Each grader returns (score 0..1 | None,
+passed bool | None, details dict).
 
-grader_version = hash of the grader module's source + the grader spec (+ judge settings), so a fixed grader or an
-edited rubric produces a new version and `evalkit grade` fills in new grade rows; old ones are kept.
+A grade's version is `<grader>@<hash8>`: the hash of the grader's own code (version.code: its function, the helpers
+and constants it reaches) and of its spec, so a fixed grader or an edited spec makes a new version and `evalkit grade`
+adds new grade rows; the old ones are kept. The two judges hash their own prompt and settings (judge.version,
+cc_judge.version). `human` and `original_grade` grades cannot be made again from the stored answer and keep the
+version they were given. A correction of a grade is a row in grade_override (override), never a new version.
 """
-import inspect
+import getpass
 import json
 import time
 
 from .. import db
 from . import deterministic, pycode, checkfn, cases
+from .version import code
 
 REGISTRY = {
     "exact": deterministic.exact, "numeric": deterministic.numeric, "regex": deterministic.regex,
     "contains": deterministic.contains, "python_tests": pycode.python_tests, "check": checkfn.check,
     "harness_cases": cases.harness_cases,
 }
-# What each grader is, and when its grade counts as passed. The views (evalkit/views.py) read these: they are the only
-# definition of a grader's kind (dim_grader) and of `passed` (fact_answer, fact_grade).
-KIND = {**{name: "automatic" for name in REGISTRY}, "judge": "judge", "human": "human",
+# The grader names a spec type's grades are stored under, in tiers: a grade under an earlier tier counts before any
+# under a later one, and within a tier the newest counts. A spec type not listed is stored under its own name.
+# `judge` is graded by the API judge (judge_api) or a Claude Code session (judge_cc); grades from before that split
+# are stored as `judge` and count until the answer is judged again.
+GRADES_AS = {"judge": (("judge_api", "judge_cc"), ("judge",))}
+# What each grader (spec type or grader name) is, and when its grade counts as passed. The views (evalkit/views.py)
+# read these: they are the only definition of a grader's kind (dim_grader) and of `passed` (fact_answer, fact_grade).
+KIND = {**{name: "automatic" for name in REGISTRY}, "judge": "judge", "judge_api": "judge", "judge_cc": "judge",
+        "human": "human",
         "original_grade": "imported",   # the grade an imported answer came with
         "none": None}                   # not graded (speed probes)
 PASS_RULE = {**{name: "full_score" for name in REGISTRY},   # every test, pattern, case or check met
-             "judge": "verdict",           # its pass bar (the rubric's items), not the score
+             "judge": "verdict", "judge_api": "verdict", "judge_cc": "verdict",   # the rubric's pass bar, not the score
              "original_grade": "verdict",  # as the import recorded it
              "human": "half_score"}
 PASS_SQL = {"full_score": "{score} >= 1", "half_score": "{score} >= 0.5", "verdict": "{passed}"}
-_SRC = {name: db.sha(inspect.getsource(inspect.getmodule(fn)))[:12] for name, fn in REGISTRY.items()}
+
+
+def names_of(spec_type: str) -> list[str]:
+    """Every grader name a spec type's grades are stored under, by precedence (GRADES_AS)."""
+    return [n for tier in GRADES_AS.get(spec_type, ((spec_type,),)) for n in tier]
+
+
+def spec_type_of(grader: str) -> str:
+    """The spec type a grader name grades (GRADES_AS); a name not listed grades its own type."""
+    return next((t for t in GRADES_AS if grader in names_of(t)), grader)
 
 
 def specs_of(tv, s) -> list[dict]:
@@ -37,21 +57,25 @@ def specs_of(tv, s) -> list[dict]:
     return g if isinstance(g, list) else [g]
 
 
-def version_of(gspec: dict, judge_opts=None) -> str:
-    t = gspec["type"]
-    if t == "judge":
+def version_of(grader: str, gspec: dict, opts: dict | None = None) -> str:
+    """The current version of grader (a grader name) for one spec. opts: judge_api {model, effort, concurrency};
+    judge_cc {model, root}."""
+    if grader == "judge_api":
         from . import judge
-        return judge.version(gspec, judge_opts or {})
-    if t in ("human", "none", "original_grade"):
-        return t
-    return f"{_SRC[t]}-{db.sha(gspec)[:8]}"
+        return judge.version(gspec, opts or {})
+    if grader == "judge_cc":
+        from . import cc_judge
+        return cc_judge.version(gspec, opts["model"], opts["root"])
+    if grader not in REGISTRY:   # human, original_grade, none: a person or an import, not code
+        return grader
+    return f"{grader}@{db.sha([code(REGISTRY[grader]), gspec])[:8]}"
 
 
-def _insert(con, sid, gtype, ver, score, passed, details, **extra):
+def _insert(con, sid, grader, ver, score, passed, details, **extra):
     con.execute(
         "INSERT OR IGNORE INTO grade(sample_id, grader, grader_version, score, passed, details, judge_model, judge_raw,"
         " input_tokens, output_tokens, cost_usd, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-        (sid, gtype, ver, score, None if passed is None else int(passed), db.jdump(details),
+        (sid, grader, ver, score, None if passed is None else int(passed), db.jdump(details),
          extra.get("judge_model"), extra.get("judge_raw"), extra.get("input_tokens"), extra.get("output_tokens"),
          extra.get("cost_usd"), time.time()))
     con.commit()
@@ -63,9 +87,15 @@ def _load(con, sid):
     return s, tv
 
 
-def grade_sample(con, sid, include_judge=False, force=False, only=None) -> str | None:
-    """Run the task's deterministic graders on one sample (judge graders go through grade_many). Only a valid
-    answer is graded (views.valid_answers)."""
+def _grade_id(con, sid, grader, ver):
+    r = con.execute("SELECT id FROM grade WHERE sample_id=? AND grader=? AND grader_version=?",
+                    (sid, grader, ver)).fetchone()
+    return r[0] if r else None
+
+
+def grade_sample(con, sid, include_judge=False) -> str | None:
+    """Run the task's automatic graders on one answer, each that has no grade at its current version (the judges go
+    through grade_many). Only a valid answer is graded (views.valid_answers)."""
     from .. import views
     if not views.valid_answers(con, [sid]):
         return None
@@ -74,13 +104,10 @@ def grade_sample(con, sid, include_judge=False, force=False, only=None) -> str |
     golden = json.loads(tv["golden"]) if tv["golden"] else None
     for gspec in specs_of(tv, s):
         t = gspec["type"]
-        if t in ("judge", "human", "none", "original_grade") or (only and t != only):
+        if KIND.get(t) != "automatic":
             continue
-        ver = version_of(gspec)
-        if force:
-            ver += f"+r{int(time.time())}"
-        elif con.execute("SELECT 1 FROM grade WHERE sample_id=? AND grader=? AND grader_version=?",
-                         (sid, t, ver)).fetchone():
+        ver = version_of(t, gspec)
+        if _grade_id(con, sid, t, ver):
             continue
         score, passed, details = REGISTRY[t](s, tv, gspec, golden)
         _insert(con, sid, t, ver, score, passed, details)
@@ -88,47 +115,146 @@ def grade_sample(con, sid, include_judge=False, force=False, only=None) -> str |
     return " ".join(out) or None
 
 
-def pending(con, sample_ids, grader_type, judge_opts=None):
-    """Valid answers among sample_ids (views.valid_answers) that lack a grade of grader_type at its current version."""
+def pending(con, sample_ids, grader, opts=None, graded=False):
+    """[(sid, gspec, version, state)]: the valid answers among sample_ids (views.valid_answers) whose task has a spec
+    that `grader` (a grader name) grades, without a grade by `grader` at its current version. state: 'new' = no grade
+    of that spec under any of its names (GRADES_AS), 'out_of_date' = graded only by other versions or names.
+    graded: list instead the answers that do have that grade, state 'graded' (for regrade)."""
     from .. import views
-    todo = []
+    spec_type, todo = spec_type_of(grader), []
+    names = names_of(spec_type)
     for sid in views.valid_answers(con, sample_ids):
         s, tv = _load(con, sid)
         for gspec in specs_of(tv, s):
-            if gspec["type"] != grader_type:
+            if gspec["type"] != spec_type:
                 continue
-            ver = version_of(gspec, judge_opts)
-            if not con.execute("SELECT 1 FROM grade WHERE sample_id=? AND grader=? AND grader_version=?",
-                               (sid, grader_type, ver)).fetchone():
-                todo.append((sid, gspec, ver))
+            ver = version_of(grader, gspec, opts)
+            have = _grade_id(con, sid, grader, ver)
+            if graded:
+                if have:
+                    todo.append((sid, gspec, ver, "graded"))
+            elif not have:
+                other = con.execute("SELECT 1 FROM grade WHERE sample_id=? AND grader IN"
+                                    " (SELECT value FROM json_each(?))", (sid, json.dumps(names))).fetchone()
+                todo.append((sid, gspec, ver, "out_of_date" if other else "new"))
     return todo
 
 
-def grade_many(con, sample_ids, judge=False, batch=False, judge_opts=None, force=False, only=None):
+def _record_grade(con, sid, ver, score, passed, details, extra, grader="judge_api"):
+    _insert(con, sid, grader, ver, score, passed, details, **extra)
+
+
+def grade_many(con, sample_ids, judge=False, batch=False, judge_opts=None):
     n = 0
     for sid in sample_ids:
-        if grade_sample(con, sid, force=force, only=only):
+        if grade_sample(con, sid):
             n += 1
-    print(f"deterministic grades written: {n} samples")
-    if judge and only in (None, "judge"):
+    print(f"automatic grades written: {n} answers")
+    if judge:
         from . import judge as J
-        todo = pending(con, sample_ids, "judge", judge_opts)
-        if force:  # a fresh judgement even if this version was already judged
-            todo = [(sid, g, f"{v}+r{int(time.time())}") for sid, g, v in pending_all(con, sample_ids, judge_opts)]
+        todo = pending(con, sample_ids, "judge_api", judge_opts)
         if not todo:
             print("judge: nothing to grade")
             return
-        J.run(con, todo, judge_opts or {}, batch=batch, insert=_insert, load=_load)
+        J.run(con, todo, judge_opts or {}, batch=batch, record=_record_grade, load=_load)
 
 
-def pending_all(con, sample_ids, judge_opts=None):
-    """Every judge grader of the valid answers among sample_ids (views.valid_answers), judged before or not."""
+# ---------- corrections: grade_override ----------
+
+def effective(con, grade_id) -> tuple:
+    """(score, passed, details) of a grade with its latest correction applied (views.LATEST_OVERRIDE)."""
     from .. import views
-    out = []
-    for sid in views.valid_answers(con, sample_ids):
-        s, tv = _load(con, sid)
-        out += [(sid, g, version_of(g, judge_opts)) for g in specs_of(tv, s) if g["type"] == "judge"]
-    return out
+    r = con.execute(f"SELECT CASE WHEN o.id IS NULL THEN g.score ELSE o.score END,"
+                    f" CASE WHEN o.id IS NULL THEN g.passed ELSE o.passed END,"
+                    f" CASE WHEN o.id IS NULL THEN g.details ELSE o.details END"
+                    f" FROM grade g LEFT JOIN grade_override o ON o.id = {views.LATEST_OVERRIDE.format(grade='g')}"
+                    f" WHERE g.id = ?", (grade_id,)).fetchone()
+    return r[0], r[1], json.loads(r[2]) if r[2] else None
+
+
+class OverrideError(ValueError):
+    """A correction that cannot be recorded: no grade to correct, no reason, a verdict without passed."""
+
+
+def add_override(con, grade_id, score, passed, details, reason, made_by) -> int:
+    """Record a correction of one grade: the grade stays as it was, and the views read the correction's score, passed
+    and details instead (the latest correction of a grade counts)."""
+    if not (reason or "").strip():
+        raise OverrideError("a correction needs a reason")
+    if not (made_by or "").strip():
+        raise OverrideError("a correction needs to say who made it")
+    if score is not None and not 0 <= score <= 1:
+        raise OverrideError(f"score must be between 0 and 1, got {score}")
+    g = con.execute("SELECT grader FROM grade WHERE id = ?", (grade_id,)).fetchone()
+    if g is None:
+        raise OverrideError(f"no grade {grade_id}")
+    if PASS_RULE.get(g[0]) == "verdict" and passed is None and score is not None:
+        raise OverrideError(f"a {g[0]} grade passes by its verdict: say whether the corrected grade passed")
+    cur = con.execute("INSERT INTO grade_override(grade_id, score, passed, details, reason, made_by, created_at)"
+                      " VALUES (?,?,?,?,?,?,?)",
+                      (grade_id, score, None if passed is None else int(passed),
+                       None if details is None else db.jdump(details), reason.strip(), made_by.strip(), time.time()))
+    con.commit()
+    return cur.lastrowid
+
+
+def override(con, sid, score, passed, reason, made_by=None, grader=None) -> int:
+    """`evalkit override`: correct the grade an answer is scored by (or its latest grade by `grader`)."""
+    if grader is None:
+        r = con.execute("SELECT grader FROM v_primary_grade WHERE sample_id = ?", (sid,)).fetchone()
+        if r is None:
+            raise OverrideError(f"answer {sid} has no grade to correct")
+        grader = r[0]
+    r = con.execute("SELECT id FROM v_grade_latest WHERE sample_id = ? AND grader = ?", (sid, grader)).fetchone()
+    if r is None:
+        raise OverrideError(f"answer {sid} has no {grader} grade to correct")
+    return add_override(con, r[0], score, passed, None, reason, made_by or getpass.getuser())
+
+
+def _same(a: tuple, b: tuple) -> bool:
+    """Two (score, passed, details) results are the same grade."""
+    return a[0] == b[0] and (None if a[1] is None else bool(a[1])) == (None if b[1] is None else bool(b[1])) \
+        and json.loads(db.jdump(a[2])) == json.loads(db.jdump(b[2]))
+
+
+def regrade(con, sample_ids, grader, reason, made_by, judge_opts=None) -> tuple[int, int, int]:
+    """Run `grader` again on answers it already graded at its current version, and record a result that differs from
+    the grade (with its corrections) as a correction with `reason`; answers without that grade get one, as
+    `evalkit grade` would. An automatic grader or the API judge only: a Claude Code judgement is corrected with
+    `evalkit judge import --fix`, a human or imported grade with `evalkit override`.
+    Returns (new grades, corrections, unchanged)."""
+    if grader != "judge_api" and KIND.get(grader) != "automatic":
+        how = "`evalkit judge import --fix`" if grader == "judge_cc" else "`evalkit override`"
+        raise OverrideError(f"regrade runs an automatic grader or judge_api, not {grader}: correct a {grader} grade"
+                            f" with {how}")
+    if not (reason or "").strip():
+        raise OverrideError("regrade needs a reason (--reason)")
+    n = {"new": 0, "fixed": 0, "same": 0}
+
+    def record(con, sid, ver, score, passed, details, extra):
+        gid = _grade_id(con, sid, grader, ver)
+        if gid is None:
+            _insert(con, sid, grader, ver, score, passed, details, **extra)
+            n["new"] += 1
+        elif _same((score, passed, details), effective(con, gid)):
+            n["same"] += 1
+        else:
+            if extra:   # the judge's usage, without its raw reply
+                details = {**details, "usage": {k: v for k, v in extra.items() if k != "judge_raw"}}
+            add_override(con, gid, score, passed, details, reason, made_by)
+            n["fixed"] += 1
+
+    todo = pending(con, sample_ids, grader, judge_opts) + pending(con, sample_ids, grader, judge_opts, graded=True)
+    if grader == "judge_api":
+        from . import judge as J
+        if todo:
+            J.run(con, todo, judge_opts or {}, batch=False, record=record, load=_load)
+    else:
+        for sid, gspec, ver, _ in todo:
+            s, tv = _load(con, sid)
+            record(con, sid, ver, *REGISTRY[grader](s, tv, gspec, json.loads(tv["golden"]) if tv["golden"] else None),
+                   {})
+    return n["new"], n["fixed"], n["same"]
 
 
 def store_human(con, sid, score, note=None):

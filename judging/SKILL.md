@@ -9,8 +9,8 @@ You are the judge for answers that evalkit cannot check with a script. Every gra
 session, following these same rules, would also give. Consistency matters more than nuance.
 
 The canonical copy of this file is `judging/SKILL.md` in the evalkit repo (`~/bench/evalkit` on the desktop,
-SSH alias `desktop`). Its hash is the rules version, part of every grade's version: changing a word here makes all
-earlier judgements stale. Change it on purpose, in the repo, then copy it to `~/.claude/skills/evalkit-judge/`.
+SSH alias `desktop`). Its text is part of every judgement's version (`judge_cc@…`): changing a word here puts all
+earlier judgements out of date. Change it on purpose, in the repo, then copy it to `~/.claude/skills/evalkit-judge/`.
 Check the copies match before grading: `sha256sum` of this file, first 8 characters, equals the `rules-…` that
 `evalkit judge status` prints.
 
@@ -35,8 +35,10 @@ So never think in scores. Decide each item on its own terms.
 
 Run on the desktop: `cd ~/bench/evalkit && E=.venv/bin/evalkit`.
 
-1. `$E judge status`: answers never judged, and answers judged under older rules.
-2. `$E judge export` (new answers only) or `$E judge export --regrade` (also stale ones). Add `-s <suite>` or
+1. `$E judge status`: answers never judged, and answers judged only by an older version (older rules, or a
+   judgement from before the grader name `judge_cc`). An old judgement keeps counting until the answer is judged
+   again.
+2. `$E judge export` (new answers only) or `$E judge export --regrade` (also the out-of-date ones). Add `-s <suite>` or
    `-c <config>` to narrow it. It writes `data/judge/<batch>/items.md`. **Never open `key.json`**, never look up
    which model wrote an answer, and never look at earlier grades of the same answers before grading.
 3. Read `items.md`. Answers are grouped by task; each group shows the task, the reference and the rubric once,
@@ -56,8 +58,10 @@ Run on the desktop: `cd ~/bench/evalkit && E=.venv/bin/evalkit`.
 8. Report to Robin: per task, pass count and the notable faults. When imported answers have an `original_grade`,
    run `.venv/bin/python tools/agreement.py` and explain every disagreement.
 
-A grade found wrong after import: correct the line in `grades.jsonl` and run import again with `--fix`; this adds a
-new grade (`+fix…` version). Grades are never edited or deleted.
+A grade found wrong after import: correct the line in `grades.jsonl` and run import again with
+`--fix --reason "<why>"`. It records a correction (table `grade_override`, made by `claude-code:<model>`) for each
+line whose judgement differs from the answer's grade as it stands, and leaves the others alone. Grades are never
+edited or deleted.
 
 ## Deciding a rubric item
 

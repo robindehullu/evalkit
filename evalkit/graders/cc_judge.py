@@ -1,15 +1,20 @@
 """Judge through a Claude Code session instead of the API (no key needed), following the evalkit-judge skill.
+Its grades are stored as grader judge_cc.
 
-  evalkit judge status                          what waits (never judged) and what is stale (judged under older rules)
+  evalkit judge status                          what waits: never judged, and judged only by an older version
   evalkit judge export [-s SUITE] [-c CONFIG] [--regrade] [--limit N]
                                                 -> data/judge/<batch>/items.md + key.json + grades.jsonl
   (Claude grades the items in the session following judging/SKILL.md, one JSON object per line in grades.jsonl)
   evalkit judge import data/judge/<batch> --model claude-opus-5-5
-  evalkit judge import data/judge/<batch> --fix  after correcting lines in grades.jsonl: adds a +fix grade only for
-                                                the lines whose judgement differs from the answer's latest grade
+  evalkit judge import data/judge/<batch> --fix --reason "..."
+                                                after correcting lines in grades.jsonl: records a correction
+                                                (grade_override) only for the lines whose judgement differs from the
+                                                answer's grade as it stands
 
-The rules live in judging/SKILL.md (also installed as the Claude Code skill evalkit-judge). Their text is part of
-the grader version, so changing the rules makes every earlier judgement stale (export --regrade grades them again).
+The rules live in judging/SKILL.md (also installed as the Claude Code skill evalkit-judge). The version of a judgement,
+judge_cc@<hash8>, hashes the rules' text, how an item is shown (item_head), how the score is computed (score_of), the
+task's judge spec and the judge model; the API judge's prompt is not part of it. Changing the rules makes every
+earlier judgement out of date (export --regrade grades them again).
 
 The judge only decides, per rubric item, met / partial / not met, and lists minor issues. evalkit computes score
 and passed from that with one formula (score_of), so the same judgements always give the same score.
@@ -25,10 +30,19 @@ import time
 from pathlib import Path
 
 from .. import db
-from . import judge as J
+from .judge import inputs
+from .version import code
 
-FORMULA = "v1"  # change the name when score_of changes
+NAME = "judge_cc"   # the grader name its grades are stored under (graders.GRADES_AS)
 MINOR_STEP, MINOR_MAX = 0.05, 3
+# what an item group shows before its answers
+HEAD = """<task>
+{task}
+</task>
+{reference}<rubric>
+{rubric}
+</rubric>
+{reasoning}"""
 
 
 def rules_path(root: Path) -> Path:
@@ -40,8 +54,12 @@ def rules_version(root: Path) -> str:
 
 
 def version(gspec: dict, model: str, root: Path) -> str:
-    return "cc-" + db.sha([J.SYSTEM, J.TEMPLATE, gspec, "claude-code", model, rules_path(root).read_text(),
-                           FORMULA])[:12]
+    return f"{NAME}@{db.sha([rules_path(root).read_text(), code(item_head, score_of), gspec, model])[:8]}"
+
+
+def item_head(sample, tv, gspec) -> str:
+    """The task, reference, rubric (and reasoning, when the spec asks for it) shown once above a group's answers."""
+    return HEAD.format(**inputs(sample, tv, gspec)).rstrip()
 
 
 def rubric_items(rubric: str) -> tuple[list[int], set[int]]:
@@ -71,26 +89,6 @@ def score_of(gspec: dict, criteria: list, minor: list) -> tuple[float, bool]:
     return round(max(0.0, s), 3), False
 
 
-def pending(con, sample_ids, load, specs_of, model, root, regrade=False):
-    """(sid, gspec, version, state): state 'new' = never judged, 'stale' = judged only under other rules."""
-    todo = []
-    for sid in sample_ids:
-        s, tv = load(con, sid)
-        if s["status"] != "ok":
-            continue
-        for gspec in specs_of(tv, s):
-            if gspec["type"] != "judge":
-                continue
-            ver = version(gspec, model, root)
-            vers = [r[0] for r in con.execute("SELECT grader_version FROM grade WHERE sample_id=? AND grader='judge'",
-                                              (sid,))]
-            if not vers:
-                todo.append((sid, gspec, ver, "new"))
-            elif regrade and not any(v == ver or v.startswith(ver + "+") for v in vers):
-                todo.append((sid, gspec, ver, "stale"))
-    return todo
-
-
 def words(text: str) -> int:
     return len(re.findall(r"\S+", text or ""))
 
@@ -104,15 +102,18 @@ def export(con, todo, load, outroot: Path, model: str, root: Path, limit=None) -
     groups = {}
     for t in todo:
         groups.setdefault(load(con, t[0])[1]["task_id"], []).append(t)
-    d = outroot / time.strftime("%Y%m%d-%H%M%S")
+    stamp, n = time.strftime("%Y%m%d-%H%M%S"), 1
+    d = outroot / stamp
+    while d.exists():   # two exports in one second
+        n += 1
+        d = outroot / f"{stamp}-{n}"
     d.mkdir(parents=True)
     rv = rules_version(root)
     key, parts, n = {}, [], 0
     for g, (task_id, ts) in enumerate(groups.items(), 1):
         s0, tv0 = load(con, ts[0][0])
         gspec = ts[0][1]
-        built = J.build(s0, tv0, gspec)["messages"][0]["content"]
-        head = built.split("<answer>")[0].rstrip()
+        head = item_head(s0, tv0, gspec)
         items, bar = rubric_items(gspec.get("rubric", ""))
         parts.append(f"\n\n## Group {g}: {len(ts)} answers to one task\n\nRubric items {items}, pass bar "
                      f"{sorted(bar)}.\n\n{head}\n")
@@ -176,23 +177,22 @@ def _judgement(g: dict) -> tuple:
     return g["criteria"], g.get("minor", []), g["summary"]
 
 
-def _latest_judgement(con, sid) -> tuple | None:
-    r = con.execute("SELECT details FROM grade WHERE sample_id=? AND grader='judge'"
-                    " ORDER BY created_at DESC, id DESC LIMIT 1", (sid,)).fetchone()
-    return _judgement(json.loads(r[0])) if r else None
-
-
-def import_(con, d: Path, model: str, insert, root: Path, fix=False) -> tuple[int, int, list[str]]:
-    """Import grades.jsonl. Returns (imported, unchanged, errors); unchanged counts lines whose grade is already in.
+def import_(con, d: Path, model: str, root: Path, fix=False, reason=None) -> tuple[int, int, list[str]]:
+    """Import grades.jsonl as judge_cc grades. Returns (imported, unchanged, errors); unchanged counts lines whose
+    judgement is already in.
 
     A line already imported with a different judgement is an error (it needs --fix), never silently dropped.
-    fix: import as corrections, only for lines whose judgement differs from the answer's latest grade, so a batch
-    with one corrected line adds one +fix grade and leaves the other answers' grades as they are."""
+    fix: record corrections (graders.add_override, with `reason`), only for lines whose judgement differs from the
+    answer's grade as it stands (the batch's grade with its latest correction), so a batch with one corrected line
+    adds one correction and leaves the other answers' grades as they are."""
+    from . import add_override, effective, _grade_id, _insert
     k = json.loads((d / "key.json").read_text())
-    if "items" not in k:
-        raise SystemExit(f"{d} is an old-format batch; import it with an older evalkit")
+    if "items" not in k or not all(e["grader_version"].startswith(NAME + "@") for e in k["items"].values()):
+        raise SystemExit(f"{d} is an old-format batch (before judge_cc versions): export again")
     if k["rules"] != rules_version(root):
         raise SystemExit(f"batch was exported under {k['rules']}, the rules are now {rules_version(root)}: export again")
+    if fix and not (reason or "").strip():
+        raise SystemExit("import --fix needs --reason: why the judgements are corrected")
     key = k["items"]
     n, unchanged, errs, seen = 0, 0, [], set()
     for i, line in enumerate((d / "grades.jsonl").read_text().splitlines(), 1):
@@ -208,28 +208,25 @@ def import_(con, d: Path, model: str, insert, root: Path, fix=False) -> tuple[in
             errs.append(f"line {i}: {type(ex).__name__}: {ex}")
             continue
         seen.add(g["item"])
-        if fix:
-            prev = _latest_judgement(con, e["sample_id"])
-            if prev is None:
+        details = {"criteria": g["criteria"], "minor": g.get("minor", []), "summary": g["summary"],
+                   "via": "claude-code", "rules": k["rules"], "batch": d.name, "item": g["item"]}
+        gid = _grade_id(con, e["sample_id"], NAME, e["grader_version"])
+        now = effective(con, gid)[2] if gid else None
+        if gid and _judgement(now) == _judgement(g):   # already in, possibly as a correction
+            unchanged += 1
+        elif fix:
+            if gid is None:
                 errs.append(f"line {i}: item {g['item']} has no grade to fix; import without --fix")
                 continue
-            if prev == _judgement(g):
-                unchanged += 1
-                continue
-        ver = e["grader_version"] + (f"+fix{int(time.time())}" if fix else "")
-        if con.execute("SELECT 1 FROM grade WHERE sample_id=? AND grader='judge' AND grader_version=?",
-                       (e["sample_id"], ver)).fetchone():  # the insert would be ignored: say so instead of counting it
-            if _latest_judgement(con, e["sample_id"]) == _judgement(g):  # already in, possibly as a later +fix
-                unchanged += 1
-            else:
-                errs.append(f"line {i}: item {g['item']} was already imported with a different judgement; "
-                            + ("run the import again" if fix else "import it with --fix to correct it"))
-            continue
-        insert(con, e["sample_id"], "judge", ver, score, passed,
-               {"criteria": g["criteria"], "minor": g.get("minor", []), "summary": g["summary"],
-                "via": "claude-code", "rules": k["rules"], "formula": FORMULA, "batch": d.name, "item": g["item"]},
-               judge_model=f"claude-code:{model}", judge_raw=line)
-        n += 1
+            add_override(con, gid, score, passed, details, reason, f"claude-code:{model}")
+            n += 1
+        elif gid:
+            errs.append(f"line {i}: item {g['item']} was already imported with a different judgement; "
+                        "import it with --fix to correct it")
+        else:
+            _insert(con, e["sample_id"], NAME, e["grader_version"], score, passed, details,
+                    judge_model=f"claude-code:{model}", judge_raw=line)
+            n += 1
     missing = sorted(set(map(int, key)) - seen)
     if missing:
         errs.append(f"not graded: items {missing}")

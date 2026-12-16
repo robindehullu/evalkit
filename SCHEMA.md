@@ -36,7 +36,7 @@ erDiagram
 | View | Grain | Holds |
 |---|---|---|
 | `fact_answer` | one model answer (a sample) | ids of every dimension, `imported`, the answer's state and what counts (see [What counts](#what-counts)): `state`, `valid`, `is_newest`, `counts`, `counts_all_versions`, `done`, `outdated_task`, `outdated_config`, `outdated_format`, `na` (why it is n/a) and `na_kind`, `grading`; status, `error_kind`, `error_detail`, `superseded_by`, `superseded_note`, `invalid_code`, `invalid_note`; tokens, tok/s, wall time, draft acceptance, VRAM/RSS/RAM peaks, CPU %, GPU power avg/peak, GPU energy (J) and J/token, GPU temp peak, GPU util and clock, the primary grade (score, passed, grader), answer text and reasoning |
-| `fact_grade` | one grade | sample, grader + version, judge model, score, passed (by the grader's pass rule), details, `is_latest` |
+| `fact_grade` | one grade | sample, grader + version, judge model, score, passed (by the grader's pass rule), details, `is_latest`; score, passed and details with the grade's latest correction applied, `override_id` and `override_reason` naming it (NULL: not corrected) |
 | `fact_run` | one run | suite version, config and config version (and how many versions the config has), environment, duration, load time, samples (`samples_ok` still valid, `samples_replaced` superseded or invalid, `samples_failed` error), tokens, energy, VRAM peak, mean score of its answers, time of its last answer |
 | `dim_model` | model | family, developer (+ country), architecture, total/active params, context, modalities, license |
 | `dim_config` | config (one per `configs/<name>.yaml`) | current version, number of versions, display label (its model variant), status (preferred / archived / test / active) and its note, the current version's model, quant, variant, engine + build, context, and what it can take (`vision`, `support_context`, from `config_support`) |
@@ -46,13 +46,16 @@ erDiagram
 | `dim_collection` | collection member | collection, position, member suite and its current version |
 | `dim_scope_member` | member of a scope | a scope is a suite (its own only member) or a collection (its member suites, in order); kind, position, suite, its current version |
 | `dim_environment` | machine state | host, kernel, CPU, RAM, GPU, driver, power limit, CUDA |
-| `dim_grader` | grader version | grader kind (automatic, judge, human, imported: `graders.KIND`), pass rule (`graders.PASS_RULE`) |
+| `dim_grader` | grader version | grader kind (automatic, judge, human, imported: `graders.KIND`), pass rule (`graders.PASS_RULE`), `current_format` (1: a `<grader>@<hash8>` version; 0: an older form, or a human or imported grade) |
 | `dim_date` | day | week, month |
 
 The primary grade in `fact_answer` (view `v_primary_grade`) is the first grader in the task's spec that has a grade
-(latest version); none in a suite that does not grade (`grade: false`). `passed` follows the grader's pass rule:
-`full_score` (score ≥ 1, the automatic graders), `half_score` (score ≥ 0.5, human) or `verdict` (the stored
-verdict: judge, imported original grade).
+(latest version, with its latest correction from `grade_override`); none in a suite that does not grade
+(`grade: false`). A spec of type `judge` is graded under the names `judge_api` and `judge_cc` (the newest of them
+counts) and, before those names existed, `judge`, which counts only while the answer has no grade under the new
+names (`graders.GRADES_AS`). `v_grade_latest` is the latest grade per answer and grader name, corrected the same
+way. `passed` follows the grader's pass rule: `full_score` (score ≥ 1, the automatic graders), `half_score`
+(score ≥ 0.5, human) or `verdict` (the stored verdict: the judges, imported original grade).
 
 Views that the report, the dashboard, the runner and the estimate read (each rule is defined only here):
 
@@ -77,7 +80,8 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `sample` | every answer: request, raw response, answer, reasoning, timings, resource measurements, `extra` (harness records); `status` ok (the server replied) or error, `error_kind` (server_down, timeout, token_limit, harness, request: a key of table `error_kind`) and `error_detail` (the message, for people); `superseded_by` (the answer that replaced it) and `superseded_note` (why, as text: the notes of answers replaced before schema 5, such as "superseded by sample 1233: newer version of the config (config id 4 -> 21)"), `invalid_code` (why it is set aside, `invalid_reason`) and `invalid_note`; triggers `sample_status_insert` and `sample_status_update` refuse any status but ok and error; `structured` (answer-format state, `evalkit/structured.py`) |
 | `invalid_reason` | the codes an answer can be set aside with, and what each means (`db.INVALID_REASONS`) |
 | `error_kind` | the kinds an answer can fail with, and what each means. Every connect adds the kinds of `db.ERROR_KINDS`, so a new kind needs no schema change |
-| `grade` | every grade (deterministic, judge, human, imported original) with its grader version |
+| `grade` | every grade (automatic, judge, human, imported original): `grader` is the grader name (`exact`, ..., `judge_api`, `judge_cc`; `judge` for judgements from before those two), `grader_version` its version (`<grader>@<hash8>`, NAMING.md; older forms on older grades), score, passed, details, and for a judge its model, raw reply, tokens and cost. Unique per answer, grader and version. Never changed: a correction goes into `grade_override` |
+| `grade_override` | a correction of one grade (`grade_id`): the corrected `score`, `passed` and `details` (NULL when none were given), the `reason`, who made it (`made_by`: a user name, or `claude-code:<model>` for `judge import --fix`) and when (`created_at`). The views read the latest correction of a grade instead of the grade. Written by `evalkit override`, `evalkit regrade` and `evalkit judge import --fix`. Grades corrected before this table have a `+fix…` or `+r…` version suffix |
 | `run` | one `evalkit run` of one plain suite (or an import): suite, `suite_version_id`, `collection` (when started through one), config, environment, argv, git commit; `evalkit_dirty` 1 when evalkit's code had uncommitted changes (NULL: not recorded, before 2026-12-15) and `evalkit_diff_sha`, a hash of those changes (`evalkit/code_state.py`) |
 | `task_version` | a question's full content at one version (all files, prompt, reference answer); hash = content without names |
 | `task`, `category`, `task_label` | the question, its category and labels (current names) |

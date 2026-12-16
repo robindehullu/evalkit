@@ -1,4 +1,4 @@
-"""LLM judge (Claude). For answers that can't be checked deterministically.
+"""LLM judge (Claude) through the API: grader judge_api. For answers that can't be checked deterministically.
 
 Task grader spec:
   - type: judge
@@ -18,6 +18,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from .. import db
+from .version import code
+
+NAME = "judge_api"   # the grader name its grades are stored under (graders.GRADES_AS)
 
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_EFFORT = "high"
@@ -69,11 +72,16 @@ def opts(o: dict) -> dict:
 
 
 def version(gspec: dict, o: dict) -> str:
+    """judge_api@<hash8>: the prompt it sends (build, with SYSTEM and TEMPLATE), the request (_params, with the output
+    SCHEMA), how it reads the reply (verdict), the task's judge spec, the judge model and effort. The Claude Code
+    judge (cc_judge) shares only `inputs`."""
     o = opts(o)
-    return "j-" + db.sha([SYSTEM, TEMPLATE, SCHEMA, gspec, o["model"], o["effort"]])[:12]
+    return f"{NAME}@{db.sha([code(build, _params, verdict), gspec, o['model'], o['effort']])[:8]}"
 
 
-def build(sample, tv, gspec) -> dict:
+def inputs(sample, tv, gspec) -> dict:
+    """What both judges show of an answer: the task (with its system prompt), the reference, the rubric, the model's
+    reasoning when the spec asks for it, and the answer; each already wrapped in its tags."""
     golden = json.loads(tv["golden"]) if tv["golden"] else None
     use_ref = gspec.get("reference", golden is not None)
     ref = f"<reference_answer>\n{golden if isinstance(golden, str) else json.dumps(golden)}\n</reference_answer>\n" \
@@ -81,9 +89,12 @@ def build(sample, tv, gspec) -> dict:
     reasoning = f"<model_reasoning>\n{sample['reasoning']}\n</model_reasoning>\n" \
         if gspec.get("show_reasoning") and sample["reasoning"] else ""
     task = (f"[system prompt]\n{tv['system']}\n\n" if tv["system"] else "") + tv["prompt"]
-    return {"system": SYSTEM, "messages": [{"role": "user", "content": TEMPLATE.format(
-        task=task, reference=ref, rubric=gspec.get("rubric", "(no rubric: judge correctness)"),
-        reasoning=reasoning, answer=sample["content"] or "(empty answer)")}]}
+    return {"task": task, "reference": ref, "rubric": gspec.get("rubric", "(no rubric: judge correctness)"),
+            "reasoning": reasoning, "answer": sample["content"] or "(empty answer)"}
+
+
+def build(sample, tv, gspec) -> dict:
+    return {"system": SYSTEM, "messages": [{"role": "user", "content": TEMPLATE.format(**inputs(sample, tv, gspec))}]}
 
 
 def _client():
@@ -111,22 +122,29 @@ def _parse(msg, o, batch):
     cost = (usage.input_tokens * pin + usage.output_tokens * pout) / 1e6 * (0.5 if batch else 1)
     extra = dict(judge_model=getattr(msg, "model", o["model"]), judge_raw=msg.to_json(),
                  input_tokens=usage.input_tokens, output_tokens=usage.output_tokens, cost_usd=round(cost, 5))
+    return (*verdict(msg), extra)
+
+
+def verdict(msg):
+    """(score, passed, details) from the judge's reply."""
     if msg.stop_reason == "refusal":
-        return None, None, {"error": "judge refused", "stop_details": str(msg.stop_details)}, extra
+        return None, None, {"error": "judge refused", "stop_details": str(msg.stop_details)}
     text = next((b.text for b in msg.content if b.type == "text"), "")
     try:
         r = json.loads(text)
     except ValueError:
-        return None, None, {"error": "judge returned invalid JSON", "stop_reason": msg.stop_reason}, extra
+        return None, None, {"error": "judge returned invalid JSON", "stop_reason": msg.stop_reason}
     r["score"] = max(0.0, min(1.0, float(r["score"])))
-    return r["score"], bool(r["passed"]), r, extra
+    return r["score"], bool(r["passed"]), r
 
 
-def run(con, todo, o, batch, insert, load):
+def run(con, todo, o, batch, record, load):
+    """Judge todo [(sid, gspec, version, state)]; record(con, sid, version, score, passed, details, extra) stores each
+    result (a grade, or a correction when regrading)."""
     o = opts(o)
     anthropic, client = _client()
     reqs = {}
-    for sid, gspec, ver in todo:
+    for sid, gspec, ver, _ in todo:
         s, tv = load(con, sid)
         reqs[sid] = (build(s, tv, gspec), ver)
     print(f"judge: {len(reqs)} samples, model {o['model']}, effort {o['effort']}, {'batch' if batch else 'live'}",
@@ -140,7 +158,7 @@ def run(con, todo, o, batch, insert, load):
             for sid, (req, _) in reqs.items()])
         print(f"batch {b.id} submitted; polling every 60 s (safe to Ctrl-C and rerun `evalkit grade --judge --batch "
               f"--batch-id {b.id}` later)", flush=True)
-        total = collect_batch(con, client, b.id, reqs, o, insert)
+        total = collect_batch(con, client, b.id, reqs, o, record)
     else:
         def one(sid):
             req, ver = reqs[sid]
@@ -156,13 +174,13 @@ def run(con, todo, o, batch, insert, load):
                     print(f"judge error: {type(e).__name__}: {e}", flush=True)
                     continue
                 score, passed, details, extra = _parse(msg, o, False)
-                insert(con, sid, "judge", ver, score, passed, details, **extra)
+                record(con, sid, ver, score, passed, details, extra)
                 total += extra["cost_usd"]
                 print(f"  sample {sid}: score={score} passed={passed} (${extra['cost_usd']:.4f})", flush=True)
     print(f"judge cost: ${total:.4f}")
 
 
-def collect_batch(con, client, batch_id, reqs, o, insert) -> float:
+def collect_batch(con, client, batch_id, reqs, o, record) -> float:
     while True:
         b = client.messages.batches.retrieve(batch_id)
         if b.processing_status == "ended":
@@ -179,6 +197,6 @@ def collect_batch(con, client, batch_id, reqs, o, insert) -> float:
             print(f"  sample {sid}: batch result {r.result.type}", flush=True)
             continue
         score, passed, details, extra = _parse(r.result.message, o, True)
-        insert(con, sid, "judge", ver, score, passed, details, **extra)
+        record(con, sid, ver, score, passed, details, extra)
         total += extra["cost_usd"]
     return total

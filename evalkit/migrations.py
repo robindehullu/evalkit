@@ -395,4 +395,29 @@ def migrate_answer_state(con) -> dict:
     return n
 
 
+# ---------- step 7: corrections of grades in their own table ----------
+
+GRADE_OVERRIDE = """CREATE TABLE grade_override (
+  id          INTEGER PRIMARY KEY,
+  grade_id    INTEGER NOT NULL REFERENCES grade(id),   -- the grade it corrects; that row stays as it was
+  score       REAL,                    -- the corrected score, 0..1
+  passed      INTEGER,                 -- the corrected verdict, 0/1 (read for graders that pass by their verdict)
+  details     TEXT,                    -- JSON: the corrected judgement, or the regrade's details; NULL = none given
+  reason      TEXT NOT NULL CHECK (trim(reason) <> ''),
+  made_by     TEXT NOT NULL CHECK (trim(made_by) <> ''),   -- who: a user name, or claude-code:<model>
+  created_at  REAL NOT NULL
+)"""
+
+
+@step(7, "corrections of grades in their own table (grade_override)")
+def _grade_override(con):
+    """Corrections of a grade (evalkit override, judge import --fix, regrade) are rows of grade_override, not grade
+    rows with a +fix or +r version suffix. The grades already corrected that way stay as they are."""
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'grade_override'").fetchone():
+        return {}
+    con.execute(GRADE_OVERRIDE)
+    con.execute("CREATE INDEX ix_grade_override_grade ON grade_override(grade_id)")
+    return {"tables added": 1}
+
+
 LATEST = max(STEPS)
