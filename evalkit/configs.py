@@ -120,7 +120,9 @@ def _known_hashes() -> dict:
     return known
 
 
-def file_sha256(con, path: str) -> dict:
+def file_sha256(con, path: str, store=True) -> dict:
+    """sha256 of a file, from the cache in table file_hash (by path, size and mtime) or ~/llm/models*.txt, else
+    computed. store=False: a computed hash is not cached (a read-only connection: dry runs)."""
     p = Path(path).resolve()
     st = p.stat()
     row = con.execute("SELECT sha256, source FROM file_hash WHERE path=? AND size=? AND mtime=?",
@@ -134,8 +136,9 @@ def file_sha256(con, path: str) -> dict:
         print(f"hashing {p.name} ({st.st_size / 1e9:.1f} GB) ...", flush=True)
         r = subprocess.run(["sha256sum", str(p)], capture_output=True, text=True, check=True)
         h, src = r.stdout.split()[0], "computed"
-    con.execute("INSERT OR REPLACE INTO file_hash VALUES (?,?,?,?,?)", (str(p), st.st_size, st.st_mtime, h, src))
-    con.commit()
+    if store:
+        con.execute("INSERT OR REPLACE INTO file_hash VALUES (?,?,?,?,?)", (str(p), st.st_size, st.st_mtime, h, src))
+        con.commit()
     return {"path": str(path), "size": st.st_size, "sha256": h, "hash_source": src}
 
 
@@ -166,8 +169,21 @@ def _binary_info(binary: str) -> dict:
     return info
 
 
-def resolve(con, cfg: dict) -> dict:
-    """Expand paths and add everything that identifies the config: file hashes, server build, argv."""
+def identity_files(ep: dict) -> list[str]:
+    """The files whose hashes are part of a config's identity (resolve: spec["files"]), for an expanded endpoint:
+    a llama-server's model (every shard of a split GGUF) and the .gguf files in its args (--mmproj, a draft model);
+    a command endpoint's hash_files."""
+    if ep.get("type") == "llama-server":
+        return [str(f) for f in _split_siblings(Path(ep["model"]))] + [str(a) for a in ep.get("args", [])
+                                                                       if str(a).endswith(".gguf")]
+    if ep.get("type") == "command":
+        return sorted({str(f) for pat in ep.get("hash_files", []) for f in Path("/").glob(str(pat).lstrip("/"))})
+    return []
+
+
+def resolve(con, cfg: dict, store=True) -> dict:
+    """Expand paths and add everything that identifies the config: file hashes, server build, argv. store=False:
+    file hashes computed now are not cached (a read-only connection)."""
     cfg = expand(cfg)
     ep = cfg["endpoint"]
     spec = {"name": cfg["name"], "endpoint": ep, "sampling": cfg.get("sampling", {}),
@@ -176,15 +192,13 @@ def resolve(con, cfg: dict) -> dict:
         spec["structured_output"] = bool(cfg["structured_output"])
     if ep["type"] == "llama-server":
         model = Path(ep["model"])
-        ggufs = _split_siblings(model) + [Path(a) for a in ep.get("args", []) if str(a).endswith(".gguf")]
-        spec["files"] = [file_sha256(con, str(f)) for f in ggufs]
+        spec["files"] = [file_sha256(con, f, store) for f in identity_files(ep)]
         spec["server"] = _binary_info(ep["binary"])
         spec["argv"] = [ep["binary"], "-m", str(model), *map(str, ep.get("args", [])),
                         "--host", "127.0.0.1", "--port", str(ep.get("port", 5910))]
     elif ep["type"] == "command":
         # Any OpenAI-compatible server that evalkit starts itself (e.g. a transformers wrapper).
-        files = sorted({str(f) for pat in ep.get("hash_files", []) for f in Path("/").glob(str(pat).lstrip("/"))})
-        spec["files"] = [file_sha256(con, f) for f in files]
+        spec["files"] = [file_sha256(con, f, store) for f in identity_files(ep)]
         spec["argv"] = [*map(str, ep["command"]), "--host", "127.0.0.1", "--port", str(ep.get("port", 5910))]
     return spec
 

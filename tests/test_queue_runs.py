@@ -1,7 +1,7 @@
 """The queue worker with real `evalkit run` processes: pausing and resuming a run, one model server per group of items,
 and the hold between the suites of a collection.
 
-Everything runs in a throwaway evalkit root (its own empty database, queue and logs; tasks are linked from the repo)
+Everything runs in a throwaway evalkit root (its own new database, queue and logs; tasks are linked from the repo)
 and against stub servers from tests/fake_server.py on free ports, so no GPU and no live database. Each test takes
 several seconds to a minute; leave them out with `-m "not slow"`."""
 import sqlite3
@@ -14,7 +14,7 @@ import pytest
 import yaml
 
 from conftest import free_port, listening, write_yaml
-from evalkit import runner
+from evalkit import migrations, runner
 import fake_server
 
 pytestmark = pytest.mark.slow
@@ -49,6 +49,7 @@ def run_root(queue_worker, monkeypatch, tmp_path):
     wrapper.write_text(WRAPPER)
     wrapper.chmod(0o755)
     monkeypatch.setattr(rq, "EVALKIT", wrapper)
+    migrations.migrated(d / "data" / "evalkit.sqlite").close()   # `evalkit migrate`: runs never create the database
     monkeypatch.setenv("EVALKIT_ROOT", str(d))                       # the worker's `evalkit run` children inherit these
     monkeypatch.setenv("EVALKIT_LLAMA_SWAP", "http://127.0.0.1:9")   # never touch the real llama-swap
     yield queue_worker

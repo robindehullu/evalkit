@@ -3,10 +3,16 @@
 One SQLite file, `data/evalkit.sqlite`. Two layers:
 
 1. **Tables** (normalized, the source of truth). Facts are append-only: an answer or grade is never changed,
-   a correction is a new row. Dimension tables describe things and are refreshed by `evalkit sync` (and at the
-   start of every run) from the repo: `tasks/`, `suites/`, `configs/`, `models.yaml`.
+   a correction is a new row. Dimension tables describe things and are refreshed by `evalkit sync` from the repo:
+   `tasks/`, `suites/`, `configs/`, `models.yaml` (a run that is due a sync refuses to start).
 2. **Views** for querying: a star schema with one wide fact view per grain and one flat view per dimension.
-   Views are recreated on every connect, so they always match the code.
+   `evalkit migrate` and `evalkit sync` store them when the view SQL in the file differs from the code's; every
+   connection also gets the code's views as temporary views, so a reader always sees the views of the code it runs.
+
+The schema has a number, `meta.schema_version`. `evalkit migrate` applies the numbered steps in
+`evalkit/migrations.py`; `db.SCHEMA` is the tables as of schema 5 and does not change, later changes are steps.
+Other `meta` keys: `sync_inputs` (the fingerprint of the repo files the last sync read, per part), and
+`hash_rules_v2`..`v4`, `config_versions` (when the schema 4 rehash and split ran).
 
 ## Star schema (query these)
 
@@ -103,11 +109,11 @@ Exploration studies (`evalkit/explore.py`) have tables of their own, outside the
   in the order they first ran (imported answers are versions too, `imported = 1`). Changing the yaml (args, files,
   server build) makes the next version on its first run; answers and runs point at the version that made them
   (`config_version_id`). Every sync and run start sets `config_version.is_current` = 1 on the version the yaml
-  resolves to now. Until 2026-12-14 (schema 4) each setup was its own `config` row; `db.split_config_versions`
-  converted that, keeping the ids as version ids.
+  resolves to now. Until 2026-12-14 (schema 4) each setup was its own `config` row; `migrations.split_config_versions`
+  (step 4) converted that, keeping the ids as version ids.
 - Answer states: until schema 5 a replaced answer had status `superseded` (the replacing answer named in the text
   of `sample.error`), a set-aside one status `invalid` (its reason in that text), and errors only text.
-  `db.migrate_answer_state` moved them into `superseded_by` + `superseded_note` (the text, kept), `invalid_code` +
+  `migrations.migrate_answer_state` (step 5) moved them into `superseded_by` + `superseded_note` (the text, kept), `invalid_code` +
   `invalid_note` and `error_kind`, in one transaction that writes `schema_version` 5 last. It refuses to start while
   a run has status running (code from before would keep writing the old states); `EVALKIT_MIGRATE_IGNORE_RUNS=<ids>`
   names crashed runs it may leave.

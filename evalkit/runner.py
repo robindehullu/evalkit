@@ -172,6 +172,15 @@ class ServerDown(RuntimeError):
     """Several answers in a row failed with a server error: the run stops (status failed) instead of going on."""
 
 
+class ServerStartError(RuntimeError):
+    """The model server could not be started or made free: it exited, never became healthy, or the GPU stayed
+    held."""
+
+
+class PortBusy(ServerStartError):
+    """Something already listens on the port evalkit would start its server on."""
+
+
 def gpu_processes():
     """(total used MiB, [(pid, type, name, MiB)]) from nvidia-smi, graphics processes included; (None, []) without
     nvidia-smi."""
@@ -227,7 +236,7 @@ def free_llama_swap(url=LLAMA_SWAP, timeout=180) -> list[str]:
     t0 = time.time()
     while running():
         if time.time() - t0 > timeout:
-            raise RuntimeError(f"llama-swap still holds {', '.join(running())} after {timeout}s")
+            raise ServerStartError(f"llama-swap still holds {', '.join(running())} after {timeout}s")
         time.sleep(2)
     time.sleep(3)   # the model's server process exits and the driver frees its memory
     return models
@@ -252,11 +261,11 @@ def ensure_service(unit, url, timeout=60):
     env = {"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}", **os.environ}   # systemctl --user needs it
     r = subprocess.run(["systemctl", "--user", "start", unit], capture_output=True, text=True, timeout=120, env=env)
     if r.returncode:
-        raise RuntimeError(f"could not start {unit}: {(r.stderr or r.stdout).strip()}")
+        raise ServerStartError(f"could not start {unit}: {(r.stderr or r.stdout).strip()}")
     t0 = time.time()
     while not answers():
         if time.time() - t0 > timeout:
-            raise RuntimeError(f"{unit} was started but {url} does not answer after {timeout}s; "
+            raise ServerStartError(f"{unit} was started but {url} does not answer after {timeout}s; "
                                f"see journalctl --user -u {unit}")
         time.sleep(1)
 
@@ -363,7 +372,7 @@ class Server:
         try:
             while True:
                 if self.proc.poll() is not None:
-                    raise RuntimeError(f"server exited with {self.proc.returncode}; see {self.log}")
+                    raise ServerStartError(f"server exited with {self.proc.returncode}; see {self.log}")
                 try:
                     with urllib.request.urlopen(self.base + "/health", timeout=5) as f:
                         if json.loads(f.read()).get("status") == "ok":
@@ -371,7 +380,7 @@ class Server:
                 except (urllib.error.URLError, OSError, ValueError):
                     pass
                 if time.time() - t0 > self.ep.get("load_timeout", 1200):
-                    raise RuntimeError("server did not become healthy in time")
+                    raise ServerStartError("server did not become healthy in time")
                 time.sleep(2)
         except BaseException:
             # interrupted (Ctrl-C, queue pause) or failed while loading: __exit__ does not run for a failed
@@ -387,7 +396,7 @@ class Server:
             urllib.request.urlopen(self.base + "/health", timeout=2)
         except (urllib.error.URLError, OSError):
             return
-        raise RuntimeError(f"something already listens on {self.base}; stop it or change endpoint.port")
+        raise PortBusy(f"something already listens on {self.base}; stop it or change endpoint.port")
 
     def __exit__(self, exc_type, *a):
         if self.pid is None:
@@ -435,24 +444,47 @@ def build_request(tv, spec, params, rep=1, root=None) -> dict:
 
 def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=False, notes=None,
         auto_grade=True, collection=None, keep=False):
-    from . import catalog
-    current = tasks.sync(con, root)
-    catalog.sync_all(con, root, current)
-    structured.mark(con, root, quiet=True)   # which answers are out of date now that answer formats are enforced
-    all_tasks = tasks.discover(root)
-    suite = suites.resolve(suite_name, suites.load_all(root), all_tasks)
+    """Run one plain suite on one config: ask what is still to run (the to_run view), store and grade the answers.
+    Refuses to start while a sync is due (sync.SyncDue): the database must know the repo's tasks, suites and configs.
+
+    dry_run: show what would run and stop. It writes nothing (a read-only connection will do): a config version or
+    suite version the database does not hold yet is looked up, not stored, and a due sync is reported, not
+    refused; the numbers are then as of the last sync."""
+    from . import catalog, sync
+    due = sync.due(con, root)
+    if due and not dry_run:
+        raise sync.SyncDue(due)
+    if due:
+        print(f"note: a sync is due ({', '.join(due)} changed): the numbers below are as of the last sync", flush=True)
+    suite = suites.resolve(suite_name, suites.load_all(root), tasks.index(root))
     cfgs = configs.load_all(root)
     if config_name not in cfgs:
         raise KeyError(f"unknown config {config_name}; known: {', '.join(cfgs)}")
-    spec = configs.resolve(con, cfgs[config_name])
-    config_version_id = db.upsert_config_version(con, config_name, spec)
-    version = con.execute("SELECT version FROM config_version WHERE id=?", (config_version_id,)).fetchone()[0]
-    catalog.set_config_info(con, config_version_id, cfgs[config_name].get("info") or {}, spec,
-                            configs.load_models(root))
+    current = tasks.current_versions(con)
+    unknown = [t for t in suite["task_ids"] if t not in current]
+    if unknown:   # only when a sync is due (a dry run): these tasks have no version in the database yet
+        print(f"suite {suite_name}: {', '.join(unknown)} not in the database yet: `evalkit sync`, then try again",
+              flush=True)
+        return None
+    spec = configs.resolve(con, cfgs[config_name], store=not dry_run)
     reps = reps or suite["reps"]
-    # the exact question versions, reps and params this run asks (another --reps is another suite version)
-    suite_version_id = catalog.suite_version_id(con, {**suite, "reps": reps}, [current[t] for t in suite["task_ids"]])
-    con.commit()
+    tv_ids = [current[t] for t in suite["task_ids"]]
+    if dry_run:
+        row = con.execute("SELECT id, version FROM config_version WHERE hash=?", (db.config_hash(spec),)).fetchone()
+        config_version_id, version = (row["id"], row["version"]) if row else (None, None)
+        suite_version_id = catalog.suite_version_preview(con, {**suite, "reps": reps}, tv_ids)
+    else:
+        config_version_id = db.upsert_config_version(con, config_name, spec)
+        version = con.execute("SELECT version FROM config_version WHERE id=?", (config_version_id,)).fetchone()[0]
+        if db.set_current(con, config_name, db.config_hash(spec)):
+            print(f"note: config {config_name} resolves to v{version}, not the version the last sync found (a"
+                  " server build or file the sync does not watch changed): its older answers are out of date now",
+                  flush=True)
+        catalog.set_config_info(con, config_version_id, cfgs[config_name].get("info") or {}, spec,
+                                configs.load_models(root))
+        # the exact question versions, reps and params this run asks (another --reps is another suite version)
+        suite_version_id = catalog.suite_version_id(con, {**suite, "reps": reps}, tv_ids)
+        con.commit()
     params, ph = suite["params"], suite["params_hash"]
 
     # questions this config cannot take (no vision, prompt larger than its context) are not asked: n/a everywhere
@@ -462,15 +494,21 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
         (config_name, *suite["task_ids"])).fetchall())
     asked = [t for t in suite["task_ids"] if t not in skipped]
     # all tasks of rep 1 first, so a partial run still covers every task once
-    todo = con.execute("SELECT rep, task_id, task_version_id, outdated_format FROM to_run"
-                       " WHERE suite_version_id = ? AND config = ? ORDER BY rep, task_id",
-                       (suite_version_id, config_name)).fetchall()
+    if config_version_id is None:   # a dry run of a version not stored yet: none of its answers exist
+        todo = con.execute("SELECT rep, task_id, task_version_id, 0 AS outdated_format FROM suite_version_slot"
+                           f" WHERE suite_version_id = ? AND task_id IN ({','.join('?' * len(asked))})"
+                           " ORDER BY rep, task_id", (suite_version_id, *asked)).fetchall()
+    else:
+        todo = con.execute("SELECT rep, task_id, task_version_id, outdated_format FROM to_run"
+                           " WHERE suite_version_id = ? AND config = ? ORDER BY rep, task_id",
+                           (suite_version_id, config_name)).fetchall()
     total = len(asked) * reps
     n_old = sum(1 for t in todo if t["outdated_format"])
     print(f"suite {suite_name}: {len(asked)} tasks x {reps} reps = {total} samples; "
           f"{total - len(todo)} reused, {len(todo)} to run"
           f"{f' ({n_old} out of date: rerun with enforced answer format)' if n_old else ''};"
-          f" config {config_name} v{version} (version id {config_version_id})", flush=True)
+          + (f" config {config_name} v{version} (version id {config_version_id})" if config_version_id else
+             f" config {config_name}: a new version, stored when it runs"), flush=True)
     for t, why in sorted(skipped.items()):
         print(f"  not asked: {t} ({why})", flush=True)
     if dry_run or not todo:
@@ -546,8 +584,7 @@ def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=No
     sampler.start()
     t0 = time.time()
     row = dict(run_id=run_id, task_version_id=tv["id"], config_version_id=config_version_id, params_hash=ph,
-               params=db.jdump(params), rep=rep, request=db.jdump(body), started_at=t0,
-               structured="enforced" if "grammar" in body else None)
+               params=db.jdump(params), rep=rep, request=db.jdump(body), started_at=t0)
     try:
         r = srv.chat(body, timeout=json.loads(tv["spec"]).get("limits", {}).get("timeout_s", 3600))
         try:
@@ -567,7 +604,7 @@ def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=No
         row.update(status="error", error_kind=e.kind, error_detail=str(e))
     finally:
         sampler.stop()
-    row.update(wall_s=round(time.time() - t0, 2), **sampler.columns())
+    row.update(wall_s=round(time.time() - t0, 2), structured=structured.state(root, spec, tv, row), **sampler.columns())
     return structured.insert_replacing(con, row)
 
 
@@ -581,13 +618,12 @@ def _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep,
                started_at=t0)
     try:
         req, rec, failure = harness.run(root, srv, spec, json.loads(tv["spec"]), params, rep)
-        row.update(harness_row(rec, failure), request=db.jdump(req),
-                   structured="enforced" if (req.get("request_extra") or {}).get("grammar") else None)
+        row.update(harness_row(rec, failure), request=db.jdump(req))
     except AnswerError as e:   # a request of the harness failed and the harness did not catch it
         row.update(status="error", error_kind=e.kind, error_detail=str(e))
     finally:
         sampler.stop()
-    row.update(wall_s=round(time.time() - t0, 2), **sampler.columns())
+    row.update(wall_s=round(time.time() - t0, 2), structured=structured.state(root, spec, tv, row), **sampler.columns())
     return structured.insert_replacing(con, row)
 
 

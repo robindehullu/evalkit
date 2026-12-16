@@ -1,16 +1,18 @@
-"""evalkit command line. Run from the repo root (or set EVALKIT_ROOT)."""
+"""evalkit command line. Run from the repo root (or set EVALKIT_ROOT).
+
+Each command opens the database the way it needs it: commands that only read open it read-only and change nothing;
+no command migrates or syncs as a side effect (`evalkit migrate`, `evalkit sync`)."""
 import argparse
 import json
 import os
 import sys
 from pathlib import Path
 
-from . import configs, db, graders, report, runner, suites, tasks, views
+from . import configs, db, graders, migrations, paths, report, runner, suites, sync, tasks, views
 
 
-def root() -> Path:
-    r = Path(os.environ.get("EVALKIT_ROOT", Path(__file__).resolve().parent.parent))
-    return r
+root = paths.root
+db_path = paths.db_path
 
 
 def datasette_argv(db_path: Path, port: int) -> list[str]:
@@ -21,13 +23,14 @@ def datasette_argv(db_path: Path, port: int) -> list[str]:
             "--setting", "max_returned_rows", "5000"]
 
 
-def con_():
-    return db.connect(root() / "data" / "evalkit.sqlite")
+def con_(write=False):
+    """The database, read-only unless write (db.connect)."""
+    return db.connect(db_path(), readonly=not write)
 
 
 def suite_samples(con, suite_name, config=None):
     r = root()
-    ps = suites.parts(suite_name, suites.load_all(r), tasks.discover(r))
+    ps = suites.parts(suite_name, suites.load_all(r), tasks.index(r))
     return list(dict.fromkeys(x["id"] for p in ps for x in report.samples_for(con, p, [config] if config else None)))
 
 
@@ -49,13 +52,19 @@ def _queue_on_hold(path):
 def main(argv=None):
     p = argparse.ArgumentParser(prog="evalkit")
     sp = p.add_subparsers(dest="cmd", required=True)
-    sp.add_parser("sync", help="register new task versions")
+    mg = sp.add_parser("migrate", help="bring the database to the schema this code needs (numbered migrations)")
+    mg.add_argument("--status", action="store_true", help="show the schema version and the pending steps; change nothing")
+    sy = sp.add_parser("sync", help="register new task versions, fill suites, configs and models from the repo (when due)")
+    sy.add_argument("--force", action="store_true", help="sync even when nothing changed since the last sync")
     sp.add_parser("lint", help="check task, suite and config names against NAMING.md")
     ls = sp.add_parser("list"); ls.add_argument("what", choices=["tasks", "suites", "configs", "runs"])
     ls.add_argument("-s", "--suite")
     r = sp.add_parser("run"); r.add_argument("-s", "--suite", required=True); r.add_argument("-c", "--config", required=True)
     r.add_argument("--reps", type=int); r.add_argument("--dry-run", action="store_true"); r.add_argument("--notes")
     r.add_argument("--no-grade", action="store_true")
+    r.add_argument("--sync", action="store_true",
+                   help="sync first when a sync is due, before each suite (the queue does this); without it a run"
+                        " refuses to start while a sync is due")
     r.add_argument("--keep-server", action="store_true",
                    help="leave the model server running after a clean run, for a next run with the same server "
                         "command (the queue does this; any other run stops it)")
@@ -95,18 +104,30 @@ def main(argv=None):
     ex.add_argument("--notes")
     ex.add_argument("--quality", action="store_true",
                     help="measure the quality check (next-token distributions) for candidates of a run that lack it")
-    sp.add_parser("structured", help="answer-format enforcement: state of every answer, stale answers and rerun cost")
+    sp.add_parser("structured", help="answer-format enforcement: state of every answer, stale answers and rerun cost"
+                  " (read-only; `evalkit sync` refreshes the states)")
     ui = sp.add_parser("ui", help="browse the database with Datasette (read-only) on 127.0.0.1")
     ui.add_argument("--port", type=int, default=8001)
     a = p.parse_args(argv)
-    con = con_()
-    R = root()
+    try:
+        command(a)
+    except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns) as e:
+        sys.exit(f"evalkit {a.cmd}: {e}")
 
-    if a.cmd == "sync":
-        from . import catalog
-        cur = tasks.sync(con, R)
-        catalog.sync_all(con, R, cur)
-        print(f"{len(cur)} tasks current; models, suites, categories and config info synced")
+
+def command(a):
+    R = root()
+    if a.cmd == "migrate":
+        if a.status:
+            st = migrations.status(db_path())
+            print(f"schema {st['version']}, this code: {st['latest']}; pending: "
+                  + (", ".join(f"{v} ({t})" if v else t for v, t in st["pending"]) or "nothing"))
+            return
+        con = db.open_raw(db_path())
+        done = migrations.migrate(con)
+        print(f"schema {db.schema_version(con)}" + ("" if done else ": nothing to migrate"))
+    elif a.cmd == "sync":
+        sync.run(con_(write=True), R, force=a.force)
     elif a.cmd == "lint":
         from . import lint
         errs = lint.check(R)
@@ -114,7 +135,7 @@ def main(argv=None):
         sys.exit(1 if errs else 0)
     elif a.cmd == "list":
         if a.what == "tasks":
-            ts = tasks.discover(R)
+            ts = tasks.index(R)
             if a.suite:
                 ids = {t for p in suites.parts(a.suite, suites.load_all(R), ts) for t in p["task_ids"]}
                 ts = [t for t in ts if t["task_id"] in ids]
@@ -123,7 +144,7 @@ def main(argv=None):
                 gr = "+".join(x["type"] for x in (gr if isinstance(gr, list) else [gr]))
                 print(f"{t['task_id']:28} {t['difficulty'] or '':7} {gr:16} {','.join(t['labels'])}")
         elif a.what == "suites":
-            ts = tasks.discover(R)
+            ts = tasks.index(R)
             defs = suites.load_all(R)
             for name, s in sorted(defs.items(), key=lambda x: (suites.is_collection(x[0], defs), x[0])):
                 if suites.is_collection(name, defs):
@@ -140,16 +161,16 @@ def main(argv=None):
                                   key=lambda kv: (kv[1]["status"] == "archived", (kv[1].get("info") or {}).get("model") or "", kv[0])):
                 print(f"{configs.display_name(c, models):40} {c['status']:9} {name}")
         else:
+            con = con_()
             for x in con.execute("SELECT r.id, r.suite, r.collection, c.name, r.status, datetime(r.started_at,'unixepoch','localtime') t,"
                                  " (SELECT COUNT(*) FROM sample WHERE run_id=r.id) n FROM run r JOIN config_version cv ON cv.id=r.config_version_id JOIN config c ON c.id=cv.config_id"
                                  " ORDER BY r.id DESC LIMIT 30"):
                 print(f"{x['id']:4} {x['t']} {x['suite'] + (' (' + x['collection'] + ')' if x['collection'] else ''):30} {x['name']:24} {x['status']:11} {x['n']} samples")
     elif a.cmd == "structured":
-        from . import catalog, structured
-        cur = tasks.sync(con, R)
-        catalog.sync_all(con, R, cur)
-        structured.status(con, R)
+        from . import structured
+        structured.status(con_(), R)
     elif a.cmd == "run":
+        con = con_(write=not a.dry_run)
         defs = suites.load_all(R)
         coll = a.suite if suites.is_collection(a.suite, defs) else None
         ms = suites.members(a.suite, defs)   # a plain suite is its own only member
@@ -163,6 +184,8 @@ def main(argv=None):
                     sys.exit(HELD_RC)
                 if coll:
                     print(f"--- collection {coll}: {m}", flush=True)
+                if a.sync and not a.dry_run:
+                    sync.run(con, R)
                 # the members of a collection share one model server: it is loaded once, not once per suite
                 runner.run(con, R, m, a.config, reps=a.reps, dry_run=a.dry_run, notes=a.notes,
                            auto_grade=not a.no_grade, collection=coll, keep=a.keep_server or i < len(ms) - 1)
@@ -173,8 +196,9 @@ def main(argv=None):
             if not a.keep_server and not a.dry_run:
                 runner.stop_kept(R / "data")
         if not a.dry_run:
-            report.report(con, suites.parts(a.suite, defs, tasks.discover(R)), [a.config], title=coll)
+            report.report(con, suites.parts(a.suite, defs, tasks.index(R)), [a.config], title=coll)
     elif a.cmd in ("grade", "regrade"):
+        con = con_(write=not (a.cmd == "grade" and a.dry_run))
         ids = suite_samples(con, a.suite, a.config) if a.suite else all_samples(con)
         jo = {"model": a.judge_model, "effort": a.judge_effort, "concurrency": getattr(a, "concurrency", None)}
         if a.cmd == "grade" and a.batch_id:
@@ -194,6 +218,7 @@ def main(argv=None):
             graders.grade_many(con, ids, judge=a.grader == "judge", batch=a.batch, judge_opts=jo, force=True,
                                only=a.grader)
     elif a.cmd == "human":
+        con = con_(write=True)
         ids = suite_samples(con, a.suite) if a.suite else all_samples(con)
         for sid in ids:
             s, tv = graders._load(con, sid)
@@ -212,15 +237,22 @@ def main(argv=None):
             if ans:
                 graders.store_human(con, sid, float(ans), input("note > ").strip() or None)
     elif a.cmd == "report":
+        con = con_()
         defs = suites.load_all(R)
-        report.report(con, suites.parts(a.suite, defs, tasks.discover(R)), a.config, a.by, a.all_versions,
+        report.report(con, suites.parts(a.suite, defs, tasks.index(R)), a.config, a.by, a.all_versions,
                       title=a.suite if suites.is_collection(a.suite, defs) else None)
     elif a.cmd == "ui":
+        con_().close()   # the database is at this code's schema (Datasette opens the file itself)
         print(f"Datasette on http://127.0.0.1:{a.port}  (from another machine: ssh -L {a.port}:127.0.0.1:{a.port} desktop)")
         argv = datasette_argv(R / "data" / "evalkit.sqlite", a.port)
         os.execv(argv[0], argv)
     elif a.cmd == "judge":
         from .graders import cc_judge as CC
+        if a.action == "preview":
+            if not a.batch:
+                sys.exit("judge preview needs the batch folder")
+            CC.preview(Path(a.batch)); return
+        con = con_(write=a.action == "import")
         ids = suite_samples(con, a.suite, a.config) if a.suite else all_samples(con)
         todo = CC.pending(con, ids, graders._load, graders.specs_of, a.model, R,
                           regrade=a.regrade or a.action == "status")
@@ -242,8 +274,6 @@ def main(argv=None):
         else:
             if not a.batch:
                 sys.exit(f"judge {a.action} needs the batch folder")
-            if a.action == "preview":
-                CC.preview(Path(a.batch)); return
             n, same, errs = CC.import_(con, Path(a.batch), a.model, graders._insert, R, fix=a.fix)
             print(f"imported {n} grades"
                   + (f", {same} {'unchanged left as they are' if a.fix else 'already imported, skipped'}" if same else "")
@@ -254,6 +284,7 @@ def main(argv=None):
             for n, s in explore.load_all(R).items():
                 print(f"{n:28} {' '.join(str(s.get('description', '')).split())[:110]}")
             return
+        con = con_(write=not (a.report or a.dry_run or a.survey))
         if a.report:
             explore.report(con, a.study, a.run, a.json)
             return
@@ -265,6 +296,7 @@ def main(argv=None):
         if not (a.dry_run or a.survey):
             explore.report(con, a.study)
     elif a.cmd == "show":
+        con = con_()
         s, tv = graders._load(con, a.sample_id)
         print(f"task {tv['task_id']} v{tv['version']}  rep {s['rep']}  status {s['status']}  {s['gen_tokens']} tok "
               f"{s['gen_tps']} tok/s")

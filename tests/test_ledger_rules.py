@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 import yaml
 
-from evalkit import catalog, db, runner
+from evalkit import migrations, runner, sync
 from test_ledger_errors import stub
 from test_ledger_fixture import build
 
@@ -14,8 +14,8 @@ from test_ledger_fixture import build
 @pytest.fixture
 def history(tmp_path):
     root, path = build(tmp_path)
-    con = db.connect(path)
-    catalog.sync_all(con, root)
+    con = migrations.migrated(path)
+    sync.run(con, root, log=lambda *a: None)
     yield root, con
     con.close()
 
@@ -72,6 +72,7 @@ def test_a_run_classifies_errors_and_stops_when_the_server_is_down(history):
     replies = {1: (400, {"error": {"type": "exceed_context_size_error", "message": "too long"}})}
     httpd = stub(lambda n: replies.get(n, (500, {"error": {"message": "cannot load the model"}})))
     point_alpha_at(root, httpd.server_port)
+    sync.run(con, root, log=lambda *a: None)   # the yaml changed: what `evalkit run --sync` does first
     try:
         with pytest.raises(runner.ServerDown):
             runner.run(con, root, "extra", "alpha", reps=4, auto_grade=False)
@@ -90,6 +91,7 @@ def test_a_rerun_supersedes_the_answers_it_replaces(history):
     root, con = history
     httpd = stub(lambda n: reply("ANSWER: 4"))
     point_alpha_at(root, httpd.server_port)   # a new version of the config: its answers are run again
+    sync.run(con, root, log=lambda *a: None)
     try:
         runner.run(con, root, "core", "alpha", auto_grade=False)
     finally:

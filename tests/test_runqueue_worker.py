@@ -56,7 +56,7 @@ def test_the_log_shows_the_command_the_item_ran(worker):
     worker.start()
     worker.wait(a["id"], "done")
     log = worker.log(a["id"])
-    assert f"ok a\n$ {rq.EVALKIT} run -s ok -c a --keep-server --reps 3 --notes queue item {a['id']}: hello" in log
+    assert f"ok a\n$ {rq.EVALKIT} run -s ok -c a --keep-server --sync --reps 3 --notes queue item {a['id']}: hello" in log
 
 
 def test_a_study_runs_as_evalkit_explore(worker):

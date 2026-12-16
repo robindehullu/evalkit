@@ -18,7 +18,9 @@ Which configs: on by default for llama.cpp servers (`endpoint.type: llama-server
 llama-swap). Off for `command` endpoints (they may ignore an unknown `grammar` field silently) and for imported
 answers. A config can opt out with `structured_output: false`.
 
-Each answer on a constrained task carries `sample.structured`, refreshed by mark() at the start of every run:
+Each answer on a constrained task carries `sample.structured`: the runner sets it when it stores the answer
+(classify), and mark() refreshes it for every answer when the rules or the answer keys change (part of `evalkit
+sync`). `evalkit structured` shows the states as stored and changes nothing:
   enforced   sent with the current grammar
   conforms   made without the grammar, but already ends exactly as the grammar requires, so the grammar would not have
              changed it: kept as it is
@@ -128,11 +130,23 @@ def classify(config_spec: dict, lines, sample) -> str | None:
     return "stale"
 
 
+def state(root, config_spec: dict, tv, row: dict) -> str | None:
+    """sample.structured of an answer the runner is about to store (row: its sample columns), as mark() sets it. A
+    failed request has no reply to classify: it records whether the request carried the grammar."""
+    request = json.loads(row.get("request") or "{}")
+    if row.get("status") != "ok":
+        return "enforced" if sent_grammar(request) else None
+    lines = shape(tv["prompt"], task_goldens(root, tv))
+    return classify(config_spec, lines, {"request": row.get("request"), "content": row.get("content"),
+                                         "finish_reason": row.get("finish_reason")})
+
+
 def mark(con, root, quiet=False) -> dict:
-    """Refresh sample.structured for every valid answer of a current task version. Returns {config: {state: n}}."""
-    lines_of, out = {}, {}
+    """Refresh sample.structured for every valid answer of a current task version (part of `evalkit sync`). Returns
+    {config: {state: n}}."""
+    lines_of = {}
     rows = con.execute("SELECT s.id, s.request, s.content, s.finish_reason, s.structured, s.task_version_id,"
-                       " a.config, cv.spec AS cspec FROM answer_state a JOIN sample s ON s.id = a.sample_id"
+                       " cv.spec AS cspec FROM answer_state a JOIN sample s ON s.id = a.sample_id"
                        " JOIN config_version cv ON cv.id = s.config_version_id"
                        " WHERE a.valid AND NOT a.outdated_task").fetchall()
     for s in rows:
@@ -142,14 +156,26 @@ def mark(con, root, quiet=False) -> dict:
         state = classify(json.loads(s["cspec"]), lines_of[s["task_version_id"]], s)
         if state != s["structured"]:
             con.execute("UPDATE sample SET structured=? WHERE id=?", (state, s["id"]))
-        if state:
-            c = out.setdefault(s["config"], {})
-            c[state] = c.get(state, 0) + 1
     con.commit()
+    out = counts(con)
     if not quiet:
-        for cfg, c in sorted(out.items()):
-            print(f"{cfg:48} " + "  ".join(f"{k} {c[k]}" for k in (*KEEP, "stale") if c.get(k)))
+        show(out)
     return out
+
+
+def counts(con) -> dict:
+    """{config: {state: n}} of the valid answers of current task versions, as stored. Reads only."""
+    out = {}
+    for r in con.execute("SELECT a.config, a.structured, COUNT(*) AS n FROM answer_state a"
+                         " WHERE a.valid AND NOT a.outdated_task AND a.structured IS NOT NULL"
+                         " GROUP BY a.config, a.structured"):
+        out.setdefault(r["config"], {})[r["structured"]] = r["n"]
+    return out
+
+
+def show(out: dict):
+    for cfg, c in sorted(out.items()):
+        print(f"{cfg:48} " + "  ".join(f"{k} {c[k]}" for k in (*KEEP, "stale") if c.get(k)))
 
 
 def stale_sample(con, tv_id, config_version_id, params_hash, rep):
@@ -189,9 +215,15 @@ def insert_replacing(con, row: dict) -> int:
 
 
 def status(con, root):
-    """`evalkit structured`: refresh the states, show them per config and what a rerun of the stale answers costs."""
+    """`evalkit structured`: the states per config as stored, and what a rerun of the stale answers costs. Reads only;
+    `evalkit sync` refreshes the states."""
+    from . import sync
+    due = sync.due(con, root)
+    if due:
+        print(f"note: a sync is due ({', '.join(due)} changed): these are the states as of the last sync;"
+              " `evalkit sync` refreshes them\n")
     print("answers on tasks with answer lines, by state (see evalkit/structured.py):")
-    mark(con, root)
+    show(counts(con))
     rows = con.execute("SELECT a.config, a.task_id, a.rep, s.wall_s, s.gen_tokens FROM answer_state a"
                        " JOIN sample s ON s.id = a.sample_id WHERE a.valid AND a.outdated_format"
                        " ORDER BY a.config, a.task_id, a.rep").fetchall()

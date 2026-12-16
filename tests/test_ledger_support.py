@@ -5,7 +5,7 @@ import sqlite3
 
 import yaml
 
-from evalkit import catalog, configs, db, estimate, views
+from evalkit import catalog, configs, estimate, migrations, sync, views
 from test_ledger_fixture import build
 
 
@@ -26,10 +26,10 @@ def numbers(con, config):
 
 def test_right_after_the_migration(tmp_path):
     root, path = build(tmp_path)
-    db.connect(path).close()   # migrates; nothing has synced config_support
+    migrations.migrated(path).close()   # migrates; nothing has synced config_support
     synced = tmp_path / "synced.sqlite"
     shutil.copy(path, synced)
-    con = db.connect(synced)   # the same database with only config_support filled, as sync fills it
+    con = migrations.migrated(synced)   # the same database with only config_support filled, as sync fills it
     models = configs.load_models(root)
     for name, c in configs.load_all(root).items():
         catalog.set_config_support(con, name, c, models)
@@ -47,8 +47,8 @@ def test_right_after_the_migration(tmp_path):
 
 def test_a_yaml_added_or_edited_after_the_last_sync(tmp_path):
     root, path = build(tmp_path)
-    con = db.connect(path)
-    catalog.sync_all(con, root)
+    con = migrations.migrated(path)
+    sync.run(con, root, log=lambda *a: None)
     con.close()
     before = numbers(reader(path, root), "alpha")
     assert ("alpha", "long_context.doc") in before[2]

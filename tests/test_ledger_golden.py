@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from evalkit import catalog, db, report, runner, suites, support, tasks
+from evalkit import migrations, report, runner, suites, support, sync, tasks
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_ledger_fixture as F  # noqa: E402
@@ -27,8 +27,8 @@ DASHBOARD = Path(__file__).resolve().parents[1] / "dashboard"
 @pytest.fixture
 def history(tmp_path):
     root, path = F.build(tmp_path)
-    con = db.connect(path)
-    catalog.sync_all(con, root)
+    con = migrations.migrated(path)
+    sync.run(con, root, log=lambda *a: None)
     yield root, path, con
     con.close()
 

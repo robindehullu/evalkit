@@ -3,7 +3,7 @@ NAMING.md, and that every question exists once and is used by a suite."""
 import re
 from pathlib import Path
 
-from . import configs, explore, explore_plan, specs, suites, tasks
+from . import configs, explore, specs, suites, tasks
 
 CATEGORIES = {"math", "reasoning", "coding", "instructions", "honesty", "vision", "writing", "knowledge", "agent",
               "hard_coding", "long_context"}
@@ -15,7 +15,8 @@ HISTORY = re.compile(r"(^|[-_.])(round\d*|r\d+|legacy|new|old|final|tmp|test\d+|
 
 def check(root: Path) -> list[str]:
     errs = []
-    all_tasks, defs = tasks.discover(root), suites.load_all(root)
+    # unchecked loads: lint lists every problem below instead of stopping at the first broken file
+    all_tasks, defs = tasks.discover(root, check=False), suites.load_all(root, check=False)
     asked = {}
     for t in all_tasks:
         errs += specs.check_task(t["spec"], f"task {t['task_id']}")
@@ -101,13 +102,9 @@ def _config_and_study_errors(root: Path) -> list[str]:
 def _study_errors(root: Path, cfgs: dict | None) -> list[str]:
     """The option catalogue and every study. `cfgs` is None when a config file is broken: the groups' base configs
     are not checked then."""
-    errs, cat = [], None
-    if (root / "explore" / "options" / "llama-server.yaml").exists():
-        cat = explore_plan.catalogue(root)
-        errs = explore_plan.check_catalogue(cat)
-        cat = None if errs else cat   # studies are checked against the options only when those are sound
-    for name, study in explore.load_all(root).items():
-        errs += explore_plan.check_study(study, cat, cfgs)
+    studies = explore.load_all(root, check=False)
+    errs = explore.spec_errors(root, studies, cfgs)
+    for name in studies:
         if not NAME.match(name) or HISTORY.search(name):
             errs.append(f"study {name}: lowercase words joined by '-', naming the model and the question")
     return errs

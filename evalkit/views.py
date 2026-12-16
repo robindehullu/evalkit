@@ -1,5 +1,7 @@
 """The views: the only definition of which answers count, their grade, n/a, what is still to run, and the numbers
-the report and the dashboard show. Dropped and recreated on every connect, so they follow the code.
+the report and the dashboard show. Every connection evalkit opens (db.connect) gets TEMP copies made from the code
+that runs, so evalkit reads with its own rules whatever the file holds; `evalkit migrate` and `evalkit sync` store
+them in the file too (create_views), for readers outside evalkit (Datasette, sqlite3, the dashboard).
 
 The answer ledger (one row per answer, see SCHEMA.md "What counts"):
   answer_state     the state of every answer: valid, out of date (task, config, answer format), n/a, done
@@ -339,7 +341,7 @@ LEFT JOIN (SELECT DISTINCT config, task_id, params_hash, rep FROM fact_answer WH
 GROUP BY bi.suite, cs.name""",
 }
 
-RETIRED = ("v_sample",)   # views older versions created; dropped on connect
+RETIRED = ("v_sample",)   # views older versions created; create_views drops them
 
 
 def valid_answers(con, sample_ids=None) -> list[int]:
@@ -363,13 +365,30 @@ def with_yaml_support(con, root):
                 " (name TEXT PRIMARY KEY, vision INTEGER NOT NULL, context INTEGER)")
     con.execute("DELETE FROM temp.config_support")
     con.executemany("INSERT INTO temp.config_support VALUES (?, ?, ?)", support.from_yaml(root))
-    for name, sql in VIEWS.items():
-        con.execute(f"CREATE TEMP VIEW IF NOT EXISTS {name} AS {sql}")
+    temp_views(con)
     con.commit()
     return con
 
 
+def temp_views(con):
+    """TEMP copies of every view on this connection only, from the code as it is now. Writes nothing to the file
+    (works on a read-only connection); a name in a temp view resolves to temp objects first."""
+    for name, sql in VIEWS.items():
+        con.execute(f"CREATE TEMP VIEW IF NOT EXISTS {name} AS {sql}")
+
+
+
+
+def stored_current(con) -> bool:
+    """Are the views stored in the file the ones this code makes? Read from the file itself (sqlite_master), so a
+    view that other code rewrote, or a retired view still there, is not current."""
+    have = {r[0]: r[1] for r in con.execute("SELECT name, sql FROM main.sqlite_master WHERE type = 'view'")
+            if r[0] in VIEWS or r[0] in RETIRED}
+    return have == {name: f"CREATE VIEW {name} AS {sql}" for name, sql in VIEWS.items()}
+
+
 def create_views(con):
+    """Store the views in the file (`evalkit migrate`, `evalkit sync`)."""
     for name in (*VIEWS, *RETIRED):
         con.execute(f"DROP VIEW IF EXISTS main.{name}")
     for name, sql in VIEWS.items():

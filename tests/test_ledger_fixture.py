@@ -142,7 +142,7 @@ def write_root(root):
         (root / "configs" / f"{name}.yaml").write_text(yaml.safe_dump(c))
     (root / "suites").mkdir()
     for name, s in SUITES.items():
-        (root / "suites" / f"{name}.yaml").write_text(yaml.safe_dump(s))
+        (root / "suites" / f"{name}.yaml").write_text(yaml.safe_dump({"description": f"suite {name}", **s}))
     for tid, spec in TASKS.items():
         folder = root / "tasks" / tid.replace(".", "/")
         folder.mkdir(parents=True)

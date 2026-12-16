@@ -1,15 +1,16 @@
 """Dimension tables (model, developer, category, task, task_label, suite, suite_version, suite_version_task,
-config_version_info), filled from the repo by `evalkit sync` and at the start of every run. See SCHEMA.md.
+config_version_info), filled from the repo by `evalkit sync` (evalkit/sync.py). See SCHEMA.md.
 
 They describe things; the facts (sample, grade, run) stay in their own append-only tables.
 """
 import json
+import subprocess
 import time
 from pathlib import Path
 
 import yaml
 
-from . import configs, suites, support, tasks
+from . import configs, db, suites, support, tasks
 from .db import config_hash, jdump, sha
 
 CATEGORY_TEXT = {
@@ -93,7 +94,7 @@ def set_config_support(con, name: str, cfg: dict, models: dict):
                 " vision=excluded.vision, context=excluded.context", (name, int(sup["vision"]), sup["context"]))
 
 
-def sync_configs(con, root: Path):
+def sync_configs(con, root: Path, log=print):
     """For every config yaml: what it can take (config_support), which of its versions is current, and
     config_version_info for each version (a config and its versions get their rows when they first run).
 
@@ -105,15 +106,14 @@ def sync_configs(con, root: Path):
     con.execute(f"DELETE FROM main.config_support WHERE name NOT IN ({','.join('?' * len(yamls))})", list(yamls))
     for name, c in yamls.items():
         set_config_support(con, name, c, models)
-        # which version is current: the one the yaml resolves to now. Answers of older versions are out of date
-        # (fact_answer.outdated_config); a version that has not run yet has no row, so then every older row is 0.
         try:
             h = config_hash(configs.resolve(con, c))
-        except Exception:   # model file or server binary missing: leave the versions as they were
+        # a file is missing or unreadable, or the server binary fails or hangs on --version
+        except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
+            log(f"sync: config {name}: {type(e).__name__}: {e}; its versions stay as they were")
             h = None
         if h:
-            con.execute("UPDATE config_version SET is_current = (hash = ?)"
-                        " WHERE config_id = (SELECT id FROM config WHERE name = ?)", (h, name))
+            db.set_current(con, name, h)
         con.execute("UPDATE config SET status=?, status_note=?, label=? WHERE name=?",
                     (c["status"], c.get("preferred") or c.get("archived") or c.get("test"),
                      configs.display_name(c, models), name))
@@ -145,10 +145,14 @@ def sync_tasks(con, root: Path, all_tasks: list[dict]):
                 " json_each(tv.labels) j")
 
 
+def _suite_hash(s: dict, tv_ids: list[int]) -> str:
+    return sha({"suite": s["name"], "task_versions": sorted(tv_ids), "reps": s["reps"], "params": s["params"]})
+
+
 def suite_version_id(con, s: dict, tv_ids: list[int]) -> int:
     """The exact question versions + reps + params of a resolved suite; new row when any of them changes."""
     tv_ids = sorted(tv_ids)
-    h = sha({"suite": s["name"], "task_versions": tv_ids, "reps": s["reps"], "params": s["params"]})
+    h = _suite_hash(s, tv_ids)
     row = con.execute("SELECT id FROM suite_version WHERE hash=?", (h,)).fetchone()
     if row:
         return row["id"]
@@ -158,6 +162,24 @@ def suite_version_id(con, s: dict, tv_ids: list[int]) -> int:
                                                     s["params_hash"], len(tv_ids), time.time())).lastrowid
     con.executemany("INSERT INTO suite_version_task(suite_version_id, task_version_id) VALUES (?,?)",
                     [(sid, t) for t in tv_ids])
+    return sid
+
+
+def suite_version_preview(con, s: dict, tv_ids: list[int]) -> int:
+    """The suite version a run would use (suite_version_id) without writing to the database, for a dry run: the
+    stored one, or else one that exists on this connection only, in TEMP copies of suite_version and
+    suite_version_task (the views on a connection read temp objects first), made once per connection."""
+    row = con.execute("SELECT id FROM suite_version WHERE hash=?", (_suite_hash(s, tv_ids),)).fetchone()
+    if row:
+        return row["id"]
+    con.execute("CREATE TEMP TABLE IF NOT EXISTS suite_version AS SELECT * FROM main.suite_version")
+    con.execute("CREATE TEMP TABLE IF NOT EXISTS suite_version_task AS SELECT * FROM main.suite_version_task")
+    sid = con.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM temp.suite_version").fetchone()[0]
+    con.execute("INSERT INTO temp.suite_version(id, suite, version, hash, reps, params, params_hash, n_tasks,"
+                " created_at) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)",
+                (sid, s["name"], _suite_hash(s, tv_ids), s["reps"], jdump(s["params"]), s["params_hash"], len(tv_ids),
+                 time.time()))
+    con.executemany("INSERT INTO temp.suite_version_task VALUES (?, ?)", [(sid, t) for t in sorted(tv_ids)])
     return sid
 
 
@@ -181,11 +203,13 @@ def sync_suites(con, root: Path, all_tasks: list[dict], current: dict):
                     (name, d.get("description"), d.get("aka"), svid))
 
 
-def sync_all(con, root: Path, current: dict | None = None):
-    current = current or tasks.sync(con, root)
-    all_tasks = tasks.discover(root)
+def sync_all(con, root: Path, current: dict | None = None, all_tasks: list[dict] | None = None, log=print):
+    """Every dimension table. current: tasks.sync's result; all_tasks: tasks.discover(root) (both made when not
+    given). Part of `evalkit sync` (sync.run), which also stores what it synced."""
+    all_tasks = all_tasks if all_tasks is not None else tasks.discover(root)
+    current = current or tasks.sync(con, root, all_tasks)
     sync_models(con, root)
     sync_tasks(con, root, all_tasks)
     sync_suites(con, root, all_tasks, current)
-    sync_configs(con, root)
+    sync_configs(con, root, log)
     con.commit()

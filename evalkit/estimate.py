@@ -18,17 +18,15 @@ existed before each run started and prints estimate vs actual."""
 from __future__ import annotations
 
 import math
-import sqlite3
 import time
 from collections import defaultdict
-from pathlib import Path
 from statistics import mean, median
 
-from . import views
+from . import db, paths, views
 
 
-ROOT = Path(__file__).resolve().parents[1]
-DB = ROOT / "data" / "evalkit.sqlite"
+ROOT = paths.root()
+DB = paths.db_path()
 TTL = 20   # seconds the task list and the answer history are cached (the dashboard asks every 5 s)
 
 # every valid answer with a time (the views own which answers are valid)
@@ -39,10 +37,9 @@ HIST = """SELECT a.run_id, a.task_id, a.params_hash, a.config, s.started_at, s.w
 
 
 def connect():
-    """The database, read-only, with config_support as the config yamls say now (views.with_yaml_support)."""
-    c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
-    c.row_factory = sqlite3.Row
-    return views.with_yaml_support(c, ROOT)
+    """The database, read-only (db.connect: refuses one behind this code's schema), with config_support as the config
+    yamls say now (views.with_yaml_support)."""
+    return views.with_yaml_support(db.connect(DB, readonly=True), ROOT)
 
 
 class Times:
@@ -135,7 +132,8 @@ def times(con, before=None):
 
 def plan(name, config, *, con=None, busy_since=None, load=True):
     """Answers a run of suite or collection `name` with `config` still has to make, and how long they take. What is
-    still to run comes from the to_run view, for the suites as the database last synced them (every run syncs).
+    still to run comes from the to_run view, for the suites as the database last synced them (sync.due says whether
+the repo changed since).
 
     busy_since: the run is going and its current answer started then (seconds since the epoch); that answer's
     elapsed time is taken off. load: add the model load time (False when the model is already loaded)."""
