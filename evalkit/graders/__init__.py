@@ -1,6 +1,7 @@
 """Grader registry. A task's `grader:` is one spec or a list of specs: {type: exact|numeric|regex|contains|
 python_tests|check|harness_cases|judge|human|none, ...options}. Each grader returns (score 0..1 | None,
-passed bool | None, details dict).
+passed bool | None, details dict). A grader that reads the task's answer key is given it by name (TASK_KEYS):
+`expected` for exact and numeric, `reference` for the judges.
 
 A grade's version is `<grader>@<hash8>`: the hash of the grader's own code (version.code: its function, the helpers
 and constants it reaches) and of its spec, so a fixed grader or an edited spec makes a new version and `evalkit grade`
@@ -38,6 +39,19 @@ PASS_RULE = {**{name: "full_score" for name in REGISTRY},   # every test, patter
              "original_grade": "verdict",  # as the import recorded it
              "human": "half_score"}
 PASS_SQL = {"full_score": "{score} >= 1", "half_score": "{score} >= 0.5", "verdict": "{passed}"}
+# The task.yaml key a grader type is given (by that name) and whether a task it grades must have it: `expected`, what
+# an automatic grader compares an answer against, and `reference`, the prose the judge is shown when the task has one.
+# The other types read neither. specs.check_task holds every task.yaml to this; task_version stores both as JSON.
+TASK_KEYS = {"exact": ("expected", True), "numeric": ("expected", True), "judge": ("reference", False)}
+
+
+def task_inputs(tv, spec_type: str) -> dict:
+    """The keyword arguments a grader type gets from task version tv besides (sample, tv, gspec): {} when it reads no
+    answer key (TASK_KEYS)."""
+    if spec_type not in TASK_KEYS:
+        return {}
+    key = TASK_KEYS[spec_type][0]
+    return {key: None if tv[key] is None else json.loads(tv[key])}
 
 
 def names_of(spec_type: str) -> list[str]:
@@ -123,7 +137,6 @@ def grade_sample(con, sid) -> str | None:
         return None
     s, tv = _load(con, sid)
     out = []
-    golden = json.loads(tv["golden"]) if tv["golden"] else None
     for gspec in specs_of(tv, s):
         t = gspec["type"]
         if KIND.get(t) != "automatic":
@@ -131,7 +144,7 @@ def grade_sample(con, sid) -> str | None:
         ver = version_of(t, gspec)
         if _grade_id(con, sid, t, ver):
             continue
-        score, passed, details = REGISTRY[t](s, tv, gspec, golden)
+        score, passed, details = REGISTRY[t](s, tv, gspec, **task_inputs(tv, t))
         _insert(con, sid, t, ver, score, passed, details)
         out.append(f"{t}:{'?' if score is None else round(score, 2)}")
     return " ".join(out) or None
@@ -288,8 +301,7 @@ def regrade(con, sample_ids, grader, reason, made_by, judge_opts=None) -> tuple[
     else:
         for sid, gspec, ver, _ in todo:
             s, tv = _load(con, sid)
-            record(con, sid, ver, *REGISTRY[grader](s, tv, gspec, json.loads(tv["golden"]) if tv["golden"] else None),
-                   {})
+            record(con, sid, ver, *REGISTRY[grader](s, tv, gspec, **task_inputs(tv, grader)), {})
     return n["new"], n["fixed"], n["same"], n["conflict"]
 
 

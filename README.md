@@ -82,9 +82,14 @@ labels: [math, combinatorics] # the category plus topic words; never a suite nam
 difficulty: easy             # easy | medium | hard
 answer_format: answer_line   # optional: ask for a final "ANSWER: ..." line (never write that line into the prompt)
 prompt: ...                  # or prompt_file: prompt.md
-golden: 42                   # or golden_script: golden.py (prints JSON on its last line)
+expected: 42                 # what exact/numeric compare the answer with (a list: any of them); or
+                             # expected_script: expected.py (prints it as JSON on its last line)
 grader: {type: exact}        # exact | numeric | regex | contains | python_tests | check | judge | human | none, or a list
 ```
+
+The answer key goes with the grader that reads it: `expected` (or `expected_script`) with `exact` and `numeric`,
+which need it; `reference` with `judge`: prose the judge is shown beside the rubric ("A good answer explains ...",
+optional). The other graders read neither, and `evalkit lint` rejects a key no grader of the task reads.
 
 Then list its id under `tasks:` in every suite that should ask it (a suite that needs it with other settings lists
 the same task; never copy it), run `evalkit lint` and `evalkit sync`. A new task version is made when what the

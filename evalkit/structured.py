@@ -68,15 +68,15 @@ def _is_int(v) -> bool:
     return isinstance(v, str) and re.fullmatch(r"-?\d+", v.strip()) is not None
 
 
-def value_kind(golden) -> str:
+def value_kind(expected) -> str:
     """'int' when every accepted answer is an integer, else 'line'."""
-    vals = golden if isinstance(golden, list) else [golden]
+    vals = expected if isinstance(expected, list) else [expected]
     return "int" if vals and all(_is_int(v) for v in vals) else "line"
 
 
-def shape(prompt: str | None, goldens: dict) -> list[tuple[str, str]]:
-    """[(label, kind), ...] of the answer lines a prompt asks for. goldens: {label: accepted answer(s)}."""
-    return [(lab, value_kind(goldens.get(lab))) for lab in answer_labels(prompt)]
+def shape(prompt: str | None, expected: dict) -> list[tuple[str, str]]:
+    """[(label, kind), ...] of the answer lines a prompt asks for. expected: {label: accepted answer(s)}."""
+    return [(lab, value_kind(expected.get(lab))) for lab in answer_labels(prompt)]
 
 
 def grammar(lines: list[tuple[str, str]]) -> str:
@@ -98,18 +98,18 @@ def fields(spec: dict, lines: list[tuple[str, str]]) -> dict:
     return {"grammar": grammar(lines)} if lines and enforces(spec) else {}
 
 
-def task_goldens(root, tv) -> dict:
-    """{label: accepted answer(s)} of a task version: its golden, or the answer key of a harness task."""
+def task_expected(root, tv) -> dict:
+    """{label: accepted answer(s)} of a task version: its `expected`, or the answer key of a harness task."""
     spec = json.loads(tv["spec"])
     if spec.get("harness"):
         from . import harness
         return harness.answer_key(root, spec)
-    golden = json.loads(tv["golden"]) if tv["golden"] else None
-    return {lab: golden for lab in answer_labels(tv["prompt"])}
+    expected = None if tv["expected"] is None else json.loads(tv["expected"])
+    return {lab: expected for lab in answer_labels(tv["prompt"])}
 
 
 def for_task(root, spec: dict, tv) -> dict:
-    return fields(spec, shape(tv["prompt"], task_goldens(root, tv)))
+    return fields(spec, shape(tv["prompt"], task_expected(root, tv)))
 
 
 def sent_grammar(request: dict) -> str | None:
@@ -136,7 +136,7 @@ def state(root, config_spec: dict, tv, row: dict) -> str | None:
     request = json.loads(row.get("request") or "{}")
     if row.get("status") != "ok":
         return "enforced" if sent_grammar(request) else None
-    lines = shape(tv["prompt"], task_goldens(root, tv))
+    lines = shape(tv["prompt"], task_expected(root, tv))
     return classify(config_spec, lines, {"request": row.get("request"), "content": row.get("content"),
                                          "finish_reason": row.get("finish_reason")})
 
@@ -152,7 +152,7 @@ def mark(con, root, quiet=False) -> dict:
     for s in rows:
         if s["task_version_id"] not in lines_of:
             tv = con.execute("SELECT * FROM task_version WHERE id=?", (s["task_version_id"],)).fetchone()
-            lines_of[s["task_version_id"]] = shape(tv["prompt"], task_goldens(root, tv))
+            lines_of[s["task_version_id"]] = shape(tv["prompt"], task_expected(root, tv))
         state = classify(json.loads(s["cspec"]), lines_of[s["task_version_id"]], s)
         if state != s["structured"]:
             con.execute("UPDATE sample SET structured=? WHERE id=?", (state, s["id"]))

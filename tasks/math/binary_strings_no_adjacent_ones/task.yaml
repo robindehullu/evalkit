@@ -4,7 +4,7 @@ labels:
 - math
 answer_format: answer_line
 prompt: 'How many binary strings of length 15 contain exactly five 1s and never have two 1s next to each other?'
-golden: 462
+expected: 462
 grader:
   type: exact
   field: answer

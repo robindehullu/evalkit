@@ -469,4 +469,37 @@ def _grade_override(con):
     return {"tables added": 1}
 
 
+# ---------- step 8: the answer key split into expected and reference ----------
+
+# What a version's golden meant, by the grader types of its spec, as the graders read it at schema 7: exact and numeric
+# compared the answer with it, the judge showed it as the reference. Frozen here: this is the meaning golden had.
+GOLDEN_READ_AS = {"exact": "expected", "numeric": "expected", "judge": "reference"}
+
+
+@step(8, "the answer key split into task_version.expected and task_version.reference")
+def _expected_reference(con) -> dict:
+    """Schema 8: task_version.expected (JSON: what an automatic grader compares an answer against) and
+    task_version.reference (JSON text: the prose the judge is shown), filled from golden by the grader types of each
+    version's spec (GOLDEN_READ_AS); a version whose graders read golden both ways gets it in both. golden stays as it
+    is and is no longer read; versions made from now on leave it NULL. Checked by state: missing columns, versions
+    with a golden that neither column holds yet."""
+    n = {}
+    have = {r[1] for r in con.execute("PRAGMA table_info(task_version)")}
+    for col in ("expected", "reference"):
+        if col not in have:
+            con.execute(f"ALTER TABLE task_version ADD COLUMN {col} TEXT")
+            n["columns added"] = n.get("columns added", 0) + 1
+    rows = con.execute("SELECT id, spec, golden FROM task_version WHERE golden IS NOT NULL AND golden <> 'null'"
+                       " AND expected IS NULL AND reference IS NULL ORDER BY id").fetchall()
+    for r in rows:
+        g = json.loads(r[1]).get("grader")
+        types = {x.get("type") for x in (g if isinstance(g, list) else [g]) if isinstance(x, dict)}
+        for col in sorted({GOLDEN_READ_AS[t] for t in types if t in GOLDEN_READ_AS}):
+            con.execute(f"UPDATE task_version SET {col} = golden WHERE id = ?", (r[0],))
+            n[f"{col} filled"] = n.get(f"{col} filled", 0) + 1
+        if not types & set(GOLDEN_READ_AS):
+            n["golden no grader read"] = n.get("golden no grader read", 0) + 1
+    return n
+
+
 LATEST = max(STEPS)

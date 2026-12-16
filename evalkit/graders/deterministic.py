@@ -3,6 +3,9 @@
 Common options:
   field: answer (default when the task uses answer_format: answer_line) | content
 
+exact and numeric compare the answer with the task's `expected` (graders.TASK_KEYS); regex and contains read only their
+spec.
+
 The options each grader reads are checked when a task is linted (evalkit/specs.py GRADERS), so the functions below
 trust their spec: a spec that would make them fail (`contains` with nothing to look for) is rejected there.
 """
@@ -61,32 +64,33 @@ def _missing(ans):
     return (0.0, False, {"error": "no ANSWER line found"}) if ans is None else None
 
 
-def exact(sample, tv, gspec, golden):
+def exact(sample, tv, gspec, expected):
+    """expected: the accepted answer, or a list of them."""
     ans = answer_of(sample, tv, gspec)
     if (r := _missing(ans)):
         return r
-    accepted = golden if isinstance(golden, list) else [golden]
+    accepted = expected if isinstance(expected, list) else [expected]
     a = norm(ans)
     ok = any(a == norm(g) for g in accepted)
     if not ok:  # 42 == 42.0
         na = to_num(ans)
         ok = na is not None and any(to_num(g) == na for g in accepted if to_num(g) is not None)
-    return float(ok), ok, {"answer": ans, "golden": golden, "format": answer_format(sample)}
+    return float(ok), ok, {"answer": ans, "expected": expected, "format": answer_format(sample)}
 
 
-def numeric(sample, tv, gspec, golden):
+def numeric(sample, tv, gspec, expected):
     ans = answer_of(sample, tv, gspec)
     if (r := _missing(ans)):
         return r
-    a, g = to_num(ans), float(golden)
+    a, g = to_num(ans), float(expected)
     if a is None:
         return 0.0, False, {"answer": ans, "error": "not a number"}
     tol = max(gspec.get("tol_abs", 0), abs(g) * gspec.get("tol_rel", 1e-9))
     ok = abs(a - g) <= tol
-    return float(ok), ok, {"answer": a, "golden": g, "tol": tol}
+    return float(ok), ok, {"answer": a, "expected": g, "tol": tol}
 
 
-def regex(sample, tv, gspec, golden):
+def regex(sample, tv, gspec):
     text = answer_of(sample, tv, gspec) or ""
     pats = gspec["patterns"] if "patterns" in gspec else [gspec["pattern"]]
     hits = [bool(re.search(p, text, re.I | re.S)) for p in pats]
@@ -94,7 +98,7 @@ def regex(sample, tv, gspec, golden):
     return score, all(hits), {"hits": dict(zip(pats, hits))}
 
 
-def contains(sample, tv, gspec, golden):
+def contains(sample, tv, gspec):
     text = (answer_of(sample, tv, gspec) or "").casefold()
     subs = gspec.get("all", []) or gspec.get("any", [])
     hits = [s.casefold() in text for s in subs]

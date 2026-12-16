@@ -1,13 +1,15 @@
 """Task folders -> versioned rows in task_version.
 
-A task is one question: a folder containing task.yaml (and any extra files: golden.py, tests.py, fixtures).
+A task is one question: a folder containing task.yaml (and any extra files: expected.py, tests.py, fixtures).
 Suites list the tasks they run; a task says nothing about the suites it is in.
 
 The version hash covers the prompt as the model receives it and every other file in the folder, so editing a test,
-the golden script or the question creates a new version. How the prompt is written down is not part of it: inline
-or in prompt_file, with the ANSWER line spelled out or asked for by `answer_format: answer_line`. Naming metadata
-(id, title, labels, difficulty, description, aka) is left out too: renaming or relabelling a task keeps its version
-and all its results (see NAMING.md). A task whose folder is deleted is retired: none of its versions is current.
+the expected-answer script or the question creates a new version. How the prompt is written down is not part of it:
+inline or in prompt_file, with the ANSWER line spelled out or asked for by `answer_format: answer_line`. Naming
+metadata (id, title, labels, difficulty, description, aka) is left out too: renaming or relabelling a task keeps its
+version and all its results (see NAMING.md). Nor is the name of the key that holds the answer key: `expected`
+(automatic graders) and `reference` (the judge) hash as the one key `golden` they replaced (HASHED_AS). A task whose
+folder is deleted is retired: none of its versions is current.
 
 Two ways to read the folders: index() reads only each task.yaml (id, title, labels, the spec), for what needs to know
 which tasks exist (suites, lists, reports); discover() reads every file, renders the prompt and hashes it, for
@@ -35,6 +37,11 @@ META = ("id", "title", "labels", "difficulty", "description", "aka")
 
 
 PROMPT_KEYS = ("prompt", "prompt_file", "answer_format")   # replaced by the rendered prompt in the hash
+# The answer key under the name it is hashed by. Until schema 8 one key, `golden`, held both what an automatic grader
+# compares an answer against and the prose the judge is shown; hashing the keys that replaced it under that name keeps
+# every task version. A task with both `expected` and `reference` (no such task had a golden) hashes `reference` as
+# itself.
+HASHED_AS = {"expected": "golden", "expected_script": "golden_script", "reference": "golden"}
 
 
 class TaskError(Exception):
@@ -55,7 +62,11 @@ def render_prompt(spec: dict, read) -> str:
 
 
 def _hashed_spec(spec: dict) -> dict:
-    out = {k: v for k, v in spec.items() if k not in META + PROMPT_KEYS}
+    out = {}
+    for k, v in spec.items():
+        if k in META + PROMPT_KEYS:
+            continue
+        out[k if k == "reference" and "expected" in spec else HASHED_AS.get(k, k)] = v
     if "grader" in out:
         g = out["grader"]
         out["grader"] = [x.get("type") for x in (g if isinstance(g, list) else [g])]
@@ -89,20 +100,25 @@ def _files(folder: Path) -> dict:
     return out
 
 
-def _golden(folder: Path, spec: dict):
-    if "golden" in spec:
-        return spec["golden"]
-    script = spec.get("golden_script")
+def _expected(folder: Path, spec: dict):
+    """What the task's automatic graders compare an answer against: `expected`, or what `expected_script` prints."""
+    if "expected" in spec:
+        return spec["expected"]
+    script = spec.get("expected_script")
     if not script:
         return None
-    # Run in a clean interpreter; the script prints the golden value as JSON on stdout.
+    # Run in a clean interpreter; the script prints the expected answer as JSON on stdout.
     r = subprocess.run([sys.executable, "-I", script], cwd=folder, capture_output=True, text=True, timeout=300)
     if r.returncode != 0:
-        raise TaskError(f"{folder}: golden_script failed: {r.stderr.strip()[-500:]}")
+        raise TaskError(f"{folder}: expected_script failed: {r.stderr.strip()[-500:]}")
     try:
         return json.loads(r.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError) as e:
-        raise TaskError(f"{folder}: golden_script must print JSON on its last line ({e})")
+        raise TaskError(f"{folder}: expected_script must print JSON on its last line ({e})")
+
+
+def _json_or_null(v):
+    return None if v is None else jdump(v)
 
 
 def read_spec(folder: Path, root: Path, check=True) -> dict:
@@ -182,14 +198,15 @@ def sync(con, root: Path, all_tasks: list[dict] | None = None) -> dict:
             con.execute("UPDATE task_version SET path=?, title=?, labels=?, difficulty=?, spec=? WHERE id=?",
                         (t["path"], t["title"], jdump(t["labels"]), t["difficulty"], jdump(t["spec"]), tv_id))
         else:
-            golden = _golden(t["folder"], t["spec"])
             ver = con.execute("SELECT COALESCE(MAX(version),0)+1 FROM task_version WHERE task_id=?",
                               (t["task_id"],)).fetchone()[0]
+            # golden (the answer key of versions from before schema 8) is not written: expected and reference are
             cur = con.execute(
                 "INSERT INTO task_version(task_id, version, hash, path, title, labels, difficulty, spec, prompt,"
-                " system, golden, files, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " system, expected, reference, files, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (t["task_id"], ver, t["hash"], t["path"], t["title"], jdump(t["labels"]), t["difficulty"],
-                 jdump(t["spec"]), t["prompt"], t["system"], jdump(golden), jdump(t["files"]), time.time()))
+                 jdump(t["spec"]), t["prompt"], t["system"], _json_or_null(_expected(t["folder"], t["spec"])),
+                 _json_or_null(t["spec"].get("reference")), jdump(t["files"]), time.time()))
             tv_id = cur.lastrowid
             new.append(f"{t['task_id']} v{ver}")
         con.execute("UPDATE task_version SET is_current = (id = ?) WHERE task_id = ?", (tv_id, t["task_id"]))

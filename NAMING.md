@@ -25,6 +25,9 @@ Every name in evalkit should say what the thing is, so someone who never saw the
 - Labels: the category plus topic words (`combinatorics`, `dutch`), lowercase with `_` between words. Labels
   never name a suite: suites list their tasks.
 - Each question exists once. A suite that needs it, also with other settings, references it; never copy it.
+- The answer key is named for who reads it: `expected` (or `expected_script`), what `exact` and `numeric` compare an
+  answer against, and `reference`, prose the judge is shown. Not `golden`, which meant both until schema 8 and stays
+  only as the database column `task_version.golden`.
 
 ## Suites
 

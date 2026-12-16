@@ -5,7 +5,7 @@ labels:
 answer_format: answer_line
 prompt: 'What is the smallest positive integer n such that n leaves remainder 3 when divided by 7, remainder 4 when
   divided by 11, and remainder 5 when divided by 13?'
-golden: 213
+expected: 213
 grader:
   type: exact
   field: answer

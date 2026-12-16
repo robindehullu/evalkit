@@ -13,7 +13,8 @@ def write_task(root, tid, **spec):
     cat, subj = tid.split(".")
     folder = root / "tasks" / cat / subj
     folder.mkdir(parents=True)
-    (folder / "task.yaml").write_text(yaml.safe_dump({"id": tid, "grader": {"type": "exact"}, **spec}, sort_keys=False))
+    (folder / "task.yaml").write_text(yaml.safe_dump({"id": tid, "grader": {"type": "exact"}, "expected": 1, **spec},
+                                                     sort_keys=False))
     return folder
 
 
@@ -44,7 +45,7 @@ def test_names_labels_and_grader_settings_keep_the_version(tmp_path):
 def test_a_different_question_is_a_new_version(tmp_path):
     a = tasks.load_folder(write_task(tmp_path / "a", "math.q", prompt="How many?"), tmp_path / "a")
     b = tasks.load_folder(write_task(tmp_path / "b", "math.q", prompt="How many, exactly?"), tmp_path / "b")
-    c = tasks.load_folder(write_task(tmp_path / "c", "math.q", prompt="How many?", golden=3), tmp_path / "c")
+    c = tasks.load_folder(write_task(tmp_path / "c", "math.q", prompt="How many?", expected=3), tmp_path / "c")
     assert len({a["hash"], b["hash"], c["hash"]}) == 3
 
 

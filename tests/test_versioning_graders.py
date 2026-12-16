@@ -55,12 +55,12 @@ def helper(text):
     return PATTERN.findall(text)
 
 
-def first(sample, tv, gspec, golden):
+def first(sample, tv, gspec, expected):
     return float(bool(helper(sample))), True, {}
 
 
 # a comment between the graders
-def second(sample, tv, gspec, golden):
+def second(sample, tv, gspec, expected):
     return 0.0, False, {}
 '''
 
@@ -124,7 +124,7 @@ def helper(x):
 TABLE = {"h": helper}
 
 
-def grader(sample, tv, gspec, golden):
+def grader(sample, tv, gspec, expected):
     return TABLE["h"](1), True, {}
 """,
     "a cached helper": """
@@ -136,7 +136,7 @@ def helper(x):
     return x
 
 
-def grader(sample, tv, gspec, golden):
+def grader(sample, tv, gspec, expected):
     return helper(1), True, {}
 """,
     "an object that is not data": """
@@ -145,7 +145,7 @@ import threading
 LOCK = threading.Lock()
 
 
-def grader(sample, tv, gspec, golden):
+def grader(sample, tv, gspec, expected):
     with LOCK:
         return 1.0, True, {}
 """,
@@ -161,7 +161,7 @@ def deco(fn):
 
 
 @deco
-def grader(sample, tv, gspec, golden):
+def grader(sample, tv, gspec, expected):
     return 1.0, True, {}
 """,
 }
@@ -176,7 +176,7 @@ def test_what_cannot_be_followed_is_refused(tmp_path, case):
 
 
 def test_a_helper_given_as_a_default_argument_is_followed(tmp_path):
-    src = "def helper(x):\n    return x\n\n\ndef grader(sample, tv, gspec, golden, h=helper):\n    return h(1), True, {}\n"
+    src = "def helper(x):\n    return x\n\n\ndef grader(sample, tv, gspec, expected, h=helper):\n    return h(1), True, {}\n"
     mod = load(tmp_path, "d.py", src)
     assert [k for k, _ in version.code(mod.grader, package="vmod")] == ["vmod.grader", "vmod.helper"]
     mod2 = load(tmp_path, "e.py", src.replace("return x", "return x + 0"))
@@ -185,7 +185,7 @@ def test_a_helper_given_as_a_default_argument_is_followed(tmp_path):
 
 
 def test_data_constants_are_hashed_by_value(tmp_path):
-    src = "TABLE = {'a': (1, 2.5, None), 'b': frozenset({'y', 'x'})}\n\n\ndef grader(s, tv, g, golden):\n    return TABLE, True, {}\n"
+    src = "TABLE = {'a': (1, 2.5, None), 'b': frozenset({'y', 'x'})}\n\n\ndef grader(s, tv, g, expected):\n    return TABLE, True, {}\n"
     one = version.code(load(tmp_path, "c1.py", src).grader, package="vmod")
     assert one == version.code(load(tmp_path, "c2.py", src).grader, package="vmod")
     assert "0x" not in json.dumps(one)
@@ -277,11 +277,11 @@ def test_what_both_judges_show_changes_both(rules, monkeypatch):
 
 def test_the_claude_code_items_show_what_they_showed_before():
     """item_head is the part of the API prompt before the answer, as the export used to cut it."""
-    tv = {"golden": json.dumps("Paris"), "system": "Be brief.", "prompt": "Capital of France?"}
+    tv = {"reference": json.dumps("Paris"), "system": "Be brief.", "prompt": "Capital of France?"}
     s = {"reasoning": "hmm", "content": "Paris <answer> x"}
-    for spec in (SPEC, {**SPEC, "show_reasoning": True}, {**SPEC, "reference": False}):
-        old = J.build(s, tv, spec)["messages"][0]["content"].split("<answer>")[0].rstrip()
-        assert CC.item_head(s, tv, spec) == old
+    for t, spec in ((tv, SPEC), (tv, {**SPEC, "show_reasoning": True}), ({**tv, "reference": None}, SPEC)):
+        old = J.build(s, t, spec)["messages"][0]["content"].split("<answer>")[0].rstrip()
+        assert CC.item_head(s, t, spec) == old
 
 
 def test_spec_types_and_grader_names():

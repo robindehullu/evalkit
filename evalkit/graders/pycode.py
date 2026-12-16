@@ -102,7 +102,7 @@ def _limits(mem_mb, cpu_s):
     return f
 
 
-def python_tests(sample, tv, gspec, golden):
+def python_tests(sample, tv, gspec):
     blocks = BLOCK.findall(sample["content"] or "")
     if not blocks:
         return 0.0, False, {"error": "no python code block"}
