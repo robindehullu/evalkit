@@ -236,6 +236,21 @@ def test_a_new_judge_grade_ends_the_wait(history):
     assert primary(con, 26) == ("judge_cc", 1.0, 1)   # the judge comes before the regex in the spec
 
 
+def grading(con, sid):
+    return con.execute("SELECT grading FROM fact_answer WHERE sample_id = ?", (sid,)).fetchone()[0]
+
+
+def test_fact_answer_grading_reads_the_judge_names(history):
+    """fact_answer.grading takes a judge_cc grade as a judgement (it used to wait for a grade named `judge` forever),
+    and an old `judge` grade still counts as graded."""
+    _, con = history
+    assert grading(con, 10) == "awaiting_judge"                 # writing.essay: no grade at all
+    add(con, 10, "judge_cc", 0.7, 1, at=10 ** 10)                # its only judge grade is judge_cc
+    assert grading(con, 10) == "graded"
+    assert [r[0] for r in con.execute("SELECT grader FROM grade WHERE sample_id = 11")] == ["judge"]
+    assert grading(con, 11) == "graded"                          # only an old `judge` grade
+
+
 def test_kinds_and_pass_rules_of_the_new_names(history):
     _, con = history
     add(con, 11, "judge_cc", 0.65, 1, at=10 ** 10)

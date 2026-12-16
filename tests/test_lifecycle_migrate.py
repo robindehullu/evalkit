@@ -152,9 +152,10 @@ def test_a_read_only_connection_writes_nothing_and_reads_with_the_codes_views(tm
 
 def test_a_new_step_runs_once_and_commands_wait_for_it(tmp_path, monkeypatch):
     path = tmp_path / "e.sqlite"
-    have, new = migrations.LATEST, migrations.LATEST + 1   # a database made by the code before a new step
     con = db.open_raw(path)
-    migrations.migrate(con, **QUIET)
+    with monkeypatch.context() as m:   # a database made by the code before step 6
+        m.delitem(migrations.STEPS, 6, raising=False)
+        migrations.migrate(con, **QUIET)
     con.close()
     calls = []
 
@@ -164,13 +165,13 @@ def test_a_new_step_runs_once_and_commands_wait_for_it(tmp_path, monkeypatch):
             return {}
         con.execute("ALTER TABLE grade ADD COLUMN note TEXT")
         return {"columns added": 1}
-    monkeypatch.setitem(migrations.STEPS, new, migrations.Step(new, "grade.note", add_column))
-    monkeypatch.setattr(migrations, "LATEST", new)
-    with pytest.raises(db.SchemaMismatch, match=f"schema {have}, this code needs schema {new}"):
+    monkeypatch.setitem(migrations.STEPS, 6, migrations.Step(6, "grade.note", add_column))
+    monkeypatch.setattr(migrations, "LATEST", 6)
+    with pytest.raises(db.SchemaMismatch, match="schema 5, this code needs schema 6"):
         db.connect(path)
-    assert [s.version for s in migrations.pending(db.open_raw(path))] == [new]
+    assert [s.version for s in migrations.pending(db.open_raw(path))] == [6]
     con = migrations.migrated(path)
-    assert db.schema_version(con) == new and "note" in {r[1] for r in con.execute("PRAGMA table_info(grade)")}
+    assert db.schema_version(con) == 6 and "note" in {r[1] for r in con.execute("PRAGMA table_info(grade)")}
     migrations.migrated(path)
     assert calls == [1]   # the stamp says it is done: not run again
 
@@ -178,17 +179,16 @@ def test_a_new_step_runs_once_and_commands_wait_for_it(tmp_path, monkeypatch):
 def test_a_failed_step_leaves_the_version_before(tmp_path, monkeypatch):
     path = tmp_path / "e.sqlite"
     migrations.migrated(path).close()
-    have, new = migrations.LATEST, migrations.LATEST + 1
 
     def half(con):
         con.execute("ALTER TABLE grade ADD COLUMN note TEXT")
         raise RuntimeError("injected failure")
-    monkeypatch.setitem(migrations.STEPS, new, migrations.Step(new, "half a step", half))
-    monkeypatch.setattr(migrations, "LATEST", new)
+    monkeypatch.setitem(migrations.STEPS, 6, migrations.Step(6, "half a step", half))
+    monkeypatch.setattr(migrations, "LATEST", 6)
     with pytest.raises(RuntimeError, match="injected failure"):
         migrations.migrated(path)
     raw = sqlite3.connect(path)
-    assert raw.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0] == str(have)
+    assert raw.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0] == "5"
     assert "note" not in {r[1] for r in raw.execute("PRAGMA table_info(grade)")}
 
 
@@ -202,14 +202,13 @@ def test_no_step_runs_while_a_run_is_unfinished(tmp_path, monkeypatch):
                 " VALUES (7, 's', '{}', 1, 1, 'p', 0)")   # status running
     con.commit()
     con.close()
-    new = migrations.LATEST + 1
-    monkeypatch.setitem(migrations.STEPS, new, migrations.Step(new, "nothing", lambda con: {}))
-    monkeypatch.setattr(migrations, "LATEST", new)
+    monkeypatch.setitem(migrations.STEPS, 6, migrations.Step(6, "nothing", lambda con: {}))
+    monkeypatch.setattr(migrations, "LATEST", 6)
     monkeypatch.delenv(migrations.IGNORE_RUNS, raising=False)
     with pytest.raises(migrations.UnfinishedRuns, match="runs 7 are unfinished"):
         migrations.migrated(path)
     monkeypatch.setenv(migrations.IGNORE_RUNS, "7")
-    assert db.schema_version(migrations.migrated(path)) == new
+    assert db.schema_version(migrations.migrated(path)) == 6
 
 
 def test_views_an_older_code_rewrote_are_stored_again(tmp_path):
