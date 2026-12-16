@@ -9,12 +9,10 @@ POST /api/queue/{add,remove,move,cancel,retry,clear,pause,resume,start}   JSON b
 POSTs are checked in server.py (header, token, origin). The queue's rules are runqueue.py's; this file validates
 the request body, asks the owners and caches the estimates."""
 import sqlite3
-import sys
 import threading
 import time
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # the evalkit package of this checkout
 from evalkit import estimate as est  # noqa: E402
 from evalkit import sync  # noqa: E402
 from evalkit import runqueue as rq  # noqa: E402

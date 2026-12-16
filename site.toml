@@ -1,0 +1,26 @@
+# This machine's values: ports, URLs, disks, sensor names, model lists. Each value is here once and is read only by
+# evalkit/site_config.py. The file is tracked in git on purpose: a run records only the commit it ran at, so the
+# machine values it used are in that commit. A path may start with ~.
+
+[server]
+# Where a server that evalkit starts itself listens. Both are part of a config version's argv (endpoint.port when a
+# config sets none), so changing them makes new config versions: the earlier answers then count as out of date.
+host = "127.0.0.1"
+default_port = 5910
+
+[llama_swap]
+url = "http://127.0.0.1:8080"   # EVALKIT_LLAMA_SWAP replaces it (the tests point it at a dead port)
+
+[dashboard]
+port = 8002                     # `python dashboard/server.py` listens here unless --port says otherwise
+disks = ["/", "/mnt/nvme"]      # the disks whose use the machine panel shows
+
+[hwmon]
+# Chip names in /sys/class/hwmon whose temperatures the dashboard shows.
+cpu = "coretemp"
+ssd = "nvme"
+ram = "jc42"                    # the DDR5 SPD hub
+
+[models]
+# Files of "<name> <file> <size> <sha256>" lines; a hash found there is trusted (it was verified at download).
+hash_lists = ["~/llm/models*.txt"]

@@ -22,6 +22,7 @@ configs/<name>.yaml
   structured_output: false              # optional opt-out: answer lines are enforced by grammar by default on
                                         # llama.cpp endpoints (llama-server, openai); see evalkit/structured.py
 """
+import glob
 import os
 import platform
 import re
@@ -30,9 +31,7 @@ from pathlib import Path
 
 import yaml
 
-from . import db, specs
-
-HOME = Path.home()
+from . import db, hw, site_config, specs
 
 
 def expand(x):
@@ -108,20 +107,21 @@ def load_all(root: Path, archived: bool = True) -> dict:
     return out
 
 
-# ---------- file hashes (cached; known hashes from ~/llm/models*.txt are trusted: verified at download) ----------
+# ---------- file hashes (cached; hashes known from the model lists in site.toml are trusted: verified at download) ----------
 
 def _known_hashes() -> dict:
     known = {}
-    for f in (HOME / "llm").glob("models*.txt"):
-        for line in f.read_text().splitlines():
-            parts = line.split()
-            if len(parts) == 4:
-                known[parts[1]] = (int(parts[2]), parts[3])
+    for pattern in site_config.get().model_hash_lists:
+        for f in map(Path, glob.glob(os.path.expanduser(pattern))):
+            for line in f.read_text().splitlines():
+                parts = line.split()
+                if len(parts) == 4:
+                    known[parts[1]] = (int(parts[2]), parts[3])
     return known
 
 
 def file_sha256(con, path: str, store=True) -> dict:
-    """sha256 of a file, from the cache in table file_hash (by path, size and mtime) or ~/llm/models*.txt, else
+    """sha256 of a file, from the cache in table file_hash (by path, size and mtime) or the model lists (site.toml), else
     computed. store=False: a computed hash is not cached (a read-only connection: dry runs)."""
     p = Path(path).resolve()
     st = p.stat()
@@ -185,6 +185,7 @@ def resolve(con, cfg: dict, store=True) -> dict:
     """Expand paths and add everything that identifies the config: file hashes, server build, argv. store=False:
     file hashes computed now are not cached (a read-only connection)."""
     cfg = expand(cfg)
+    site = site_config.get()
     ep = cfg["endpoint"]
     spec = {"name": cfg["name"], "endpoint": ep, "sampling": cfg.get("sampling", {}),
             "request_extra": cfg.get("request_extra", {})}
@@ -195,39 +196,30 @@ def resolve(con, cfg: dict, store=True) -> dict:
         spec["files"] = [file_sha256(con, f, store) for f in identity_files(ep)]
         spec["server"] = _binary_info(ep["binary"])
         spec["argv"] = [ep["binary"], "-m", str(model), *map(str, ep.get("args", [])),
-                        "--host", "127.0.0.1", "--port", str(ep.get("port", 5910))]
+                        "--host", site.server_host, "--port", str(ep.get("port", site.server_port))]
     elif ep["type"] == "command":
         # Any OpenAI-compatible server that evalkit starts itself (e.g. a transformers wrapper).
         spec["files"] = [file_sha256(con, f, store) for f in identity_files(ep)]
-        spec["argv"] = [*map(str, ep["command"]), "--host", "127.0.0.1", "--port", str(ep.get("port", 5910))]
+        spec["argv"] = [*map(str, ep["command"]), "--host", site.server_host,
+                        "--port", str(ep.get("port", site.server_port))]
     return spec
 
 
 # ---------- environment ----------
 
-def _run(cmd):
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=20).stdout.strip()
-    except OSError:
-        return None
-
-
 def environment() -> dict:
     env = {"hostname": platform.node(), "kernel": platform.release(), "python": platform.python_version()}
     try:
         cpu = next(l for l in open("/proc/cpuinfo") if l.startswith("model name")).split(":", 1)[1].strip()
-        mem = next(l for l in open("/proc/meminfo") if l.startswith("MemTotal")).split()[1]
-        env.update(cpu=cpu, mem_gib=round(int(mem) / 2**20, 1))
+        mem = hw.meminfo_kib()["MemTotal"]
+        env.update(cpu=cpu, mem_gib=round(mem / 2**20, 1))
         env["governor"] = Path("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor").read_text().strip()
-    except (OSError, StopIteration):
+    except (OSError, StopIteration, KeyError):
         pass
-    q = _run(["nvidia-smi", "--query-gpu=name,driver_version,memory.total,power.limit,pcie.link.gen.max,"
-              "pcie.link.width.current,vbios_version", "--format=csv,noheader"])
-    if q:
-        env["gpus"] = [dict(zip(["name", "driver", "vram", "power_limit", "pcie_gen_max", "pcie_width", "vbios"],
-                                [x.strip() for x in line.split(",")])) for line in q.splitlines()]
-        cuda = re.search(r"CUDA Version:\s*([\d.]+)", _run(["nvidia-smi"]) or "")
-        env["cuda_driver"] = cuda.group(1) if cuda else None
+    gpus = hw.gpu_inventory()
+    if gpus:
+        env["gpus"] = gpus
+        env["cuda_driver"] = hw.cuda_driver_version()
     return env
 
 

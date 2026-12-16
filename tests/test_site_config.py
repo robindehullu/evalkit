@@ -1,0 +1,128 @@
+"""site.toml, the one file of this machine's values, and the one module that reads it (evalkit/site_config.py)."""
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from evalkit import configs, paths, site_config, sync
+from evalkit.code_state import code_state
+
+CHECKOUT = Path(__file__).resolve().parents[1]
+REPO_SITE = (CHECKOUT / "site.toml").read_text()
+
+
+def site_at(root: Path, **replace) -> Path:
+    """A root with the repo's site.toml, each `old` text of `replace` swapped for its new one."""
+    text = REPO_SITE
+    for old, new in replace.items():
+        assert old in text, old
+        text = text.replace(old, new)
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "site.toml").write_text(text)
+    return root
+
+
+@pytest.fixture
+def root(tmp_path, monkeypatch):
+    monkeypatch.setenv("EVALKIT_ROOT", str(tmp_path / "root"))
+    monkeypatch.delenv(site_config.LLAMA_SWAP_ENV, raising=False)
+    return tmp_path / "root"
+
+
+def test_the_repo_site_toml_holds_the_values_the_code_used_to_carry():
+    s = site_config.parse(REPO_SITE)
+    assert (s.server_host, s.server_port) == ("127.0.0.1", 5910)
+    assert s.llama_swap_url == "http://127.0.0.1:8080"
+    assert (s.dashboard_port, s.disks) == (8002, ("/", "/mnt/nvme"))
+    assert (s.hwmon_cpu, s.hwmon_ssd, s.hwmon_ram) == ("coretemp", "nvme", "jc42")
+    assert s.model_hash_lists == ("~/llm/models*.txt",)
+
+
+def test_a_root_without_site_toml_uses_the_checkouts(root):
+    assert site_config.path() == CHECKOUT / "site.toml"
+    assert site_config.get().server_port == 5910
+
+
+def test_the_roots_site_toml_wins_over_the_checkouts(root):
+    site_at(root, **{"default_port = 5910": "default_port = 7001"})
+    assert site_config.path() == root / "site.toml"
+    assert site_config.get().server_port == 7001
+
+
+def test_no_site_toml_anywhere_is_an_error(root, monkeypatch, tmp_path):
+    monkeypatch.setattr(paths, "CHECKOUT", tmp_path / "no-checkout")
+    with pytest.raises(site_config.SiteError, match="no site.toml"):
+        site_config.get()
+
+
+def test_an_edited_file_is_read_again(root):
+    site_at(root)
+    assert site_config.get().dashboard_port == 8002
+    site_at(root, **{"port = 8002": "port = 8003"})
+    assert site_config.get().dashboard_port == 8003
+
+
+def test_the_llama_swap_environment_variable_replaces_the_url(root, monkeypatch):
+    assert site_config.llama_swap_url() == "http://127.0.0.1:8080"
+    monkeypatch.setenv(site_config.LLAMA_SWAP_ENV, "http://127.0.0.1:9")
+    assert site_config.llama_swap_url() == "http://127.0.0.1:9"
+
+
+@pytest.mark.parametrize("old,new,message", [
+    ("default_port = 5910", "", r"\[server\] missing key default_port"),
+    ("default_port = 5910", 'default_port = "5910"', r"default_port must be a int"),
+    ("default_port = 5910", "default_port = true", r"default_port must be a int"),
+    ("default_port = 5910", "default_port = 5910\nport = 1", r"\[server\] unknown key port"),
+    ('disks = ["/", "/mnt/nvme"]', 'disks = ["/", 3]', r"disks must be a list of strings"),
+    ("[hwmon]", "[hwmons]", r"unknown table \[hwmons\].*missing table \[hwmon\]"),
+    ("[models]", "[models]\nextra = 1\n[unknown]", r"unknown table \[unknown\]"),
+    ('cpu = "coretemp"', 'cpu = coretemp', r"site.toml"),
+])
+def test_a_wrong_file_is_a_site_error_not_a_default(old, new, message):
+    with pytest.raises(site_config.SiteError, match=message):
+        site_config.parse(REPO_SITE.replace(old, new), "site.toml")
+
+
+def test_a_config_without_a_port_gets_the_site_port_and_host(root):
+    site_at(root, **{"default_port = 5910": "default_port = 7001", 'host = "127.0.0.1"': 'host = "10.0.0.2"'})
+    cfg = {"name": "x", "endpoint": {"type": "command", "command": ["srv"]}}
+    assert configs.resolve(None, cfg)["argv"] == ["srv", "--host", "10.0.0.2", "--port", "7001"]
+    cfg["endpoint"]["port"] = 5999
+    assert configs.resolve(None, cfg)["argv"][-1] == "5999"
+
+
+def test_the_site_values_the_configs_used_to_carry_give_the_same_argv(root):
+    """The config version hash covers argv: with this machine's site.toml it is what it was before site.toml."""
+    cfg = {"name": "x", "endpoint": {"type": "command", "command": ["srv", "-m", "x"]}}
+    assert configs.resolve(None, cfg)["argv"] == ["srv", "-m", "x", "--host", "127.0.0.1", "--port", "5910"]
+
+
+def test_the_known_hashes_come_from_the_lists_site_toml_names(root, tmp_path):
+    (tmp_path / "lists").mkdir()
+    (tmp_path / "lists" / "models-a.txt").write_text("x a.gguf 10 aaa\nnot a line\n")
+    (tmp_path / "lists" / "models-b.txt").write_text("x b.gguf 20 bbb\n")
+    site_at(root, **{'["~/llm/models*.txt"]': f'["{tmp_path}/lists/models-*.txt"]'})
+    assert configs._known_hashes() == {"a.gguf": (10, "aaa"), "b.gguf": (20, "bbb")}
+
+
+def test_a_sync_is_due_when_site_toml_changes(root):
+    """The default port and host are in every config version's argv: a changed site.toml needs a sync."""
+    site_at(root)
+    before = sync.fingerprint(root)
+    assert sync.fingerprint(root) == before
+    site_at(root, **{"default_port = 5910": "default_port = 7001"})
+    now = sync.fingerprint(root)
+    assert [p for p in sync.PARTS if before[p] != now[p]] == ["machine"]
+
+
+def test_a_run_made_with_a_changed_site_toml_is_recorded_as_dirty(tmp_path):
+    repo = tmp_path / "checkout"
+    (repo / "evalkit").mkdir(parents=True)
+    (repo / "evalkit" / "x.py").write_text("x = 1\n")
+    (repo / "site.toml").write_text(REPO_SITE)
+    git = ["git", "-C", str(repo)]
+    for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "1"]):
+        subprocess.run([*git, *args], check=True, capture_output=True)
+    assert code_state(repo)["dirty"] == 0
+    (repo / "site.toml").write_text(REPO_SITE.replace("5910", "5911"))
+    assert code_state(repo)["dirty"] == 1

@@ -71,9 +71,9 @@ from pathlib import Path
 
 import yaml
 
-from . import code_state, configs, db, explore_plan, runner, server_args, specs
+from . import code_state, configs, db, explore_plan, hw, runner, server_args, specs
+from .runqueue import HELD_RC   # the exit code that says the queue was put on hold: stop between candidate rounds
 
-HELD_RC = 75   # same as the CLI: the queue was put on hold, stop between candidate rounds
 MAX_FAILED = 3  # candidate rounds failing one after another: something is wrong beyond one candidate, stop
 
 
@@ -218,17 +218,14 @@ def proc_mem(pid) -> dict:
 
 def system_ram_used_mib():
     try:
-        m = {l.split(":")[0]: int(l.split()[1]) for l in open("/proc/meminfo")}
-        return (m["MemTotal"] - m["MemAvailable"]) // 1024
+        return hw.ram_used_mib()
     except (OSError, KeyError, ValueError):
         return None
 
 
 def vram_used_mib():
     try:
-        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=10).stdout
-        return sum(int(float(x)) for x in out.split())
+        return sum(hw.gpu_memory_used(timeout=10))
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
 
