@@ -86,7 +86,7 @@ GRADERS = {"legacy_h2h": "original_grade"}   # grade given by the original harne
 
 # 2026-12-14: the imported November answers were filed under the configs that reproduce their setup (same llama-swap
 # entry, GGUF files and sampling; only the llama.cpp build differs, recorded per row). Applied by
-# tools/merge_imported_2026_12.py; the imported rows keep their own spec and hash, with imported=1.
+# tools/history/merge_imported_2026_12.py; the imported rows keep their own spec and hash, with imported=1.
 IMPORTED_MERGED = {
     "gemma-4-26b-a4b-imported-2026-11": "gemma-4-26b-a4b-q4km-mtp-llamaswap",
     "nemotron-3.5-bolt-imported-2026-11": "nemotron-3.5-bolt-74b-a9b-24gb-dflash-llamaswap",

@@ -1,3 +1,7 @@
+# HISTORY, NOT RUNNABLE: written for the database before schema 4. It reads and writes columns that no longer exist
+# (`config_id`, `config.spec`), so it fails on today's database; the documented undo of what it did fails the same way.
+# Kept as the record of how the November head-to-head (rounds 2 and 3) became harness tasks and imported answers.
+# Do not run it.
 """Port the November head-to-head rounds 2 and 3 (multi-turn agentic + large single-shot coding + long-document
 recall) into evalkit as harness tasks, and import their original answers.
 
