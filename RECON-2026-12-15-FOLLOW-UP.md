@@ -275,8 +275,8 @@ wave write the same files. A wave starts from the previous wave's integration br
 | 2 | 4.4 lifecycle (Opus) · 4.8 dashboard (Sonnet) | **done**, deployed to `master` 2026-12-16 |
 | 2b | 4.3 configs, suites, provenance (Opus) · 4.3 graders, judges, `grade_override` (Opus) · dashboard rules into `evalkit/views.py` (Sonnet) | **done**, deployed to `master` 2026-12-16 |
 | 3 | 4.7 paths and hardware, #15 tools (Sonnet) · `golden` → `expected`/`reference` through the graders, all 57 task versions unchanged (Opus) | **done**, deployed to `master` 2026-12-16 |
-| 3b | the variant-name pair onto one owner · Usage shows one judge line (Sonnet) | after wave 3 |
-| 4 | 4.5 the queue owns the GPU (Opus) | after wave 3 |
+| 3b | the variant-name pair onto one owner · Usage shows one judge line (Sonnet planned, ran on Opus) | **done**, deployed to `master` 2026-12-16 |
+| 4 | 4.5 the queue owns the GPU: 4a the queue and the lease in SQLite (Opus), then 4b the dashboard reads them (Sonnet) | **planned** (§8) |
 
 ## 7. What not to change
 
@@ -543,3 +543,112 @@ process). Backup `data/evalkit-before-wave3-20261216.sqlite` (integrity ok). `mi
 current, golden) and config versions identical ✔, all 1,736 `fact_answer` rows (state, score, passed) and the
 leaderboard identical ✔, no config or suite retired ✔. `judge status`: 14 never judged, 136 out of date ✔. Lint clean ✔.
 The worker and the dashboard were not running; whatever starts next runs this code. Not checked: the pages in a browser.
+
+### Wave 3b (done, `claude/wave3b-variant-usage` at `dabbc94`, from `master` at `bec6072`)
+
+One session (planned as Sonnet; it ran on Opus, the model picked when it started). `configs.display_name` is the only
+owner of the model variant: `db.upsert_config_version` takes a required `label` and stores it when it makes the config
+row (`runner.run` passes `display_name`), so a config's first run shows its variant at once instead of its name until
+the next sync; `db.upsert_hashed(con, "config", …)` now raises (its only callers are in `tools/history/`);
+`views.variant_sql` is gone and `config_variant` reads `config.label`. `usage_grader` groups by `views.spec_type_sql`,
+built from `graders.GRADES_AS`, so `judge`, `judge_cc` and `judge_api` grades are one `judge` line. No schema, task,
+config or grader version changes. CLAUDE.md's Known duplicates keeps only the running/stalled rule (4b).
+
+**Checks.** The session: the new checks failed on the old code; 767 fast tests and lint pass; on a copy of the live
+database `config_variant` (15), `leaderboard_variant` (175), `usage_variant` (9) and `usage_grader` (7) identical old
+against new, and with 7 `judge_cc` + 4 `judge_api` grades added only `usage_grader` changes (422 + 4 + 7 → `judge` 433) ✔.
+Review: the diff read, every caller of `upsert_config_version` found (read); 767 fast tests and lint rerun ✔.
+
+**Left open:** step 6 (the config split) makes config rows without a label, which sync fills. A database migrated
+through step 6 whose config yaml is gone keeps an empty label: it shows as an empty variant (before: its name), and
+such configs share one leaderboard row. No live config has an empty label.
+
+**Deployed** to `master` on 2026-12-16 (fast-forward to `dabbc94`; queue paused with nothing waiting, no worker, no
+evalkit or llama-server process, no run or study open). Backup `data/evalkit-before-wave3b-20261216.sqlite` (integrity
+ok). `migrate --status`: schema 8, nothing pending. `sync`: code changed, 51 tasks current; a second sync up to date ✔.
+Against the backup: `config_variant`, `leaderboard_variant`, `usage_variant`, `usage_grader` and `leaderboard`
+identical; row counts of run, sample, grade, config, config_version and task_version equal ✔. Lint clean ✔. Not
+checked: the pages in a browser.
+
+### Wave 4 (planned): 4.5 one process owns the GPU
+
+Two sessions in a row, with a review between them (WORKING.md §2, "Size"): 4a changes the engine and keeps the
+dashboard working on the old shapes; 4b then moves the dashboard onto the new state. 4a starts from `master` once 3b is
+merged (it is, at `dabbc94`): 3b changed `runner.py` and `db.py`, which 4a owns.
+
+| Session | Model | Files it owns |
+|---|---|---|
+| 4a queue-lease: queue items, the GPU lease and the kept server in SQLite; `evalkit queue …`; #3's `kind` | Opus | `evalkit/{runqueue,runner,explore,cli,db,migrations,estimate}.py`; in `views.py` only `fact_run` and `explore_run`'s view (a live column, below); SCHEMA.md; README's queue sections and Commands; DESIGN.md's queue lines; CLAUDE.md's Commands block and `HELD_RC` line; WORKING.md §7's restart line; `tests/test_runqueue*.py`, `test_queue_runs.py`, `test_lifecycle_root.py`, `test_explore.py`, `conftest.py`'s queue fixtures; new `tests/test_queue_*` |
+| 4b dashboard-lease: running/stalled and the queue page from 4a's state | Sonnet | `dashboard/{server,queue_api,machine}.py`, `dashboard/static/{runs_tab,live}.js`; `tests/test_dashboard_http.py`, `test_views_golden.py`'s `run_alive` patch; README's dashboard section; CLAUDE.md's "Known duplicates" paragraph |
+
+**Decided** (approved 2026-12-16).
+1. **Tables (migration step 9).** `queue_item` (one row per queue item: `kind` `suite_run | study`, suite or study,
+   config, reps, notes, state, its place in line, the stop it was asked for (`pause | cancel`), times, `starts`, `ran_s`,
+   `rc`, log path, the stored estimate); `queue_control` (one row: on hold or not); `lease` (one row per resource,
+   `gpu` and `worker`: holder pid, what it holds it for (queue item, run, study, survey), acquired, renewed, expires);
+   `kept_server` (one row at most: pid, argv, config, log, since). `run` and `explore_run` get `queue_item_id`, which
+   replaces the "queue item N" text the worker writes into `--notes` (one meaning per column). The fake
+   `suite = "explore"` goes: a study item has `kind = study` and no suite.
+2. **The lease is the only "is it running" rule.** The process that runs models (`evalkit run`, `evalkit explore`,
+   the survey) holds the `gpu` lease and renews it every few seconds. A lease that is not renewed expires within about
+   30 s. Taking it is one conditional write, so two holders can't exist. The worker waits while someone else holds it,
+   which replaces `other_runs()`'s `pgrep` and the "two idle polls" rule. A queue item's child takes over the lease
+   the worker reserved for it. `fact_run` and the study view get a `live` column (status `running` and the lease
+   still held for that run). A crashed run keeps `status = running` in its row, because results are append-only, and
+   shows as stalled because nothing renews its lease. `estimate.busy_since` and `migrations.refuse_while_running`
+   read the lease, so a crashed run no longer needs `EVALKIT_MIGRATE_IGNORE_RUNS`.
+3. **`evalkit run` run directly takes the lease, or refuses** with a named error that names the holder. It doesn't
+   wait or queue itself. Queueing stays `evalkit queue add`. (The alternative, `run` submitting to the queue, would
+   change every habit and README example for little gain.)
+4. **One way in.** `evalkit queue add | list | pause ID | resume ID | cancel ID | retry ID | remove ID | move ID ±1 |
+   regroup | clear | hold | stop | release | work | start`. `python -m evalkit.runqueue` goes, and so does its
+   `__main__`. The worker's tmux command becomes `evalkit queue work`. The two queue-wide actions are named:
+   **hold**: the running item stops at its next clean boundary (between the suites of a collection, between
+   candidates of a study) and nothing new starts. **stop**: hold, and pause the running item now (Ctrl-C; its answers
+   are kept and resume continues it). `release` ends the hold. `HELD_RC` stays the exit code for "stopped at a
+   boundary because of a hold". Children read the hold from `queue_control`, not from `EVALKIT_QUEUE_FILE`, so the
+   two copies of `_queue_on_hold` (`cli.py`, `explore.py`) become one function in `runqueue`.
+5. **The old file.** Step 9 copies `data/run-queue.json`'s items into `queue_item`, ids kept, so the
+   `queue-item-<id>.log` names stay unique and history shows. It refuses if an item is running or the worker's
+   heartbeat is fresh. It leaves the file in place, no longer read. `kept-server.json` isn't copied: deploy happens with
+   no server kept.
+6. **4a keeps the shapes the dashboard reads**, so 4a's full test run, the dashboard tests included, passes without
+   touching `dashboard/`: `runqueue.read()` still returns `{items, paused, worker, next_id}` with the item keys
+   `runs_tab.js` uses (`id, state, kind, study, suite, config, started, starts, ran_s, notes, pause, cancel, estimate,
+   added, reps, paused_at, finished, rc, log`), and `add, remove, move, pause, resume, cancel, retry, clear_finished,
+   set_paused, worker_alive, start_worker, server_key, names, _find` keep their signatures. These functions open
+   their own write connection, because the dashboard's POST handler passes a read-only one.
+7. **Not in wave 4:** datasette's port and `servers/flung_server.py`'s 5910 (machine values, a later small fix);
+   `cli.py`'s size; the dashboard's `live()` next-task rows. `data/queue-gapfill.py` (gitignored, imports `runqueue`,
+   uses `pgrep`) will stop working, and nobody fixes it.
+
+**Brief 4a (Opus, base `master` at `dabbc94` or later).** Goal: §4.5 and the decisions above, items 1–6; #3 stays fixed. Done
+looks like this: no code reads or writes `run-queue.json`, `run-queue.lock` or `kept-server.json`; no `pgrep` decides
+anything in `evalkit/`; `evalkit queue …` is the only queue command; a run killed with SIGKILL shows `live = 0` within
+the lease's lifetime, and the worker then starts the next item; `runqueue._stop_kept`'s `except Exception` is narrowed.
+Files: the 4a row; `dashboard/` belongs to 4b, and 4a leaves it unchanged apart from the item-6 contract. Checks that
+fail first: two processes taking the `gpu` lease at once (one wins); an expired lease frees it; a direct `evalkit run`
+refuses while a queue item holds the GPU; hold stops a collection between suites and a study between candidates;
+stop pauses the running item and its resume reuses its answers; step 9 copies a sample `run-queue.json` (all 7 states,
+both kinds), is idempotent, and refuses with a running item; the slow queue tests (`test_queue_runs.py`: kept-server
+reuse, pause stops the server) pass on `kept_server`. Ground rules and the report: WORKING.md §4.3–4.4.
+Read first: this section, §4.5, §5 #3, the `run`/`explore_run` rows in SCHEMA.md, `evalkit/runqueue.py`'s
+docstring.
+
+**Review of 4a** (independent subagent, on a copy of the live database, old code against new): step 9 on the copy
+(the 9 items, ids 55–63, `next_id` 64), a second migrate does nothing; the worker on the new code runs a
+`stub-server-for-tests` item end to end; kill -9 a run and watch `live` drop and the worker move on; old code started
+against the migrated copy refuses; `fact_run` and the reports otherwise unchanged; dry runs and estimates identical.
+
+**Brief 4b (Sonnet, base `wave4-integration` after 4a is reviewed).** Goal: the dashboard computes nothing about
+liveness. `runs()` and `explorations()` read `live` from the views, and the `pgrep` + 4-hour rules and
+`machine.run_alive` / `explore_alive` go (`evalkit_processes` stays as a display list). The Runs tab names the two
+queue actions, **Hold queue** and **Stop now** (hold + pause the running item), and shows who holds the GPU from the
+lease instead of parsing `worker.status`'s "waiting…" prefix. Remove the "running/stalled" duplicate from CLAUDE.md's
+Known duplicates. Checks: a run row with an expired lease shows stalled and one with a live lease shows running, with
+no process lookup; Stop now calls 4a's `stop`; POST still needs the token. Not changed: `/api/live`'s shape for
+`live.js` beyond the liveness field. Ground rules and the report: WORKING.md §4.3–4.4.
+
+**To deploy** (after 4b, queue idle, the user's go-ahead): back up; merge `wave4-integration`; `evalkit migrate`
+(step 9); `evalkit sync`; the user starts the worker with `evalkit queue start` (or `evalkit queue work` in tmux
+`evalkit-queue`) and restarts the dashboard. A worker on older code can't run against schema 9.
