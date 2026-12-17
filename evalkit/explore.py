@@ -421,7 +421,7 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label):
     cold = {Path(f).name: resident_mib(f) for f in files}
     t0 = time.time()
     try:
-        with runner.Server(spec, root / "data" / "logs") as srv:
+        with runner.Server(spec, root / "data" / "logs", con=con) as srv:
             pr = Probe(con, srv, spec, cand_id, rnd, params)
             snap = snapshot(srv, spec)
             snap["extra"].update(buffers=buffers(srv.log), resident_before_start=cold, server_log=str(srv.log))
@@ -743,7 +743,7 @@ def _quality(con, root: Path, name: str, run_id=None, lease=None):
         con.commit()   # before the server starts: an open write would lock out the lease's renewal
         spec = json.loads(c["spec"])
         try:
-            with runner.Server(spec, root / "data" / "logs") as srv:
+            with runner.Server(spec, root / "data" / "logs", con=con) as srv:
                 pr = Probe(con, srv, spec, c["id"], 0, params)
                 pr.store = (lambda row, _s=pr.store, _r=rep: _s({**row, "rep": _r}))
                 measure_dist(pr, srv, root, params)

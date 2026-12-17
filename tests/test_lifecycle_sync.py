@@ -195,7 +195,7 @@ def test_a_busy_port_blocks_the_candidate_without_matching_text(candidate, tmp_p
     explore, con = candidate
 
     def server(fail):
-        def start(spec, logs):
+        def start(spec, logs, **kw):
             raise fail
         return start
     monkeypatch.setattr(runner, "Server", server(runner.PortBusy("something else serves the port")))

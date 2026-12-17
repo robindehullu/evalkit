@@ -375,10 +375,13 @@ class Server:
     set). The next run whose server command (argv) is identical takes it over instead of loading the model again; any
     other run stops it first. A run that fails or is interrupted always stops its server.
 
-    service: the systemd user service behind an existing endpoint (config `service:`), started when it is down."""
+    service: the systemd user service behind an existing endpoint (config `service:`), started when it is down.
+    con: the caller's connection. When an error (Ctrl-C, a queue pause) leaves the block while that connection has a
+    write open, the write is rolled back before the server's row changes: the row is written through a connection of
+    its own, which would otherwise wait for the caller's lock until the busy timeout, and Ctrl-C couldn't stop it."""
 
-    def __init__(self, spec: dict, logdir: Path, keep=False, service=None):
-        self.service = service
+    def __init__(self, spec: dict, logdir: Path, keep=False, service=None, con=None):
+        self.service, self.con = service, con
         self.spec, self.ep, self.proc, self.log, self.load_s = spec, spec["endpoint"], None, None, None
         self.logdir, self.datadir, self.keep, self.pid, self.adopted = logdir, Path(logdir).parent, keep, None, False
         if self.ep["type"] in MANAGED:
@@ -388,6 +391,11 @@ class Server:
         else:
             self.base = self.ep["url"].rstrip("/").removesuffix("/v1")
             self.url = self.ep["url"].rstrip("/") + "/chat/completions"
+
+    def _undo_open_write(self):
+        """Roll back the write the caller's connection left open when an error cut it short. Committed work stays."""
+        if self.con is not None and self.con.in_transaction:
+            self.con.rollback()
 
     def _healthy(self):
         try:
@@ -439,6 +447,7 @@ class Server:
             # interrupted (Ctrl-C, queue pause) or failed while loading: __exit__ does not run for a failed
             # __enter__, so stop the server here instead of leaving it holding the port and the GPU
             _stop_pid(self.pid)
+            self._undo_open_write()
             _server_row(self.datadir, "DELETE FROM model_server WHERE pid = ?", (self.pid,))
             raise
         self.load_s = round(time.time() - t0, 1)
@@ -455,6 +464,8 @@ class Server:
     def __exit__(self, exc_type, *a):
         if self.pid is None:
             return
+        if exc_type is not None:
+            self._undo_open_write()
         if self.keep and exc_type is None and self._healthy() and _server_row(
                 self.datadir, "UPDATE model_server SET holder_pid = NULL, kept_at = ? WHERE pid = ?",
                 (time.time(), self.pid)):
@@ -608,7 +619,7 @@ def _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_na
     status = "failed"
     streak = 0
     try:
-        with Server(spec, root / "data" / "logs", keep=keep, service=cfgs[config_name].get("service")) as srv:
+        with Server(spec, root / "data" / "logs", keep=keep, service=cfgs[config_name].get("service"), con=con) as srv:
             con.execute("UPDATE run SET load_s=?, server_log=? WHERE id=?", (srv.load_s, str(srv.log or ""), run_id))
             con.commit()
             for i, t in enumerate(todo, 1):
