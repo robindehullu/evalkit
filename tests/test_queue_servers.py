@@ -5,6 +5,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -67,6 +68,7 @@ def test_whoever_takes_the_gpu_stops_a_server_whose_holder_is_gone(queue_root):
     orphan_port, kept_port = free_port(), free_port()
     orphan = subprocess.Popen(spec(orphan_port)["argv"], start_new_session=True,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    threading.Thread(target=orphan.wait, daemon=True).start()   # the test is its parent: reap it once stopped
     kept = subprocess.Popen(spec(kept_port)["argv"], start_new_session=True,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
