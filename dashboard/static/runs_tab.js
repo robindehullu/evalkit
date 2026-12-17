@@ -1,5 +1,6 @@
 /* The Runs tab: the run queue (add, hold, reorder, stop), what is running now, and the history of every run.
    The page structure is in index.html; this file fills it. API: dashboard/queue_api.py; the queue's rules: evalkit/runqueue.py.
+   Whether a run is running, and who holds the GPU, come from the lease (the API's `state` and `gpu`); nothing is guessed here.
    The form is filled once so typing survives the 5 s refresh; the other parts are redrawn. */
 import {ApiError, get, post} from "./api.js";
 import {$, card, showError, statePill, toast} from "./dom.js";
@@ -77,18 +78,24 @@ function runBody(a) {
     ${a.recent.length > 5 || p.done > 5 ? `<div class="tag" style="margin-top:8px"><a href="#live">All recent answers and machine stats on Live →</a></div>` : ""}`;
 }
 
+/** the worker, the hold and who holds the GPU (q.gpu, from the lease) with the two queue-wide actions: Hold queue (the
+    running item stops at its next clean boundary, nothing new starts) and Stop now (hold, and pause the running item) */
 function status(q, run, wait) {
-  const ws = q.worker || {}, waiting = (ws.status || "").startsWith("waiting");
-  const text = !q.worker_alive ? "Worker not running: queued runs will not start." : q.paused ? "Queue on hold: the current suite finishes, nothing new starts."
-    : waiting ? "Waiting: a run started outside the queue is using the GPU." : run ? "Working through the queue." : wait.length ? "Starting the next run…" : "Idle: add a run to start it.";
+  const g = q.gpu, outside = g && g.queue_item_id == null;   // a lease held for no queue item: a run started by hand
+  const text = !q.worker_alive ? "Worker not running: queued runs will not start."
+    : q.paused ? "Queue on hold: nothing new starts. A running collection or study stops at its next clean boundary; a plain suite finishes."
+    : outside ? "Waiting: a run started outside the queue is using the GPU."
+    : run ? "Working through the queue." : wait.length ? "Starting the next run…" : "Idle: add a run to start it.";
   const state = !q.worker_alive ? "stopped" : q.paused ? "on hold" : "on";
+  const stopping = run && (run.pause || run.cancel);
   const btn = !q.worker_alive ? `<button class="btn primary" data-act="start">${icon("play")}Start worker</button>`
-    : q.paused ? `<button class="btn primary" data-act="resume">${icon("play")}Release queue</button>`
-    : `<button class="btn" data-act="pause" title="The current suite finishes, nothing new starts (a collection stops before its next suite and continues from there when released). To stop the current run now, pause it instead.">${icon("pause")}Hold queue</button>`;
+    : q.paused ? `<button class="btn primary" data-act="release" title="End the hold: the queue starts its next item (an item the hold stopped continues from the answers it has).">${icon("play")}Release hold</button>`
+    : `<button class="btn" data-act="hold" title="The running item stops at its next clean boundary (between the suites of a collection, between the candidates of a study; a plain suite finishes) and nothing new starts.">${icon("pause")}Hold queue</button>`;
+  const stop = run ? `<button class="btn danger" data-act="stop-now" ${stopping ? "disabled" : ""} title="Hold the queue and pause the running item now. Its answers are kept; Resume continues where it stopped.">${icon("square")}Stop now</button>` : "";
   return `<div class="card" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
     <span class="pill ${!q.worker_alive ? "failed" : q.paused ? "waiting" : "running"}">Worker ${state}</span><span>${text}</span>
-    <span class="muted" style="font-size:12px" title="${esc(ws.status || "")}">${waiting ? esc(ws.status.replace(/^.*?: /, "").slice(0, 90)) : ""}</span>
-    <span style="margin-left:auto" class="qacts">${btn}</span></div>`;
+    <span class="muted" style="font-size:12px" title="${g ? esc(g.text) : ""}">GPU: ${g ? esc(g.text.slice(0, 110)) : "free"}</span>
+    <span style="margin-left:auto" class="qacts">${btn}${stop}</span></div>`;
 }
 
 function nowRunning(q, run, wait, lv) {
@@ -101,7 +108,7 @@ function nowRunning(q, run, wait, lv) {
       <div class="tag" style="margin:4px 0 12px">queue #${run.id} · started ${dt(run.started)} · running ${dur(q.now - run.started)}${run.starts > 1 ? ` · resumed (part ${run.starts}, ${dur(run.ran_s || 0)} before)` : ""}${run.notes ? ` · ${esc(run.notes)}` : ""}${run.pause ? ` · <b style="color:var(--warn)">pausing…</b>` : run.cancel ? ` · <b style="color:var(--bad)">stopping…</b>` : ""}</div>
       ${runBody(a)}
       <details class="qlog" ${logOpen ? "open" : ""}><summary>Run log</summary><pre style="margin-top:6px;max-height:160px">${esc((run.tail || []).join("\n"))}</pre></details>
-      <div class="qacts" style="margin-top:12px"><button class="btn" data-act="pause" data-id="${run.id}" ${stopping ? "disabled" : ""} title="Stop now and keep its answers; Resume continues where it stopped">${icon("pause")}Pause</button><button class="btn danger" data-act="stop" data-id="${run.id}" ${stopping ? "disabled" : ""}>${icon("square")}Stop for good</button></div>`);
+      <div class="qacts" style="margin-top:12px"><button class="btn" data-act="pause" data-id="${run.id}" ${stopping ? "disabled" : ""} title="Pause this run: it stops now and keeps its answers; Resume continues where it stopped">${icon("pause")}Pause</button><button class="btn danger" data-act="cancel-run" data-id="${run.id}" ${stopping ? "disabled" : ""}>${icon("square")}Stop for good</button></div>`);
   }
   if (ext) {
     return card(title, `<div class="t" style="font-weight:600;font-size:16px">${suiteHtml(ext.suite)} <span class="muted">·</span> ${cfgHtml(ext.config)}</div>
@@ -190,14 +197,20 @@ export function initRuns() {
     if (!b) return;
     const id = +b.dataset.id, a = b.dataset.act;
     if (a === "more") { histN += 50; history(); }
-    else if (a === "stop") {
+    else if (a === "cancel-run") {
       const x = $("#qnow .t").textContent;
       if (confirm(`Stop ${x} for good?\n\nIt leaves the queue. The answers it already has are kept; to continue later, use Pause instead.`)) act("cancel", {id}, "Stopping the run…");
     }
     else if (a === "requeue") act("add", {suite: b.dataset.suite, config: b.dataset.config}, `Queued ${suiteName(b.dataset.suite)} · ${cfgLabel(b.dataset.config)}`);
     else if (a === "move") act("move", {id, step: +b.dataset.step});
-    else if (a === "pause") act("pause", b.dataset.id ? {id} : {}, b.dataset.id ? "Paused" : undefined);
-    else if (a === "resume") act("resume", b.dataset.id ? {id} : {}, b.dataset.id ? "Back in the queue" : undefined);
+    else if (a === "hold") act("hold", {}, "Queue on hold");
+    else if (a === "release") act("release", {}, "Hold released");
+    else if (a === "stop-now") {
+      const x = $("#qnow .t")?.textContent || "the running item";
+      if (confirm(`Stop now: hold the queue and pause ${x}?\n\nIts answers are kept and Resume continues it; only the answer being generated at this moment is lost.`)) act("stop", {}, "Holding the queue and pausing the running item…");
+    }
+    else if (a === "pause") act("pause", {id}, "Paused");
+    else if (a === "resume") act("resume", {id}, "Back in the queue");
     else if (a === "cancel") act("cancel", {id}, "Cancelled");
     else if (a === "retry") act("retry", {id}, "Added to the queue again");
     else if (a === "start") act("start", {}, "Worker started");

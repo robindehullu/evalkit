@@ -66,20 +66,10 @@ def meminfo():
 
 
 def evalkit_processes():
-    """The evalkit runs, explorations and model servers that are going, as pgrep prints them."""
+    """The evalkit runs, explorations and model servers that are going, as pgrep prints them. For people to read: whether
+    a run is running is the GPU lease's to say (fact_run.live), not this list's."""
     ps = subprocess.run(["pgrep", "-af", "evalkit run|llama-server|flung_server"], capture_output=True, text=True).stdout
     return [l[:200] for l in ps.splitlines() if "pgrep" not in l]
-
-
-def run_alive():
-    """An `evalkit run` process exists."""
-    return subprocess.run(["pgrep", "-f", "evalkit run"], capture_output=True).returncode == 0
-
-
-def explore_alive():
-    """An `evalkit explore` process exists that is not a --report."""
-    out = subprocess.run(["pgrep", "-af", "evalkit explore "], capture_output=True, text=True).stdout.splitlines()
-    return any("--report" not in l and "pgrep" not in l for l in out)
 
 
 def snapshot(root, light=False):

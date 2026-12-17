@@ -61,9 +61,8 @@ rule in the report, the dashboard, the runner or the estimate.
 | Hardware readings (`nvidia-smi`, `/proc/meminfo`, `/sys/class/hwmon`) | `evalkit/hw.py` |
 | Which task.yaml answer key a grader reads (`expected`, `reference`) | `graders.TASK_KEYS` |
 
-Known duplicates exist today: the dashboard still decides whether a run is running or stalled (`runs()`, from
-`pgrep` and a 4-hour freshness) until the queue owns its state in SQLite. Don't add to them. When you touch one, move it onto the owner and delete the
-copy.
+No known duplicates exist today. Don't add one. When you find a second copy of an owner's rule, move it onto the
+owner and delete the copy.
 
 ## Code rules
 

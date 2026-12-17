@@ -3,8 +3,10 @@
 GET  /api/queue                          queue, worker state, suites and configs to choose from
 GET  /api/queue/preview?suite=&config=   how many answers a run would add (the to_run view) and how long they take
                                          (evalkit/estimate.py); nothing is started or written
-POST /api/queue/{add,remove,move,cancel,retry,clear,pause,resume,start}   JSON body
-     pause / resume with {"id": N} hold or continue one item; without an id they hold or release the whole queue
+POST /api/queue/{add,remove,move,cancel,retry,clear,pause,resume,start,hold,release,stop}   JSON body
+     pause / resume {"id": N} hold or continue one item. The queue-wide actions are named (runqueue.py's docstring):
+     hold (the running item stops at its next clean boundary, nothing new starts), release (ends the hold) and stop
+     (hold, and pause the running item now; the result is the item's id, or null when none was running)
 
 POSTs are checked in server.py (header, token, origin). The queue's rules are runqueue.py's; this file validates
 the request body, asks the owners and caches the estimates."""
@@ -80,6 +82,16 @@ def preview(con, suite, config, root):
             "basis": p["basis"], "sync_due": sync.due(con, root)}
 
 
+def gpu(con):
+    """Who holds the GPU now, from the lease (runqueue.holder), or None when it is free: what it is held for, the queue
+    item, run or study run, the process, since when, and `text`, the sentence runqueue.describe makes of it."""
+    h = rq.holder("gpu", con=con)
+    if not h:
+        return None
+    return {**{k: h[k] for k in ("purpose", "queue_item_id", "run_id", "explore_run_id", "holder_pid", "acquired_at")},
+            "text": rq.describe(h)}
+
+
 def queue(con, fp, root):
     q = rq.read()
     cfgs = rq._configs()
@@ -101,7 +113,7 @@ def queue(con, fp, root):
             x["estimate"] = {**(x.get("estimate") or {}), **{k: p[k] for k in ("to_run", "reused", "eta_s", "basis", "load_s")}}
         if x["state"] == "waiting":
             prev = x["config"]
-    return {**q, "worker_alive": rq.worker_alive(q), "suites": rq.names("suites"), "configs": rq.names("configs"),
+    return {**q, "worker_alive": rq.worker_alive(q), "gpu": gpu(con), "suites": rq.names("suites"), "configs": rq.names("configs"),
             "now": time.time()}
 
 
@@ -111,7 +123,8 @@ BODIES = {"add": {"suite": (STR, True), "config": (STR, True), "reps": (INT, Fal
                   "front": (BOOL, False)},
           "remove": {"id": (INT, True)}, "move": {"id": (INT, True), "step": (INT, True)},
           "cancel": {"id": (INT, True)}, "retry": {"id": (INT, True)}, "clear": {},
-          "pause": {"id": (INT, False)}, "resume": {"id": (INT, False)}, "start": {}}
+          "pause": {"id": (INT, True)}, "resume": {"id": (INT, True)}, "start": {}, "hold": {}, "release": {},
+          "stop": {}}
 
 
 def check_body(action, body):
@@ -153,8 +166,10 @@ def act(con, action, body):
         check_names(body["suite"], body["config"], BadRequest)
         return rq.add(body["suite"], body["config"], body.get("reps") or None, body.get("notes"),
                       bool(body.get("front")), counts(con, body["suite"], body["config"]))
-    if action in ("pause", "resume") and body.get("id") is None:
-        return rq.set_paused(action == "pause")
+    if action in ("hold", "release"):
+        return {"hold": rq.hold, "release": rq.release}[action]()
+    if action == "stop":
+        return rq.stop()
     if action == "resume":
         x = rq._find(rq.read(), body["id"])
         return rq.resume(body["id"], None if x.get("kind") == "explore" else counts(con, x["suite"], x["config"]))

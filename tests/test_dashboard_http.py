@@ -136,9 +136,9 @@ def test_a_post_with_the_token_works(client):
 
 
 def test_a_post_from_another_site_is_refused(client):
-    status, _ = client.post("/api/queue/pause", {}, headers={"Origin": "http://evil.example"})
+    status, _ = client.post("/api/queue/hold", {}, headers={"Origin": "http://evil.example"})
     assert status == 403
-    status, _ = client.post("/api/queue/pause", {}, headers={"Origin": f"http://127.0.0.1:{client.port}"})
+    status, _ = client.post("/api/queue/hold", {}, headers={"Origin": f"http://127.0.0.1:{client.port}"})
     assert status == 200
 
 
@@ -257,3 +257,185 @@ def test_the_dashboard_and_its_queue_module_share_one_root(tmp_path):
                           " server.DB.parent.parent)", str(DASHBOARD)],
                          env={**os.environ, "EVALKIT_ROOT": str(tmp_path)}, capture_output=True, text=True, check=True)
     assert out.stdout.split() == [str(tmp_path)] * 4
+
+
+# ---------- running or stalled: the GPU lease says (fact_run.live, study_run.live), no process lookup ----------
+
+def a_run(dash, status="running"):
+    """A run row of alpha's current version on the core suite, as `evalkit run` leaves it."""
+    import sqlite3
+    import time
+    c = sqlite3.connect(dash.DB)
+    cv = c.execute("SELECT cv.id FROM config_version cv JOIN config c ON c.id = cv.config_id"
+                   " WHERE c.name = 'alpha' AND cv.is_current = 1").fetchone()[0]
+    sv, ph, env = c.execute("SELECT id, params_hash, (SELECT MIN(id) FROM environment) FROM suite_version"
+                            " WHERE suite = 'core'").fetchone()
+    rid = c.execute("INSERT INTO run (suite, suite_spec, config_version_id, environment_id, params_hash, started_at,"
+                    " status, suite_version_id) VALUES ('core', '{}', ?, ?, ?, ?, ?, ?)",
+                    (cv, env, ph, time.time(), status, sv)).lastrowid
+    c.commit()
+    c.close()
+    return rid
+
+
+def a_study(dash, status="running"):
+    import sqlite3
+    c = sqlite3.connect(dash.DB)
+    sid = c.execute("INSERT INTO explore_run(study, study_hash, spec, rounds, started_at, status)"
+                    " VALUES ('grid', 'h', '{}', 1, 0, ?)", (status,)).lastrowid
+    c.commit()
+    c.close()
+    return sid
+
+
+def state_of(client, rid):
+    status, rows_ = client.get("/api/runs")
+    assert status == 200
+    return next(r["state"] for r in rows_ if r["run_id"] == rid)
+
+
+def test_a_running_run_without_a_lease_is_stalled(client, dash):
+    assert state_of(client, a_run(dash)) == "stalled"
+
+
+def test_a_running_run_with_an_expired_lease_is_stalled(client, dash):
+    from conftest import hold_lease
+    rid = a_run(dash)
+    hold_lease(runqueue, "gpu", "run", run_id=rid, expires_in=-1)
+    assert state_of(client, rid) == "stalled"
+
+
+def test_a_running_run_with_a_live_lease_is_running(client, dash):
+    from conftest import hold_lease
+    rid = a_run(dash)
+    hold_lease(runqueue, "gpu", "run", run_id=rid)
+    assert state_of(client, rid) == "running"
+
+
+def test_a_lease_held_for_another_run_does_not_make_this_one_running(client, dash):
+    from conftest import hold_lease
+    mine, other = a_run(dash), a_run(dash)
+    hold_lease(runqueue, "gpu", "run", run_id=other)
+    assert (state_of(client, mine), state_of(client, other)) == ("stalled", "running")
+
+
+def test_a_finished_run_keeps_its_status_whatever_the_lease_says(client, dash):
+    from conftest import hold_lease
+    rid = a_run(dash, "done")
+    hold_lease(runqueue, "gpu", "run", run_id=rid)
+    assert state_of(client, rid) == "done"
+
+
+def test_a_study_run_is_listed_while_its_lease_is_live_and_not_when_it_is_not(dash):
+    from conftest import hold_lease
+    sid = a_study(dash)
+    assert dash.explorations() == []                                   # no lease: stalled, not listed as running
+    hold_lease(runqueue, "gpu", "study", explore_run_id=sid, expires_in=-1)
+    assert dash.explorations() == []                                   # lease expired
+    hold_lease(runqueue, "gpu", "study", explore_run_id=sid)
+    assert [e["id"] for e in dash.explorations()] == [sid]
+
+
+def test_the_dashboard_has_no_process_lookup_for_liveness(dash):
+    assert not hasattr(dash.host, "run_alive") and not hasattr(dash.host, "explore_alive")
+
+
+# ---------- the queue-wide actions: hold, release, stop now ----------
+
+def paused(client):
+    return client.get("/api/queue")[1]["paused"]
+
+
+def test_hold_and_release_round_trip(client):
+    assert paused(client) is False
+    status, body = client.post("/api/queue/hold", {})
+    assert status == 200 and body["ok"] and paused(client) is True
+    status, body = client.post("/api/queue/release", {})
+    assert status == 200 and body["ok"] and paused(client) is False
+
+
+def test_stop_now_holds_the_queue_and_asks_the_running_item_to_pause(client, dash):
+    import subprocess
+    from conftest import queue_db, set_item
+    item = runqueue.add("core", "alpha")["id"]
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])   # the item's process
+    try:
+        set_item(runqueue, item, state="running", pid=child.pid, started_at=1.0, starts=1)
+        status, body = client.post("/api/queue/stop", {})
+        assert status == 200 and body["result"] == item
+        q = client.get("/api/queue")[1]
+        assert q["paused"] is True
+        assert next(x for x in q["items"] if x["id"] == item)["pause"] is True
+    finally:
+        child.kill()
+        child.wait()
+
+
+def test_stop_now_with_nothing_running_only_holds(client):
+    status, body = client.post("/api/queue/stop", {})
+    assert status == 200 and body["result"] is None and paused(client) is True
+
+
+@pytest.mark.parametrize("action", ["hold", "release", "stop"])
+def test_a_queue_wide_action_needs_the_token_and_does_nothing_without_it(client, action):
+    status, body = client.post(f"/api/queue/{action}", {}, authed=False, headers={"X-Evalkit": "1"})
+    assert status == 401 and "token" in body["error"]
+    status, _ = client.post(f"/api/queue/{action}", {}, headers={"X-Evalkit-Token": "wrong"})
+    assert status == 401
+    assert paused(client) is False
+
+
+def test_pause_and_resume_are_for_one_item_and_need_its_id(client):
+    assert client.post("/api/queue/pause", {})[0] == 400
+    assert client.post("/api/queue/resume", {})[0] == 400
+    assert paused(client) is False
+
+
+# ---------- /api/queue says who holds the GPU, from the lease ----------
+
+def test_the_queue_names_no_gpu_holder_when_the_gpu_is_free(client):
+    assert client.get("/api/queue")[1]["gpu"] is None
+
+
+def test_the_queue_names_the_holder_of_a_direct_run(client, dash):
+    from conftest import hold_lease
+    rid = a_run(dash)
+    hold_lease(runqueue, "gpu", "run", pid=os.getpid(), run_id=rid)
+    gpu = client.get("/api/queue")[1]["gpu"]
+    assert gpu["purpose"] == "run" and gpu["queue_item_id"] is None and gpu["run_id"] == rid
+    assert gpu["explore_run_id"] is None and gpu["holder_pid"] == os.getpid() and gpu["acquired_at"] > 0
+    assert "evalkit run" in gpu["text"] and f"pid {os.getpid()}" in gpu["text"]
+
+
+def test_the_queue_names_the_item_the_gpu_is_reserved_for(client):
+    from conftest import hold_lease
+    item = runqueue.add("core", "alpha")["id"]
+    hold_lease(runqueue, "gpu", "queue_item", pid=os.getpid(), queue_item_id=item)
+    gpu = client.get("/api/queue")[1]["gpu"]
+    assert gpu["purpose"] == "queue_item" and gpu["queue_item_id"] == item and gpu["run_id"] is None
+    assert f"queue item {item}" in gpu["text"]
+
+
+def test_the_queue_names_the_run_of_an_item_that_holds_the_gpu(client, dash):
+    from conftest import hold_lease
+    item, rid = runqueue.add("core", "alpha")["id"], a_run(dash)
+    hold_lease(runqueue, "gpu", "run", pid=os.getpid(), queue_item_id=item, run_id=rid)
+    gpu = client.get("/api/queue")[1]["gpu"]
+    assert (gpu["purpose"], gpu["queue_item_id"], gpu["run_id"]) == ("run", item, rid)
+    assert f"queue item {item}" in gpu["text"] and f"run {rid}" in gpu["text"]
+
+
+def test_a_lease_that_expired_is_no_holder(client):
+    from conftest import hold_lease
+    hold_lease(runqueue, "gpu", "run", expires_in=-1)
+    assert client.get("/api/queue")[1]["gpu"] is None
+
+
+def test_an_item_running_between_its_lease_and_the_worker_marking_it_is_not_stalled(client):
+    """An item can show state running with no GPU lease for up to one worker poll: the queue shows what the item says."""
+    from conftest import set_item
+    item = runqueue.add("core", "alpha")["id"]
+    set_item(runqueue, item, state="running", pid=os.getpid(), started_at=1.0, starts=1)
+    q = client.get("/api/queue")[1]
+    run = next(x for x in q["items"] if x["id"] == item)
+    assert q["gpu"] is None and run["state"] == "running" and "stalled" not in json.dumps(run)
