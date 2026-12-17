@@ -85,3 +85,48 @@ def test_whoever_takes_the_gpu_stops_a_server_whose_holder_is_gone(queue_root):
             if p.poll() is None:
                 os.killpg(p.pid, 9)
                 p.wait()
+
+
+def test_ctrl_c_between_a_write_and_its_commit_does_not_hang_the_run_on_its_own_lock(tmp_path, monkeypatch):
+    """A pause (Ctrl-C) can land while the run's connection has a write open: a grade inserted, not yet committed.
+    The run then leaves its server block, and Server's exit writes model_server through a connection of its own. That
+    write must not wait for the run's own open transaction until the busy timeout: the open write is rolled back."""
+    import yaml
+    from evalkit import graders, migrations, sync
+    from test_ledger_fixture import build
+    monkeypatch.setenv("EVALKIT_LLAMA_SWAP", "http://127.0.0.1:9")
+    root, path = build(tmp_path)
+    port = free_port()
+    cfg = root / "configs" / "alpha.yaml"
+    c = yaml.safe_load(cfg.read_text())
+    c["endpoint"] = {"type": "command", "command": STUB_COMMAND, "port": port, "load_timeout": 30}
+    cfg.write_text(yaml.safe_dump(c))
+    con = migrations.migrated(path)
+    sync.run(con, root, log=lambda *a: None)
+
+    def interrupted_while_grading(con, sid):
+        con.execute("INSERT INTO grade (sample_id, grader, grader_version, score, passed, created_at)"
+                    " VALUES (?, 'exact', 'half-stored', 1, 1, 0)", (sid,))   # a write, not committed yet
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(graders, "grade_sample", interrupted_while_grading)
+    servers_db = runner._servers_db
+
+    def impatient(datadir):   # fail in 2 s instead of waiting out the 60 s busy timeout
+        c = servers_db(datadir)
+        if c is not None:
+            c.execute("PRAGMA busy_timeout = 2000")
+        return c
+
+    monkeypatch.setattr(runner, "_servers_db", impatient)
+    t = time.time()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            runner.run(con, root, "extra", "alpha")
+        assert time.time() - t < 30
+        r = con.execute("SELECT status FROM run ORDER BY id DESC LIMIT 1").fetchone()
+        assert r["status"] == "interrupted"
+        assert con.execute("SELECT COUNT(*) FROM model_server").fetchone()[0] == 0 and not listening(port)
+        assert con.execute("SELECT COUNT(*) FROM grade WHERE grader_version = 'half-stored'").fetchone()[0] == 0
+    finally:
+        con.close()
