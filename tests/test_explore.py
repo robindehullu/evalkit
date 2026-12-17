@@ -73,3 +73,86 @@ def test_the_hold_stops_a_queued_study_between_candidates(queue_root, monkeypatc
     else:                                            # a study started by hand is not the queue's
         assert explore._run_stage(con, rq.ROOT, rid, {"race": False}, cands, 1, 1, {}) == "done"
         assert ran == ["g/c1", "g/c2", "g/c3"]
+
+
+# ---------- no write lock held while a server starts or a model answers ----------
+
+def others_can_write(path):
+    """True when another connection (the queue, a lease renewal) gets the write lock at once."""
+    import sqlite3
+    c = sqlite3.connect(path, timeout=0.2, isolation_level=None)
+    try:
+        c.execute("UPDATE queue_control SET on_hold = 1 - on_hold")
+        return True
+    except sqlite3.OperationalError as e:
+        if e.sqlite_errorcode != sqlite3.SQLITE_BUSY:
+            raise
+        return False
+    finally:
+        c.close()
+
+
+def test_the_quality_check_holds_no_write_lock_while_a_server_starts(queue_root, monkeypatch):
+    rq = queue_root
+    con = migrations.db.connect(rq.db_file())
+    rid, ids, _ = a_study_run(con, names=("ref", "c2"))
+    for cid, _ in ids.values():
+        con.execute("UPDATE explore_candidate SET spec = '{}' WHERE id = ?", (cid,))
+        con.execute("INSERT INTO explore_measure(candidate_id, round, probe, status) VALUES (?, 1, 'end', 'ok')", (cid,))
+    con.commit()
+    seen = []
+
+    class Server:
+        def __init__(self, *a, **k):
+            pass
+
+        def __enter__(self):
+            seen.append(others_can_write(rq.db_file()))
+            return self
+
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(explore, "load_all", lambda root: {"grid": {}})
+    monkeypatch.setattr(runner, "Server", Server)
+    monkeypatch.setattr(explore, "measure_dist", lambda *a: None)
+    explore.quality(con, rq.ROOT, "grid", rid)
+    assert seen and all(seen)
+
+
+def test_registering_candidates_holds_no_write_lock_while_a_setup_resolves(queue_root, monkeypatch):
+    """Resolving a setup can hash a model file for minutes: nothing of the run's may hold the write lock meanwhile."""
+    rq = queue_root
+    con = migrations.db.connect(rq.db_file())
+    rid, _, _ = a_study_run(con, names=())
+    seen = []
+
+    def resolve(con, cfg, store=True):
+        seen.append(others_can_write(rq.db_file()))
+        return {"name": cfg["name"]}
+    monkeypatch.setattr(explore.configs, "resolve", resolve)
+    cands = [{"group": "g", "name": n, "cfg": {"name": n}, "axes": {}, "is_reference": n == "a"} for n in "abc"]
+    explore._register(con, rid, {"groups": {"g": {"base": "base"}}}, cands, 1)
+    assert seen == [True, True, True]
+
+
+def test_a_study_that_lost_the_gpu_stops_at_its_next_candidate(queue_root, monkeypatch):
+    import os
+    from conftest import queue_db
+    rq = queue_root
+    con = migrations.db.connect(rq.db_file())
+    rid, ids, cands = a_study_run(con)
+    monkeypatch.setattr(explore, "_register", lambda *a: ids)
+    ran = []
+
+    def candidate(con, root, spec, cid, rnd, params, label):
+        ran.append(label)
+        c = queue_db(rq)                        # this process was stopped past its lease; another took the GPU
+        c.execute("UPDATE lease SET expires_at = 0 WHERE resource = 'gpu'")
+        c.close()
+        assert rq.Lease(rq.db_file(), "gpu", "run", pid=os.getppid()).take()
+        return "ok"
+    monkeypatch.setattr(explore, "run_candidate", candidate)
+    with rq.gpu_lease(rq.db_file(), "study") as lease:
+        with pytest.raises(rq.LeaseLost):
+            explore._run_stage(con, rq.ROOT, rid, {"race": False}, cands, 1, 1, {}, lease=lease)
+    assert ran == ["g/c1"]

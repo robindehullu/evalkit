@@ -174,3 +174,35 @@ def test_on_schema_8_a_running_run_still_stops_step_9_unless_it_is_named(old, mo
     assert db.schema_version(con) == 8
     monkeypatch.setenv(migrations.IGNORE_RUNS, "7")   # a crashed run, named on purpose
     assert [v for v, _ in migrations.migrate(con, log=lambda *a: None)] == [9]
+
+
+def test_step_9_refuses_while_a_kept_server_runs(old):
+    """data/kept-server.json is not copied: a server it names that still runs would be left without a row, so
+    nothing would stop it. Stop it first (`evalkit queue stop`, or let the old worker go idle)."""
+    import subprocess
+    con, path = old
+    srv = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    try:
+        (path.parent / "kept-server.json").write_text(json.dumps({"pid": srv.pid, "argv": ["x"], "config": "a"}))
+        with pytest.raises(migrations.QueueBusy, match=f"kept .*pid {srv.pid}"):
+            migrations.migrate(con, log=lambda *a: None)
+        assert db.schema_version(con) == 8
+    finally:
+        srv.kill()
+        srv.wait()
+    assert migrations.migrate(con, log=lambda *a: None)[0][0] == 9   # its process is gone: the file is stale
+
+
+@pytest.mark.parametrize("text", ["{not json", "[]", json.dumps({"items": [{"id": "x"}]}),
+                                  json.dumps({"items": [{"suite": "s1"}]})])
+def test_a_queue_file_step_9_cannot_read_is_named_not_a_traceback(old, monkeypatch, capsys, text):
+    from evalkit import cli
+    con, path = old
+    (path.parent / "run-queue.json").write_text(text)
+    with pytest.raises(migrations.QueueFileUnreadable, match="run-queue.json"):
+        migrations.migrate(con, log=lambda *a: None)
+    assert db.schema_version(con) == 8
+    monkeypatch.setenv("EVALKIT_ROOT", str(path.parent.parent))
+    with pytest.raises(SystemExit) as e:
+        cli.main(["migrate"])
+    assert "run-queue.json" in str(e.value)

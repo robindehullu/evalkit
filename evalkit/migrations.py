@@ -80,14 +80,14 @@ class UnfinishedRuns(RuntimeError):
 
 
 def refuse_while_running(con, version=None):
-    """UnfinishedRuns while a process holds the GPU lease (runqueue.live_sql). On a database without the lease
-    table (before schema 9): while a run has status running, except the ones named in EVALKIT_MIGRATE_IGNORE_RUNS."""
+    """UnfinishedRuns while a process holds the GPU lease (runqueue.held). On a database without the lease table
+    (before schema 9): while a run has status running, except the ones named in EVALKIT_MIGRATE_IGNORE_RUNS."""
     from . import runqueue
     if con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'lease'").fetchone():
-        h = con.execute(f"SELECT * FROM lease l WHERE resource = 'gpu' AND {runqueue.live_sql('l')}").fetchone()
-        if h:
-            raise UnfinishedRuns([h["run_id"]] if h["run_id"] is not None else [], version,
-                                 dict(zip(h.keys(), tuple(h))))
+        r = con.execute("SELECT * FROM lease WHERE resource = 'gpu'").fetchone()
+        h = dict(zip(r.keys(), tuple(r))) if r else None
+        if h and runqueue.held(h):
+            raise UnfinishedRuns([h["run_id"]] if h["run_id"] is not None else [], version, h)
         return
     if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'run'").fetchone():
         return
@@ -545,6 +545,8 @@ QUEUE_TABLES = {
   starts      INTEGER NOT NULL DEFAULT 0,
   ran_s       REAL,                    -- running time over all its parts
   rc          INTEGER,                 -- the exit code of its latest part
+  outcome     TEXT CHECK (outcome IN ('done', 'held', 'failed', 'interrupted')),   -- how its latest part ended, as
+                                       -- its own process wrote it when it let the GPU go
   log         TEXT,                    -- data/logs/queue-item-<id>.log, relative to the root
   estimate    TEXT,                    -- JSON: the estimate stored with it (to_run, reused, eta_s ...)
   removed_at  REAL                     -- taken off the list (remove, clear); the row stays, runs point at it
@@ -565,29 +567,63 @@ QUEUE_TABLES = {
   renewed_at  REAL NOT NULL,
   expires_at  REAL NOT NULL
 )""",
-    "kept_server": """CREATE TABLE kept_server (   -- the model server a --keep-server run left running: one row at most
-  id          INTEGER PRIMARY KEY CHECK (id = 1),
-  pid         INTEGER NOT NULL,        -- its process group
-  argv        TEXT NOT NULL,           -- JSON: its command; a next run with the same one takes it over
+    "model_server": """CREATE TABLE model_server (   -- each model server evalkit started that may still run (runner.Server)
+  pid         INTEGER PRIMARY KEY,     -- its process group
+  argv        TEXT NOT NULL,           -- JSON: its command; a next run with the same one takes a kept server over
   config      TEXT,
   log         TEXT,
-  since       REAL NOT NULL
+  started_at  REAL NOT NULL,
+  holder_pid  INTEGER,                 -- the evalkit process using it; NULL while it is kept for the next run
+  kept_at     REAL                     -- when a --keep-server run left it running (NULL while in use)
 )""",
 }
 QUEUE_FILE = "run-queue.json"   # the queue before schema 9, next to the database
+KEPT_FILE = "kept-server.json"  # the server a --keep-server run left running, before schema 9
 STALE_HEARTBEAT_S = 30          # the old worker wrote its heartbeat every few seconds
+OLD_STATES = ("waiting", "paused", "running", "done", "failed", "cancelled", "interrupted")
 
 
 class QueueBusy(RuntimeError):
-    """The queue file still has a running item or a live worker: step 9 waits for an idle queue."""
+    """The queue file still has a running item or a live worker, or a kept server still runs: step 9 waits for an
+    idle queue."""
 
 
-def _alive(pid):
+class QueueFileUnreadable(RuntimeError):
+    """run-queue.json is not a queue step 9 can copy."""
+
+
+def _queue_file(path: Path) -> dict:
+    """run-queue.json, checked: {items, paused, next_id, worker}. QueueFileUnreadable when it is not such a queue."""
+    def need(ok, what):
+        if not ok:
+            raise ValueError(what)
     try:
-        os.kill(pid, 0)
-        return True
-    except (OSError, TypeError):
-        return False
+        old = json.loads(path.read_text())
+        need(isinstance(old, dict), "not a JSON object")
+        need(isinstance(old.get("items", []), list), "items is not a list")
+        need(isinstance(old.get("worker") or {}, dict), "worker is not an object")
+        need(isinstance((old.get("worker") or {}).get("seen", 0), (int, float)), "the worker's heartbeat is not a time")
+        need(isinstance(old.get("next_id", 1), int), "next_id is not a number")
+        for x in old.get("items") or []:
+            need(isinstance(x, dict) and type(x.get("id")) is int, f"an item without a numeric id: {str(x)[:80]}")
+            need(x.get("state") in OLD_STATES, f"item {x['id']}: unknown state {x.get('state')!r}")
+            need(isinstance(x.get("study"), str) if x.get("kind") == "explore" else
+                 isinstance(x.get("suite"), str) and isinstance(x.get("config"), str),
+                 f"item {x['id']}: no suite and config (or study)")
+    except (OSError, ValueError) as e:   # json.JSONDecodeError is a ValueError
+        raise QueueFileUnreadable(f"{path} is not a queue step 9 can copy ({e}): fix it or move it away (an empty"
+                                  " queue is no file), then migrate again") from None
+    return old
+
+
+def _kept_pid(path: Path):
+    """The process group of the server data/kept-server.json names, when it still runs; None otherwise."""
+    try:
+        pid = json.loads(path.read_text()).get("pid")
+    except (OSError, ValueError, AttributeError):   # no file, not JSON, not an object
+        return None
+    from . import runqueue
+    return pid if type(pid) is int and pid > 1 and runqueue.group_alive(pid) else None
 
 
 def _old_item(x: dict, pos: int) -> dict:
@@ -614,22 +650,29 @@ def _old_item(x: dict, pos: int) -> dict:
             "estimate": json.dumps(est) if est is not None else None, "removed_at": None}
 
 
-@step(9, "the run queue, the GPU lease and the kept server in the database")
+@step(9, "the run queue, the GPU lease and the model servers in the database")
 def _queue_lease(con) -> dict:
-    """Schema 9: tables queue_item, queue_control, lease and kept_server, and run.queue_item_id and
+    """Schema 9: tables queue_item, queue_control, lease and model_server, and run.queue_item_id and
     explore_run.queue_item_id. The items of data/run-queue.json are copied with their ids, its hold and its next id;
-    the file stays where it is and is no longer read. Refuses (QueueBusy) while the file has a running item whose
-    process is alive or a worker whose heartbeat is fresh. data/kept-server.json is not copied: the step runs with no
-    server kept. Checked by state: missing tables and columns, items of the file not in queue_item yet."""
+    the file stays where it is and is no longer read; one that is not a queue stops the step (QueueFileUnreadable).
+    Refuses (QueueBusy) while the file has a running item whose process is alive or a worker whose heartbeat is
+    fresh, and while the server data/kept-server.json names still runs: that file is not copied, so nothing would
+    stop such a server. Checked by state: missing tables and columns, items of the file not in queue_item yet."""
+    from . import runqueue
     n = {}
     path = Path(db.db_path(con)).parent / QUEUE_FILE if db.db_path(con) else None
-    old = json.loads(path.read_text()) if path and path.exists() else {}
+    old = _queue_file(path) if path and path.exists() else {}
+    kept = _kept_pid(path.parent / KEPT_FILE) if path else None
+    if kept:
+        raise QueueBusy(f"the model server kept in {path.parent / KEPT_FILE} still runs (pid {kept}): stop it first"
+                        f" (the old queue worker does when it has nothing to start, or `kill -- -{kept}`), then"
+                        " migrate")
     items = old.get("items") or []
     w = old.get("worker") or {}
     if w and time.time() - (w.get("seen") or 0) < STALE_HEARTBEAT_S:
         raise QueueBusy(f"the queue worker of {path} is alive (pid {w.get('pid')}, heartbeat"
                         f" {time.time() - w['seen']:.0f} s ago): stop it, then migrate")
-    running = [x["id"] for x in items if x.get("state") == "running" and _alive(x.get("pid"))]
+    running = [x["id"] for x in items if x.get("state") == "running" and runqueue.alive(x.get("pid"))]
     if running:
         raise QueueBusy(f"queue item {running[0]} of {path} is running: let it finish or stop it, then migrate")
     have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}

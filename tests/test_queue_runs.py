@@ -1,5 +1,5 @@
 """The queue worker with real `evalkit run` processes: pausing, stopping and resuming a run, a run killed outright, one
-model server per group of items (the kept server, table kept_server), and the hold between the suites of a collection.
+model server per group of items (the kept server, table model_server), and the hold between the suites of a collection.
 
 Everything runs in a throwaway evalkit root (its own new database, queue and logs; tasks are linked from the repo)
 and against stub servers from tests/fake_server.py on free ports, so no GPU and no live database. Each test takes
@@ -95,7 +95,7 @@ def query(root, sql, args=()):
 
 
 def kept_row(root):
-    return query(root, "SELECT pid, config FROM kept_server")
+    return query(root, "SELECT pid, config FROM model_server WHERE holder_pid IS NULL")
 
 
 def fact_runs(root):
@@ -180,29 +180,35 @@ def test_stop_pauses_the_running_item_and_holds_the_queue_and_resume_continues_i
 
 # ---------- a run killed outright ----------
 
-def test_a_killed_run_is_not_live_and_the_worker_starts_the_next_item(run_root, tmp_path):
+def test_a_killed_run_is_interrupted_its_server_stopped_and_the_next_item_starts(run_root, tmp_path, monkeypatch):
+    """kill -9 (or the OOM killer) on an item's run: the item can be resumed, the run's row is not live, and the next
+    item's run stops the server the killed one left behind instead of failing on its port."""
     w, rq = run_root, run_root.rq
-    srv = serve_stub(tmp_path, delay=0.3)
-    try:
-        stub_openai_config(tmp_path, srv)
-        a = rq.add(SUITE, STUB, reps=6)["id"]
-        b = rq.add(SUITE, STUB, reps=6)["id"]
-        w.start()
-        w.wait_until("the first answers", lambda: answers(tmp_path), limit=120)
-        pid = w.item(a)["pid"]
-        h = rq.holder("gpu")
-        assert (h["holder_pid"], h["purpose"], h["queue_item_id"]) == (pid, "run", a)   # the run took the lease over
-        run = fact_runs(tmp_path)[-1]
-        assert h["run_id"] == run["run_id"] and run["live"] == 1
-        os.kill(pid, signal.SIGKILL)
-        x = w.wait(a, "failed", "done", limit=60)
-        assert x["state"] == "failed" and x["rc"] == -signal.SIGKILL
-        killed = next(r for r in fact_runs(tmp_path) if r["run_id"] == run["run_id"])
-        assert killed["status"] == "running" and killed["live"] == 0   # its row stays as it was left; not live
-        x = w.wait(b, "done", "failed", limit=180)
-        assert x["state"] == "done"
-    finally:
-        srv.shutdown()
+    monkeypatch.setenv("FAKE_SERVER_DELAY", "0.3")
+    port = free_port()
+    managed_config(tmp_path, "stub-a", port)
+    a = rq.add(SUITE, "stub-a", reps=6)["id"]
+    b = rq.add(SUITE, "stub-a", reps=2)["id"]          # the same server command, on the same port
+    w.start()
+    w.wait_until("the first answers", lambda: answers(tmp_path), limit=120)
+    pid = w.item(a)["pid"]
+    h = rq.holder("gpu")
+    assert (h["holder_pid"], h["purpose"], h["queue_item_id"]) == (pid, "run", a)   # the run took the lease over
+    run = fact_runs(tmp_path)[-1]
+    assert h["run_id"] == run["run_id"] and run["live"] == 1
+    [(server, holder)] = query(tmp_path, "SELECT pid, holder_pid FROM model_server")
+    assert holder == pid                               # the run's server, held by the run
+    os.kill(pid, signal.SIGKILL)
+    x = w.wait(a, "interrupted", "failed", "done", limit=60)
+    assert x["state"] == "interrupted" and x["rc"] == -signal.SIGKILL
+    killed = next(r for r in fact_runs(tmp_path) if r["run_id"] == run["run_id"])
+    assert killed["status"] == "running" and killed["live"] == 0   # its row stays as it was left; not live
+    x = w.wait(b, "done", "failed", limit=180)
+    assert x["state"] == "done"
+    with pytest.raises(OSError):
+        os.killpg(server, 0)                           # the killed run's server was stopped
+    rq.resume(a)
+    assert w.wait(a, "done", "failed", limit=180)["state"] == "done"
 
 
 # ---------- one model server per group ----------

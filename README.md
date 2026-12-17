@@ -35,7 +35,7 @@ Three steps, each explicit:
 - **`evalkit migrate`** brings `data/evalkit.sqlite` to the schema the code needs: numbered steps in
   `evalkit/migrations.py`, each run once and recorded in `meta.schema_version`. Back up the database first
   (`sqlite3 data/evalkit.sqlite ".backup data/evalkit-before-<what>-<date>.sqlite"`). It refuses while a process
-  holds the GPU (a crashed run does not count once its lease has expired). `evalkit migrate --status` shows the version and the pending steps and changes nothing. Every other
+  holds the GPU (a crashed run does not count: its process is gone). `evalkit migrate --status` shows the version and the pending steps and changes nothing. Every other
   command refuses a database whose schema is behind the code (and says to run `evalkit migrate`); a new database is
   made by `evalkit migrate` too. `migrate` refuses a database newer than the code (update evalkit instead).
 - **`evalkit sync`** reads the repo (tasks, suites, configs, `models.yaml`, harnesses, the model files' and server
@@ -44,8 +44,10 @@ Three steps, each explicit:
   fingerprint of what it read and does nothing when nothing changed; `--force` syncs anyway. `evalkit run` refuses
   to start while a sync is due; `evalkit run --sync` syncs first, and the run queue always runs items that way, so
   a queued run uses the files as they are when it starts (its log shows the sync).
-- **After merging new evalkit code** (ask first: the queue may be running): back up the database, run
-  `evalkit migrate`, run `evalkit sync` once, then restart the queue worker (`evalkit queue start`). When a grader's
+- **After merging new evalkit code** (ask first: the queue may be running): stop the queue worker and the
+  dashboard while the queue is idle (both run the old code, which keeps writing the old places: with schema 9, what
+  an old dashboard or worker does to `data/run-queue.json` after the migration is lost), back up the database, run
+  `evalkit migrate`, run `evalkit sync` once, then start the worker (`evalkit queue start`) and the dashboard. When a grader's
   code changed, run `evalkit grade` too (see Grading). A worker started on older code keeps launching runs with its
   old command line, and each of them fails (a sync is due, or the schema is newer than that code).
 - **Reading changes nothing.** `lint`, `list`, `report`, `show`, `structured`, `judge status`/`export`/`preview`,
@@ -80,8 +82,15 @@ worker runs the items one at a time, each as `evalkit run -s SUITE -c CONFIG --k
   keeps a llama-server loaded from one item to the next when the next one uses the same server command.
 - **The GPU lease.** Whoever runs models holds the GPU lease: the queue's item, or an `evalkit run`, `evalkit
   explore` or `--survey` started by hand. A run by hand refuses while someone else holds it and names the holder; the
-  worker waits while someone outside the queue holds it. A process that dies stops renewing its lease and loses it
-  within 30 s, so a crashed run is shown as stalled (`fact_run.live` 0), never as running.
+  worker waits while someone outside the queue holds it. A process that dies frees its lease at once, so a crashed
+  run is shown as stalled (`fact_run.live` 0), never as running, and the next run can start. One that is stopped
+  (SIGSTOP) or locked out of the database for a minute loses its lease to the next taker, and stops at its next
+  answer or candidate as interrupted; resume continues it.
+- **Killed outright.** An item whose process is killed (kill -9, the OOM killer) is interrupted, not failed: resume
+  continues it from its answers. Its model server is stopped by the next run that takes the GPU, or by the worker
+  when it has nothing to start.
+- **Two workers.** A second `evalkit queue work` waits while the first one runs and takes over when it stops; one
+  whose process is gone frees its place at once.
 
 ## Site config
 

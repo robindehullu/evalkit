@@ -31,7 +31,9 @@ def test_two_processes_taking_the_gpu_lease_at_once_one_wins(queue_root):
           for _ in range(6)]
     won = [p.communicate(timeout=60)[0].strip() for p in ps]
     assert sorted(won) == ["False"] * 5 + ["True"]
-    h = queue_root.holder("gpu")
+    con = queue_db(queue_root)                      # the row as the winner left it (its process has ended since,
+    h = con.execute("SELECT * FROM lease").fetchone()   # so holder() now calls the GPU free)
+    con.close()
     assert h["holder_pid"] in {p.pid for p in ps} and h["purpose"] == "run"
 
 
@@ -212,3 +214,129 @@ def test_a_live_lease_stops_a_migration(queue_root, monkeypatch):
         migrations.migrated(rq.db_file())
     drop_lease(rq)
     migrations.migrated(rq.db_file()).close()
+
+
+# ---------- a holder that is gone; renewing under load; a lease lost ----------
+
+def dead_pid():
+    """The pid of a process that has ended."""
+    p = subprocess.Popen(["true"])
+    p.wait()
+    return p.pid
+
+
+@pytest.mark.parametrize("resource,purpose", [("gpu", "run"), ("gpu", "queue_item"), ("worker", "worker")])
+def test_a_lease_whose_holder_process_is_gone_is_free_at_once(queue_root, resource, purpose):
+    rq = queue_root
+    hold_lease(rq, resource, purpose, pid=dead_pid(), expires_in=60)   # it crashed a second ago: not expired yet
+    assert rq.holder(resource) is None
+    mine = rq.Lease(rq.db_file(), resource, "study" if resource == "gpu" else "worker")
+    assert mine.take()
+    assert rq.holder(resource)["holder_pid"] == os.getpid()
+
+
+def test_a_crashed_holder_does_not_stop_a_migration(queue_root, monkeypatch):
+    rq = queue_root
+    hold_lease(rq, "gpu", "run", pid=dead_pid(), expires_in=60)
+    con = queue_db(rq)
+    migrations.refuse_while_running(con, migrations.LATEST)   # no UnfinishedRuns
+    con.close()
+
+
+def test_a_renewal_waits_at_most_a_moment_and_tries_again_while_the_database_is_busy(queue_root, monkeypatch):
+    """Another process holding the write lock longer than the lease lasts must not make the holder lose it: each try
+    waits a moment (BUSY_S), then tries again, and the lease is renewed as soon as the lock is free."""
+    import sqlite3
+    import threading
+    rq = queue_root
+    monkeypatch.setattr(rq, "LEASE_S", 1.0)
+    monkeypatch.setattr(rq, "RENEW_S", 0.1)
+    monkeypatch.setattr(rq, "BUSY_S", 0.2, raising=False)
+    tries, real = [], rq.Lease.renew
+
+    def timed(self, *a, **k):
+        t = time.time()
+        try:
+            return real(self, *a, **k)
+        finally:
+            tries.append((t, time.time()))
+    monkeypatch.setattr(rq.Lease, "renew", timed)
+    with rq.gpu_lease(rq.db_file(), "run") as lease:
+        busy = sqlite3.connect(rq.db_file(), isolation_level=None)
+        busy.execute("BEGIN IMMEDIATE")
+        t0 = time.time()
+        time.sleep(2.0)                                # twice the lease's length
+        busy.execute("ROLLBACK")
+        busy.close()
+        t1 = time.time()
+        time.sleep(0.5)
+        assert not lease.lost
+        assert rq.holder("gpu")["renewed_at"] > t1     # renewed once the lock was free
+    during = [(a, b) for a, b in tries if t0 < a < t1]
+    assert len(during) >= 3                            # it kept trying meanwhile
+    assert max(b - a for a, b in tries) < 0.5          # and no try waited longer than a moment
+
+
+def steal(rq, resource="gpu", purpose="run"):
+    """Another live process takes the lease after ours expired (ours was not renewed: the process was stopped)."""
+    con = queue_db(rq)
+    con.execute("UPDATE lease SET expires_at = 0 WHERE resource = ?", (resource,))
+    con.close()
+    assert rq.Lease(rq.db_file(), resource, purpose, pid=os.getppid()).take()
+
+
+def test_a_lease_taken_by_another_process_is_noticed_at_the_next_check(queue_root):
+    rq = queue_root
+    with rq.gpu_lease(rq.db_file(), "run") as lease:
+        lease.check()
+        steal(rq)
+        with pytest.raises(rq.LeaseLost, match="evalkit run"):
+            lease.check()
+    assert rq.holder("gpu")["holder_pid"] == os.getppid()   # releasing ours left the new holder alone
+
+
+def test_a_run_that_lost_the_gpu_stops_at_its_next_answer_and_is_interrupted(synced, monkeypatch):
+    from evalkit import runner
+    rq = synced
+    asked = []
+
+    def chat(self, body, timeout):
+        asked.append(1)
+        if len(asked) == 2:
+            steal(rq)
+        return {"choices": [{"message": {"role": "assistant", "content": "ANSWER: yes"}, "finish_reason": "stop"}],
+                "timings": {"prompt_n": 1, "predicted_n": 1, "predicted_per_second": 1.0}}
+    monkeypatch.setattr(runner.Server, "chat", chat)
+    monkeypatch.setattr(runner.Server, "__enter__", lambda self: self)
+    monkeypatch.setattr(runner.Server, "__exit__", lambda self, *a: None)
+    con = db.connect(rq.db_file())
+    with pytest.raises(rq.LeaseLost):
+        runner.run(con, rq.ROOT, "ok", "a", reps=5, auto_grade=False)
+    assert len(asked) == 2
+    assert con.execute("SELECT status FROM run ORDER BY id DESC LIMIT 1").fetchone()[0] == "interrupted"
+
+
+@pytest.mark.parametrize("ending,outcome", [(None, "done"), (SystemExit(0), "done"), (SystemExit(75), "held"),
+                                            (SystemExit(3), "failed"), (KeyboardInterrupt(), "interrupted"),
+                                            (RuntimeError("a bug"), "failed")])
+def test_an_items_process_records_how_it_ended_as_it_lets_the_gpu_go(queue_root, ending, outcome):
+    import contextlib
+    from conftest import set_item
+    rq = queue_root
+    iid = rq.add("s1", "a")["id"]
+    set_item(rq, iid, state="running")
+    with contextlib.suppress(BaseException):
+        with rq.gpu_lease(rq.db_file(), "run", iid):
+            if ending is not None:
+                raise ending
+    con = queue_db(rq)
+    assert con.execute("SELECT outcome FROM queue_item WHERE id = ?", (iid,)).fetchone()[0] == outcome
+    con.close()
+    assert rq.holder("gpu") is None
+
+
+def test_a_process_this_user_may_not_signal_still_counts_as_alive(queue_root):
+    """os.kill(pid, 0) answers EPERM for another user's process: it exists. Only "no such process" means gone."""
+    rq = queue_root
+    assert rq.alive(1) and rq.group_alive(1)
+    assert not rq.alive(dead_pid()) and not rq.alive(None)

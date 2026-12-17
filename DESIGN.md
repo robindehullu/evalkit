@@ -211,9 +211,13 @@ definitions; the reasons:
 - One process at a time runs models, and "is it running" has one rule: the GPU lease (`evalkit/runqueue.py`, table
   `lease`). Before, the queue, the dashboard and the migrations each guessed it from `pgrep` matches, a JSON
   heartbeat and a 4-hour freshness, and a crashed run stayed "running" until someone named it in an environment
-  variable. A lease is taken with one conditional write (two holders can't exist) and renewed every few seconds; one
-  that is not renewed expires, so a crashed run stops being live by itself while its row keeps the status it was left
-  with (results are append-only). A direct `evalkit run` takes the lease or refuses, rather than queue itself, so the
+  variable. A lease is taken with one conditional write (two holders can't exist) and renewed every few seconds. A
+  holder whose process is gone frees it at once, so a crashed run stops being live by itself while its row keeps the
+  status it was left with (results are append-only); the expiry only catches a holder that is alive but not renewing
+  (stopped, hung, locked out of the database), and a run that finds its lease taken stops at its next answer as
+  interrupted, so two runs never share the GPU. The item's own process writes how it ended as it lets the lease go,
+  so the item's state is right even when its worker died meanwhile. Every model server evalkit starts has a row with
+  the process using it, so the next holder of the GPU can stop one whose run was killed outright. A direct `evalkit run` takes the lease or refuses, rather than queue itself, so the
   commands keep doing what they say; queueing is `evalkit queue add`. The worker reserves the lease for the item it
   starts and the item's process takes it over, so nothing can slip in between.
 - The queue's two queue-wide actions are named for what they do: `hold` lets the running item reach its next clean

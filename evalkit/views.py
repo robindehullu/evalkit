@@ -22,7 +22,7 @@ import json
 
 from . import graders, runqueue, support
 
-LIVE = runqueue.live_sql("l")   # the lease `l` is held
+LIVE = runqueue.live_sql("l")   # the lease `l` has not expired (the worker deletes those whose holder is gone)
 NA_WHY, NA_KIND = support.na_sql("cs", "tv")
 NEEDS = support.needs_sql("tv")
 # the graders of a task version, one row per grader in spec order (j.key) and its type
