@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
+from conftest import hold_lease  # noqa: E402
+from evalkit import runqueue  # noqa: E402
 from test_dashboard_http import client, dash  # noqa: E402,F401  (fixtures)
 
 GOLDEN = Path(__file__).parent / "golden" / "dashboard_api.json"
@@ -35,11 +37,12 @@ def running(dash, monkeypatch):
                    " WHERE c.name = 'alpha' AND cv.is_current = 1").fetchone()[0]
     sv, ph, env = c.execute("SELECT id, params_hash, (SELECT MIN(id) FROM environment) FROM suite_version"
                             " WHERE suite = 'core'").fetchone()
-    c.execute("INSERT INTO run (suite, suite_spec, config_version_id, environment_id, params_hash, started_at, status,"
-              " suite_version_id) VALUES ('core', '{}', ?, ?, ?, ?, 'running', ?)", (cv, env, ph, now, sv))
+    rid = c.execute("INSERT INTO run (suite, suite_spec, config_version_id, environment_id, params_hash, started_at,"
+                    " status, suite_version_id) VALUES ('core', '{}', ?, ?, ?, ?, 'running', ?)",
+                    (cv, env, ph, now, sv)).lastrowid
     c.commit()
     c.close()
-    monkeypatch.setattr(dash.host, "run_alive", lambda: True)
+    hold_lease(runqueue, "gpu", "run", run_id=rid)   # the run is live: the GPU lease is held for it
     monkeypatch.setattr(dash, "run_eta", lambda r: None)
     monkeypatch.setattr(dash, "machine", lambda light=False: None)
     monkeypatch.setattr(dash, "explorations", lambda: [])

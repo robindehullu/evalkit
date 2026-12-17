@@ -20,7 +20,6 @@ import secrets
 import sqlite3
 import sys
 import threading
-import time
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -161,15 +160,11 @@ def suites_list():
 
 
 def runs(limit=200):
+    """The newest runs. `state` is the run's status, except that a run whose row says running is `running` while the GPU
+    lease is held for it (fact_run.live) and `stalled` when it is not: it crashed, or its lease has expired."""
     r = rows("SELECT * FROM fact_run ORDER BY started_at DESC LIMIT ?", (limit,))
-    alive = host.run_alive()
-    newest = max((x["run_id"] for x in r if x["status"] == "running"), default=None)
     for x in r:
-        if x["status"] == "running":   # one GPU, one run at a time: only the newest unfinished run can be live
-            fresh = time.time() - (x["last_sample"] or x["started_at"]) < 4 * 3600
-            x["state"] = "running" if alive and fresh and x["run_id"] == newest else "stalled"
-        else:
-            x["state"] = x["status"]
+        x["state"] = ("running" if x["live"] else "stalled") if x["status"] == "running" else x["status"]
     return r
 
 
@@ -211,11 +206,9 @@ def live():
 
 def explorations():
     """Exploration studies (evalkit/explore.py) being run now. They are not in fact_run, so live() lists them apart.
-    Running = marked running in the database and an `evalkit explore` process exists (not a --report)."""
-    alive = host.explore_alive()
+    Running = study_run.live: marked running, and the GPU lease is held for the study run."""
     res = []
-    for r in rows("SELECT id, study, rounds, notes, started_at FROM explore_run WHERE status='running'"
-                  " ORDER BY id DESC LIMIT 3"):
+    for r in rows("SELECT id, study, rounds, notes, started_at FROM study_run WHERE live = 1 ORDER BY id DESC LIMIT 3"):
         c = rows("SELECT COUNT(*) AS n, SUM(out_after_round IS NOT NULL) AS out FROM explore_candidate"
                  " WHERE explore_run_id=?", (r["id"],))[0]
         done = rows("SELECT COUNT(*) AS n FROM (SELECT DISTINCT m.candidate_id, m.round FROM explore_measure m"
@@ -224,12 +217,8 @@ def explorations():
         last = rows("SELECT c.grp, c.name, m.round, m.probe, m.started_at, m.gen_tps FROM explore_measure m"
                     " JOIN explore_candidate c ON c.id = m.candidate_id WHERE c.explore_run_id=?"
                     " ORDER BY m.started_at DESC LIMIT 1", (r["id"],))
-        last = last[0] if last else None
-        fresh = time.time() - ((last or {}).get("started_at") or r["started_at"]) < 4 * 3600
-        if not (alive and fresh):
-            continue
         r.update(candidates=c["n"], dropped=c["out"] or 0, starts_done=done,
-                 starts_total=c["n"] * (r["rounds"] or 1), last=last)
+                 starts_total=c["n"] * (r["rounds"] or 1), last=last[0] if last else None)
         res.append(r)
     return res
 

@@ -119,16 +119,20 @@ with an edited `site.toml` is recorded as dirty.
 
 It listens on 127.0.0.1 only; reach it from another device through an SSH tunnel. It opens the database read-only
 and shows the views as they are: tabs Live, Runs, Leaderboards and Usage (the front end is ES modules under
-`dashboard/static/`). Changes (adding, moving, pausing queue items) need the token in `data/dashboard-token` (mode
+`dashboard/static/`). Changes (adding, moving, pausing queue items, holding the queue) need the token in `data/dashboard-token` (mode
 0600, made on first start; the server prints its path): paste it once into the page, and the browser keeps it. The
 run preview shows what the database says is still to run as of the last sync, and says when a sync is due.
 
 The server picks rows and shapes them; the rules are in `evalkit/views.py` and `evalkit/combined.py` (the combined
 board: `/api/combined?suites=&configs=&view=&weight=&archived=`; without `suites` or `configs` it takes every graded
-suite and the widest fair comparison). What the server still decides itself: whether a run is shown as running (its
-record says so, an `evalkit run` process exists, its newest answer is under four hours old; this reads the process
-list and moves with the queue state later), which task of a running run is next, the order of the leaderboard rows
-(by score) and VRAM in GiB. Why the rules live there: DESIGN.md.
+suite and the widest fair comparison). Whether a run is running is the GPU lease's to say, not the server's: a run whose
+row says running is shown running while the lease is held for it (`fact_run.live`, `study_run.live`) and stalled
+otherwise (it crashed, or its lease has expired: a run killed outright shows stalled within a minute). `/api/queue`
+also says who holds the GPU (`gpu`: what for, which queue item, run or study run, which process, since when). The Runs
+tab has the two queue-wide actions, **Hold queue** (the running item stops at its next clean boundary and nothing new
+starts; **Release hold** ends it) and **Stop now** (hold, and pause the running item now); they are `evalkit queue
+hold | release | stop`. What the server still decides itself: which task of a running run is next, the order of the
+leaderboard rows (by score) and VRAM in GiB. Why the rules live there: DESIGN.md.
 
 ## Adding a task
 
