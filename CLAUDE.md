@@ -13,7 +13,7 @@ For a change too big for one session, follow WORKING.md (waves of parallel sessi
 .venv/bin/evalkit migrate --status                # schema version and pending steps (changes nothing)
 .venv/bin/evalkit sync                            # read the repo into the database (when anything changed)
 .venv/bin/evalkit run -s <suite> -c <config> --dry-run
-.venv/bin/python -m evalkit.runqueue list         # the queue; every real run goes through it
+.venv/bin/evalkit queue list                      # the queue; every real run goes through it
 .venv/bin/python -m pytest -q tests -m 'not slow' # tests (temporary databases only)
 .venv/bin/python -m pytest -q tests -m slow       # the real-run queue tests (~45 s)
 ```

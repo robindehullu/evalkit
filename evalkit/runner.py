@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -12,7 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import code_state, configs, db, graders, hw, paths, site_config, structured, suites, tasks
+from . import code_state, configs, db, graders, hw, paths, runqueue, site_config, structured, suites, tasks
 
 
 class Sampler(threading.Thread):
@@ -265,7 +266,6 @@ def ensure_service(unit, url, timeout=60):
         time.sleep(1)
 
 
-KEPT = "kept-server.json"   # in data/: the server a --keep-server run left running for the next run
 _procs = {}                 # servers started by this process, so stopping one also reaps it
 
 
@@ -293,34 +293,87 @@ def _stop_pid(pid, wait=60):
         os.killpg(pid, signal.SIGKILL)
 
 
-def kept(datadir: Path):
-    """The server a --keep-server run left running ({pid, argv, config, log, since}), or None."""
-    try:
-        k = json.loads((Path(datadir) / KEPT).read_text())
-        os.killpg(k["pid"], 0)
-        return k
-    except (OSError, ValueError, KeyError, TypeError):
-        (Path(datadir) / KEPT).unlink(missing_ok=True)
+def _servers_db(datadir: Path):
+    """A connection to the database in datadir, for table model_server; None when there is no database."""
+    path = Path(datadir) / "evalkit.sqlite"
+    if not path.exists():
         return None
+    con = sqlite3.connect(path, timeout=60, isolation_level=None)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def kept(datadir: Path):
+    """The server a --keep-server run left running ({pid, argv, config, log, since}: the row of table model_server
+    that nobody holds), or None. A row whose process is gone is deleted."""
+    con = _servers_db(datadir)
+    if con is None:
+        return None
+    try:
+        for r in con.execute("SELECT * FROM model_server WHERE holder_pid IS NULL ORDER BY kept_at DESC").fetchall():
+            if not runqueue.group_alive(r["pid"]):
+                con.execute("DELETE FROM model_server WHERE pid = ? AND holder_pid IS NULL", (r["pid"],))
+                continue
+            return {"pid": r["pid"], "argv": json.loads(r["argv"]), "config": r["config"], "log": r["log"],
+                    "since": r["kept_at"]}
+        return None
+    finally:
+        con.close()
+
+
+def _stop_rows(datadir: Path, orphans_only: bool) -> list:
+    """Stop the servers nobody can use any more: those whose holder process is gone, and (unless orphans_only) the
+    kept ones. Returns the configs of the servers stopped."""
+    con = _servers_db(datadir)
+    if con is None:
+        return []
+    stopped = []
+    try:
+        for r in con.execute("SELECT * FROM model_server").fetchall():
+            if r["holder_pid"] is None and orphans_only or r["holder_pid"] is not None and runqueue.alive(r["holder_pid"]):
+                continue
+            if runqueue.group_alive(r["pid"]):
+                why = "kept for" if r["holder_pid"] is None else f"left by a run that is gone (pid {r['holder_pid']}) of"
+                print(f"stopping the server {why} {r['config']} (pid {r['pid']})", flush=True)
+                _stop_pid(r["pid"])
+                stopped.append(r["config"])
+            con.execute("DELETE FROM model_server WHERE pid = ? AND holder_pid IS ?", (r["pid"], r["holder_pid"]))
+    finally:
+        con.close()
+    return stopped
 
 
 def stop_kept(datadir: Path):
-    """Stop the server a --keep-server run left running, if there is one. Returns its config name."""
-    k = kept(datadir)
-    if not k:
-        return None
-    (Path(datadir) / KEPT).unlink(missing_ok=True)
-    print(f"stopping the server kept for {k.get('config')} (pid {k['pid']})", flush=True)
-    _stop_pid(k["pid"])
-    return k.get("config")
+    """Stop the servers nobody uses: the one a --keep-server run left running, and any whose run was killed
+    outright. Returns the config of one stopped, or None."""
+    return next(iter(_stop_rows(datadir, orphans_only=False)), None)
+
+
+def stop_orphans(datadir: Path):
+    """Stop the servers whose run is gone (killed outright: nothing stopped its server). Whoever takes the GPU calls
+    this; a kept server stays for the next run with its command."""
+    return _stop_rows(datadir, orphans_only=True)
+
+
+def _server_row(datadir: Path, sql: str, args=()) -> int:
+    """Write the row of a server this process uses; the number of rows changed."""
+    con = _servers_db(datadir)
+    if con is None:
+        return 0
+    try:
+        return con.execute(sql, args).rowcount
+    finally:
+        con.close()
 
 
 class Server:
     """Starts llama-server for a config (or points at an existing OpenAI-compatible endpoint).
 
-    keep=True leaves a server evalkit started running when the run ends without an error, and notes it in
-    data/kept-server.json. The next run whose server command (argv) is identical takes it over instead of loading
-    the model again; any other run stops it first. A run that fails or is interrupted always stops its server.
+    Each server evalkit starts has a row in table model_server of the database in data/ while it runs, with the
+    process that uses it (holder_pid): when that process is killed outright, whoever takes the GPU next stops it.
+    keep=True leaves a server evalkit started running when the run ends without an error (holder_pid NULL, kept_at
+    set). The next run whose server command (argv) is identical takes it over instead of loading the model again; any
+    other run stops it first. A run that fails or is interrupted always stops its server.
 
     service: the systemd user service behind an existing endpoint (config `service:`), started when it is down."""
 
@@ -350,8 +403,9 @@ class Server:
                 ensure_service(self.service, self.ep["url"])
             return self
         k = kept(self.datadir)
-        if k and k.get("argv") == self.spec["argv"] and self._healthy():
-            (self.datadir / KEPT).unlink(missing_ok=True)   # this run owns it now
+        if k and k.get("argv") == self.spec["argv"] and self._healthy() and _server_row(
+                self.datadir, "UPDATE model_server SET holder_pid = ?, kept_at = NULL WHERE pid = ? AND holder_pid IS NULL",
+                (os.getpid(), k["pid"])):   # this run holds it now
             self.pid, self.log, self.load_s, self.adopted = k["pid"], Path(k["log"]) if k.get("log") else None, 0.0, True
             print(f"server kept from the previous run ({k.get('config')}, pid {self.pid}): no reload", flush=True)
             return self
@@ -366,6 +420,9 @@ class Server:
         self.pid = self.proc.pid
         _procs[self.pid] = self.proc
         try:
+            _server_row(self.datadir, "INSERT OR REPLACE INTO model_server (pid, argv, config, log, started_at,"
+                        " holder_pid, kept_at) VALUES (?, ?, ?, ?, ?, ?, NULL)",
+                        (self.pid, json.dumps(self.spec["argv"]), self.spec.get("name"), str(self.log), t0, os.getpid()))
             while True:
                 if self.proc.poll() is not None:
                     raise ServerStartError(f"server exited with {self.proc.returncode}; see {self.log}")
@@ -380,8 +437,9 @@ class Server:
                 time.sleep(2)
         except BaseException:
             # interrupted (Ctrl-C, queue pause) or failed while loading: __exit__ does not run for a failed
-            # __enter__, so stop the server here instead of leaving it holding the port and the GPU (2026-12-14)
+            # __enter__, so stop the server here instead of leaving it holding the port and the GPU
             _stop_pid(self.pid)
+            _server_row(self.datadir, "DELETE FROM model_server WHERE pid = ?", (self.pid,))
             raise
         self.load_s = round(time.time() - t0, 1)
         print(f"server up in {self.load_s}s (log {self.log})", flush=True)
@@ -397,14 +455,13 @@ class Server:
     def __exit__(self, exc_type, *a):
         if self.pid is None:
             return
-        if self.keep and exc_type is None and self._healthy():
-            tmp = self.datadir / (KEPT + ".tmp")
-            tmp.write_text(json.dumps({"pid": self.pid, "argv": self.spec["argv"], "config": self.spec.get("name"),
-                                       "log": str(self.log or ""), "since": time.time()}))
-            os.replace(tmp, self.datadir / KEPT)
+        if self.keep and exc_type is None and self._healthy() and _server_row(
+                self.datadir, "UPDATE model_server SET holder_pid = NULL, kept_at = ? WHERE pid = ?",
+                (time.time(), self.pid)):
             print(f"server kept running for a following run with the same server (pid {self.pid})", flush=True)
             return
         _stop_pid(self.pid)
+        _server_row(self.datadir, "DELETE FROM model_server WHERE pid = ?", (self.pid,))
 
     def chat(self, body, timeout):
         if self.ep["type"] == "openai" and "model" in self.ep:
@@ -439,9 +496,13 @@ def build_request(tv, spec, params, rep=1, root=None) -> dict:
 
 
 def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=False, notes=None,
-        auto_grade=True, collection=None, keep=False):
+        auto_grade=True, collection=None, keep=False, lease=None):
     """Run one plain suite on one config: ask what is still to run (the to_run view), store and grade the answers.
     Refuses to start while a sync is due (sync.SyncDue): the database must know the repo's tasks, suites and configs.
+
+    lease: the GPU lease the caller holds (runqueue.gpu_lease; a collection holds one for all its suites). Without
+    one, the run takes it itself before it starts, or refuses (runqueue.GpuBusy). The run row records the lease's
+    queue item, and the lease the run, so the run is live (fact_run.live) while the lease is held.
 
     dry_run: show what would run and stop. It writes nothing (a read-only connection will do): a config version or
     suite version the database does not hold yet is looked up, not stored, and a due sync is reported, not
@@ -512,7 +573,17 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
         print(f"  not asked: {t} ({why})", flush=True)
     if dry_run or not todo:
         return None
+    if lease is None:
+        with runqueue.gpu_lease(db.db_path(con), "run", queue_item_id=runqueue.queue_item_env()) as own:
+            return _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_name, cfgs, spec,
+                             config_version_id, suite_version_id, params, ph, todo, notes, auto_grade, keep, own)
+    return _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_name, cfgs, spec,
+                     config_version_id, suite_version_id, params, ph, todo, notes, auto_grade, keep, lease)
 
+
+def _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_name, cfgs, spec, config_version_id,
+              suite_version_id, params, ph, todo, notes, auto_grade, keep, lease):
+    """The part of run() that makes answers, holding the GPU lease."""
     env_id = configs.environment_id(con)
     code = code_state.code_state()
     if code["dirty"]:
@@ -520,11 +591,13 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
               f" + changes {code['diff_sha'][:12]}", flush=True)
     run_id = con.execute(
         "INSERT INTO run(suite, suite_spec, suite_version_id, collection, config_version_id, environment_id, params_hash,"
-        " argv, evalkit_commit, evalkit_dirty, evalkit_diff_sha, started_at, notes) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        " argv, evalkit_commit, evalkit_dirty, evalkit_diff_sha, started_at, notes, queue_item_id)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (suite_name, db.jdump({**suite, "reps": reps, **({"skipped": skipped} if skipped else {})}), suite_version_id,
          collection, config_version_id, env_id, ph, db.jdump(sys.argv), code["commit"], code["dirty"],
-         code["diff_sha"], time.time(), notes)).lastrowid
+         code["diff_sha"], time.time(), notes, lease.queue_item_id)).lastrowid
     con.commit()
+    lease.attach(run_id=run_id)
     foreign, holders = foreign_vram()
     con.execute("UPDATE run SET foreign_vram_mib=? WHERE id=?", (foreign, run_id))
     con.commit()
@@ -539,6 +612,7 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
             con.execute("UPDATE run SET load_s=?, server_log=? WHERE id=?", (srv.load_s, str(srv.log or ""), run_id))
             con.commit()
             for i, t in enumerate(todo, 1):
+                lease.check()   # another process took the GPU (this one was stopped too long): stop here
                 tv = con.execute("SELECT * FROM task_version WHERE id=?", (t["task_version_id"],)).fetchone()
                 sid = _one(con, srv, run_id, config_version_id, tv, spec, params, ph, t["rep"], root)
                 s = con.execute("SELECT status, error_kind, error_detail, gen_tps, gen_tokens, wall_s FROM sample"
@@ -557,7 +631,7 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
                     raise ServerDown(f"{streak} answers in a row failed with a server error, last: "
                                      f"{(s['error_detail'] or '')[:300]}; stopped with {len(todo) - i} still to run")
         status = "done"
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, runqueue.LeaseLost):
         status = "interrupted"
         raise
     finally:

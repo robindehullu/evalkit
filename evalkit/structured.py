@@ -187,9 +187,13 @@ def stale_sample(con, tv_id, config_version_id, params_hash, rep):
 def insert_replacing(con, row: dict) -> int:
     """Insert a new answer. When it is ok it replaces (sample.superseded_by) the same answer by this config version
     in the answer format that is now out of date, and the same answer by an older, not imported version of the
-    config. Replaced answers keep their rows. All of it or nothing: a failed insert replaces nothing."""
+    config. Replaced answers keep their rows. All of it or nothing: a failed insert replaces nothing.
+
+    It takes the write lock before it reads (BEGIN IMMEDIATE). Under WAL, a transaction that read first cannot upgrade
+    to a write once another connection (the queue, the dashboard) has committed: SQLite answers "database is locked"
+    at once, without waiting for the busy timeout, and the answer would be lost."""
     con.commit()
-    con.execute("SAVEPOINT insert_replacing")
+    con.execute("BEGIN IMMEDIATE")
     try:
         old = None
         if row.get("status") == "ok":
@@ -206,10 +210,8 @@ def insert_replacing(con, row: dict) -> int:
             replaced += [old["id"]] if old else []
             con.executemany("UPDATE sample SET superseded_by=? WHERE id=?", [(new, i) for i in replaced])
     except BaseException:
-        con.execute("ROLLBACK TO insert_replacing")
-        con.execute("RELEASE insert_replacing")
+        con.rollback()
         raise
-    con.execute("RELEASE insert_replacing")
     con.commit()
     return new
 

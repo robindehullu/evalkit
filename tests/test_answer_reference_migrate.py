@@ -37,7 +37,8 @@ def test_step_8_fills_expected_and_reference_by_what_the_graders_read(tmp_path, 
     con.commit()
     before = con.execute("SELECT id, golden FROM task_version ORDER BY id").fetchall()
     done = migrations.migrate(con, log=lambda *a: None)
-    assert done == [(8, {"columns added": 2, "expected filled": 3, "reference filled": 2, "golden no grader read": 1})]
+    assert [v for v, _ in done][0] == 8
+    assert dict(done)[8] == {"columns added": 2, "expected filled": 3, "reference filled": 2, "golden no grader read": 1}
     rows = {r[0]: (r[1], r[2]) for r in con.execute("SELECT id, expected, reference FROM task_version")}
     assert rows == {1: ("4", None), 2: ("4.5", None), 3: (None, '"A good answer."'), 4: ('"Paris"', '"Paris"'),
                     5: (None, None), 6: (None, None), 7: (None, None)}

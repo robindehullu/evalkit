@@ -53,12 +53,12 @@ def write_yaml(path, data):
 
 @pytest.fixture
 def queue_root(tmp_path, monkeypatch):
-    """A throwaway evalkit root with its own queue (evalkit.runqueue pointed at it) and a few suites, configs and a
-    study of its own, so queue tests do not depend on what the repo happens to hold.
+    """A throwaway evalkit root with its own database and so its own queue (evalkit.runqueue pointed at it), and a few
+    suites, configs and a study of its own, so queue tests do not depend on what the repo happens to hold.
 
     configs `a` and `b` need the same model server (one `command`, two sampling temperatures), `o` another, `x` an
     llama-swap style endpoint; `old` is archived. Studies: `grid`."""
-    from evalkit import runqueue
+    from evalkit import migrations, runqueue
     for name in ("s1", "s2", "ok", "bad", "held", "slow"):   # a task of the repo: run_root links tasks/ in
         write_yaml(tmp_path / "suites" / f"{name}.yaml", {"description": name, "tasks": ["math.divisible_3_or_5_not_7"]})
     server = {"type": "command", "command": STUB_COMMAND, "port": 5998}
@@ -72,44 +72,58 @@ def queue_root(tmp_path, monkeypatch):
     write_yaml(tmp_path / "explore" / "grid.yaml", {"description": "a grid", "groups": {"g": {"base": "base"}},
                                                     "axes": {"kv": {"f16": None, "q8": {"add": ["-ctk", "q8_0"]}}}})
     (tmp_path / "data").mkdir()
+    migrations.migrated(tmp_path / "data" / "evalkit.sqlite").close()   # `evalkit migrate`: the queue's tables
     monkeypatch.setattr(runqueue, "ROOT", tmp_path)
-    monkeypatch.setattr(runqueue, "QFILE", tmp_path / "data" / "run-queue.json")
-    monkeypatch.setattr(runqueue, "LOCK", tmp_path / "data" / "run-queue.lock")
     monkeypatch.setattr(runqueue, "LOGDIR", tmp_path / "data" / "logs")
-    monkeypatch.setattr(runqueue, "other_runs", lambda: [])   # whatever the real machine runs is not this queue's business
+    monkeypatch.delenv(runqueue.ITEM_ENV, raising=False)
     return runqueue
 
 
-class Stop(BaseException):
-    """Raised inside the worker thread, between two of its polls, to end its loop."""
+def queue_db(rq):
+    """A plain connection to the queue's database, for what only the worker or another process writes."""
+    con = sqlite3.connect(rq.db_file(), isolation_level=None)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def set_item(rq, iid, **cols):
+    """Put an item into a state only the worker produces: columns of queue_item (state, pid, stop_asked ...)."""
+    con = queue_db(rq)
+    con.execute(f"UPDATE queue_item SET {', '.join(f'{k} = ?' for k in cols)} WHERE id = ?", (*cols.values(), iid))
+    con.close()
+
+
+def hold_lease(rq, resource="gpu", purpose="run", pid=None, expires_in=60.0, **cols):
+    """A lease row as another process would hold it (pid: by default this test's parent, a live process)."""
+    now = time.time()
+    con = queue_db(rq)
+    con.execute("INSERT OR REPLACE INTO lease (resource, holder_pid, purpose, queue_item_id, run_id, explore_run_id,"
+                " acquired_at, renewed_at, expires_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                (resource, pid or os.getppid(), purpose, cols.get("queue_item_id"), cols.get("run_id"),
+                 cols.get("explore_run_id"), now, now, now + expires_in))
+    con.close()
+
+
+def drop_lease(rq, resource="gpu"):
+    con = queue_db(rq)
+    con.execute("DELETE FROM lease WHERE resource = ?", (resource,))
+    con.close()
 
 
 class Worker:
-    """The queue worker (`runqueue.work`) running in a thread of the test, on the throwaway queue of `queue_root`.
-    `busy` is what it sees as runs started outside the queue."""
+    """The queue worker (`runqueue.work`) running in a thread of the test, on the throwaway queue of `queue_root`."""
 
     def __init__(self, rq):
-        self.rq, self.busy, self.stopping, self.thread = rq, [], False, None
-
-    def other_runs(self):
-        if self.stopping:
-            raise Stop
-        return self.busy
+        self.rq, self.stopping, self.thread = rq, threading.Event(), None
 
     def start(self, poll=0.05):
-        self.rq.other_runs = self.other_runs
-
-        def target():
-            try:
-                self.rq.work(poll=poll)
-            except Stop:
-                pass
-        self.thread = threading.Thread(target=target, daemon=True)
+        self.thread = threading.Thread(target=self.rq.work, kwargs={"poll": poll, "stop_when": self.stopping},
+                                       daemon=True)
         self.thread.start()
         return self
 
     def stop(self):
-        self.stopping = True
+        self.stopping.set()
         for x in self.rq.read()["items"]:           # a run that is still going would outlive the test
             if x["state"] == "running" and self.rq.alive(x.get("pid")):
                 os.killpg(x["pid"], signal.SIGKILL)
@@ -137,8 +151,7 @@ class Worker:
 
 
 @pytest.fixture
-def queue_worker(queue_root, monkeypatch):
-    monkeypatch.setattr(queue_root, "other_runs", queue_root.other_runs)   # restored after the test
+def queue_worker(queue_root):
     w = Worker(queue_root)
     yield w
     w.stop()

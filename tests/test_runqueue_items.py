@@ -1,10 +1,14 @@
 """The run queue's items and the changes a person (or the dashboard) can make to them: add, list, remove, move, pause,
-resume, cancel, hold, regroup. A throwaway queue and evalkit root (the `queue_root` fixture); no worker runs."""
+resume, cancel, hold, regroup. A throwaway evalkit root and database (the `queue_root` fixture); no worker runs."""
+import os
 import subprocess
 import sys
 import time
 
 import pytest
+
+from conftest import hold_lease, queue_db, set_item
+from evalkit import cli
 
 
 @pytest.fixture
@@ -20,10 +24,15 @@ def waiting(rq):
     return [x["id"] for x in rq.read()["items"] if x["state"] == "waiting"]
 
 
-def set_state(rq, iid, **fields):
-    """Put an item into a state only the worker produces (running, done, ...)."""
-    with rq.locked() as q:
-        next(x for x in q["items"] if x["id"] == iid).update(fields)
+def set_state(rq, iid, **cols):
+    """Put an item into a state only the worker produces (running, done, ...): columns of queue_item."""
+    set_item(rq, iid, **cols)
+
+
+def order(rq, ids):
+    """Put the items into this order (positions), as a person moving them by hand would."""
+    for pos, i in enumerate(ids):
+        set_item(rq, i, position=pos)
 
 
 # ---------- add ----------
@@ -134,8 +143,18 @@ def test_the_same_openai_endpoint_and_model_is_one_server_other_models_are_not(r
 def test_a_study_is_queued_as_an_exploration_item(rq):
     it = rq.add_explore("grid", notes="try it")
     assert (it["kind"], it["study"], it["suite"], it["config"], it["state"], it["notes"]) == (
-        "explore", "grid", "explore", "grid", "waiting", "try it")
+        "explore", "grid", "explore", "grid", "waiting", "try it")   # the shape the dashboard reads
     assert it["estimate"]["eta_s"] == 4 * 240      # two candidates x two rounds, ~4 minutes a server start
+
+
+def test_a_study_is_stored_as_kind_study_without_a_suite_or_config(rq):
+    it = rq.add_explore("grid")
+    s = rq.add("s1", "a")
+    con = queue_db(rq)
+    rows = {r["id"]: tuple(r) for r in con.execute("SELECT id, kind, suite, config, study FROM queue_item")}
+    con.close()
+    assert rows[it["id"]] == (it["id"], "study", None, None, "grid")
+    assert rows[s["id"]] == (s["id"], "suite_run", "s1", "a", None)
 
 
 def test_an_unknown_study_is_refused(rq):
@@ -239,7 +258,7 @@ def test_resume_can_replace_the_estimate(rq):
 
 def test_resuming_an_interrupted_item_clears_how_it_ended(rq):
     a = rq.add("s1", "a")
-    set_state(rq, a["id"], state="interrupted", finished=time.time(), rc=1)
+    set_state(rq, a["id"], state="interrupted", finished_at=time.time(), rc=1)
     x = rq.resume(a["id"])
     assert x["state"] == "waiting" and "finished" not in x and "rc" not in x
 
@@ -331,18 +350,16 @@ def test_clearing_removes_finished_items_and_keeps_the_rest(rq):
 def test_holding_the_queue_is_a_flag_on_the_queue_not_on_its_items(rq):
     a = rq.add("s1", "a")
     rq.set_paused(True)
-    assert rq.read()["paused"] is True and states(rq) == {a["id"]: "waiting"}
+    assert rq.read()["paused"] is True and states(rq) == {a["id"]: "waiting"} and rq.on_hold()
     rq.set_paused(False)
-    assert rq.read()["paused"] is False
+    assert rq.read()["paused"] is False and not rq.on_hold()
 
 
 # ---------- regroup ----------
 
 def test_regroup_puts_same_server_items_together_in_order_of_each_groups_first_item(rq):
     a1, o1, b1, x1 = (rq.add("s1", c, front=True)["id"] for c in "aobx")   # front: the queue is not grouped on add
-    with rq.locked() as q:
-        by_id = {x["id"]: x for x in q["items"]}
-        q["items"] = [by_id[i] for i in (a1, o1, b1, x1)]                  # a and b start the same server
+    order(rq, (a1, o1, b1, x1))                                            # a and b start the same server
     assert rq.regroup() == [a1, b1, o1, x1]
     assert waiting(rq) == [a1, b1, o1, x1]
 
@@ -355,76 +372,121 @@ def test_regroup_leaves_paused_and_finished_items_where_they_are(rq):
     a2 = rq.add("s1", "b")["id"]
     set_state(rq, done, state="done")
     set_state(rq, paused, state="paused")
-    with rq.locked() as q:
-        by_id = {x["id"]: x for x in q["items"]}
-        q["items"] = [by_id[i] for i in (a1, done, o1, paused, a2)]
+    order(rq, (a1, done, o1, paused, a2))
     rq.regroup()
     assert [x["id"] for x in rq.read()["items"]] == [a1, done, a2, paused, o1]
+
+
+def test_a_study_groups_with_the_same_study_not_with_suites(rq):
+    g1, s1 = rq.add_explore("grid")["id"], rq.add("s1", "a")["id"]
+    g2 = rq.add_explore("grid")["id"]
+    assert waiting(rq) == [g1, g2, s1]
 
 
 # ---------- process checks ----------
 
 def test_a_live_process_is_alive_and_nothing_else_is(rq):
-    import os
     assert rq.alive(os.getpid()) and not rq.alive(None) and not rq.alive(2**22 + 1)
 
 
-def test_a_worker_is_alive_only_with_a_live_pid_and_a_recent_heartbeat(rq):
-    import os
-    me = os.getpid()
-    assert rq.worker_alive({"worker": {"pid": me, "seen": time.time()}})
-    assert not rq.worker_alive({"worker": {"pid": me, "seen": time.time() - 60}})
-    assert not rq.worker_alive({"worker": {"pid": 2**22 + 1, "seen": time.time()}})
+def test_a_worker_is_alive_while_its_lease_is_held(rq):
+    assert not rq.worker_alive(rq.read()) and rq.read()["worker"] == {}
+    hold_lease(rq, "worker", "worker")
+    q = rq.read()
+    assert rq.worker_alive(q) and q["worker"]["pid"] == os.getppid() and q["worker"]["status"] == "idle"
+    hold_lease(rq, "worker", "worker", expires_in=-1)   # not renewed in time
+    assert not rq.worker_alive(rq.read())
     assert not rq.worker_alive({})
 
 
-def test_runs_started_outside_the_queue_are_found_among_the_processes(monkeypatch):
-    from evalkit import runqueue
-    lines = "\n".join([
-        "101 /x/evalkit run -s core-skills -c a",                  # a run by hand
-        "102 /x/evalkit explore grid",                              # a study by hand
-        "103 /x/evalkit explore grid --report",                     # reading a report: not a GPU user
-        "104 /x/evalkit explore grid --dry-run",
-        "105 pgrep -af evalkit (run|explore) ",                     # the search itself
-        "106 /x/evalkit run --dry-run",                             # no -s: not a run
-    ])
-    monkeypatch.setattr(runqueue.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": lines})())
-    assert [l.split()[0] for l in runqueue.other_runs()] == ["101", "102"]
+def test_the_worker_status_says_who_holds_the_gpu(rq):
+    hold_lease(rq, "worker", "worker")
+    hold_lease(rq, "gpu", "run", run_id=None)
+    assert rq.read()["worker"]["status"].startswith("waiting for a run started outside the queue: evalkit run")
+    a = rq.add("s1", "a")
+    hold_lease(rq, "gpu", "run", queue_item_id=a["id"])
+    assert rq.read()["worker"]["status"] == "running"
 
 
 # ---------- command line ----------
 
+def queue(*args):
+    cli.main(["queue", *map(str, args)])
+
+
 def test_the_command_line_adds_lists_holds_and_releases(rq, capsys):
-    rq.main(["add", "-s", "s1", "-c", "a", "--reps", "2", "--notes", "hello"])
-    rq.main(["add", "-e", "grid"])
-    rq.main(["pause", "1"])
+    queue("add", "-s", "s1", "-c", "a", "--reps", "2", "--notes", "hello")
+    queue("add", "-e", "grid")
+    queue("pause", 1)
     capsys.readouterr()
-    rq.main(["list"])
+    queue("list")
     out = capsys.readouterr().out.splitlines()
     assert out[0] == "worker: not running"
-    assert out[1].split() == ["#1", "paused", "s1", "a"] and out[2].split() == ["#2", "waiting", "explore", "grid"]
-    rq.main(["pause"])
+    assert out[1].split() == ["#1", "paused", "s1", "a"] and out[2].split() == ["#2", "waiting", "study", "grid"]
+    queue("hold")
     assert rq.read()["paused"] is True
-    rq.main(["list"])
-    assert "(paused)" in capsys.readouterr().out.splitlines()[0]
-    rq.main(["resume"])
-    rq.main(["resume", "1"])
+    queue("list")
+    assert "(on hold)" in capsys.readouterr().out.splitlines()[0]
+    queue("release")
+    queue("resume", 1)
     assert rq.read()["paused"] is False and states(rq)[1] == "waiting"
 
 
 def test_the_command_line_needs_a_suite_and_a_config_to_add(rq):
     with pytest.raises(SystemExit):
-        rq.main(["add", "-s", "s1"])
+        queue("add", "-s", "s1")
 
 
-def test_the_command_line_cancels_removes_retries_clears_and_regroups(rq, capsys):
-    rq.main(["add", "-s", "s1", "-c", "a"])
-    rq.main(["add", "-s", "s1", "-c", "o"])
-    rq.main(["cancel", "1"])
-    rq.main(["retry", "1"])
-    rq.main(["remove", "2"])
-    rq.main(["clear"])
+def test_the_command_line_cancels_removes_retries_clears_moves_and_regroups(rq, capsys):
+    queue("add", "-s", "s1", "-c", "a")
+    queue("add", "-s", "s1", "-c", "o")
+    queue("cancel", 1)
+    queue("retry", 1)
+    queue("move", 3, -1)
+    assert waiting(rq) == [3, 2]
+    queue("move", 3, "+1")
+    queue("remove", 2)
+    queue("clear")
     assert [(x["id"], x["state"]) for x in rq.read()["items"]] == [(3, "waiting")]
     capsys.readouterr()
-    rq.main(["regroup"])
+    queue("regroup")
     assert capsys.readouterr().out.strip() == "waiting, in run order: #3"
+
+
+def test_the_command_line_lists_who_holds_the_gpu(rq, capsys):
+    hold_lease(rq, "gpu", "study", explore_run_id=None)
+    queue("list")
+    assert "GPU: evalkit explore (pid" in capsys.readouterr().out
+
+
+def test_removed_and_cleared_items_keep_their_rows(rq):
+    a, b = rq.add("s1", "a"), rq.add("s1", "a")
+    set_state(rq, b["id"], state="done")
+    rq.remove(a["id"])
+    rq.clear_finished()
+    assert rq.read()["items"] == []
+    con = queue_db(rq)
+    assert con.execute("SELECT COUNT(*) FROM queue_item WHERE removed_at IS NOT NULL").fetchone()[0] == 2
+    con.close()
+
+
+# ---------- hold, stop, release ----------
+
+def test_stop_holds_the_queue_and_pauses_the_running_item(rq):
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        a, b = rq.add("s1", "a"), rq.add("s1", "o")
+        set_state(rq, a["id"], state="running", pid=child.pid)
+        assert rq.stop() == a["id"]
+        assert child.wait(timeout=15) != 0            # Ctrl-C now
+        q = rq.read()
+        assert q["paused"] is True and q["items"][0]["pause"] is True and states(rq)[b["id"]] == "waiting"
+        rq.release()
+        assert rq.read()["paused"] is False
+    finally:
+        child.kill()
+
+
+def test_stop_with_nothing_running_only_holds(rq):
+    rq.add("s1", "a")
+    assert rq.stop() is None and rq.read()["paused"] is True and rq.on_hold()

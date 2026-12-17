@@ -1,20 +1,26 @@
 """What the queue worker does with an item as its `evalkit run` process starts, ends, is interrupted or holds.
 
-The worker runs in a thread of the test, on a throwaway queue and root (the `queue_root` fixture), and starts a stand-in
-for the evalkit command: a script that ends the way the suite's name says (ok, bad, held, slow). No model, no database."""
+The worker runs in a thread of the test, on a throwaway queue, root and database (the `queue_root` fixture), and starts
+a stand-in for the evalkit command: a script that ends the way the suite's name says (ok, bad, held, slow). No model.
+The stand-in does not take the GPU lease over, so the worker's reservation for the item is what holds it."""
 import os
+import signal
 import stat
+import subprocess
 import sys
 import time
 
 import pytest
 
+from conftest import drop_lease, hold_lease, queue_db, set_item
+
 FAKE_EVALKIT = f"""#!{sys.executable}
-import signal, sys, time
+import os, signal, sys, time
 from pathlib import Path
 data = Path(__file__).parent
 args = sys.argv[1:]
 mode = args[args.index("-s") + 1] if "-s" in args else "ok"          # `explore STUDY` has no suite
+(data / f"item-{{os.environ.get('EVALKIT_QUEUE_ITEM')}}").write_text(" ".join(args))
 if mode == "bad":
     sys.exit(1)
 if mode == "held":
@@ -56,7 +62,14 @@ def test_the_log_shows_the_command_the_item_ran(worker):
     worker.start()
     worker.wait(a["id"], "done")
     log = worker.log(a["id"])
-    assert f"ok a\n$ {rq.EVALKIT} run -s ok -c a --keep-server --sync --reps 3 --notes queue item {a['id']}: hello" in log
+    assert f"ok a\n$ {rq.EVALKIT} run -s ok -c a --keep-server --sync --reps 3 --notes hello\n" in log
+
+
+def test_the_items_process_is_told_its_item(worker, tmp_path):
+    a = worker.rq.add("ok", "a")
+    worker.start()
+    worker.wait(a["id"], "done")
+    assert (tmp_path / "data" / f"item-{a['id']}").exists()     # EVALKIT_QUEUE_ITEM: the run records it, takes the GPU
 
 
 def test_a_study_runs_as_evalkit_explore(worker):
@@ -64,7 +77,7 @@ def test_a_study_runs_as_evalkit_explore(worker):
     st = rq.add_explore("grid")
     worker.start()
     worker.wait(st["id"], "done")
-    assert f"$ {rq.EVALKIT} explore grid --notes queue item {st['id']}\n" in worker.log(st["id"])
+    assert f"study grid\n$ {rq.EVALKIT} explore grid\n" in worker.log(st["id"])
 
 
 def test_an_item_whose_run_fails_is_failed_with_its_exit_code(worker):
@@ -106,18 +119,52 @@ def test_nothing_starts_while_the_queue_is_on_hold(worker):
     worker.wait(a["id"], "done")
 
 
-def test_nothing_starts_while_a_run_outside_the_queue_uses_the_gpu(worker):
+def test_nothing_starts_while_a_run_outside_the_queue_holds_the_gpu(worker):
     rq = worker.rq
-    worker.busy = ["123 /x/evalkit run -s core-skills -c a"]
+    hold_lease(rq, "gpu", "run")
     a = rq.add("ok", "a")
     worker.start()
     worker.wait_until("the worker to see the outside run",
                       lambda: rq.read()["worker"].get("status", "").startswith("waiting for a run started outside the queue"))
-    assert "core-skills" in rq.read()["worker"]["status"]
+    assert "evalkit run" in rq.read()["worker"]["status"]
     time.sleep(0.5)
     assert worker.item(a["id"])["state"] == "waiting"
-    worker.busy = []
+    drop_lease(rq)
     worker.wait(a["id"], "done")
+
+
+def test_an_expired_lease_of_a_run_outside_the_queue_does_not_hold_it_up(worker):
+    rq = worker.rq
+    hold_lease(rq, "gpu", "run", expires_in=-1)    # a run that crashed: nothing renews its lease
+    a = rq.add("ok", "a")
+    worker.start()
+    worker.wait(a["id"], "done")
+
+
+def test_the_worker_reserves_the_gpu_for_its_item_and_frees_it_after(worker):
+    rq = worker.rq
+    a = rq.add("slow", "a")
+    worker.start()
+    worker.wait(a["id"], "running")
+    h = rq.holder("gpu")
+    assert (h["purpose"], h["queue_item_id"], h["holder_pid"]) == ("queue_item", a["id"], os.getpid())
+    rq.cancel(a["id"])
+    worker.wait(a["id"], "cancelled")
+    assert rq.holder("gpu") is None
+
+
+def test_an_item_whose_process_is_killed_is_interrupted_and_the_next_one_starts(worker):
+    """Killed by a signal (the OOM killer, kill -9) is not a failure of the run: it can be resumed."""
+    rq = worker.rq
+    a, b = rq.add("slow", "a"), rq.add("ok", "a")
+    worker.start()
+    worker.wait_until("its process", lambda: worker.item(a["id"]).get("pid"))
+    os.kill(worker.item(a["id"])["pid"], signal.SIGKILL)
+    x = worker.wait(a["id"], "interrupted", "failed")
+    assert x["state"] == "interrupted" and x["rc"] == -signal.SIGKILL
+    worker.wait(b["id"], "done")
+    rq.resume(a["id"])
+    assert worker.item(a["id"])["state"] == "waiting"
 
 
 def test_paused_items_are_skipped(worker):
@@ -208,9 +255,9 @@ def test_a_cancelled_item_is_not_held_back_in_line(worker, tmp_path):
 def test_an_item_left_running_by_a_crash_becomes_interrupted(worker):
     rq = worker.rq
     a, b = rq.add("ok", "a"), rq.add("ok", "a")
-    with rq.locked() as q:
-        q["items"][0].update(state="running", pid=2**22 + 1)
-        q["items"][1].update(state="running", pid=2**22 + 2, pause=True)
+    set_item(rq, a["id"], state="running", pid=2**22 + 1)                      # no lease: nobody runs it
+    set_item(rq, b["id"], state="running", pid=2**22 + 2, stop_asked="pause")
+    rq.hold()                                                                   # so the worker starts nothing else
     worker.start()
     worker.wait_until("the worker to start", lambda: worker.rq.read()["worker"].get("pid") == os.getpid())
     x, y = worker.item(a["id"]), worker.item(b["id"])
@@ -221,26 +268,68 @@ def test_an_item_left_running_by_a_crash_becomes_interrupted(worker):
 def test_an_interrupted_item_can_be_resumed_and_runs_again(worker):
     rq = worker.rq
     a = rq.add("ok", "a")
-    with rq.locked() as q:
-        q["items"][0].update(state="running", pid=2**22 + 1)
+    set_item(rq, a["id"], state="running", pid=2**22 + 1)
     worker.start()
     worker.wait(a["id"], "interrupted")
     rq.resume(a["id"])
     assert worker.wait(a["id"], "done")["rc"] == 0
 
 
-def test_a_second_worker_does_not_start_while_another_is_alive(worker):
+def test_a_second_worker_waits_while_another_is_alive_and_takes_over_when_it_is_gone(worker, capsys):
     rq = worker.rq
-    with rq.locked() as q:
-        q["worker"] = {"pid": os.getppid(), "seen": time.time(), "status": "idle"}   # another live process
-    with pytest.raises(SystemExit, match="another worker is running"):
-        rq.work(poll=0.05)
+    hold_lease(rq, "worker", "worker")   # another worker, its lease renewed
+    a = rq.add("ok", "a")
+    worker.start()
+    worker.wait_until("the message", lambda: "another worker is running" in capsys.readouterr().out)
+    time.sleep(0.3)
+    assert worker.thread.is_alive() and worker.item(a["id"])["state"] == "waiting"
+    drop_lease(rq, "worker")             # the other worker stopped
+    worker.wait(a["id"], "done")
 
 
-def test_a_worker_whose_heartbeat_stopped_is_replaced(worker):
+def test_the_lease_of_a_worker_that_crashed_is_taken_at_once(worker):
     rq = worker.rq
-    with rq.locked() as q:
-        q["worker"] = {"pid": os.getppid(), "seen": time.time() - 120, "status": "running"}
+    p = subprocess.Popen(["true"])
+    p.wait()
+    hold_lease(rq, "worker", "worker", pid=p.pid, expires_in=60)   # not expired, but its process is gone
+    a = rq.add("ok", "a")
+    worker.start()
+    worker.wait(a["id"], "done", limit=5)
+
+
+def test_a_worker_that_lost_its_lease_starts_nothing_more_and_stops(worker):
+    """It was stopped (SIGSTOP, a hung disk) past its lease and another worker took over: two workers never run."""
+    rq = worker.rq
+    worker.start()
+    worker.wait_until("the worker", lambda: rq.holder("worker") and rq.holder("worker")["holder_pid"] == os.getpid())
+    con = queue_db(rq)
+    con.execute("UPDATE lease SET expires_at = 0 WHERE resource = 'worker'")
+    con.close()
+    assert rq.Lease(rq.db_file(), "worker", "worker", pid=os.getppid()).take()
+    a = rq.add("ok", "a")
+    worker.thread.join(timeout=5)
+    assert not worker.thread.is_alive()
+    assert worker.item(a["id"])["state"] == "waiting"
+    assert rq.holder("worker")["holder_pid"] == os.getppid()
+
+
+def test_a_worker_whose_lease_expired_is_replaced(worker):
+    rq = worker.rq
+    hold_lease(rq, "worker", "worker", expires_in=-1)
     a = rq.add("ok", "a")
     worker.start()
     worker.wait(a["id"], "done")
+
+
+def test_an_item_whose_process_ended_after_its_worker_died_gets_the_outcome_it_recorded(worker):
+    """The worker died; the item's process went on, finished and wrote how it ended (queue_item.outcome) as it let the
+    GPU go. The next worker records that, not "interrupted"."""
+    rq = worker.rq
+    ids = [rq.add("ok", "a")["id"] for _ in range(4)]
+    for iid, outcome in zip(ids, ("done", "held", "failed", "interrupted")):
+        set_item(rq, iid, state="running", pid=2**22 + iid, started_at=time.time() - 5, outcome=outcome)
+    rq.hold()
+    worker.start()
+    worker.wait_until("the worker to start", lambda: rq.read()["worker"].get("pid") == os.getpid())
+    assert [worker.item(i)["state"] for i in ids] == ["done", "waiting", "failed", "interrupted"]
+    assert "held_at" in worker.item(ids[1])

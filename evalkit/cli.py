@@ -3,13 +3,13 @@
 Each command opens the database the way it needs it: commands that only read open it read-only and change nothing;
 no command migrates or syncs as a side effect (`evalkit migrate`, `evalkit sync`)."""
 import argparse
+import contextlib
 import getpass
-import json
 import os
 import sys
 from pathlib import Path
 
-from . import catalog, configs, db, graders, migrations, paths, report, runner, specs, suites, sync, tasks, views
+from . import catalog, configs, db, graders, migrations, paths, report, runner, runqueue, specs, suites, sync, tasks, views
 
 
 root = paths.root
@@ -40,14 +40,48 @@ def all_samples(con):
     return views.valid_answers(con)
 
 
-from .runqueue import HELD_RC   # noqa: E402  (the exit code of a queued run that stopped because the queue was put on hold)
-
-
-def _queue_on_hold(path):
-    try:
-        return bool(json.loads(Path(path).read_text()).get("paused"))
-    except (OSError, ValueError):
-        return False
+def queue_command(a):
+    """`evalkit queue ACTION`: the run queue (evalkit/runqueue.py)."""
+    from . import runqueue as rq
+    act = a.action
+    if act == "add":
+        if a.explore:
+            print(rq.add_explore(a.explore, a.notes, a.front))
+        elif a.suite and a.config:
+            print(rq.add(a.suite, a.config, a.reps, a.notes, a.front))
+        else:
+            sys.exit("evalkit queue add: needs -s SUITE and -c CONFIG, or -e STUDY")
+    elif act == "list":
+        q = rq.read()
+        print(f"worker: {'running, ' + q['worker'].get('status', '') if rq.worker_alive(q) else 'not running'}"
+              f"{' (on hold)' if q['paused'] else ''}")
+        g = rq.holder("gpu")
+        if g:
+            print(f"GPU: {rq.describe(g)}")
+        for x in q["items"]:
+            what = f"study {x['study']}" if x.get("kind") == "explore" else f"{x['suite']:<26} {x['config']}"
+            print(f"#{x['id']:<4} {x['state']:<11} {what}")
+    elif act == "work":
+        rq.work()
+    elif act == "start":
+        print(rq.start_worker())
+    elif act in ("hold", "release"):
+        getattr(rq, act)()
+    elif act == "stop":
+        iid = rq.stop()
+        print(f"queue on hold; item #{iid} pausing" if iid else "queue on hold; nothing was running")
+    elif act == "clear":
+        rq.clear_finished()
+    elif act == "regroup":
+        print("waiting, in run order:", " ".join(f"#{i}" for i in rq.regroup()))
+    elif act == "move":
+        rq.move(a.id, a.step)
+    elif act == "resume":
+        rq.resume(a.id)
+    elif act == "retry":
+        print(rq.retry(a.id))
+    else:
+        {"pause": rq.pause, "cancel": rq.cancel, "remove": rq.remove}[act](a.id)
 
 
 def main(argv=None):
@@ -124,6 +158,26 @@ def main(argv=None):
     ex.add_argument("--notes")
     ex.add_argument("--quality", action="store_true",
                     help="measure the quality check (next-token distributions) for candidates of a run that lack it")
+    qu = sp.add_parser("queue", help="the run queue: every real run goes through it (evalkit/runqueue.py)")
+    qs = qu.add_subparsers(dest="action", required=True)
+    qa = qs.add_parser("add", help="queue a suite on a config (-s, -c) or a study (-e)")
+    qa.add_argument("-s", "--suite"); qa.add_argument("-c", "--config")
+    qa.add_argument("-e", "--explore", help="queue a study (explore/<name>.yaml) instead of a suite")
+    qa.add_argument("--reps", type=int); qa.add_argument("--notes"); qa.add_argument("--front", action="store_true")
+    qs.add_parser("list", help="the items, the worker and who holds the GPU")
+    qs.add_parser("work", help="be the worker: run the waiting items one at a time")
+    qs.add_parser("start", help="start the worker in tmux session evalkit-queue")
+    qs.add_parser("hold", help="the running item stops at its next boundary; nothing new starts")
+    qs.add_parser("stop", help="hold, and pause the running item now (its answers are kept)")
+    qs.add_parser("release", help="end the hold")
+    qs.add_parser("clear", help="take the finished items off the list")
+    qs.add_parser("regroup", help="put waiting items that need the same model server next to each other")
+    for c, h in (("pause", "hold one item (a running one is stopped and keeps its answers)"),
+                 ("resume", "put a paused or interrupted item back in line"), ("cancel", "stop an item for good"),
+                 ("retry", "queue an item again"), ("remove", "take an item that is not running off the list")):
+        qs.add_parser(c, help=h).add_argument("id", type=int)
+    mv = qs.add_parser("move", help="move a waiting item up (-1) or down (+1) among the waiting items")
+    mv.add_argument("id", type=int); mv.add_argument("step", type=int, choices=[-1, 1])
     sp.add_parser("structured", help="answer-format enforcement: state of every answer, stale answers and rerun cost"
                   " (read-only; `evalkit sync` refreshes the states)")
     ui = sp.add_parser("ui", help="browse the database with Datasette (read-only) on 127.0.0.1")
@@ -131,8 +185,9 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         command(a)
-    except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns, catalog.Retired, specs.SpecError,
-            graders.OverrideError) as e:
+    except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns, migrations.QueueBusy,
+            migrations.QueueFileUnreadable, runqueue.LeaseLost, catalog.Retired,
+            specs.SpecError, graders.OverrideError, runqueue.GpuBusy) as e:
         sys.exit(f"evalkit {a.cmd}: {e}")
 
 
@@ -187,6 +242,8 @@ def command(a):
                                  " (SELECT COUNT(*) FROM sample WHERE run_id=r.id) n FROM run r JOIN config_version cv ON cv.id=r.config_version_id JOIN config c ON c.id=cv.config_id"
                                  " ORDER BY r.id DESC LIMIT 30"):
                 print(f"{x['id']:4} {x['t']} {x['suite'] + (' (' + x['collection'] + ')' if x['collection'] else ''):30} {x['name']:24} {x['status']:11} {x['n']} samples")
+    elif a.cmd == "queue":
+        queue_command(a)
     elif a.cmd == "structured":
         from . import structured
         structured.status(con_(), R)
@@ -196,27 +253,31 @@ def command(a):
         defs = suites.load_all(R)
         coll = a.suite if suites.is_collection(a.suite, defs) else None
         ms = suites.members(a.suite, defs)   # a plain suite is its own only member
-        hold = os.environ.get("EVALKIT_QUEUE_FILE")   # set by the queue worker
-        try:
-            for i, m in enumerate(ms):
-                if i and hold and not a.dry_run and _queue_on_hold(hold):
-                    # the queue was put on hold: stop between suites; the worker puts this item back in line,
-                    # and its next run reuses the answers so far and continues with this suite
-                    print(f"queue on hold: stopping before {m}", flush=True)
-                    sys.exit(HELD_RC)
-                if coll:
-                    print(f"--- collection {coll}: {m}", flush=True)
-                if a.sync and not a.dry_run:
-                    sync.run(con, R)
-                # the members of a collection share one model server: it is loaded once, not once per suite
-                runner.run(con, R, m, a.config, reps=a.reps, dry_run=a.dry_run, notes=a.notes,
-                           auto_grade=not a.no_grade, collection=coll, keep=a.keep_server or i < len(ms) - 1)
-        except runner.ServerDown as e:
-            print(f"stopped: {e}", flush=True)
-            sys.exit(3)
-        finally:
-            if not a.keep_server and not a.dry_run:
-                runner.stop_kept(R / "data")
+        item = runqueue.queue_item_env()      # set by the queue worker for its item's process
+        with contextlib.ExitStack() as held:
+            # the whole command holds the GPU (a collection's suites share one server); a dry run needs none
+            lease = None if a.dry_run else held.enter_context(runqueue.gpu_lease(db_path(), "run", item))
+            try:
+                for i, m in enumerate(ms):
+                    if i and item is not None and not a.dry_run and runqueue.on_hold(db_path()):
+                        # the queue was put on hold: stop between suites; the worker puts this item back in line,
+                        # and its next run reuses the answers so far and continues with this suite
+                        print(f"queue on hold: stopping before {m}", flush=True)
+                        sys.exit(runqueue.HELD_RC)
+                    if coll:
+                        print(f"--- collection {coll}: {m}", flush=True)
+                    if a.sync and not a.dry_run:
+                        sync.run(con, R)
+                    # the members of a collection share one model server: it is loaded once, not once per suite
+                    runner.run(con, R, m, a.config, reps=a.reps, dry_run=a.dry_run, notes=a.notes,
+                               auto_grade=not a.no_grade, collection=coll, keep=a.keep_server or i < len(ms) - 1,
+                               lease=lease)
+            except runner.ServerDown as e:
+                print(f"stopped: {e}", flush=True)
+                sys.exit(3)
+            finally:
+                if not a.keep_server and not a.dry_run:
+                    runner.stop_kept(R / "data")
         if not a.dry_run:
             report.report(con, suites.parts(a.suite, defs, tasks.index(R)), [a.config], title=coll)
     elif a.cmd in ("grade", "regrade"):

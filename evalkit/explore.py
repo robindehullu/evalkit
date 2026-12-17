@@ -71,8 +71,7 @@ from pathlib import Path
 
 import yaml
 
-from . import code_state, configs, db, explore_plan, hw, runner, server_args, specs
-from .runqueue import HELD_RC   # the exit code that says the queue was put on hold: stop between candidate rounds
+from . import code_state, configs, db, explore_plan, hw, runner, runqueue, server_args, specs
 
 MAX_FAILED = 3  # candidate rounds failing one after another: something is wrong beyond one candidate, stop
 
@@ -492,9 +491,18 @@ def study_hash(study, params):
                    "groups": {g: {"base": v["base"], "change": v.get("change")} for g, v in study["groups"].items()}})
 
 
-def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=False, survey=False, notes=None):
+def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=False, survey=False, notes=None,
+        lease=None):
     """Run or continue a study. dry_run: show the candidates and change nothing. survey (with dry_run): for a
-    planned study, make the survey (stops a kept server, runs llama-fit-params) to show the plan; writes nothing."""
+    planned study, make the survey (stops a kept server, runs llama-fit-params) to show the plan; writes nothing
+    but the GPU lease it holds meanwhile.
+
+    A run or a survey holds the GPU lease (runqueue.gpu_lease): `lease` when the caller holds it, else its own, or
+    it refuses (runqueue.GpuBusy). A plain dry run takes none."""
+    if lease is None and (survey or not dry_run):
+        with runqueue.gpu_lease(db.db_path(con), "survey" if dry_run else "study",
+                                queue_item_id=runqueue.queue_item_env()) as own:
+            return run(con, root, name, rounds, only, new, dry_run, survey, notes, lease=own)
     studies = load_all(root)
     if name not in studies:
         raise KeyError(f"unknown study {name}; known: {', '.join(studies) or 'none (explore/*.yaml)'}")
@@ -528,6 +536,7 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         if facts is None:
             runner.stop_kept(root / "data")   # a kept server holds VRAM the survey would count
             facts = explore_plan.survey(study, cfgs, root)
+            lease.check()   # the survey has no boundary inside: another process took the GPU meanwhile, stop here
         p = explore_plan.plan(study, cfgs, facts, root)
         cands, plan_notes = p["candidates"], p["notes"]
         for line in explore_plan.describe(facts, plan_notes):
@@ -557,13 +566,14 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         spec = {**study, "probe": params, **({"facts": facts, "plan": plan_notes} if planned else {})}
         run_id = con.execute(
             "INSERT INTO explore_run(study, study_hash, spec, environment_id, evalkit_commit, evalkit_dirty,"
-            " evalkit_diff_sha, argv, notes, started_at, status, rounds) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            " evalkit_diff_sha, argv, notes, started_at, status, rounds, queue_item_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (name, h, db.jdump(spec), configs.environment_id(con), code["commit"], code["dirty"], code["diff_sha"],
-             db.jdump(sys.argv), notes, time.time(), "running", rounds)).lastrowid
+             db.jdump(sys.argv), notes, time.time(), "running", rounds, lease.queue_item_id)).lastrowid
     con.commit()
+    lease.attach(explore_run_id=run_id)
     status = "interrupted"
     try:
-        status = _run_stage(con, root, run_id, study, cands, 1, rounds, params, drop=not only)
+        status = _run_stage(con, root, run_id, study, cands, 1, rounds, params, drop=not only, lease=lease)
         if planned and status == "done":
             c2, n2 = explore_plan.combine(study, cfgs, facts, root, cands, summary(con, run_id))
             if only:
@@ -576,7 +586,7 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
             con.execute("UPDATE explore_run SET spec=? WHERE id=?", (db.jdump({**spec, "stage2": n2}), run_id))
             con.commit()
             if c2:
-                status = _run_stage(con, root, run_id, study, c2, 2, rounds, params, drop=not only)
+                status = _run_stage(con, root, run_id, study, c2, 2, rounds, params, drop=not only, lease=lease)
     finally:
         con.execute("UPDATE explore_run SET status=?, finished_at=? WHERE id=?", (status, time.time(), run_id))
         con.commit()
@@ -621,6 +631,7 @@ def _register(con, run_id, study, cands, stage, drop=True):
     with `drop`, this stage's candidates no longer in the study are marked dropped."""
     ids = {}
     for c in cands:
+        con.commit()   # resolving can hash a model file for minutes: hold no write lock meanwhile
         spec = configs.resolve(con, c["cfg"])
         h_cfg = db.setup_hash(spec)
         # the same setup measured before in this run, maybe under another name (an axis was dropped or renamed)
@@ -655,11 +666,13 @@ def _register(con, run_id, study, cands, stage, drop=True):
     return ids
 
 
-def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True) -> str:
-    """The rounds of one stage, interleaved, raced at every round boundary and after the last round."""
+def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True, lease=None) -> str:
+    """The rounds of one stage, interleaved, raced at every round boundary and after the last round. Between
+    candidates it stops when another process took the GPU lease (runqueue.LeaseLost) or, for a queue item, when the
+    queue is on hold."""
     ids = _register(con, run_id, study, cands, stage, drop)
     units = [(r, c) for r in range(1, rounds + 1) for c in (cands if r % 2 else cands[::-1])]
-    hold = os.environ.get("EVALKIT_QUEUE_FILE")
+    queued = runqueue.queue_item_env() is not None   # a queue item's process stops between candidates on a hold
     race, raced, failed_in_a_row = study.get("race", True), set(), 0
     tag = f"stage {stage} " if stage > 1 else ""
     for i, (rnd, c) in enumerate(units, 1):
@@ -673,12 +686,15 @@ def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True
         out = con.execute("SELECT out_after_round FROM explore_candidate WHERE id=?", (cid,)).fetchone()[0]
         if out is not None and out < rnd:
             continue
-        if hold and _queue_on_hold(hold):
+        if lease is not None:
+            lease.check()
+        if queued and runqueue.on_hold(db.db_path(con)):
             print("queue on hold: stopping between candidates", flush=True)
             con.execute("UPDATE explore_run SET status='interrupted' WHERE id=?", (run_id,))
             con.commit()
-            sys.exit(HELD_RC)
+            sys.exit(runqueue.HELD_RC)
         con.execute("DELETE FROM explore_measure WHERE candidate_id=? AND round=?", (cid, rnd))  # a half round
+        con.commit()   # before the server starts: an open write would lock out the lease's renewal for minutes
         print(f"[{tag}{i}/{len(units)}] {c['group']}/{c['name']} round {rnd}", flush=True)
         res = run_candidate(con, root, spec, cid, rnd, params, f"{c['group']}/{c['name']}")
         failed_in_a_row = failed_in_a_row + 1 if res != "ok" else 0
@@ -694,7 +710,12 @@ def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True
 def quality(con, root: Path, name: str, run_id=None):
     """Measure the next-token distributions of every candidate of a run that lacks them (round 0), the reference
     first and, as the noise floor, once more at the end. For runs from before the check; a study run measures them
-    in every round itself."""
+    in every round itself. Holds the GPU lease meanwhile, or refuses (runqueue.GpuBusy)."""
+    with runqueue.gpu_lease(db.db_path(con), "study", queue_item_id=runqueue.queue_item_env()) as lease:
+        return _quality(con, root, name, run_id, lease)
+
+
+def _quality(con, root: Path, name: str, run_id=None, lease=None):
     study = load_all(root)[name]
     params = {**PROBE, **(study.get("probe") or {})}
     q = "SELECT id FROM explore_run WHERE study=?" + (" AND id=?" if run_id else "") + " ORDER BY id DESC LIMIT 1"
@@ -714,9 +735,12 @@ def quality(con, root: Path, name: str, run_id=None):
     todo.sort(key=lambda t: (t[0]["grp"], t[1], not t[0]["is_reference"], t[0]["id"]))
     print(f"quality check of {name} run {run_id}: {len(todo)} server starts", flush=True)
     for i, (c, rep) in enumerate(todo, 1):
+        if lease is not None:
+            lease.check()
         print(f"[{i}/{len(todo)}] {c['grp']}/{c['name']}{' (again)' if rep == 2 else ''}", flush=True)
         con.execute("DELETE FROM explore_measure WHERE candidate_id=? AND round=0 AND rep=? AND probe='dist'",
                     (c["id"], rep))
+        con.commit()   # before the server starts: an open write would lock out the lease's renewal
         spec = json.loads(c["spec"])
         try:
             with runner.Server(spec, root / "data" / "logs") as srv:
@@ -728,13 +752,6 @@ def quality(con, root: Path, name: str, run_id=None):
             if isinstance(e, runner.PortBusy):
                 break
     return run_id
-
-
-def _queue_on_hold(path):
-    try:
-        return bool(json.loads(Path(path).read_text()).get("paused"))
-    except (OSError, ValueError):
-        return False
 
 
 def eta_s(units: int) -> int:
