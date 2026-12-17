@@ -635,10 +635,76 @@ reuse, pause stops the server) pass on `kept_server`. Ground rules and the repor
 Read first: this section, §4.5, §5 #3, the `run`/`explore_run` rows in SCHEMA.md, `evalkit/runqueue.py`'s
 docstring.
 
-**Review of 4a** (independent subagent, on a copy of the live database, old code against new): step 9 on the copy
-(the 9 items, ids 55–63, `next_id` 64), a second migrate does nothing; the worker on the new code runs a
-`stub-server-for-tests` item end to end; kill -9 a run and watch `live` drop and the worker move on; old code started
-against the migrated copy refuses; `fact_run` and the reports otherwise unchanged; dry runs and estimates identical.
+**Review of 4a.** Three parts, the first two run in parallel as background Opus subagents of the orchestrator.
+Each gets the branch, base `master`, this section's decisions (the spec) and WORKING.md §5. Neither gets 4a's report
+or the orchestrator's view: they review the code, not its claims.
+
+*Safety for both reviewers*:
+- Everything runs in a throwaway root (`EVALKIT_ROOT`), on a backup-API copy of the live database and a copy of
+  `data/run-queue.json`. Never the live `data/`.
+- Set `EVALKIT_LLAMA_SWAP=http://127.0.0.1:9`. `free_llama_swap` would otherwise unload the machine's real models.
+- Model replies come from `tests/fake_server.py` on free ports, never 5910, 5999 or 8080.
+- Never `evalkit queue start`: its tmux session `evalkit-queue` is the real worker's. Run `evalkit queue work` as a
+  plain background process on the throwaway root.
+- Old code is a worktree at the base commit; new code is 4a's worktree. Each is run from its own root
+  (`python -c 'import evalkit; print(evalkit.__file__)'`).
+- Stop every process you start, by pid.
+
+*Reviewer A, the migration and the data* (old code against new, each on its own copy):
+1. **Step 9 on the copy.** Each of the 9 items (ids 55, 61, 56, 57, 62, 58, 63, 59, 60: 6 done, 3 cancelled, 6 suite
+   and 3 study) arrives with its id, kind, state, order and every field the JSON has, or the reviewer names a field
+   that was dropped and why. The next new item is #64. A second `migrate` changes nothing (file hash).
+2. **Refusals.** Step 9 refuses a queue file with a running item, and one whose worker heartbeat is fresh. A
+   `running` run row on schema 8 still blocks it unless `EVALKIT_MIGRATE_IGNORE_RUNS` is set. A failure half-way
+   (kill the process inside the step) leaves schema 8 intact and a rerun finishes.
+3. **Unchanged answers.** Row counts of every pre-existing table are equal. These are identical row for row:
+   `fact_answer`, `fact_grade`, `leaderboard`, `leaderboard_variant`, `to_run`, `config_task_na`, `usage_*`.
+   `fact_run` and the study view are identical apart from the new `live` column, which must be 0 everywhere. `evalkit report` for all
+   23 suites, 12 dry runs, and `estimate.plan` for 23 suites × 15 configs are identical.
+4. **The dashboard contract (decision 6).** On the same items, call `queue_api.queue()` (the function, no server) with
+   old and new code. Same keys and the same values, apart from timestamps and `worker`. Then exercise every POST action
+   through `queue_api.post` with the read-only connection the server passes.
+5. **Old code against schema 9.** Old `evalkit run`, `sync` and `grade` refuse. Old `python -m evalkit.runqueue work`
+   still starts and launches `evalkit run --sync`, which refuses. Report what a user would see.
+6. **Read-only stays read-only.** `evalkit queue list`, `migrate --status`, `run --dry-run` and the dashboard's GET
+   handlers leave the database file byte-identical, WAL included.
+
+*Reviewer B, the runtime* (new code, a throwaway root with a fresh database plus the pipeline-check suites, as in
+`tests/test_queue_runs.py`):
+1. **End to end.** A queued `pipeline-check` item on a `command` stub config. Answers are written,
+   `run.queue_item_id` is set, the `gpu` lease is taken and released, and the log is `queue-item-<id>.log`. Two
+   items on the same server: the second adopts `kept_server` without a reload. A different server stops it first.
+   An idle worker stops it.
+2. **Hold, stop, release, pause, resume, cancel, retry.** Hold stops a collection between suites (item back to
+   waiting) and a study between candidates (no test runs a study on stub servers today: if one cannot be built, drive `explore._run_stage`'s hold check directly and say so). Release
+   continues it. Stop pauses the running item now; resume reuses its answers (no answer asked twice). Retry works on
+   a suite item and a study item (#3).
+3. **Crashes.**
+   - SIGKILL the child: within the lease's lifetime `fact_run.live` drops to 0, the item becomes interrupted, and the
+     worker starts the next item.
+   - SIGKILL the worker while a child runs: the child keeps the GPU lease, and a new worker waits for it, then
+     carries on.
+   - SIGKILL with a kept server: the next item cleans up the dead `kept_server` row.
+   - Power-loss shape (lease rows left, every process gone): a new worker starts cleanly.
+4. **Races.**
+   - Two processes take the `gpu` lease at once, 50 times: exactly one wins each time.
+   - A direct `evalkit run` while the worker's item holds the GPU refuses with the named error and the holder.
+   - A direct run first, then the worker: the worker waits.
+5. **SQLite under load.** A run writing answers, the worker and child renewing leases, and a reader polling
+   `/api/queue` and `/api/live` every 0.5 s for a few minutes. No `database is locked` escapes, no lease lapses while
+   its holder is alive, and the reviewer reports the busy timeout and the renew and expiry intervals it finds.
+6. **Tests.** Fast and slow suites pass from the worktree. No test touches tmux, port 8080 or the live `data/`
+   (grep plus a run under `strace -f -e trace=connect,openat`, or say why that was skipped).
+
+*The orchestrator* reads the diff for:
+- behaviour no decision named;
+- `pgrep` or `except Exception` left in `evalkit/`;
+- a second copy of a rule (the lease, the hold, `HELD_RC`);
+- edits outside the 4a row: only the two approved test files;
+- docs (README queue sections, CLAUDE.md Commands, SCHEMA.md's new tables, WORKING.md §7).
+
+Findings go back to the 4a session, which fixes them on its branch, and each fix starts with a test that fails.
+Every number that differs between old and new needs a decision or a bug fix behind it.
 
 **Brief 4b (Sonnet, base `wave4-integration` after 4a is reviewed).** Goal: the dashboard computes nothing about
 liveness. `runs()` and `explorations()` read `live` from the views, and the `pgrep` + 4-hour rules and
