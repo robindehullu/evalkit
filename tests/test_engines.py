@@ -745,13 +745,14 @@ def test_strata_scores_each_window_after_its_prefix_sent_one_token_short(scoring
     assert flat(got) == [(s, k, pytest.approx(lp, abs=1e-4)) for s, k, lp in expected(scoring_setup["text"], "many")]
     start, *gens = records(tmp_path / "strata.jsonl")
     # segment a: positions 8-19 in windows 8-12, 13-17, 18-19; segment b: 30-44 in 30-34, 35-39, 40-44. A prefix
-    # the cache holds whole is read from its last token.
+    # shorter than the cached prompt is read again whole; then the window's request reads from the prefix's end.
+    # Without its conversation cache: that would restore the longer prompt parked before, and skip a position.
     assert [(g["gen"], g["cached"]) for g in gens] == [
-        (7, 0), (13, 7), (12, 11), (18, 12), (17, 16), (20, 17),
-        (29, 0), (35, 29), (34, 33), (40, 34), (39, 38), (45, 39)]
+        (7, 0), (13, 7), (12, 0), (18, 12), (17, 0), (20, 17),
+        (29, 0), (35, 29), (34, 0), (40, 34), (39, 0), (45, 39)]
     argv = start["argv"]
-    assert argv[0] == "--serve" and argv[-2:] == ["--short-read", "500"]
-    assert argv[1:-2] == run_config(resolve(scoring_setup["cfg"]["strata"]))["args"]   # the config's own flags
+    assert argv[0] == "--serve" and argv[-4:] == ["--conversation-cache-mib", "0", "--short-read", "500"]
+    assert argv[1:-4] == run_config(resolve(scoring_setup["cfg"]["strata"]))["args"]   # the config's own flags
     assert start["env"]["STRATA_LOGPOS_TOPK"] == str(scoring.TOP) and start["env"]["STRATA_NO_ACQUIRE"] == "1"
     assert not Path(start["env"]["STRATA_LOGPOS"]).exists() and list(scoring_setup["tmp"].iterdir()) == []
     con = scoring_setup["db"]()

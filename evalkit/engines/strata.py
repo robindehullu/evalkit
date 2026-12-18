@@ -39,7 +39,8 @@ It scores a text (evalkit/scoring.py) in an engine of its own, `strata --serve` 
 to the file STRATA_LOGPOS names (STRATA_LOGPOS_TOPK of them). A prompt with more than SHORT_READ new tokens goes
 through the batched path and writes nothing, so each scored window is two requests (`GEN 1 <ids>` on stdin): its
 prefix without the prefix's last token, which leaves that much in the prompt cache, then the prefix and the window,
-whose new tokens the windows read. The batched path is therefore scored only as the context of what follows it.
+whose new tokens the windows read. Its conversation cache is off (--conversation-cache-mib 0): it would restore the
+longer prompt of the previous window, which the new one extends too, and a position would go unread. The batched path is therefore scored only as the context of what follows it.
 """
 import json
 import queue
@@ -223,7 +224,8 @@ class Strata(Engine):
         with tempfile.TemporaryDirectory(prefix="strata-score-") as tmp:
             logpos = Path(tmp) / "logpos.tsv"
             env = {**self.env(cfg), "STRATA_LOGPOS": str(logpos), "STRATA_LOGPOS_TOPK": str(top)}
-            argv = [str(cfg["build"]), "--serve", *self._engine_args(cfg), "--short-read", str(SHORT_READ)]
+            argv = [str(cfg["build"]), "--serve", *self._engine_args(cfg), "--conversation-cache-mib", "0",
+                    "--short-read", str(SHORT_READ)]
             with launch(argv, env, cwd=self._checkout(cfg), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
                         bufsize=1) as proc:
                 engine = _Engine(proc, cfg.get("load_timeout", 1200))
