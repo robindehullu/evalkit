@@ -12,7 +12,7 @@ checkout built with cmake (`build/libq*.so`) and its own Python environment.
     vision: gpu                        # gpu | off: the vision tower of the checkpoint
     drafter: {type: dflash2}           # dflash2 (with model.drafter) or mtp (the checkpoint's own head; max_tokens)
     kv: fp8                            # fp8 | q4
-  args: [--empty-retry, 0, --loop-guard-tokens, 600, --loop-guard-turns, 0]   # the guards change answers: say them
+  args: [--empty-retry, 0, --loop-guard-tokens, 0, --loop-guard-turns, 0, --presence-penalty, 0]   # they change answers: say them
 
 What the engine would otherwise decide by itself is fixed here, so a run is what its config says: one conversation
 at a time (FLASH_MAX_SEQS=1), no downloads (QE_FETCH_ASSETS=0), the drafter named or switched off, no monitoring port
@@ -29,8 +29,10 @@ from .base import ARGS, ENV, PATH, EngineFailed, Engine, git_state
 DRAFTERS = ("dflash2", "mtp")
 KV = {"fp8": "8", "q4": "4"}                     # settings.kv -> FLASH_KV_BITS
 FIXED = {"FLASH_MAX_SEQS": "1", "QE_FETCH_ASSETS": "0"}
-GUARDS = ("--empty-retry", "--loop-guard-tokens", "--loop-guard-turns")
-CHECKPOINT = (".safetensors", ".json", ".jinja", ".txt", ".model")   # what of a checkpoint directory is hashed
+# What changes answers and has a server default evalkit does not record: the guards, and the presence penalty of a
+# sampled request that sends none (the model card's per mode: 1.5 without thinking, where llama.cpp takes 0)
+STATED = ("--empty-retry", "--loop-guard-tokens", "--loop-guard-turns", "--presence-penalty")
+CHECKPOINT = (".safetensors", ".json", ".jinja", ".txt", ".model", ".bin")   # what of a checkpoint directory is hashed
 
 
 class QEngine(Engine):
@@ -60,7 +62,7 @@ class QEngine(Engine):
                 if server_args.has(args, flag)]
         errs += [f"{where}.env.{k}: written as `{key}`" for k, key in self.owned_env.items() if k in (cfg.get("env") or {})]
         errs += [f"{where}.args: say {flag} (it changes answers; the engine's default is not recorded)"
-                 for flag in GUARDS if not server_args.has(args, flag)]
+                 for flag in STATED if not server_args.has(args, flag)]
         d = s["drafter"]
         if (d["type"] == "dflash2") != bool(model.get("drafter")):
             errs.append(f"{where}: the dflash2 drafter needs its file in model.drafter, and only it takes one")
@@ -81,7 +83,8 @@ class QEngine(Engine):
         return str(cfg.get("python") or Path(cfg["build"]) / ".venv" / "bin" / "python")
 
     def files(self, cfg):
-        """Every file of the checkpoint that it reads, the drafter, and the engine's libraries."""
+        """Every file of the checkpoint that it reads (also token_rank.bin, the drafts' vocabulary, and expert_prior.bin,
+    the expert cache's seed), the drafter, and the engine's libraries."""
         model, build = Path(cfg["model"]["file"]), Path(cfg["build"])
         if not model.is_dir():
             raise FileNotFoundError(f"{model}: a QEngine checkpoint is a directory")

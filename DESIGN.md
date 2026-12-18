@@ -45,8 +45,9 @@ A config describes how answers are produced:
 - `engine: llama-server`: evalkit starts llama.cpp's server on its own port and stops it afterwards.
 - `engine: qengine`: evalkit starts QEngine's server (`server/app.py` of a built checkout) on its own port. What the
   engine would otherwise decide for itself is fixed or must be stated: one conversation at a time, no downloads, the
-  drafter named, and the loop guards and empty-reply retries (they change answers) in `args`. It has no answer
-  grammar and gives no next-token distributions.
+  drafter named, and the loop guards, empty-reply retries and the presence penalty of requests that send none (they
+  change answers; QEngine's own default penalty is the model card's, 1.5 without thinking) in `args`. It reads no
+  llama.cpp `grammar` field and gives no next-token distributions.
 - `engine: command`: evalkit starts any other OpenAI-compatible server from a command line.
 - `engine: external`: a server that already runs (llama-swap, vLLM, remote API). `service: <unit>` names the systemd
   user service behind it (`llama-swap.service`): evalkit starts it when the server does not answer and leaves it
