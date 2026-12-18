@@ -40,7 +40,7 @@ erDiagram
 | `fact_run` | one run | suite version, config and config version (and how many versions the config has), `imported` and `provenance`, environment, duration, load time, samples (`samples_ok` still valid, `samples_replaced` superseded or invalid, `samples_failed` error), tokens, energy, VRAM peak, mean score of its answers, time of its last answer; `live`: status running and the GPU lease held for it (a crashed run keeps status running and is not live) |
 | `dim_model` | model | family, developer (+ country), architecture, total/active params, context, modalities, license |
 | `dim_config` | config (one per `configs/<name>.yaml`) | current version (else its newest), number of versions, display label (its model variant), status (preferred / archived / test / active) and its note, `retired` (its yaml is gone), the current version's model, quant, variant, engine + build, context, and what it can take (`vision`, `support_context`, from `config_support`) |
-| `dim_config_version` | one exact setup of a config (v1, v2 ...) | config, version, is_current, `config_retired`, model, quant, variant, engine + build, context, sampling, argv, `provenance` and `imported` (provenance is not `native`) |
+| `dim_config_version` | one exact setup of a config (v1, v2 ...) | config, version, is_current, `config_retired`, model, quant, variant, engine + build, `engine_type` (the adapter), context, sampling, argv, `provenance` and `imported` (provenance is not `native`) |
 | `dim_task` / `dim_task_version` | question / one version of it | category, title, old name (`aka`), prompt, the answer key (`expected`, `reference`, and `golden` as stored before schema 8), grader spec, harness; what it needs (`needs_vision`, `needs_context` in tokens, `long_context`) and `gradable` (a grader that grades) |
 | `dim_suite_version` | exact question set | suite, version, description, reps, generation params, number of questions |
 | `dim_collection` | collection member | collection, position, member suite and its current version |
@@ -98,8 +98,9 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `suite_member` | the member suites of each collection, in order |
 | `config` | one config: its name (the yaml file), its role (`status`, `status_note`), its model variant (`label`) and `retired` (1 when its yaml is gone; the last role and label stay) |
 | `config_support` | per config yaml (also configs that never ran): what it can take, from `support.config_support`: `vision`, `context` (tokens). Refreshed by every sync. A reader that does not sync (report, estimate, dashboard) calls `views.with_yaml_support`: on its connection only, a TEMP table of the same name holds what the yamls say now, and TEMP copies of the views read it. Nothing is written |
-| `config_version`, `config_version_info` | one exact setup of a config: version number, resolved spec (incl. model file hashes, server build, argv), hash = `db.config_hash(config name, spec)`, is_current, `provenance` (`native`, or `imported:<source>` for answers imported from elsewhere; not part of the hash); and what it is (model, quant, variant, engine; `imported`, a copy of provenance ≠ `native` that sync writes for readers outside evalkit) |
+| `config_version`, `config_version_info` | one exact setup of a config: version number, resolved spec (engine, build, settings, arguments, variables, file hashes by role, sampling; `launch`: the command, paths and port it was first started with, not part of the hash), hash = `db.config_hash(config name, spec)`, is_current, `provenance` (`native`, or `imported:<source>` for answers imported from elsewhere; not part of the hash); and what it is (model, quant, variant, engine; `imported`, a copy of provenance ≠ `native` that sync writes for readers outside evalkit) |
 | `model`, `developer` | from `models.yaml` |
+| `setup_rekey` | a stored setup written in another format, the same setup with the same answers: `table_name` (`config_version` or `explore_candidate`) and `row_id`, `old_hash`, `old_spec`, `new_hash`, `reason`, `rekeyed_at` |
 | `environment` | hardware/OS/driver snapshot per run |
 | `file_hash` | cache of model file sha256s |
 
@@ -108,7 +109,7 @@ Exploration studies (`evalkit/explore.py`) have tables of their own, outside the
 | Table | One row per | Holds |
 |---|---|---|
 | `explore_run` | one run of a study (`explore/<name>.yaml`) | study, hash of its candidates, spec incl. probe settings, rounds, environment, git commit with `evalkit_dirty` and `evalkit_diff_sha` (as in `run`), status (running / done / interrupted / failed), `queue_item_id` (the queue item that started it; a resumed study keeps its row). View `study_run`: every column of `explore_run` and `live` (running, and the GPU lease is held for it, as in `fact_run`) |
-| `explore_candidate` | one combination of the study's options in one group | group (`grp`), name, axes, `is_reference`, base config, config hash and resolved spec (argv, file hashes) |
+| `explore_candidate` | one combination of the study's options in one group | group (`grp`), name, axes, `is_reference`, base config, config hash (`db.setup_hash`) and resolved spec, as in `config_version` |
 | `explore_measure` | one probe of one candidate in one round | probe (`load`, `first`, `decode:<prompt>`, `long`, `prefill:<tokens>`, `end`, `abort`), status/error, load time, prompt/gen tokens and tok/s, draft counts, VRAM, RSS (`rss_anon_mib` own memory, `rss_file_mib` mapped files), system RAM in use, model files in the page cache (`resident_mib`, per file in `extra`), GPU power, the greedy answer text (`text`), and in `extra` the server's weight/KV buffer split |
 
 ## The queue and the GPU
@@ -121,13 +122,18 @@ schema 9; before it they were `data/run-queue.json` with its lock, `data/kept-se
 | `queue_item` | queue item | `kind` (`suite_run` with `suite` and `config`, or `study` with `study`), `reps`, `notes`, `state` (waiting, paused, running, done, failed, cancelled, interrupted), `position` (its place in line), `front` (added with `--front`), `stop_asked` (pause or cancel, asked while it ran), `pid` (the process of its running part), times (`added_at`, `started_at` of its latest part, `finished_at`, `paused_at`, `resumed_at`, `held_at`), `starts`, `ran_s` (over all its parts), `rc` (the exit code of its latest part), `outcome` (how its latest part ended, written by its own process as it let the GPU go: done, held, failed, interrupted; the worker records the item's state from it, and from `rc` when there is none: killed by a signal is interrupted), `log`, `estimate` (JSON, stored when added or resumed), `removed_at` (taken off the list by remove or clear; the row stays, runs point at it). Ids are never reused (AUTOINCREMENT): `data/logs/queue-item-<id>.log` |
 | `queue_control` | the queue (one row) | `on_hold` (1: nothing new starts, the running item stops at its next boundary), `changed_at` |
 | `lease` | resource (`gpu`, `worker`) | who holds it: `holder_pid`, `purpose` (`queue_item`: reserved by the worker for the item it starts; `run`, `study`, `survey`; `worker`), `queue_item_id`, the `run_id` or `explore_run_id` it is held for now, `acquired_at`, `renewed_at`, `expires_at`. Held while `expires_at` is ahead and the `holder_pid` process exists (`runqueue.held`): a holder that was killed or crashed frees it at once, one that is alive but stops renewing (stopped, hung) loses it 60 s after its last renewal. The views see only the expiry (`runqueue.live_sql`); the worker deletes the rows of holders that are gone each time it polls. A holder renews every 5 s; a renewal that finds the database locked waits at most 2 s and tries again. Taken with one conditional write, so a resource has one holder |
-| `model_server` | model server evalkit started that may still run (`runner.Server`) | `pid` (its process group), `argv` (JSON), `config`, `log`, `started_at`, `holder_pid` (the evalkit process using it; NULL while kept), `kept_at` (when a `--keep-server` run left it running for the next run). The next run with the same `argv` takes a kept server over; whoever takes the GPU stops the servers whose holder is gone (a run killed outright); the worker, when idle, stops the kept one |
+| `model_server` | model server evalkit started that may still run (`runner.Server`) | `pid` (its process group), `argv` and `env` (JSON), `config`, `log`, `started_at`, `holder_pid` (the evalkit process using it; NULL while kept), `kept_at` (when a `--keep-server` run left it running for the next run). The next run with the same `argv` and `env` takes a kept server over; whoever takes the GPU stops the servers whose holder is gone (a run killed outright); the worker, when idle, stops the kept one |
 
 Migration step 9 (`migrations._queue_lease`) made these tables and copied the items of `data/run-queue.json` (ids,
 order, hold and next id kept; an item left running by a crash became paused or interrupted, as the old worker would
 have made it). The file stays and is no longer read; one that is not such a queue stops the step with a message
 (`QueueFileUnreadable`). It refuses while that queue has a running item or a live worker, or while the server
 `data/kept-server.json` names still runs (that file is not copied, so nothing would stop it).
+
+Migration step 10 (`migrations._engine_specs`) rewrote the spec of every native config version and study candidate in
+the format of `evalkit/engines` and re-keyed it in place: same ids, versions and current flags, so no answer changed
+state. `setup_rekey` keeps what was stored. It stops (`SetupNotConverted`) at an argument it cannot place, and
+(`HashCollision`) when two versions would become one. A study interrupted before it still resumes: its candidates match by their new hashes.
 
 ## Measurement notes
 
@@ -217,7 +223,7 @@ SELECT sample_id, task_id, config FROM fact_answer WHERE valid AND grading = 'aw
 -- the leaderboard of a suite or collection, and what a config still has to run in it
 SELECT config, answers, expected, score, pass FROM leaderboard WHERE scope = 'core-skills' ORDER BY score DESC;
 SELECT t.suite, t.task_id, t.rep FROM to_run t JOIN dim_scope_member m ON m.suite_version_id = t.suite_version_id
-WHERE m.scope = 'core-skills' AND t.config = 'qwen3.8-27b-q4km-mtp-llamaswap';
+WHERE m.scope = 'core-skills' AND t.config = 'qwen3.8-27b-q4km-mtp';
 ```
 
 Reading it from elsewhere: `sqlite3 data/evalkit.sqlite`, pandas (`pd.read_sql("SELECT * FROM fact_answer", con)`),

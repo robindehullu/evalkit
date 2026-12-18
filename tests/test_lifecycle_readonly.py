@@ -33,13 +33,13 @@ READ_ONLY = [
 def frozen(tmp_path_factory):
     root, path = build(tmp_path_factory.mktemp("ro"))
     (root / "configs" / "base.yaml").write_text(yaml.safe_dump(
-        {"endpoint": {"type": "llama-server", "binary": "/none/llama-server", "model": "/none/m.gguf"}}))
+        {"engine": "llama-server", "build": "/none/llama-server", "model": {"file": "/none/m.gguf"}}))
     for name in ("SKILL.md", "RULES.md"):
         shutil.copy(Path(__file__).parents[1] / "judging" / name, root / "judging" / name)
     (root / "explore").mkdir()
     (root / "explore" / "grid.yaml").write_text(yaml.safe_dump(
         {"description": "a grid", "groups": {"g": {"base": "base"}},
-         "axes": {"kv": {"f16": None, "q8": {"add": ["-ctk", "q8_0"]}}}}))
+         "axes": {"kv": {"f16": None, "q8": {"settings": {"kv": "q8_0"}}}}}))
     con = migrations.migrated(path)
     sync.run(con, root, log=lambda *a: None)
     con.execute("PRAGMA journal_mode=DELETE")

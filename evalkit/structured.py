@@ -14,9 +14,9 @@ Only the reply text is constrained. llama.cpp applies the grammar after the reas
 Not constrained: tasks without answer lines. That includes every format task (instructions.*: JSON keys, acrostics,
 word counts), whose format is what they measure, and coding tasks (one python block).
 
-Which configs: on by default for llama.cpp servers (`endpoint.type: llama-server`, and `openai`, which here is always
-llama-swap). Off for `command` endpoints (they may ignore an unknown `grammar` field silently) and for imported
-answers. A config can opt out with `structured_output: false`.
+Which configs: on by default for every engine that takes such a grammar (Engine.answer_grammar: llama-server, and
+external, which here is always llama.cpp). Off for the others (they may ignore an unknown `grammar` field silently) and
+for imported answers. A config can opt out with `structured_output: false`.
 
 Each answer on a constrained task carries `sample.structured`: the runner sets it when it stores the answer
 (classify), and mark() refreshes it for every answer when the rules or the answer keys change (part of `evalkit
@@ -29,14 +29,15 @@ sync`). `evalkit structured` shows the states as stored and changes nothing:
   stale      made without the grammar (or with an older one) and breaks the format: possibly different with the grammar.
              It is out of date (fact_answer.outdated_format) and still counts in reports until a run replaces it;
              any run of a suite containing it does (the to_run view).
-  unenforced the config cannot enforce structured output (imported answers, command endpoints): kept as it is
+  unenforced the config cannot enforce structured output (imported answers, an engine without grammars): kept as it is
 NULL means the task has no answer lines. A replaced stale answer keeps its row, with superseded_by set to the
 answer that replaced it.
 """
 import json
 import re
 
-ENFORCING_ENDPOINTS = ("llama-server", "openai")
+from . import engines
+
 LINE = re.compile(r"^(ANSWER\d*):\s*<value>\s*$")
 VALUE = {"int": ("-?[0-9]+", '"-"? [0-9]+'), "line": ("[^\n]+", "[^\\n]+")}   # kind -> (python regex, GBNF)
 KEEP = ("enforced", "conforms", "capped", "unenforced")
@@ -46,7 +47,8 @@ def enforces(spec: dict) -> bool:
     """Whether answers of this config get the grammar (spec: a resolved config spec or a stored config.spec)."""
     if spec.get("structured_output") is False:
         return False
-    return spec.get("endpoint", {}).get("type") in ENFORCING_ENDPOINTS
+    eng = engines.find(spec)
+    return bool(eng and eng.answer_grammar)
 
 
 def answer_labels(prompt: str | None) -> list[str]:

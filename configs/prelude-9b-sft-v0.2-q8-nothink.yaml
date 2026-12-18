@@ -1,11 +1,13 @@
 description: OpenEuroLLM Prelude 9B, experimental SFT v0.2 (thinking off), Q8_0 converted locally (bench/prelude/convert_prelude.py)
 info: {model: prelude-9b-sft-v0.2, quant: Q8_0, variant: thinking off, mode: thinking off}   # descriptive only, not part of the config's identity
-endpoint:
-  type: llama-server
-  binary: ~/src/llama-serve/build/bin/llama-server
-  model: ~/models/Prelude-SFT-v0.2-Q8_0.gguf
-  port: 5910
+engine: llama-server
+build: ~/src/llama-serve/build/bin/llama-server
+model:
+  file: ~/models/Prelude-SFT-v0.2-Q8_0.gguf
+settings:
   # 64k context since 2026-12-15 (was 32k) so the hard-coding suites fit; the model allows 256k, its SFT used up to 32k
-  args: ["-c", "65536", "-ngl", "99", "--flash-attn", "auto", "--jinja", "--parallel", "1"]
+  context: 65536
+args: ["-ngl", "99", "--flash-attn", "auto", "--jinja", "--parallel", "1"]
+port: 5910
 sampling: {temperature: 0.6, top_p: 0.95}
 request_extra: {chat_template_kwargs: {enable_thinking: false}}

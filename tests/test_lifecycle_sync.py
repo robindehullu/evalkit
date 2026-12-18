@@ -49,7 +49,7 @@ def test_a_rebuilt_server_or_replaced_model_file_makes_a_sync_due(synced, tmp_pa
     model.write_bytes(b"gguf")
     binary.write_text("#!/bin/sh\necho version: 1\n")
     (root / "configs" / "local.yaml").write_text(yaml.safe_dump(
-        {"endpoint": {"type": "llama-server", "binary": str(binary), "model": str(model)}}))
+        {"engine": "llama-server", "build": str(binary), "model": {"file": str(model)}}))
     sync.run(con, root, **QUIET)
     t = time.time() + 10
     os.utime(binary, (t, t))
@@ -143,13 +143,13 @@ def test_a_run_reads_no_task_folder_in_full(synced, monkeypatch):
 def test_a_missing_model_file_leaves_the_config_versions_and_a_bug_crashes(synced, monkeypatch):
     root, con = synced
     (root / "configs" / "gone.yaml").write_text(yaml.safe_dump(
-        {"endpoint": {"type": "llama-server", "binary": "/none/llama-server", "model": "/none/m.gguf"}}))
+        {"engine": "llama-server", "build": "/none/llama-server", "model": {"file": "/none/m.gguf"}}))
     lines = []
     catalog.sync_configs(con, root, log=lines.append)
     assert any("config gone: FileNotFoundError" in l for l in lines)
 
     def bug(con, cfg, store=True):
-        raise KeyError("endpoint")
+        raise KeyError("engine")
     monkeypatch.setattr(configs, "resolve", bug)
     with pytest.raises(KeyError):
         catalog.sync_configs(con, root, **QUIET)
@@ -191,6 +191,9 @@ def test_a_failed_probe_is_an_error_row_and_a_bug_crashes(candidate):
     assert con.execute("SELECT COUNT(*) FROM explore_measure").fetchone()[0] == 1
 
 
+SPEC = {"launch": {}}
+
+
 def test_a_busy_port_blocks_the_candidate_without_matching_text(candidate, tmp_path, monkeypatch):
     explore, con = candidate
 
@@ -199,12 +202,12 @@ def test_a_busy_port_blocks_the_candidate_without_matching_text(candidate, tmp_p
             raise fail
         return start
     monkeypatch.setattr(runner, "Server", server(runner.PortBusy("something else serves the port")))
-    assert explore.run_candidate(con, tmp_path, {}, 1, 1, {"cold": False}, "c") == "blocked"
+    assert explore.run_candidate(con, tmp_path, SPEC, 1, 1, {"cold": False}, "c") == "blocked"
     monkeypatch.setattr(runner, "Server", server(runner.ServerStartError("already listens")))   # the old text
-    assert explore.run_candidate(con, tmp_path, {}, 1, 1, {"cold": False}, "c") == "error"
+    assert explore.run_candidate(con, tmp_path, SPEC, 1, 1, {"cold": False}, "c") == "error"
     monkeypatch.setattr(runner, "Server", server(TypeError("a bug")))
     with pytest.raises(TypeError):
-        explore.run_candidate(con, tmp_path, {}, 1, 1, {"cold": False}, "c")
+        explore.run_candidate(con, tmp_path, SPEC, 1, 1, {"cold": False}, "c")
 
 
 def test_a_dry_run_of_a_config_that_resolves_to_a_new_version_runs_everything_again(synced):

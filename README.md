@@ -79,7 +79,7 @@ worker runs the items one at a time, each as `evalkit run -s SUITE -c CONFIG --k
   suite, a study before its next candidate) and goes back in line; `stop` also pauses the running item at once.
   `release` ends either.
 - **One model load per group.** Items that need the same model server are kept next to each other, and the worker
-  keeps a llama-server loaded from one item to the next when the next one uses the same server command.
+  keeps a model server loaded from one item to the next when the next one uses the same server command and variables.
 - **The GPU lease.** Whoever runs models holds the GPU lease: the queue's item, or an `evalkit run`, `evalkit
   explore` or `--survey` started by hand. A run by hand refuses while someone else holds it and names the holder; the
   worker waits while someone outside the queue holds it. A process that dies frees its lease at once, so a crashed
@@ -102,9 +102,8 @@ on purpose: a run records only the commit it ran at, so the machine values it us
 with an edited `site.toml` is recorded as dirty.
 
 - A root made for a test (`EVALKIT_ROOT`) uses its own `site.toml` if it has one, else the checkout's.
-- `[server] host` and `default_port` are part of every config version's argv: changing either makes new config
-  versions, so earlier answers count as out of date. Set `endpoint.port` in a config to keep it independent.
-  `evalkit sync` notices a changed `[server]` section; the other values and comments do not make a sync due.
+- `[server] host` and `default_port` say where a server listens. That is no part of a config version, so changing
+  them leaves every answer current. A config can set its own `port`.
 - `EVALKIT_LLAMA_SWAP` replaces the llama-swap URL (the tests point it at a dead port).
 - The hardware is read in one place, `evalkit/hw.py`: `nvidia-smi`, `/proc/meminfo` and the hwmon sensors. Nothing else
   calls them.
@@ -173,17 +172,18 @@ did; putting the file back brings it back.
 ### Part 1: explore
 
 1. **Write the base config.** Add the model to `models.yaml`, with its real `context_max` and `modalities` (they decide
-   which questions are n/a, see below), and write one `configs/<name>.yaml` per size or quant (fields:
-   `CONFIG` in `evalkit/specs.py`, what they mean: `evalkit/configs.py`; names: NAMING.md). Use a `type: llama-server` endpoint where possible: a study
-   cannot start llama-swap (`openai`) or `command` configs. For those, set the context (step 2) and go to part 2.
-2. **Set the context window** (`-c`) as high as the model and the GPU allow, so it can run as many benchmark tasks
+   which questions are n/a, see below), and write one `configs/<name>.yaml` per size or quant (the
+   format: `evalkit/configs.py`; an engine's own keys: its file in `evalkit/engines/`; names: NAMING.md). Use
+   `engine: llama-server` where possible: a study cannot change the setup of an `external` or `command` config. For
+   those, set the context (step 2) and go to part 2.
+2. **Set the context window** (`settings.context`) as high as the model and the GPU allow, so it can run as many benchmark tasks
    as possible:
    - **Aim for 110,592 tokens or more.** Then every single-reply task gets its full reply budget. The largest is
      `long_context.contract_recall_harder`: a prompt of about 45k plus up to 64k of reply.
    - **65,536 is the minimum for all suites.** The hard-coding suites ask for replies of up to 64,000 tokens. At this
      size `contract_recall_harder` has only about 20k left for its reply.
    - **Find the model's own limit** in its `config.json` (`max_position_embeddings`), GGUF metadata
-     (`context_length`) or code. Don't copy `-c` from another config. If the model was trained or fine-tuned on
+     (`context_length`) or code. Don't copy the context from another config. If the model was trained or fine-tuned on
      shorter text than that limit, say so in a comment; it is no reason to set a lower context.
    - **Stop before it costs speed.** The context cache uses VRAM, so check that no weights or experts move to system
      RAM (for Qwen4 IQ4_XS, 110,592 fits and 131,072 did not). The survey in step 3 shows this without loading the
@@ -203,7 +203,7 @@ did; putting the file back brings it back.
 
    `evalkit explore <model> --survey` shows what fits on the GPU, the size of the context cache (KV), and which
    options are worth trying and why. It stops a kept server and runs llama-fit-params, so use it while the GPU is
-   free. Use it to settle `-c`: raise it while the plan still says "everything fits".
+   free. Use it to settle the context: raise it while the plan still says "everything fits".
    - **Only the reference left in a group?** Then there is nothing to compare: leave that group out, and skip the
      study if no group is left.
    - **Model-specific options** that are not in `explore/options/llama-server.yaml` (another table file, a draft
@@ -237,7 +237,8 @@ problem at once:
 - **Grader options** are checked per grader type: `contains` needs one non-empty `all` or `any` list, `regex` one
   valid `pattern` or `patterns`, and so on.
 - **A study** lists `axes` (a grid) or `consider` (planned), never both. Its `reference`, `exclude` and groups must
-  name axes, levels, groups and base configs that exist (a base config must be a `llama-server` config). A planned
+  name axes, levels, groups and base configs that exist (a base config's engine must be one studies can change:
+  `llama-server`), and every change must give a config its engine accepts. A planned
   study may only `consider` options that are in the catalogue or in its own `options:`.
 - **An option's `when` and `sizes`** are small expressions over the facts the survey measures (listed in the
   catalogue's header) and the study's `min_context` and `ram_budget_gib`: arithmetic, comparisons, `and`/`or`/`not`,
@@ -328,8 +329,10 @@ pass rate and answer count in the dashboard and `evalkit report`, and still coun
 run's `suite_spec.skipped`. Worked out from the repo, nothing to set per task:
 
 - vision: the task has an `image:`; the model needs `modalities: [text, image]` in `models.yaml`, and a `llama-server`
-  config `--mmproj`. For a llama-swap entry without a projector while the model has vision, set `info: {vision: false}`.
-- long context: the prompt alone must fit the config's context (`-c`, `info.context`, the model's `context_max`).
+  config `model.vision` (and not `settings: {vision: off}`). For an `external` server without a projector while the
+  model has vision, set `info: {vision: false}`.
+- long context: the prompt alone must fit the config's context (`settings.context`, else `info.context`, at most the model's
+  `context_max`).
   Running out of context while answering is a real result and stays scored.
 
 `evalkit report`, the time estimates and the dashboard read this from the config yamls as they are now, without a
@@ -341,12 +344,12 @@ only questions every model supports, only models that support everything, vision
 ## Structured output (enforced answer lines)
 
 Tasks whose prompt ends with `ANSWER: <value>` lines (math, reasoning, vision, the two contract-recall tasks) have that
-format enforced at decoding time **by default**, on every config whose server can do it (llama.cpp: `llama-server`
-and `openai`/llama-swap endpoints). evalkit sends a llama.cpp grammar: free text first, then exactly the requested
+format enforced at decoding time **by default**, on every config whose engine can do it (`llama-server`, and
+`external`, which here is llama.cpp behind llama-swap). evalkit sends a llama.cpp grammar: free text first, then exactly the requested
 answer lines, then the end of the reply. A value must be a plain integer when the expected answer is one (so
 `617 units` or `4,001` cannot happen); otherwise it is any single line. Thinking is not constrained: llama.cpp applies
 the grammar after the reasoning block. Format tasks (`instructions.*`) and coding tasks are never constrained, because
-their format is part of what they measure. `command` endpoints (FLUNG) and imported answers are not enforced; a config
+their format is part of what they measure. `command` configs (FLUNG) and imported answers are not enforced; a config
 can opt out with `structured_output: false`.
 
 Every answer on such a task has a state in `sample.structured`: `enforced`, `conforms` (made before enforcement but
@@ -367,7 +370,7 @@ stale answers. Details: `evalkit/structured.py`.
   original ones. Text-only models run `core-skills-text`.
 - `hard-coding-32k`, `hard-coding-oneshot-64k`, `hard-coding-64k` (were rounds 2 and 3): harness tasks that run the
   original scripts in `harnesses/h2h/` (patches in `PATCHES.md`), ported by `tools/history/port_hard_coding.py`.
-- The original answers live under the llama-swap configs that reproduce their setup (`gemma-4-26b-a4b-q4km-mtp-llamaswap`,
+- The original answers live under the archived llama-swap configs that reproduce their setup (`gemma-4-26b-a4b-q4km-mtp-llamaswap`,
   `qwen3.8-27b-q4km-mtp-llamaswap`, `nemotron-3.5-bolt-74b-a9b-24gb-dflash-llamaswap`,
   `qwen3.8-flash-next-gsq-rco-q2-llamaswap`) as separate versions with provenance `imported:h2h-round-1` or
   `imported:h2h-rounds-2-3` (`imported = 1` in the views) and their own llama.cpp build

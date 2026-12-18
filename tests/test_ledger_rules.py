@@ -23,7 +23,7 @@ def history(tmp_path):
 def point_alpha_at(root, port):
     cfg = root / "configs" / "alpha.yaml"
     c = yaml.safe_load(cfg.read_text())
-    c["endpoint"]["url"] = f"http://127.0.0.1:{port}/v1"
+    c["url"] = f"http://127.0.0.1:{port}/v1"
     cfg.write_text(yaml.safe_dump(c))
 
 

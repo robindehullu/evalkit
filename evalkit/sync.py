@@ -19,10 +19,8 @@ What the fingerprint covers, by part:
   configs    configs/*.yaml and configs/archive/*.yaml
   models     models.yaml
   harnesses  every file under harnesses/ (part of the harness tasks' versions and answer keys)
-  machine    the files a config's identity hashes (model files, --mmproj, hash_files) and its server binary: path,
-             size and modification time (a rebuilt llama-server, a replaced model file); and site.toml's [server] host
-             and default_port, which are in every config version's argv (the rest of site.toml, and its comments,
-             change nothing a sync writes)
+  machine    the files a config's identity hashes (model files, hash_files) and its engine's program: path, size and
+             modification time (a rebuilt server, a replaced model file). site.toml changes nothing a sync writes
   code       the evalkit modules whose rules decide what a sync writes (CODE)
 Studies (explore/) are checked by a sync but are not in the fingerprint: nothing in the database depends on them.
 """
@@ -31,10 +29,11 @@ from pathlib import Path
 
 import yaml
 
-from . import configs, db, paths, site_config
+from . import configs, db, paths, specs
 
 PARTS = ("tasks", "suites", "configs", "models", "harnesses", "machine", "code")
-CODE = ("tasks.py", "catalog.py", "suites.py", "configs.py", "support.py", "structured.py", "harness.py", "db.py")
+CODE = ("tasks.py", "catalog.py", "suites.py", "configs.py", "support.py", "structured.py", "harness.py", "db.py",
+        "server_args.py", "engines/*.py")
 SKIP = {"__pycache__", ".pytest_cache"}
 
 
@@ -64,23 +63,16 @@ def _stat(p) -> list:
 
 
 def _machine(root: Path) -> str:
-    """Path, size and mtime of the files the configs' identities depend on outside the repo, and the parsed server
-    host and default port of site.toml.
-    Read from the yamls as they are, unchecked: a broken yaml changes the `configs` part, and the sync then reports
-    it."""
+    """Path, size and mtime of the files the configs' identities depend on outside the repo. A broken yaml is left
+    out: it changes the `configs` part, and the sync then reports it."""
     out = []
     for f in sorted((root / "configs").glob("*.yaml")) + sorted((root / "configs" / "archive").glob("*.yaml")):
         try:
             data = yaml.safe_load(f.read_text())
         except yaml.YAMLError:
             continue
-        ep = data.get("endpoint") if isinstance(data, dict) else None
-        if isinstance(ep, dict) and ep.get("type") in ("llama-server", "command"):
-            ep = configs.expand(ep)
-            files = configs.identity_files(ep) + ([ep["binary"]] if ep.get("binary") else [])
-            out.append([f.name, [_stat(p) for p in files]])
-    site = site_config.get()
-    out.append([site_config.FILE, site.server_host, site.server_port])
+        if not specs.check_config(data, f.name):
+            out.append([f.name, [_stat(p) for p in configs.identity_paths(configs.expand(data))]])
     return db.sha(out)
 
 
@@ -94,7 +86,7 @@ def fingerprint(root: Path) -> dict:
         "models": _tree(root, "models.yaml"),
         "harnesses": _tree(root, "harnesses/**/*"),
         "machine": _machine(root),
-        "code": db.sha([(n, db.sha((code / n).read_bytes())) for n in CODE]),
+        "code": db.sha([(str(f.relative_to(code)), db.sha(f.read_bytes())) for n in CODE for f in sorted(code.glob(n))]),
     }
 
 

@@ -60,7 +60,7 @@ def test_a_yaml_added_or_edited_after_the_last_sync(tmp_path):
     # delta is new: a text model with a 4k context, never synced, never run
     delta = yaml.safe_load((root / "configs" / "gamma.yaml").read_text())
     delta["info"]["context"] = 4096
-    delta["endpoint"]["model"] = "d"
+    delta["served_model"] = "d"
     (root / "configs" / "delta.yaml").write_text(yaml.safe_dump(delta))
 
     con = reader(path, root)

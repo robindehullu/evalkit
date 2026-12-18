@@ -40,7 +40,7 @@ Small blocks are named `<group>-<part>` (`core-math`, `core-honesty`); collectio
 ## Configs
 
 `<model>-<size>[-<variant>]-<weights quant>[-<serving details>]`, most important first:
-`qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram`, `prelude-9b-sft-v0.2-q8-think`, `gemma-4-26b-a4b-q4km-mtp-llamaswap`.
+`qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram`, `prelude-9b-sft-v0.2-q8-think`, `gemma-4-26b-a4b-q4km-mtp`.
 Answers imported from elsewhere go under the config that reproduces their setup (same model files, server entry and
 sampling), with what differed recorded in that config's `imported:` block; their rows are marked imported. Only when
 no such config exists: `<model>-imported-<yyyy-mm>`, described under `imported_configs` in `models.yaml`.

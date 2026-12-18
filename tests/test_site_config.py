@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from evalkit import configs, paths, site_config, sync
+from evalkit import configs, db, paths, site_config, sync
 from evalkit.code_state import code_state
 
 CHECKOUT = Path(__file__).resolve().parents[1]
@@ -85,16 +85,15 @@ def test_a_wrong_file_is_a_site_error_not_a_default(old, new, message):
 
 def test_a_config_without_a_port_gets_the_site_port_and_host(root):
     site_at(root, **{"default_port = 5910": "default_port = 7001", 'host = "127.0.0.1"': 'host = "10.0.0.2"'})
-    cfg = {"name": "x", "endpoint": {"type": "command", "command": ["srv"]}}
-    assert configs.resolve(None, cfg)["argv"] == ["srv", "--host", "10.0.0.2", "--port", "7001"]
-    cfg["endpoint"]["port"] = 5999
-    assert configs.resolve(None, cfg)["argv"][-1] == "5999"
+    cfg = {"name": "x", "engine": "command", "command": ["srv"]}
+    assert configs.resolve(None, cfg)["launch"]["argv"] == ["srv", "--host", "10.0.0.2", "--port", "7001"]
+    cfg["port"] = 5999
+    assert configs.resolve(None, cfg)["launch"]["argv"][-1] == "5999"
 
 
-def test_the_site_values_the_configs_used_to_carry_give_the_same_argv(root):
-    """The config version hash covers argv: with this machine's site.toml it is what it was before site.toml."""
-    cfg = {"name": "x", "endpoint": {"type": "command", "command": ["srv", "-m", "x"]}}
-    assert configs.resolve(None, cfg)["argv"] == ["srv", "-m", "x", "--host", "127.0.0.1", "--port", "5910"]
+def test_this_machines_site_toml_gives_this_argv(root):
+    cfg = {"name": "x", "engine": "command", "command": ["srv", "-m", "x"]}
+    assert configs.resolve(None, cfg)["launch"]["argv"] == ["srv", "-m", "x", "--host", "127.0.0.1", "--port", "5910"]
 
 
 def test_the_known_hashes_come_from_the_lists_site_toml_names(root, tmp_path):
@@ -105,16 +104,15 @@ def test_the_known_hashes_come_from_the_lists_site_toml_names(root, tmp_path):
     assert configs._known_hashes() == {"a.gguf": (10, "aaa"), "b.gguf": (20, "bbb")}
 
 
-def test_a_sync_is_due_when_the_server_default_port_or_host_changes(root):
-    """The default port and host are in every config version's argv: changing either needs a sync."""
+def test_the_default_port_and_host_are_no_part_of_a_config_version(root):
+    """Where a server listens changes no answer: another default port or host makes no new version and no sync due."""
+    cfg = {"name": "x", "engine": "command", "command": ["srv"]}
     site_at(root)
-    before = sync.fingerprint(root)
+    before, spec = sync.fingerprint(root), configs.resolve(None, cfg)
+    site_at(root, **{"default_port = 5910": "default_port = 7001", 'host = "127.0.0.1"': 'host = "10.0.0.2"'})
+    now = configs.resolve(None, cfg)
+    assert now["launch"]["argv"] != spec["launch"]["argv"] and db.setup_hash(now) == db.setup_hash(spec)
     assert sync.fingerprint(root) == before
-    site_at(root, **{"default_port = 5910": "default_port = 7001"})
-    now = sync.fingerprint(root)
-    assert [p for p in sync.PARTS if before[p] != now[p]] == ["machine"]
-    site_at(root, **{'host = "127.0.0.1"': 'host = "10.0.0.2"'})
-    assert sync.fingerprint(root)["machine"] != before["machine"]
 
 
 def test_a_sync_is_not_due_for_a_site_value_no_config_version_depends_on(root):

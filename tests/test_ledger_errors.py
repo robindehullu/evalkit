@@ -100,11 +100,11 @@ def agent_record(turns, then):
         httpd = stub(lambda n: (200, TURN) if n <= turns else
                      "drop" if then == "drop" else (then, {"error": {"message": "stub"}}))
         base = f"http://127.0.0.1:{httpd.server_port}"
-    srv = types.SimpleNamespace(ep={"type": "openai", "model": "stub"}, base=base, url=base + "/v1/chat/completions")
+    srv = types.SimpleNamespace(base=base, url=base + "/v1/chat/completions")
     mod = harness._module(ROOT, "h2h2")
     task = next(t["id"] for t in mod.all_tasks() if t.get("cat") == "agent")
     try:
-        _, rec, failure = harness.run(ROOT, srv, {"name": "stub", "endpoint": srv.ep},
+        _, rec, failure = harness.run(ROOT, srv, {"name": "stub", "engine": "external", "url": srv.url, "served_model": "stub"},
                                       {"harness": {"module": "h2h2", "task": task}}, {"seed": 1}, 1)
     finally:
         if httpd:

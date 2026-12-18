@@ -9,7 +9,7 @@ CATALOGUE = {
         "a": {"kind": "data", "levels": {"x": {"add": ["--a"]}, "y": {"add": ["--b"]}, "z": {"add": ["--c"]}}},
         "b": {"kind": "numerics", "sizes": ["1", "2"], "change": {"set": {"--moe-cache-mib": "{value}"}}},
         "w": {"kind": "weights", "levels": {"q8": {"add": ["--w"]}}},   # only when a study lists it
-        "c": {"kind": "capability", "levels": {"short": {"set": {"-c": "4096"}}}},
+        "c": {"kind": "capability", "levels": {"short": {"settings": {"context": 4096}}}},
     }}
 
 

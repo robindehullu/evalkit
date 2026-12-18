@@ -54,7 +54,10 @@ rule in the report, the dashboard, the runner or the estimate.
 | Which tasks count on the combined board for a set of model variants | `evalkit/combined.py` |
 | Why an answer failed | `runner.AnswerError` and its kinds (`db.ERROR_KINDS`), set where the request fails; an error known only as text (old rows, harness records without a watched request): `db.legacy_error_kind` |
 | Suite and collection resolution | `evalkit/suites.py` (`members`, `resolve`) |
-| What a config yaml resolves to | `evalkit/configs.py` (`resolve`) |
+| What a config yaml resolves to, what is part of its identity | `evalkit/configs.py` (`resolve`), `db.setup_hash` |
+| Everything that differs between engines (keys, command line, files, build, readiness, abilities) | the engine's adapter in `evalkit/engines/`; other code asks it and never compares engine names |
+| Spellings of llama.cpp flags | `evalkit/server_args.py` |
+| Whether a process on the GPU is a model server | `runner.foreign_vram` (by process group, from table `model_server`) |
 | Names | NAMING.md, checked by `evalkit/lint.py` |
 | Where the repo root and the running checkout are | `evalkit/paths.py` (`root()`, `CHECKOUT`, `PACKAGE`) |
 | This machine's values (default port and host, llama-swap URL, dashboard port and disks, hwmon chips, model hash lists) | `site.toml`, read only by `evalkit/site_config.py` |

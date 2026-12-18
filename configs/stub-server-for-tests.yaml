@@ -1,4 +1,6 @@
 description: Stub server for testing the pipeline without a GPU (python3 tests/fake_server.py 5999)
 test: "evalkit's own pipeline tests: runnable, never on the leaderboards"
 info: {model: stub, engine: stub}   # descriptive only, not part of the config's identity
-endpoint: {type: openai, url: "http://127.0.0.1:5999/v1", model: fake}
+engine: external
+url: http://127.0.0.1:5999/v1
+served_model: fake

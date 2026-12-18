@@ -6,7 +6,8 @@ Every place that reads or changes a config's server arguments goes through here,
 import re
 
 # Spellings of one flag, from `llama-server --help` of the build the configs use. Negations (--no-x) are flags of
-# their own.
+# their own. The first spelling of a group is the flag's one name, and it is part of every config version's identity
+# (normal): changing it, or grouping flags that were apart, makes new versions of the configs that use them.
 SPELLINGS = [
     ("-t", "--threads"), ("-tb", "--threads-batch"), ("-c", "--ctx-size"), ("-n", "--predict", "--n-predict"),
     ("-b", "--batch-size"), ("-ub", "--ubatch-size"), ("-fa", "--flash-attn"),
@@ -92,3 +93,24 @@ def put(args: list, flag: str, value) -> list:
     else:
         args.insert(first + 1, str(value))
     return args
+
+
+def pairs(args: list) -> list[tuple]:
+    """[(flag in its one name, value or None)] in the order given. A value without a flag before it is a
+    ValueError: llama-server takes none."""
+    args, out, i = [str(a) for a in args], [], 0
+    while i < len(args):
+        if not is_flag(args[i]):
+            raise ValueError(f"{args[i]!r} stands without a flag before it in {' '.join(args)}")
+        value = _has_value(args, i)
+        out.append((same(args[i]), args[i + 1] if value else None))
+        i += 1 + value
+    return out
+
+
+def normal(args: list, file_suffix: str | None = None) -> list[list]:
+    """The arguments without what does not matter to the server: sorted by flag (a repeated flag keeps its order),
+    each flag in one spelling. A value that is a file (file_suffix) becomes `<file>`: its hash is kept elsewhere."""
+    def value(v):
+        return "<file>" if file_suffix and v is not None and v.endswith(file_suffix) else v
+    return [[f, value(v)] for f, v in sorted(pairs(args), key=lambda p: p[0])]

@@ -86,8 +86,6 @@ def _config_and_study_errors(root: Path) -> list[str]:
     for name, c in (cfgs or {}).items():
         if c["status"] == "archived" and not isinstance(c.get("archived"), str):
             errs.append(f"config {name}: archived, needs an `archived:` note (why, and which config replaced it)")
-        if "service" in c and not (isinstance(c["service"], str) and (c.get("endpoint") or {}).get("type") == "openai"):
-            errs.append(f"config {name}: `service:` is the name of a systemd user service, for openai endpoints only")
         if c["status"] in ("preferred", "active"):   # one config per model variant on the leaderboards
             v = configs.display_name(c, models)
             if v in shown:

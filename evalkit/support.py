@@ -4,9 +4,9 @@ A question a setup cannot take is n/a: it is left out of that config's scores an
 every config that can take it. Two things are checked, both about the input:
 
 - vision: the question has an image. A config has vision when its model lists `image` in models.yaml `modalities`
-  and the server gets a projector (llama-server: --mmproj in args). `info: {vision: false}` in the config yaml says
-  no for a server evalkit cannot look into (llama-swap entry without --mmproj).
-- context: the prompt alone does not fit in the config's context (-c/--ctx-size, else info.context, at most the
+  and the server gets a projector (Engine.takes_images). `info: {vision: false}` in the config yaml says no for a
+  server evalkit cannot look into.
+- context: the prompt alone does not fit in the config's context (settings.context, else info.context, at most the
   model's context_max). A model that runs out of context while answering did take the question: that stays a real
   score.
 
@@ -17,7 +17,7 @@ every answer in fact_answer) are the only place it is applied.
 
 Nothing here is part of a task or config version, so it never makes an answer out of date.
 """
-from . import server_args
+from . import engines
 
 CHARS_PER_TOKEN = 2.35     # the contract prompts: 59,841 characters = 24.5k tokens, 106,338 = 45.2k (2026-12)
 REPLY_ROOM = 1000          # tokens that must be left for an answer
@@ -25,16 +25,19 @@ LONG_PROMPT = 16000        # tokens; from here a question counts as a long-conte
 
 
 def config_support(cfg: dict, models: dict) -> dict:
-    """{vision: bool, context: tokens or None when unknown} of a config yaml (or {info, endpoint} of a version)."""
-    info, ep = cfg.get("info") or {}, cfg.get("endpoint") or {}
+    """{vision: bool, context: tokens or None when unknown} of a config yaml."""
+    info = cfg.get("info") or {}
     m = models.get(info.get("model")) or {}
-    args = [str(a) for a in ep.get("args") or []]
     vision = "image" in (m.get("modalities") or ["text"]) and info.get("vision") is not False
-    if ep.get("type") == "llama-server":
-        vision = vision and server_args.has(args, "--mmproj")
-    ctx = int(server_args.get(args, "-c") or 0)
-    sizes = [x for x in (ctx or info.get("context"), m.get("context_max")) if x]
-    return {"vision": vision, "context": min(sizes) if sizes else None}
+    if engines.of(cfg).takes_images(cfg) is False:
+        vision = False
+    return {"vision": vision, "context": context(cfg, m)}
+
+
+def context(cfg: dict, model: dict) -> int | None:
+    """The context of a config yaml (or of {info, settings} of a version), in tokens; None when unknown."""
+    asked = (cfg.get("settings") or {}).get("context") or (cfg.get("info") or {}).get("context")
+    return min((x for x in (asked, model.get("context_max")) if x), default=None)
 
 
 _yaml_cache = {}

@@ -69,7 +69,8 @@ def test_step_9_copies_every_item_with_its_id_place_and_state(old):
     con, path = old
     before = (path.parent / "run-queue.json").read_text()
     done = migrations.migrate(con, log=lambda *a: None)
-    assert done == [(9, {"tables added": 4, "columns added": 2, "queue items copied": 8})]
+    assert done == [(9, {"tables added": 4, "columns added": 2, "queue items copied": 8}),
+                    (10, {"tables added": 1, "columns added": 1})]
     assert (path.parent / "run-queue.json").read_text() == before        # left in place, not changed
     q = runqueue.read(path)
     assert [x["id"] for x in q["items"]] == [3, 4, 5, 6, 7, 8, 9, 10]
@@ -135,7 +136,8 @@ def test_step_9_refuses_while_the_old_worker_is_alive(old):
 def test_step_9_without_a_queue_file_makes_an_empty_queue(tmp_path, monkeypatch):
     path = tmp_path / "data" / "evalkit.sqlite"
     con = at_version_8(path, monkeypatch)
-    assert migrations.migrate(con, log=lambda *a: None) == [(9, {"tables added": 4, "columns added": 2})]
+    assert migrations.migrate(con, log=lambda *a: None) == [
+        (9, {"tables added": 4, "columns added": 2}), (10, {"tables added": 1, "columns added": 1})]
     q = runqueue.read(path)
     assert q == {"items": [], "paused": False, "worker": {}, "next_id": 1}
 
@@ -173,7 +175,7 @@ def test_on_schema_8_a_running_run_still_stops_step_9_unless_it_is_named(old, mo
         migrations.migrate(con, log=lambda *a: None)
     assert db.schema_version(con) == 8
     monkeypatch.setenv(migrations.IGNORE_RUNS, "7")   # a crashed run, named on purpose
-    assert [v for v, _ in migrations.migrate(con, log=lambda *a: None)] == [9]
+    assert [v for v, _ in migrations.migrate(con, log=lambda *a: None)] == [9, 10]
 
 
 def test_step_9_refuses_while_a_kept_server_runs(old):

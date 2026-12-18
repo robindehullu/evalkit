@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import code_state, configs, db, graders, hw, paths, runqueue, site_config, structured, suites, tasks
+from . import code_state, configs, db, engines, graders, hw, paths, runqueue, site_config, structured, suites, tasks
 
 
 class Sampler(threading.Thread):
@@ -192,22 +192,50 @@ def gpu_processes():
         return None, []
 
 
-FOREIGN_VRAM_WARN = 300   # MiB; headless, only the driver's own ~25 MiB is left outside llama-server
+FOREIGN_VRAM_WARN = 300   # MiB; headless, only the driver's own ~25 MiB is left outside the model servers
 
 
-def foreign_vram():
-    """VRAM held by everything except llama-server processes (desktop session, browsers, other tools, driver), and
-    who holds it. Measured at run start: it decides whether a big model fits, and runs with a desktop session up
-    are not comparable on speed and VRAM with headless ones."""
+def _served(pid, groups) -> bool:
+    """Does this process belong to a model server: one evalkit started (its process group is in `groups`), or one
+    llama-swap runs, which is unloaded before evalkit starts its own (free_llama_swap)?"""
+    try:
+        if os.getpgid(pid) in groups:
+            return True
+        while pid > 1:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+            if stat[stat.index("(") + 1:stat.rindex(")")] == "llama-swap":
+                return True
+            pid = int(stat[stat.rindex(")") + 1:].split()[1])   # its parent
+    except (OSError, ValueError):   # the process is gone, or belongs to another user
+        pass
+    return False
+
+
+def server_groups(datadir: Path) -> set[int]:
+    """The process groups of the model servers evalkit started that may still run (table model_server)."""
+    con = _servers_db(datadir)
+    if con is None:
+        return set()
+    try:
+        return {r["pid"] for r in con.execute("SELECT pid FROM model_server")}
+    finally:
+        con.close()
+
+
+def foreign_vram(datadir: Path):
+    """VRAM held by everything except model servers (desktop session, browsers, other tools, driver), and who holds
+    it. Measured at run start: it decides whether a big model fits, and runs with a desktop session up are not
+    comparable on speed and VRAM with headless ones."""
     total, procs = gpu_processes()
     if total is None:
         return None, []
-    others = [(n, m) for _, _, n, m in procs if "llama-server" not in n]
-    mine = sum(m for _, _, n, m in procs if "llama-server" in n)
+    groups = server_groups(datadir)
+    served = [_served(pid, groups) for pid, *_ in procs]
+    others = [(n, m) for (_, _, n, m), s in zip(procs, served) if not s]
+    mine = sum(m for (_, _, _, m), s in zip(procs, served) if s)
     return total - mine, sorted(others, key=lambda x: -x[1])
 
 
-MANAGED = ("llama-server", "command")   # endpoint types evalkit starts and stops itself
 LLAMA_SWAP = site_config.llama_swap_url()
 
 
@@ -304,7 +332,7 @@ def _servers_db(datadir: Path):
 
 
 def kept(datadir: Path):
-    """The server a --keep-server run left running ({pid, argv, config, log, since}: the row of table model_server
+    """The server a --keep-server run left running ({pid, argv, env, config, log, since}: the row of table model_server
     that nobody holds), or None. A row whose process is gone is deleted."""
     con = _servers_db(datadir)
     if con is None:
@@ -314,8 +342,8 @@ def kept(datadir: Path):
             if not runqueue.group_alive(r["pid"]):
                 con.execute("DELETE FROM model_server WHERE pid = ? AND holder_pid IS NULL", (r["pid"],))
                 continue
-            return {"pid": r["pid"], "argv": json.loads(r["argv"]), "config": r["config"], "log": r["log"],
-                    "since": r["kept_at"]}
+            return {"pid": r["pid"], "argv": json.loads(r["argv"]), "env": json.loads(r["env"] or "{}"),
+                    "config": r["config"], "log": r["log"], "since": r["kept_at"]}
         return None
     finally:
         con.close()
@@ -367,13 +395,14 @@ def _server_row(datadir: Path, sql: str, args=()) -> int:
 
 
 class Server:
-    """Starts llama-server for a config (or points at an existing OpenAI-compatible endpoint).
+    """Starts the model server of a resolved config (spec: configs.resolve), or points at one that already runs. How
+    a server is started and when it is ready is its engine's to say (evalkit/engines/).
 
     Each server evalkit starts has a row in table model_server of the database in data/ while it runs, with the
     process that uses it (holder_pid): when that process is killed outright, whoever takes the GPU next stops it.
     keep=True leaves a server evalkit started running when the run ends without an error (holder_pid NULL, kept_at
-    set). The next run whose server command (argv) is identical takes it over instead of loading the model again; any
-    other run stops it first. A run that fails or is interrupted always stops its server.
+    set). The next run whose server command and variables (argv, env) are identical takes it over instead of loading
+    the model again; any other run stops it first. A run that fails or is interrupted always stops its server.
 
     service: the systemd user service behind an existing endpoint (config `service:`), started when it is down.
     con: the caller's connection. When an error (Ctrl-C, a queue pause) leaves the block while that connection has a
@@ -382,15 +411,15 @@ class Server:
 
     def __init__(self, spec: dict, logdir: Path, keep=False, service=None, con=None):
         self.service, self.con = service, con
-        self.spec, self.ep, self.proc, self.log, self.load_s = spec, spec["endpoint"], None, None, None
+        self.spec, self.engine, self.launch = spec, engines.of(spec), spec["launch"]
+        self.proc = self.log = self.load_s = None
         self.logdir, self.datadir, self.keep, self.pid, self.adopted = logdir, Path(logdir).parent, keep, None, False
-        if self.ep["type"] in MANAGED:
-            site = site_config.get()
-            self.base = f"http://{site.server_host}:{self.ep.get('port', site.server_port)}"
+        if self.engine.managed:
+            self.base = f"http://{self.launch['host']}:{self.launch['port']}"
             self.url = self.base + "/v1/chat/completions"
         else:
-            self.base = self.ep["url"].rstrip("/").removesuffix("/v1")
-            self.url = self.ep["url"].rstrip("/") + "/chat/completions"
+            self.base = spec["url"].rstrip("/").removesuffix("/v1")
+            self.url = spec["url"].rstrip("/") + "/chat/completions"
 
     def _undo_open_write(self):
         """Roll back the write the caller's connection left open when an error cut it short. Committed work stays."""
@@ -399,19 +428,23 @@ class Server:
 
     def _healthy(self):
         try:
-            with urllib.request.urlopen(self.base + "/health", timeout=5) as f:
-                return json.loads(f.read()).get("status") == "ok"
-        except (urllib.error.URLError, OSError, ValueError):
+            return self.engine.ready(self.base)
+        except engines.EngineFailed:
             return False
 
+    def _environment(self) -> dict:
+        """evalkit's own environment without the variables this engine reads as settings, plus the config's: a
+        setting left in the shell would change the setup without being recorded."""
+        return {**{k: v for k, v in os.environ.items() if not k.startswith(self.engine.env_prefixes)}, **self.launch["env"]}
+
     def __enter__(self):
-        if self.ep["type"] not in MANAGED:
-            stop_kept(self.datadir)   # a kept llama-server would hold the GPU memory this endpoint needs
+        if not self.engine.managed:
+            stop_kept(self.datadir)   # a kept server would hold the GPU memory this one needs
             if self.service:
-                ensure_service(self.service, self.ep["url"])
+                ensure_service(self.service, self.spec["url"])
             return self
         k = kept(self.datadir)
-        if k and k.get("argv") == self.spec["argv"] and self._healthy() and _server_row(
+        if k and (k["argv"], k["env"]) == (self.launch["argv"], self.launch["env"]) and self._healthy() and _server_row(
                 self.datadir, "UPDATE model_server SET holder_pid = ?, kept_at = NULL WHERE pid = ? AND holder_pid IS NULL",
                 (os.getpid(), k["pid"])):   # this run holds it now
             self.pid, self.log, self.load_s, self.adopted = k["pid"], Path(k["log"]) if k.get("log") else None, 0.0, True
@@ -423,26 +456,30 @@ class Server:
         self.logdir.mkdir(parents=True, exist_ok=True)
         self.log = self.logdir / f"server-{self.spec['name']}-{time.strftime('%Y%m%d-%H%M%S')}.log"
         t0 = time.time()
-        self.proc = subprocess.Popen(self.spec["argv"], stdout=open(self.log, "w"), stderr=subprocess.STDOUT,
-                                     start_new_session=True)
+        self.proc = subprocess.Popen(self.launch["argv"], stdout=open(self.log, "w"), stderr=subprocess.STDOUT,
+                                     start_new_session=True, env=self._environment())
         self.pid = self.proc.pid
         _procs[self.pid] = self.proc
         try:
-            _server_row(self.datadir, "INSERT OR REPLACE INTO model_server (pid, argv, config, log, started_at,"
-                        " holder_pid, kept_at) VALUES (?, ?, ?, ?, ?, ?, NULL)",
-                        (self.pid, json.dumps(self.spec["argv"]), self.spec.get("name"), str(self.log), t0, os.getpid()))
+            _server_row(self.datadir, "INSERT OR REPLACE INTO model_server (pid, argv, env, config, log, started_at,"
+                        " holder_pid, kept_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
+                        (self.pid, json.dumps(self.launch["argv"]), json.dumps(self.launch["env"]),
+                         self.spec.get("name"), str(self.log), t0, os.getpid()))
             while True:
                 if self.proc.poll() is not None:
                     raise ServerStartError(f"server exited with {self.proc.returncode}; see {self.log}")
                 try:
-                    with urllib.request.urlopen(self.base + "/health", timeout=5) as f:
-                        if json.loads(f.read()).get("status") == "ok":
-                            break
-                except (urllib.error.URLError, OSError, ValueError):
-                    pass
-                if time.time() - t0 > self.ep.get("load_timeout", 1200):
+                    if self.engine.ready(self.base):
+                        break
+                except engines.EngineFailed as e:
+                    raise ServerStartError(f"{self.engine.name}: {e}; see {self.log}") from e
+                if time.time() - t0 > self.launch.get("load_timeout", 1200):
                     raise ServerStartError("server did not become healthy in time")
                 time.sleep(2)
+            asked, served = (self.spec.get("settings") or {}).get("context"), self.engine.served_context(self.base)
+            if asked and served is not None and served < asked:
+                raise ServerStartError(f"the server gives a conversation {served} tokens of context, the config asks"
+                                       f" for {asked}; see {self.log}")
         except BaseException:
             # interrupted (Ctrl-C, queue pause) or failed while loading: __exit__ does not run for a failed
             # __enter__, so stop the server here instead of leaving it holding the port and the GPU
@@ -459,7 +496,7 @@ class Server:
             urllib.request.urlopen(self.base + "/health", timeout=2)
         except (urllib.error.URLError, OSError):
             return
-        raise PortBusy(f"something already listens on {self.base}; stop it or change endpoint.port")
+        raise PortBusy(f"something already listens on {self.base}; stop it or change the config's port")
 
     def __exit__(self, exc_type, *a):
         if self.pid is None:
@@ -475,8 +512,8 @@ class Server:
         _server_row(self.datadir, "DELETE FROM model_server WHERE pid = ?", (self.pid,))
 
     def chat(self, body, timeout):
-        if self.ep["type"] == "openai" and "model" in self.ep:
-            body = {**body, "model": self.ep["model"]}
+        if "served_model" in self.spec:
+            body = {**body, "model": self.spec["served_model"]}
         return _post(self.url, body, timeout)
 
 
@@ -609,12 +646,12 @@ def _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_na
          code["diff_sha"], time.time(), notes, lease.queue_item_id)).lastrowid
     con.commit()
     lease.attach(run_id=run_id)
-    foreign, holders = foreign_vram()
+    foreign, holders = foreign_vram(root / "data")
     con.execute("UPDATE run SET foreign_vram_mib=? WHERE id=?", (foreign, run_id))
     con.commit()
     if foreign is not None and foreign > FOREIGN_VRAM_WARN:
         who = ", ".join(f"{n} {m}" for n, m in holders[:6]) or "driver/graphics"
-        print(f"warning: {foreign} MiB of VRAM held outside llama-server ({who} MiB): a large model may not fit,"
+        print(f"warning: {foreign} MiB of VRAM held outside the model servers ({who} MiB): a large model may not fit,"
               " and speed/VRAM numbers are not comparable with headless runs (desktop GUI on?)", flush=True)
     status = "failed"
     streak = 0

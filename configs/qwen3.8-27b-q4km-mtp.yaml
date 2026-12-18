@@ -1,0 +1,17 @@
+description: Qwen3.8-27B UD-Q4_K_M with its MTP drafter and vision
+info: {model: qwen3.8-27b, quant: UD-Q4_K_M, variant: "mtp draft (n-max 2), KV cache q8_0, vision projector on GPU"}   # descriptive only, not part of the config's identity
+engine: llama-server
+build: ~/src/llama-serve/build/bin/llama-server
+model:
+  file: ~/models/Qwen3.8-27B-UD-Q4_K_M.gguf
+  vision: ~/models/mmproj-Qwen3.8-27B-F16.gguf
+  drafter: ~/models/mtp-Qwen3.8-27B-Q4_0.gguf
+settings:
+  context: 65536
+  vision: gpu
+  drafter: {type: mtp, max_tokens: 2}
+  kv: q8_0
+# the llama-swap entry's other flags (~/llm/config.yaml, 2026-12-18)
+args: ["-ngl", "999", "--parallel", "1", "--flash-attn", "auto", "--jinja"]
+port: 5910
+sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from . import configs, db, suites, support, tasks
+from . import configs, db, engines, suites, support, tasks
 from .db import config_hash, jdump, sha
 
 CATEGORY_TEXT = {
@@ -84,16 +84,15 @@ def set_config_info(con, config_version_id, info: dict, spec: dict | None, model
     sampling, and imported, a copy of config_version.provenance <> 'native' for readers outside evalkit (the views
     read provenance). models: models.yaml `models`."""
     m = con.execute("SELECT id FROM model WHERE name=?", (info.get("model"),)).fetchone()
-    server = (spec or {}).get("server") or {}
-    ep = (spec or {}).get("endpoint") or {}
-    engine = info.get("engine") or {"llama-server": "llama.cpp", "command": "custom server",
-                                    "openai": "external endpoint"}.get(ep.get("type"))
+    server = (spec or {}).get("build") or {}
+    eng = engines.find(spec or {})
+    engine = info.get("engine") or (eng.label if eng else None)
     build = server.get("commit") or (" ".join(server.get("version") or []) or None) or info.get("engine_build")
-    if not build and ep.get("type") == "openai":
+    if not build and eng and not eng.managed:
         build = served_builds(con, config_version_id)
     # sampling the request sends; when it sends none, the server's own defaults (info.sampling, e.g. llama-swap cmd)
     sampling = (spec or {}).get("sampling") or info.get("sampling")
-    ctx = support.config_support({"info": info, "endpoint": ep}, models)["context"]
+    ctx = support.context({"info": info, "settings": (spec or {}).get("settings")}, models.get(info.get("model")) or {})
     con.execute("INSERT INTO config_version_info(config_version_id, model_id, quant, variant, engine, engine_build, context,"
                 " sampling, imported) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(config_version_id) DO UPDATE SET"
                 " model_id=excluded.model_id, quant=excluded.quant, variant=excluded.variant, engine=excluded.engine,"

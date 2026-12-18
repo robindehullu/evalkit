@@ -35,7 +35,7 @@ explore/<name>.yaml
   description: ...
   groups:                       # compared separately; each from a config in configs/
     iq4xs: {base: qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram}
-    q4kxl: {base: qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram, change: {add: [--no-mmproj-offload]}}
+    q4kxl: {base: qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram, change: {settings: {vision: cpu}}}
   axes:                         # every combination of one option per axis is a candidate
     table:
       nl-ram: {set: {--lazy-mode: "off"}, remove: [--ple]}
@@ -50,9 +50,10 @@ explore/<name>.yaml
   race: true                    # default; false runs every candidate every round
   probe: {decode_tokens: 1024, long_tokens: 4096, reps: 2, depths: [4096, 16384, 32768], cold: true}
 
-Changes to a config's server arguments: `set` {flag: value} replaces the flag's value or adds the flag (value null
-removes it), `remove` [flags] drops flags with their value, `add` [...] appends arguments, `model` swaps the model
-file.
+A change: `settings` {context, vision, drafter, kv} sets a config's settings (null removes one); for what only the
+engine knows, `set` {flag: value} replaces an argument's value or adds it (null removes it), `remove` [flags] drops
+arguments with their value, `add` [...] appends some, and `env` {name: value} sets variables (null removes one);
+`model` swaps the model file, or with a mapping its parts ({drafter: file}).
 """
 import ctypes
 import http.client
@@ -61,7 +62,6 @@ import json
 import math
 import mmap
 import os
-import re
 import statistics
 import subprocess
 import sys
@@ -71,7 +71,7 @@ from pathlib import Path
 
 import yaml
 
-from . import code_state, configs, db, explore_plan, hw, runner, runqueue, server_args, specs
+from . import code_state, configs, db, engines, explore_plan, hw, runner, runqueue, server_args, specs
 
 MAX_FAILED = 3  # candidate rounds failing one after another: something is wrong beyond one candidate, stop
 
@@ -109,16 +109,32 @@ PROBE = {"kl_positions": 256, "kl_top": 20, "kl_max": 0.003, "decode_tokens": 10
          "reasoning_effort": "low", "seed": 42}
 
 
-def apply_change(args: list, ch: dict | None) -> list:
-    """Server arguments after one change (see the module docstring). Flags match in any spelling (-c, --ctx-size)."""
+def change_args(args: list, ch: dict) -> list:
+    """Engine arguments after a change's remove, set and add. Flags match in any spelling (-lzm, --lazy-mode)."""
     args = [str(a) for a in args]
-    ch = ch or {}
     for flag in ch.get("remove", []):
         args = server_args.drop(args, str(flag))
     for flag, value in (ch.get("set") or {}).items():
         args = server_args.drop(args, str(flag)) if value is None else server_args.put(args, str(flag), value)
-    args += [str(a) for a in ch.get("add", [])]
-    return args
+    return args + [str(a) for a in ch.get("add", [])]
+
+
+def apply_change(cfg: dict, ch: dict | None) -> dict:
+    """A copy of a config after one change (see the module docstring)."""
+    cfg, ch = json.loads(json.dumps(cfg)), ch or {}
+    cfg["args"] = change_args(cfg.get("args") or [], ch)
+    parts = {k: ch[k] for k in ("settings", "env", "model") if ch.get(k)}
+    if isinstance(parts.get("model"), str):
+        parts["model"] = {"file": parts["model"]}
+    for key, new in parts.items():
+        cfg[key] = {k: v for k, v in {**(cfg.get(key) or {}), **new}.items() if v is not None}
+    return cfg
+
+
+def setup_text(cfg: dict) -> str:
+    """A candidate's setup on one line: its settings, arguments and variables."""
+    return " ".join([*(f"{k}={json.dumps(v) if isinstance(v, dict) else v}" for k, v in (cfg.get("settings") or {}).items()),
+                     *map(str, cfg.get("args") or []), *(f"{k}={v}" for k, v in (cfg.get("env") or {}).items())])
 
 
 def candidates(study: dict, cfgs: dict) -> list[dict]:
@@ -134,12 +150,9 @@ def candidates(study: dict, cfgs: dict) -> list[dict]:
     for group in study["groups"]:
         base = group_base(study, cfgs, group)
         for c in (c for c in combos if not excluded(group, c)):
-            cfg = json.loads(json.dumps(base))
-            e = cfg["endpoint"]
-            for ch in [axes[a][v] for a, v in c.items()]:
-                e["args"] = apply_change(e.get("args", []), ch)
-                if ch and ch.get("model"):
-                    e["model"] = ch["model"]
+            cfg = base
+            for ch in [None, *(axes[a][v] for a, v in c.items())]:
+                cfg = apply_change(cfg, ch)
             name = "-".join(str(v) for v in c.values()) or "base"
             cfg["name"] = f"explore-{study['name']}-{group}-{name}"
             out.append({"group": group, "name": name, "axes": c, "cfg": cfg,
@@ -198,7 +211,7 @@ def server_pid(srv):
 
 
 def model_files(spec: dict) -> list[str]:
-    return [f["path"] for f in spec.get("files", [])]
+    return [f["path"] for f in spec["launch"].get("files", [])]
 
 
 # ---------- memory snapshot ----------
@@ -227,18 +240,6 @@ def vram_used_mib():
         return sum(hw.gpu_memory_used(timeout=10))
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
-
-
-def buffers(log) -> dict:
-    """Where the server put the weights and the KV cache: '<device> model/KV buffer size' lines of its log."""
-    out = {}
-    try:
-        for m in re.finditer(r"(\S+) (model|KV|compute) buffer size =\s*([\d.]+) MiB", Path(log).read_text(errors="replace")):
-            k = f"{m.group(2)} {m.group(1)}"
-            out[k] = round(out.get(k, 0) + float(m.group(3)))
-    except OSError:
-        pass
-    return out
 
 
 def snapshot(srv, spec) -> dict:
@@ -424,7 +425,7 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label):
         with runner.Server(spec, root / "data" / "logs", con=con) as srv:
             pr = Probe(con, srv, spec, cand_id, rnd, params)
             snap = snapshot(srv, spec)
-            snap["extra"].update(buffers=buffers(srv.log), resident_before_start=cold, server_log=str(srv.log))
+            snap["extra"].update(buffers=srv.engine.buffers(srv.log), resident_before_start=cold, server_log=str(srv.log))
             pr.store({"probe": "load", "rep": 1, "status": "ok", "started_at": t0, "load_s": srv.load_s,
                       "wall_s": srv.load_s, **snap})
             print(f"  {label} round {rnd}: up in {srv.load_s}s, RSS {snap['rss_mib']} MiB "
@@ -474,10 +475,7 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label):
 
 
 def _ctx(spec):
-    try:
-        return int(server_args.get(spec["endpoint"].get("args", []), "-c") or 0) or None
-    except ValueError:
-        return None
+    return (spec.get("settings") or {}).get("context")
 
 
 # ---------- a study ----------
@@ -551,7 +549,7 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
           + (", then stage 2: combinations of the options that help on their own" if planned else ""), flush=True)
     for c in cands:
         print(f"  {c['group']}/{c['name']}{' (reference)' if c['is_reference'] else ''}: "
-              + " ".join(c["cfg"]["endpoint"]["args"]), flush=True)
+              + setup_text(c["cfg"]), flush=True)
     if dry_run:
         return None
     if prev:
@@ -598,16 +596,10 @@ def group_base(study, cfgs, group) -> dict:
     g = study["groups"][group]
     if g["base"] not in cfgs:
         raise KeyError(f"group {group}: unknown base config {g['base']}")
-    base = json.loads(json.dumps(cfgs[g["base"]]))
-    ep = base["endpoint"]
-    if ep.get("type") != "llama-server":
-        raise ValueError(f"group {group}: base {g['base']} is not a llama-server config (evalkit must start it)")
-    ch = g.get("change")
-    if ch:
-        ep["args"] = apply_change(ep.get("args", []), ch)
-        if ch.get("model"):
-            ep["model"] = ch["model"]
-    return base
+    base = cfgs[g["base"]]
+    if not engines.of(base).studies:
+        raise ValueError(f"group {group}: studies cannot change the setup of base {g['base']} (engine {base['engine']})")
+    return apply_change(base, g.get("change"))
 
 
 STAGE2_ESTIMATE = 2   # combinations a planned study's stage 2 is assumed to try per group (at most 8 are ever tried)

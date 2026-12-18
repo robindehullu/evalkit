@@ -10,8 +10,8 @@ def planned_root(tmp_path):
     (tmp_path / "configs").mkdir()
     (tmp_path / "explore").mkdir()
     (tmp_path / "configs" / "base.yaml").write_text(yaml.safe_dump(
-        {"endpoint": {"type": "llama-server", "binary": "/nonexistent/llama-server", "model": "/nonexistent/m.gguf",
-                      "args": ["-c", "8192"]}}))
+        {"engine": "llama-server", "build": "/nonexistent/llama-server", "model": {"file": "/nonexistent/m.gguf"},
+         "settings": {"context": 8192}}))
     (tmp_path / "explore" / "plan.yaml").write_text(yaml.safe_dump(
         {"description": "a planned study", "groups": {"g": {"base": "base"}}, "consider": ["kv_quant"], "rounds": 1}))
     return tmp_path

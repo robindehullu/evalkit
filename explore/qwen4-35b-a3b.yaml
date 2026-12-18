@@ -6,7 +6,7 @@ description: >-
 groups:
   iq4xs: {base: qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram}
   # same context and vision projector placement as the IQ4_XS config since 2026-12-14, so the groups compare alike
-  q4kxl: {base: qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram, change: {set: {-c: "110592"}, add: [--no-mmproj-offload]}}
+  q4kxl: {base: qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram, change: {settings: {context: 110592, vision: cpu}}}
 axes:
   table:
     nl-ram: {set: {--lazy-mode: "off"}, remove: [--ple]}

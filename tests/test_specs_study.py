@@ -9,9 +9,9 @@ from evalkit import explore, explore_plan, specs
 
 ROOT = Path(__file__).resolve().parent.parent
 CATALOGUE = yaml.safe_load((ROOT / "explore" / "options" / "llama-server.yaml").read_text())
-CFGS = {"base": {"name": "base", "endpoint": {"type": "llama-server", "binary": "/x/llama-server", "model": "/x/m.gguf",
-                                              "args": ["-c", "8192"]}},
-        "remote": {"name": "remote", "endpoint": {"type": "openai", "url": "http://x/v1"}}}
+CFGS = {"base": {"name": "base", "engine": "llama-server", "build": "/x/llama-server", "model": {"file": "/x/m.gguf"},
+                 "settings": {"context": 8192}},
+        "remote": {"name": "remote", "engine": "external", "url": "http://x/v1"}}
 
 GRID = {"name": "g", "description": "d", "groups": {"a": {"base": "base"}, "b": {"base": "base", "change": {"add": ["--x"]}}},
         "axes": {"cache": {"none": {"remove": ["--moe-cache-mib"]}, "2g": {"set": {"--moe-cache-mib": "2048"}}}},
@@ -91,15 +91,15 @@ def test_a_when_that_cannot_be_evaluated_is_an_error(when):
 def test_a_when_may_use_the_facts_the_study_settings_and_arithmetic():
     when = "spill_mib > 0 and min_context < context and max(1, floor(kv_mib / 2)) > 1 and not (mmproj_on_gpu or has_table)"
     assert explore_plan.check_catalogue(opt(when=when)) == []
-    assert explore_plan.check_catalogue(opt(sizes=["ceil(spill_mib / 2)"], change={"set": {"-c": "{value}"}})) == []
+    assert explore_plan.check_catalogue(opt(sizes=["ceil(spill_mib / 2)"], change={"settings": {"context": "{value}"}})) == []
 
 
 def test_the_text_of_an_option_may_only_name_facts():
     assert explore_plan.check_catalogue(opt(why="holds {spill_gib} GiB", trades="{mmproj_mib} MiB")) == []
     assert explore_plan.check_catalogue(opt(why="holds {spil_gib} GiB"))
     assert explore_plan.check_catalogue(opt(why="unbalanced {"))
-    assert explore_plan.check_catalogue(opt(sizes=["1"], change={"set": {"-c": "{valu}"}}))
-    assert explore_plan.check_catalogue(opt(sizes=["1"], name="{value}g", change={"set": {"-c": "{value}"}})) == []
+    assert explore_plan.check_catalogue(opt(sizes=["1"], change={"settings": {"context": "{valu}"}}))
+    assert explore_plan.check_catalogue(opt(sizes=["1"], name="{value}g", change={"settings": {"context": "{value}"}})) == []
 
 
 def test_the_real_catalogue_passes():
@@ -158,7 +158,7 @@ def test_other_errors_in_a_condition_are_not_swallowed(tmp_path):
 
 def test_a_survey_returns_exactly_the_facts_the_conditions_may_use(tmp_path, monkeypatch):
     est = {"gpu_model": 100, "gpu_ctx": 10, "gpu_compute": 5, "host_model": 0, "host_ctx": 0, "host_compute": 0}
-    monkeypatch.setattr(explore_plan, "_gpu", lambda: (24000, 0, 0))
+    monkeypatch.setattr(explore_plan, "_gpu", lambda datadir: (24000, 0, 0))
     monkeypatch.setattr(explore_plan.hw, "meminfo_mib", lambda: {"MemTotal": 64000, "MemAvailable": 40000})
     monkeypatch.setattr(explore_plan, "fit_estimate", lambda *a, **k: est)
     (tmp_path / "explore" / "options").mkdir(parents=True)

@@ -28,7 +28,6 @@ ANSWERS = {   # the part of the command line that tells the queries apart -> wha
     "--query-gpu=memory.used,power.draw": "18400, 250.5, 61, 97, 1695\n",
     "--query-gpu=memory.used": "18400\n",
     "--query-gpu=memory.total": "24576\n",
-    "--query-compute-apps": "/home/u/bin/llama-server, 18000\n/usr/bin/other, 300\nno comma here\n",
     "--query-gpu=name,utilization": "NVIDIA GeForce RTX 3090, 97, 18400, 24576, 250.5, 370.0, 61, 1695, 43\n",
     "--query-gpu=name,driver_version": "NVIDIA GeForce RTX 3090, 575.57.08, 24576 MiB, 370.00 W, 4, 16, 94.02\n",
 }
@@ -67,7 +66,6 @@ def test_the_gpu_readings(smi):
     assert hw.gpu_sample() == [[18400.0, 250.5, 61.0, 97.0, 1695.0]]
     assert hw.gpu_memory_used(5) == [18400]
     assert hw.gpu_memory_total() == 24576
-    assert hw.gpu_compute_apps() == [("/home/u/bin/llama-server", 18000), ("/usr/bin/other", 300)]
     assert hw.gpu_processes() == (18400, [(1234, "C", "llama-server", 18000), (2345, "C+G", "firefox", 400)])
     assert hw.gpu_status()[0]["name"] == "NVIDIA GeForce RTX 3090" and hw.gpu_status()[0]["fan"] == "43"
     assert hw.gpu_inventory() == [{"name": "NVIDIA GeForce RTX 3090", "driver": "575.57.08", "vram": "24576 MiB",
@@ -76,28 +74,29 @@ def test_the_gpu_readings(smi):
     assert hw.cuda_driver_version() == "12.9"
 
 
-def test_the_callers_see_the_same_readings(smi):
+def test_the_callers_see_the_same_readings(smi, monkeypatch, tmp_path):
+    monkeypatch.setattr(runner, "_served", lambda pid, groups: pid == 1234)
     assert runner.gpu_processes() == (18400, [(1234, "C", "llama-server", 18000), (2345, "C+G", "firefox", 400)])
-    assert runner.foreign_vram() == (400, [("firefox", 400)])
+    assert runner.foreign_vram(tmp_path) == (400, [("firefox", 400)])
     assert explore.vram_used_mib() == 18400
-    assert explore_plan._gpu() == (24576, 300, 18000)
+    assert explore_plan._gpu(tmp_path) == (24576, 400, 18000)
     g = machine.gpus()[0]
     assert (g["util"], g["mem_used_gib"], g["mem_total_gib"], g["fan"]) == (97.0, 18400 / 1024, 24, 43.0)
     env = configs.environment()
     assert env["gpus"][0]["vram"] == "24576 MiB" and env["cuda_driver"] == "12.9"
 
 
-def test_without_nvidia_smi_each_caller_does_what_it_did(no_smi):
+def test_without_nvidia_smi_each_caller_does_what_it_did(no_smi, tmp_path):
     with pytest.raises(FileNotFoundError):
         hw.gpu_sample()
     assert hw.gpu_inventory() is None and hw.cuda_driver_version() is None
     assert runner.gpu_processes() == (None, [])
-    assert runner.foreign_vram() == (None, [])
+    assert runner.foreign_vram(tmp_path) == (None, [])
     assert explore.vram_used_mib() is None
     assert machine.gpus() == []
     assert "gpus" not in configs.environment() and "cuda_driver" not in configs.environment()
     with pytest.raises(FileNotFoundError):   # the planner needs the card: it stops instead of guessing
-        explore_plan._gpu()
+        explore_plan._gpu(tmp_path)
 
 
 def test_a_sampler_without_nvidia_smi_still_reads_memory(no_smi, meminfo):

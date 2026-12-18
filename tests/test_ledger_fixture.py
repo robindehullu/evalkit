@@ -98,11 +98,11 @@ MODELS = {"developers": {"lab": {"country": "BE"}},
           "models": {"textm": {"developer": "lab", "context_max": 8192, "modalities": ["text"]},
                      "visionm": {"developer": "lab", "context_max": 131072, "modalities": ["text", "image"]}}}
 CONFIGS = {
-    "alpha": {"endpoint": {"type": "openai", "url": "http://127.0.0.1:9/v1", "model": "a"},
+    "alpha": {"engine": "external", "url": "http://127.0.0.1:9/v1", "served_model": "a",
               "info": {"model": "textm", "quant": "Q4", "context": 4096}, "sampling": {"temperature": 0.5}},
-    "beta": {"endpoint": {"type": "openai", "url": "http://127.0.0.1:9/v1", "model": "b"},
+    "beta": {"engine": "external", "url": "http://127.0.0.1:9/v1", "served_model": "b",
              "info": {"model": "visionm", "quant": "Q8", "context": 32768}},
-    "gamma": {"endpoint": {"type": "openai", "url": "http://127.0.0.1:9/v1", "model": "g"},
+    "gamma": {"engine": "external", "url": "http://127.0.0.1:9/v1", "served_model": "g",
               "info": {"model": "textm", "quant": "Q2", "context": 8192}},
 }
 RUBRIC = "1. Mentions the moon.\nPass bar: item 1 met."
@@ -158,6 +158,13 @@ def _row(con, table, **cols):
                        list(cols.values())).lastrowid
 
 
+def stored_spec(name, **kw):
+    """A config's resolved setup as the code before schema 10 stored it."""
+    c = {**CONFIGS[name], **kw}
+    return {"name": name, "endpoint": {"type": "openai", "url": c["url"], "model": c["served_model"]},
+            "sampling": c.get("sampling", {}), "request_extra": {}}
+
+
 def build(tmp_path):
     """The repo root and the database file, in the 2026-12-15 shape. Nothing has migrated it yet."""
     root = tmp_path / "root"
@@ -200,9 +207,9 @@ def build(tmp_path):
 
     imported_spec = lambda name: {"name": name, "endpoint": {"type": "imported"}, "note": f"November import, {name}"}
     cv = {"alpha1": version("alpha", 1, imported_spec("alpha"), imported=True),
-          "alpha2": version("alpha", 2, configs.resolve(con, {**cfgs["alpha"], "sampling": {"temperature": 0.7}})),
-          "alpha3": version("alpha", 3, configs.resolve(con, cfgs["alpha"])),
-          "beta1": version("beta", 1, configs.resolve(con, cfgs["beta"])),
+          "alpha2": version("alpha", 2, stored_spec("alpha", sampling={"temperature": 0.7})),
+          "alpha3": version("alpha", 3, stored_spec("alpha")),
+          "beta1": version("beta", 1, stored_spec("beta")),
           "gamma1": version("gamma", 1, imported_spec("gamma"), imported=True)}
     env = _row(con, "environment", hash="env", spec="{}", created_at=t)
     tv = dict(current)

@@ -27,10 +27,10 @@ def run_with(monkeypatch, failure):
     real = runner.answer_error
     monkeypatch.setattr(mod, "post", post)
     monkeypatch.setattr(runner, "answer_error", lambda e: asked.append(e) or real(e))
-    srv = types.SimpleNamespace(ep={"type": "openai", "model": "stub"}, base="http://127.0.0.1:9",
+    srv = types.SimpleNamespace(base="http://127.0.0.1:9",
                                 url="http://127.0.0.1:9/v1/chat/completions")
     task = next(t["id"] for t in mod.all_tasks() if t.get("cat") == "agent")
-    out = harness.run(ROOT, srv, {"name": "stub", "endpoint": srv.ep}, {"harness": {"module": "h2h2", "task": task}},
+    out = harness.run(ROOT, srv, {"name": "stub", "engine": "external", "url": srv.url, "served_model": "stub"}, {"harness": {"module": "h2h2", "task": task}},
                       {"seed": 1}, 1)
     return out[2], asked
 

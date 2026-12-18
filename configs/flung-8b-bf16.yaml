@@ -1,9 +1,8 @@
 description: FLUNG 8B (Black Forest Labs, flow/block-diffusion LM, bf16, transformers wrapper; 16k context, no thinking)
 info: {model: flung-8b, quant: BF16, engine: transformers (servers/flung_server.py)}   # descriptive only, not part of the config's identity
-endpoint:
-  type: command
-  command: [~/bench/flung/.venv/bin/python, ~/bench/evalkit/servers/flung_server.py, --model, ~/models/flung-8b]
-  port: 5910
-  load_timeout: 900
-  hash_files: [~/models/flung-8b/*.safetensors, ~/models/flung-8b/*.py, ~/models/flung-8b/*.json, ~/bench/evalkit/servers/flung_server.py]
+engine: command
+command: [~/bench/flung/.venv/bin/python, ~/bench/evalkit/servers/flung_server.py, --model, ~/models/flung-8b]
+port: 5910
+load_timeout: 900
+hash_files: [~/models/flung-8b/*.safetensors, ~/models/flung-8b/*.py, ~/models/flung-8b/*.json, ~/bench/evalkit/servers/flung_server.py]
 sampling: {temperature: 0.3, top_p: 0.9}

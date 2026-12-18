@@ -703,4 +703,151 @@ def _queue_lease(con) -> dict:
     return n
 
 
+# ---------- step 10: setups in the words of evalkit/engines ----------
+
+SETUP_REKEY = """CREATE TABLE setup_rekey (   -- a stored setup written in another format: same setup, same answers
+  id          INTEGER PRIMARY KEY,
+  table_name  TEXT NOT NULL CHECK (table_name IN ('config_version', 'explore_candidate')),
+  row_id      INTEGER NOT NULL,        -- config_version.id or explore_candidate.id
+  old_hash    TEXT NOT NULL,
+  old_spec    TEXT NOT NULL,           -- JSON: the resolved spec as it was stored
+  new_hash    TEXT NOT NULL,
+  reason      TEXT NOT NULL,
+  rekeyed_at  REAL NOT NULL,
+  UNIQUE (table_name, row_id, old_hash)
+)"""
+REKEY_REASON = "schema 10: the setup is stored by engine, settings and files; host, port and paths are no part of it"
+_DRAFTERS_10 = {"draft-mtp": "mtp", "draft-dflash": "dflash", "draft-dflash2": "dflash2", "draft-eagle3": "eagle3",
+                "draft-simple": "simple"}
+
+
+class SetupNotConverted(RuntimeError):
+    """A stored setup holds something step 10 cannot put into the new format without guessing."""
+
+
+def engine_spec(spec: dict) -> dict | None:
+    """A resolved spec from before schema 10 (`endpoint`: {type: llama-server | command | openai}) in the format of
+    schema 10, as configs.resolve writes it now; None for a spec that is already in it or was imported. Frozen here:
+    it converts what was stored, whatever the adapters do later."""
+    ep = spec.get("endpoint") or {}
+    convert = {"llama-server": _llama_setup, "command": _command_setup, "openai": _external_setup}.get(ep.get("type"))
+    if convert is None:
+        return None
+    known = {"name", "description", "endpoint", "files", "server", "argv", "sampling", "request_extra", "structured_output"}
+    if set(spec) - known:
+        raise SetupNotConverted(f"{spec.get('name')}: unknown keys {sorted(set(spec) - known)}")
+    setup, launch = convert(spec, ep)
+    if launch:
+        argv = spec["argv"]
+        launch = {"argv": argv, "env": {}, "host": argv[argv.index("--host") + 1], "port": int(argv[argv.index("--port") + 1]),
+                  **launch, **({"load_timeout": ep["load_timeout"]} if "load_timeout" in ep else {})}
+        setup["files"] = [{k: f[k] for k in ("role", "size", "sha256")} for f in launch["files"]]
+    return {"name": spec["name"], **{k: v for k, v in setup.items() if v or k == "args"},
+            "sampling": spec.get("sampling", {}), "request_extra": spec.get("request_extra", {}),
+            **({"structured_output": spec["structured_output"]} if "structured_output" in spec else {}), "launch": launch}
+
+
+def _files_10(spec, role) -> list[dict]:
+    return sorted(({"role": role(f["path"]), **f} for f in spec.get("files") or []), key=lambda f: (f["role"], f["sha256"]))
+
+
+def _external_setup(spec, ep):
+    return {"engine": "external", "url": ep["url"], **({"served_model": ep["model"]} if "model" in ep else {})}, {}
+
+
+def _command_setup(spec, ep):
+    return ({"engine": "command", "command": [str(x) for x in ep["command"]]},
+            {"files": _files_10(spec, lambda p: Path(p).name)})
+
+
+def _llama_setup(spec, ep):
+    from . import server_args
+    name, args = spec["name"], [str(a) for a in ep.get("args") or []]
+    try:
+        pairs = server_args.pairs(args)
+    except ValueError as e:
+        raise SetupNotConverted(f"{name}: {e}") from None
+    taken = {}
+    for flag in ("-c", "--mmproj", "--spec-type", "--spec-draft-n-max", "--spec-draft-model", "-ctk", "-ctv",
+                 "--no-mmproj-offload"):
+        values = [v for f, v in pairs if f == server_args.same(flag)]
+        if values:
+            taken[flag] = values[-1]   # the last one counts
+    left = [a for a in pairs if a[0] not in {server_args.same(f) for f in taken}]
+    settings = {}
+    if "-c" in taken:
+        settings["context"] = int(taken["-c"])
+    if "--mmproj" in taken:
+        settings["vision"] = "cpu" if "--no-mmproj-offload" in taken else "gpu"
+    elif "--no-mmproj-offload" in taken:
+        raise SetupNotConverted(f"{name}: --no-mmproj-offload without --mmproj")
+    if "--spec-type" in taken:
+        if taken["--spec-type"] not in _DRAFTERS_10:
+            raise SetupNotConverted(f"{name}: --spec-type {taken['--spec-type']}")
+        settings["drafter"] = {"type": _DRAFTERS_10[taken["--spec-type"]]}
+        if "--spec-draft-n-max" in taken:
+            settings["drafter"]["max_tokens"] = int(taken["--spec-draft-n-max"])
+    elif {"--spec-draft-n-max", "--spec-draft-model"} & set(taken):
+        raise SetupNotConverted(f"{name}: a drafter's arguments without --spec-type")
+    if ("-ctk" in taken) != ("-ctv" in taken):
+        raise SetupNotConverted(f"{name}: one of -ctk and -ctv without the other")
+    if "-ctk" in taken:
+        k, v = taken["-ctk"], taken["-ctv"]
+        settings["kv"] = k if k == v else {"k": k, "v": v}
+    roles = {taken[f]: r for f, r in (("--mmproj", "vision"), ("--spec-draft-model", "drafter")) if f in taken}
+    roles.update({v: f for f, v in left if v is not None and v.endswith(".gguf")})
+    parts = [f["path"] for f in spec["files"] if f["path"] not in roles]   # the model: every shard, in order
+    if ep["model"] not in parts:
+        raise SetupNotConverted(f"{name}: its model {ep['model']} is not among its files")
+    roles.update({p: "model" if i == 1 else f"model/{i}" for i, p in enumerate(parts, 1)})
+    build = {k: v for k, v in spec["server"].items() if k not in ("binary", "source")}
+    normal = [[f, "<file>" if v is not None and v.endswith(".gguf") else v] for f, v in sorted(left, key=lambda p: p[0])]
+    return ({"engine": "llama-server", "args": normal, "build": build, "settings": settings},
+            {"files": _files_10(spec, roles.__getitem__)})
+
+
+@step(10, "setups stored by engine, settings and files; a kept server's variables")
+def _engine_specs(con) -> dict:
+    """Schema 10: the spec of every native config version and study candidate in the format of evalkit/engines
+    (engine_spec), re-keyed in place: same rows, ids, versions and current flags, so no answer changes state. What was
+    stored before is kept in setup_rekey. model_server.env: the variables a server was started with, so a kept one is
+    only taken over with the same. Checked by state: the missing table and column, specs still in the old format."""
+    n = {}
+    have = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    if "setup_rekey" not in have:
+        con.execute(SETUP_REKEY)
+        n["tables added"] = 1
+    if "env" not in {r[1] for r in con.execute("PRAGMA table_info(model_server)")}:
+        con.execute("ALTER TABLE model_server ADD COLUMN env TEXT")
+        n["columns added"] = 1
+    now = time.time()
+    rows = con.execute("SELECT cv.id, cv.hash, cv.spec, c.name FROM config_version cv JOIN config c"
+                       " ON c.id = cv.config_id ORDER BY cv.id").fetchall()
+    _rekey(con, "config_version", [(r[0], r[1], r[2], lambda s, name=r[3]: db.config_hash(name, s)) for r in rows], now, n)
+    taken = {}
+    for r in con.execute("SELECT id, hash FROM config_version"):
+        if taken.setdefault(r[1], r[0]) != r[0]:
+            raise HashCollision(f"config versions {taken[r[1]]} and {r[0]} are the same setup in the new format")
+    rows = con.execute("SELECT id, hash, spec FROM explore_candidate WHERE spec IS NOT NULL ORDER BY id").fetchall()
+    _rekey(con, "explore_candidate", [(r[0], r[1], r[2], db.setup_hash) for r in rows], now, n)
+    return n
+
+
+def _rekey(con, table, rows, now, n):
+    todo = []
+    for rid, old_hash, old_spec, hash_of in rows:
+        spec = engine_spec(json.loads(old_spec))
+        if spec is not None:
+            todo.append((rid, old_hash, old_spec, hash_of(spec), db.jdump(spec)))
+    new = [t[3] for t in todo]
+    if table == "config_version" and len(set(new)) != len(new):   # its hash is unique: name the rows
+        raise HashCollision(f"config versions that are the same setup in the new format: "
+                            f"{sorted(t[0] for t in todo if new.count(t[3]) > 1)}")
+    con.executemany("INSERT INTO setup_rekey (table_name, row_id, old_hash, old_spec, new_hash, reason, rekeyed_at)"
+                    " VALUES (?,?,?,?,?,?,?)", [(table, t[0], t[1], t[2], t[3], REKEY_REASON, now) for t in todo])
+    con.executemany(f"UPDATE {table} SET hash = ?, spec = ? WHERE id = ?", [(t[3], t[4], t[0]) for t in todo])
+    if todo:
+        n[f"{table} setups converted"] = len(todo)
+
+
 LATEST = max(STEPS)

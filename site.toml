@@ -3,8 +3,7 @@
 # machine values it used are in that commit. A path may start with ~.
 
 [server]
-# Where a server that evalkit starts itself listens. Both are part of a config version's argv (endpoint.port when a
-# config sets none), so changing them makes new config versions: the earlier answers then count as out of date.
+# Where a server that evalkit starts itself listens, unless its config sets a `port`. No part of a config version.
 host = "127.0.0.1"
 default_port = 5910
 

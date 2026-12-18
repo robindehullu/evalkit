@@ -61,16 +61,16 @@ def queue_root(tmp_path, monkeypatch):
     from evalkit import migrations, runqueue
     for name in ("s1", "s2", "ok", "bad", "held", "slow"):   # a task of the repo: run_root links tasks/ in
         write_yaml(tmp_path / "suites" / f"{name}.yaml", {"description": name, "tasks": ["math.divisible_3_or_5_not_7"]})
-    server = {"type": "command", "command": STUB_COMMAND, "port": 5998}
-    write_yaml(tmp_path / "configs" / "a.yaml", {"endpoint": server, "sampling": {"temperature": 0.1}})
-    write_yaml(tmp_path / "configs" / "b.yaml", {"endpoint": server, "sampling": {"temperature": 0.7}})
-    write_yaml(tmp_path / "configs" / "o.yaml", {"endpoint": {**server, "port": 5997}})
-    write_yaml(tmp_path / "configs" / "x.yaml", {"endpoint": {"type": "openai", "url": "http://127.0.0.1:1/v1", "model": "m"}})
-    write_yaml(tmp_path / "configs" / "base.yaml", {"endpoint": {"type": "llama-server", "binary": "/none/llama-server",
-                                                                 "model": "/none/m.gguf", "args": ["-c", "8192"]}})
-    write_yaml(tmp_path / "configs" / "archive" / "old.yaml", {"endpoint": server, "archived": "replaced by a"})
+    server = {"engine": "command", "command": STUB_COMMAND, "port": 5998}
+    write_yaml(tmp_path / "configs" / "a.yaml", {**server, "sampling": {"temperature": 0.1}})
+    write_yaml(tmp_path / "configs" / "b.yaml", {**server, "sampling": {"temperature": 0.7}})
+    write_yaml(tmp_path / "configs" / "o.yaml", {**server, "port": 5997})
+    write_yaml(tmp_path / "configs" / "x.yaml", {"engine": "external", "url": "http://127.0.0.1:1/v1", "served_model": "m"})
+    write_yaml(tmp_path / "configs" / "base.yaml", {"engine": "llama-server", "build": "/none/llama-server",
+                                                    "model": {"file": "/none/m.gguf"}, "settings": {"context": 8192}})
+    write_yaml(tmp_path / "configs" / "archive" / "old.yaml", {**server, "archived": "replaced by a"})
     write_yaml(tmp_path / "explore" / "grid.yaml", {"description": "a grid", "groups": {"g": {"base": "base"}},
-                                                    "axes": {"kv": {"f16": None, "q8": {"add": ["-ctk", "q8_0"]}}}})
+                                                    "axes": {"kv": {"f16": None, "q8": {"settings": {"kv": "q8_0"}}}}})
     (tmp_path / "data").mkdir()
     migrations.migrated(tmp_path / "data" / "evalkit.sqlite").close()   # `evalkit migrate`: the queue's tables
     monkeypatch.setattr(runqueue, "ROOT", tmp_path)

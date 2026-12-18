@@ -14,9 +14,10 @@ from conftest import STUB_COMMAND, free_port, listening, queue_db
 from evalkit import runner
 
 
-def spec(port, name="t"):
-    return {"name": name, "endpoint": {"type": "command", "command": STUB_COMMAND, "port": port, "load_timeout": 30},
-            "argv": [*STUB_COMMAND, "--host", "127.0.0.1", "--port", str(port)]}
+def spec(port, name="t", env=None):
+    return {"name": name, "engine": "command", "command": STUB_COMMAND,
+            "launch": {"argv": [*STUB_COMMAND, "--host", "127.0.0.1", "--port", str(port)], "env": env or {},
+                       "host": "127.0.0.1", "port": port, "load_timeout": 30}}
 
 
 def rows(rq):
@@ -66,10 +67,10 @@ def test_whoever_takes_the_gpu_stops_a_server_whose_holder_is_gone(queue_root):
     """A run killed outright (SIGKILL, the OOM killer) leaves its server running: the next holder of the GPU stops it."""
     rq = queue_root
     orphan_port, kept_port = free_port(), free_port()
-    orphan = subprocess.Popen(spec(orphan_port)["argv"], start_new_session=True,
+    orphan = subprocess.Popen(spec(orphan_port)["launch"]["argv"], start_new_session=True,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     threading.Thread(target=orphan.wait, daemon=True).start()   # the test is its parent: reap it once stopped
-    kept = subprocess.Popen(spec(kept_port)["argv"], start_new_session=True,
+    kept = subprocess.Popen(spec(kept_port)["launch"]["argv"], start_new_session=True,
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         con = queue_db(rq)
@@ -101,7 +102,8 @@ def test_ctrl_c_between_a_write_and_its_commit_does_not_hang_the_run_on_its_own_
     port = free_port()
     cfg = root / "configs" / "alpha.yaml"
     c = yaml.safe_load(cfg.read_text())
-    c["endpoint"] = {"type": "command", "command": STUB_COMMAND, "port": port, "load_timeout": 30}
+    del c["url"], c["served_model"]
+    c.update(engine="command", command=STUB_COMMAND, port=port, load_timeout=30)
     cfg.write_text(yaml.safe_dump(c))
     con = migrations.migrated(path)
     sync.run(con, root, log=lambda *a: None)

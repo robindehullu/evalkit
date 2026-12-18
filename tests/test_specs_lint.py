@@ -8,7 +8,7 @@ from evalkit import lint
 from tests.test_lint import repo
 
 ROOT = Path(__file__).resolve().parent.parent
-CONFIG = {"description": "d", "endpoint": {"type": "llama-server", "binary": "/x/llama-server", "model": "/x/m.gguf"}}
+CONFIG = {"description": "d", "engine": "llama-server", "build": "/x/llama-server", "model": {"file": "/x/m.gguf"}}
 STUDY = {"description": "d", "groups": {"g": {"base": "base"}}, "axes": {"cache": {"none": {"remove": ["--moe-cache-mib"]}}}}
 
 
@@ -47,7 +47,7 @@ def test_a_bad_collection_fails_lint(tmp_path):
 
 def test_a_bad_config_fails_lint(tmp_path):
     root = clean(tmp_path)
-    put(root, "configs/base.yaml", {**CONFIG, "endpoint": {**CONFIG["endpoint"], "args": ["--flash-attn", False]}})
+    put(root, "configs/base.yaml", {**CONFIG, "args": ["--flash-attn", False]})
     assert any("configs/base.yaml" in e and "args[1]" in e for e in lint.check(root))
 
 

@@ -311,17 +311,21 @@ def connect(path: Path, readonly: bool = False) -> sqlite3.Connection:
     return con
 
 
+# Keys of a resolved spec that are not the setup: `launch` is how this machine starts it (command, port, file paths).
+NOT_SETUP = ("name", "description", "launch")
+
+
 def setup_hash(spec: dict) -> str:
-    """The hash of a setup alone, whatever config holds it: the resolved spec without its name and description.
+    """The hash of a setup alone, whatever config holds it: the resolved spec without NOT_SETUP.
     explore matches its candidates by it (a renamed candidate keeps its measurements)."""
-    return sha({k: v for k, v in spec.items() if k not in ("name", "description")})
+    return sha({k: v for k, v in spec.items() if k not in NOT_SETUP})
 
 
 def config_hash(name: str, spec: dict) -> str:
     """A config version's identity: the config's name and its resolved setup (configs.resolve). Two config yamls
     that resolve to the same setup are two configs with versions of their own. The name is the config's, not the
     one a stored spec carries (a config renamed before this rule keeps the old name in its stored specs)."""
-    return sha({"config": name, "setup": {k: v for k, v in spec.items() if k not in ("name", "description")}})
+    return sha({"config": name, "setup": {k: v for k, v in spec.items() if k not in NOT_SETUP}})
 
 
 NATIVE = "native"            # config_version.provenance: made by this evalkit

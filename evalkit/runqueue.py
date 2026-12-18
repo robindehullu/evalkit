@@ -40,13 +40,13 @@ The two queue-wide actions:
   release  ends the hold.
 
 Grouping by model: items that need the same model server sit next to each other, so the model is loaded once per
-group instead of once per item. Same server = same llama-server command for configs evalkit starts itself (the
-Prelude thinking and no-thinking configs share one), same llama-swap URL and model otherwise.
+group instead of once per item. Same server = the same engine, build, model, settings and arguments (the
+Prelude thinking and no-thinking configs share one), or the same URL and model of a server that already runs.
   - `add` puts a new item right after the last waiting item with the same server, or straight after the running
     item if that one uses it; otherwise at the end. `--front` still means next, and is not jumped by grouping.
   - `regroup` sorts the waiting items into groups once, in order of each group's first item (paused items and
     the order inside a group stay as they are). Moving items by hand afterwards is respected.
-  - The worker passes --keep-server, so a llama-server stays loaded from one item to the next when the next one
+  - The worker passes --keep-server, so a model server stays loaded from one item to the next when the next one
     has the same server command; any other next item stops it first, and the worker stops it as soon as it has
     nothing to start and nobody holds the GPU. llama-swap keeps its own model loaded for 10 minutes, which covers a
     llama-swap group."""
@@ -401,10 +401,9 @@ def _configs():
 
 def server_key(config, cfgs=None):
     """Items with the same key need the same model server: loading it once serves all of them."""
-    ep = ((cfgs or _configs()).get(config) or {}).get("endpoint") or {}
-    if ep.get("type") == "openai":
-        return json.dumps(["openai", ep.get("url", "").rstrip("/"), ep.get("model")])
-    return json.dumps(ep, sort_keys=True) if ep else config
+    from . import engines
+    cfg = (cfgs or _configs()).get(config)
+    return json.dumps(engines.of(cfg).server_key(cfg), sort_keys=True) if cfg else config
 
 
 def _key(x, cfgs):

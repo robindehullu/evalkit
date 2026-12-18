@@ -8,7 +8,7 @@
 #   spill_mib         need - usable when > 0: that much of the model runs from RAM (with -ngl auto, experts first)
 #   experts_mib       MoE expert weights (0 for a dense model)
 #   kv_mib            KV cache at the configured context;  kv_q8_saving_mib  what q8_0 K and V would free
-#   context           -c, tokens;  kv_mib_per_token
+#   context           settings.context, tokens;  kv_mib_per_token
 #   has_table, table_mib   an engram/PLE side table (this fork's --lazy-mode) and what sits in RAM with it
 #   mmproj_mib, mmproj_on_gpu   the vision projector
 #   ram_total_mib, ram_available_mib
@@ -62,27 +62,27 @@ options:
     change: {set: {--moe-cache-mib: "{value}"}}
 
   mmproj_cpu:
-    does: "the vision projector on the CPU (--no-mmproj-offload): its VRAM goes to the text model"
+    does: "the vision projector on the CPU (settings.vision: cpu): its VRAM goes to the text model"
     kind: data
     trades: "slower image encoding for {mmproj_mib} MiB of VRAM; text answers are unaffected"
     when: mmproj_on_gpu and spill_mib > 0
     why: "the vision projector holds {mmproj_mib} MiB of VRAM while ~{spill_gib} GiB of the model runs from RAM"
     why_not: "no vision projector on the GPU, or nothing spills"
     levels:
-      cpu: {add: [--no-mmproj-offload]}
+      cpu: {settings: {vision: cpu}}
 
   kv_q8:
-    does: "q8_0 KV cache (-ctk q8_0 -ctv q8_0) instead of f16"
+    does: "q8_0 KV cache (settings.kv) instead of f16"
     kind: numerics
     trades: "a little attention precision for {kv_q8_saving_mib} MiB of VRAM, so less of the model runs from RAM"
     when: spill_mib > 0 and kv_q8_saving_mib > 256
     why: "q8_0 KV frees {kv_q8_saving_mib} MiB while ~{spill_gib} GiB of the model runs from RAM"
     why_not: "nothing spills to RAM, or the KV cache is already small or quantised"
     levels:
-      q8: {set: {-ctk: q8_0, -ctv: q8_0}}
+      q8: {settings: {kv: q8_0}}
 
   context:
-    does: "a shorter context (-c) frees KV cache VRAM"
+    does: "a shorter context (settings.context) frees KV cache VRAM"
     kind: capability
     trades: "the longest prompt the model can take, for VRAM"
     when: spill_mib > 0 and min_context < context
@@ -92,4 +92,4 @@ options:
     round_to: 4096
     round_down: true
     name: "c{k}k"
-    change: {set: {-c: "{value}"}}
+    change: {settings: {context: "{value}"}}

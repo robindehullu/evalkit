@@ -19,6 +19,8 @@ import importlib
 import sys
 from pathlib import Path
 
+from . import engines
+
 _MODS = {}
 
 
@@ -37,8 +39,8 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tup
     from .runner import REQUEST_ERRORS, answer_error
     h = tspec["harness"]
     mod = _module(root, h["module"])
-    managed = srv.ep["type"] != "openai"
-    model = srv.ep.get("model") or spec["name"]
+    managed = engines.of(spec).managed
+    model = spec.get("served_model") or spec["name"]
     seed = params.get("seed", 0) + (rep - 1) * params.get("seed_step", 1)
     settings = dict(params.get("harness_overrides", {}))
     if h["module"] == "h2h2":

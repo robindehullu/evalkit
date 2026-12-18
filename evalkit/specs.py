@@ -337,42 +337,28 @@ def check_suite(spec, where="suite") -> list[str]:
 
 # ---------- configs ----------
 
-_ARG = Either(Str(nonempty=False), Num(), expected="text or a number")   # llama-server arguments; a yes/no is a mistake
 _INFO = {"model": Str(), "quant": Str(), "variant": Str(), "mode": Str(), "engine": Str(), "engine_build": Str(),
          "context": Int(min=1), "sampling": _SAMPLING, "label": Str(), "vision": Bool()}
-_ENDPOINT = {
-    "llama-server": Obj({"type": Any(), "binary": Str(), "model": Str(), "args": List(_ARG), "port": Int(min=1),
-                         "load_timeout": Num(min=0, min_open=True)}, required=("type", "binary", "model")),
-    "openai": Obj({"type": Any(), "url": Str(), "model": Str()}, required=("type", "url")),
-    "command": Obj({"type": Any(), "command": List(Str(), min=1), "port": Int(min=1), "hash_files": List(Str()),
-                    "load_timeout": Num(min=0, min_open=True)}, required=("type", "command")),
+CONFIG = {   # the keys every config can have; its engine adds its own (Engine.fields)
+    "name": Str(), "description": Str(), "info": Obj(_INFO), "imported": Obj(_INFO), "engine": Str(),
+    "sampling": _SAMPLING, "request_extra": Map(Any()), "structured_output": Bool(),
+    "preferred": Str(), "archived": Str(), "test": Str(),
 }
 
 
-def _endpoint(v, where, errs):
-    if not isinstance(v, dict):
-        errs.append(f"{where}: must be a mapping, is {_kind(v)}")
-    elif v.get("type") not in _ENDPOINT:
-        errs.append(f"{where}: `type` must be one of {', '.join(_ENDPOINT)}; is {v.get('type')!r}")
-    else:
-        _ENDPOINT[v["type"]].check(v, f"{where} ({v['type']})", errs)
-
-
-class _EndpointNode(Node):
-    def check(self, v, where, errs):
-        _endpoint(v, where, errs)
-
-
-CONFIG = Obj({
-    "name": Str(), "description": Str(), "info": Obj(_INFO), "imported": Obj(_INFO), "endpoint": _EndpointNode(),
-    "service": Str(), "sampling": _SAMPLING, "request_extra": Map(Any()), "structured_output": Bool(),
-    "preferred": Str(), "archived": Str(), "test": Str(),
-}, required=("endpoint",))
-
-
 def check_config(spec, where="config", stem=None) -> list[str]:
-    """A config yaml. `stem`: the file's name without .yaml, which a `name:` in the file must repeat."""
-    errs = run(CONFIG, spec, where)
+    """A config yaml: the common keys and those of its engine. `stem`: the file's name without .yaml, which a `name:`
+    in the file must repeat."""
+    from . import engines   # the adapters describe their keys with this module's nodes
+    if not isinstance(spec, dict):
+        return [f"{where}: must be a mapping, is {_kind(spec)}"]
+    if spec.get("engine") not in engines.ENGINES:
+        return [f"{where}: `engine` must be one of {', '.join(engines.ENGINES)}; is {spec.get('engine')!r}"
+                + (" (`endpoint:` is the format from before engines: see evalkit/configs.py)" if "endpoint" in spec else "")]
+    eng = engines.of(spec)
+    errs = run(Obj({**CONFIG, **eng.fields}, required=("engine", *eng.required)), spec, where)
+    if not errs:
+        errs += eng.check(spec, where)
     if stem and isinstance(spec, dict) and spec.get("name") not in (None, stem):
         errs.append(f"{where}: `name` is {spec['name']!r} but the file is {stem}.yaml; drop `name` or make them match")
     return errs
@@ -434,7 +420,9 @@ def _dynamic(items, names, where, errs):
 _SCALAR = Either(Str(nonempty=False), Num(), expected="text or a number (quote on/off/yes/no)")
 _FLAG = Str(pattern=r"-.*")
 CHANGE = Obj({"set": Map(Either(_SCALAR, Null(), expected="text, a number or empty (empty removes the flag)"), keys=_FLAG),
-              "remove": List(_FLAG), "add": List(_SCALAR), "model": Str()})
+              "remove": List(_FLAG), "add": List(_SCALAR),        # the engine's own arguments
+              "settings": Map(Any()), "env": Map(Either(_SCALAR, Null(), expected="text, a number or empty")),
+              "model": Either(Str(), Map(Either(Str(), Null(), expected="a path or empty")), expected="a path or a mapping")})
 _LEVELS = Map(Either(CHANGE, Null(), expected="a change"))
 OPTION_FIELDS = {
     "does": Str(), "kind": Enum("data", "numerics", "weights", "capability"), "trades": Str(), "when": Str(),
@@ -508,6 +496,7 @@ def check_study(study, *, names, catalogue=None, configs=None, where="study") ->
     """A study file. `names`: what its option conditions may use. With `catalogue` (the parsed option catalogue) the
     options a planned study considers are checked to exist; with `configs` (configs.load_all) every group's base
     config must exist and be one evalkit starts itself."""
+    from . import engines
     errs = run(STUDY, study, where)
     if errs or not isinstance(study, dict):
         return errs
@@ -528,9 +517,26 @@ def check_study(study, *, names, catalogue=None, configs=None, where="study") ->
             base = (configs or {}).get(grp.get("base"))
             if base is None:
                 errs.append(f"{where}.groups.{g}: base config {grp.get('base')!r} does not exist")
-            elif (base.get("endpoint") or {}).get("type") != "llama-server":
-                errs.append(f"{where}.groups.{g}: base config {grp['base']} is not a llama-server config"
-                            " (evalkit must start it)")
+            elif not engines.of(base).studies:
+                errs.append(f"{where}.groups.{g}: studies cannot change the setup of base config {grp['base']}"
+                            f" (engine {base['engine']})")
+            else:
+                errs += _check_changes(study, grp, base, f"{where}.groups.{g}")
+    return errs
+
+
+def _check_changes(study, group, base, where) -> list[str]:
+    """Every change a study makes to a group's base config, one at a time, has to give a config its engine accepts."""
+    from . import explore
+    errs = []
+    plain = {k: v for k, v in base.items() if k != "status"}   # configs.load_all adds the status
+    start = explore.apply_change(plain, group.get("change"))
+    changes = {"change": None}
+    changes.update({f"{a}.{lv}": ch for a, levels in (study.get("axes") or {}).items() for lv, ch in levels.items()})
+    changes.update({f"{o}.{lv}": ch for o, opt in (study.get("options") or {}).items()
+                    for lv, ch in (opt.get("levels") or {}).items()})
+    for name, ch in changes.items():
+        errs += [e for e in check_config(explore.apply_change(start, ch), f"{where} with {name}") if e not in errs]
     return errs
 
 

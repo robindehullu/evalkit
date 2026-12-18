@@ -34,7 +34,6 @@ explore/<name>.yaml (planned)
   probe: {...}                  # as in grid studies
 """
 import itertools
-import json
 import math
 import os
 import re
@@ -44,7 +43,7 @@ from pathlib import Path
 
 import yaml
 
-from . import hw, server_args, specs
+from . import engines, hw, server_args, specs
 
 
 def is_planned(study: dict) -> bool:
@@ -124,15 +123,22 @@ def fit_estimate(binary: str, model: str, args: list, extra=()) -> dict | None:
     return res if "gpu_model" in res else None
 
 
-def _gpu():
+def _gpu(datadir: Path):
+    """MiB of VRAM: the GPU's total, what other programs hold, and what model servers hold (stopped before the
+    candidates start)."""
+    from . import runner
     total = hw.gpu_memory_total(timeout=30)
-    other, servers = 0, 0
-    for name, mib in hw.gpu_compute_apps(timeout=30):
-        if "llama-server" in name:   # a model server: stopped before the candidates start
-            servers += mib
-        else:
-            other += mib
-    return total, other, servers
+    used, _ = runner.gpu_processes()
+    foreign, others = runner.foreign_vram(datadir)
+    return total, sum(m for _, m in others), used - foreign
+
+
+def _model_args(cfg: dict) -> list[str]:
+    """The arguments a config's llama-server gets, without the model and where it listens."""
+    args = engines.of(cfg).argv(cfg, "", 0)[1:]
+    for flag in ("-m", "--host", "--port"):
+        args = server_args.drop(args, flag)
+    return args
 
 
 def survey(study: dict, cfgs: dict, root: Path) -> dict:
@@ -140,27 +146,27 @@ def survey(study: dict, cfgs: dict, root: Path) -> dict:
     from . import explore
     cat = catalogue(root)
     sv = cat.get("survey") or {}
-    total, other, servers = _gpu()
+    total, other, servers = _gpu(root / "data")
     mem = hw.meminfo_mib()
     facts = {}
     for group in study["groups"]:
         cfg = explore.group_base(study, cfgs, group)
-        e = cfg["endpoint"]
-        args = [str(x) for x in e.get("args", [])]
-        est = fit_estimate(e["binary"], e["model"], args)
+        estimate = lambda c, extra=(): fit_estimate(c["build"], c["model"]["file"], _model_args(c), extra)
+        args, settings = _model_args(cfg), engines.of(cfg).settings(cfg)
+        est = estimate(cfg)
         if est is None:
             raise RuntimeError("llama-fit-params is missing next to the server binary: ninja -C build llama-fit-params")
-        cpu_moe = fit_estimate(e["binary"], e["model"], args, ["--n-cpu-moe", "999"]) or est
-        kv8 = fit_estimate(e["binary"], e["model"], explore.apply_change(args, {"set": {"-ctk": "q8_0", "-ctv": "q8_0"}})) or est
-        mmproj = server_args.get(args, "--mmproj")
+        cpu_moe = estimate(cfg, ["--n-cpu-moe", "999"]) or est
+        kv8 = estimate(explore.apply_change(cfg, {"settings": {"kv": "q8_0"}})) or est
+        mmproj = cfg["model"]["vision"] if "vision" in settings else None
         mmproj_mib = Path(os.path.expanduser(mmproj)).stat().st_size // 2**20 if mmproj else 0
-        mmproj_on_gpu = bool(mmproj) and not server_args.has(args, "--no-mmproj-offload")
+        mmproj_on_gpu = settings.get("vision") == "gpu"
         margin = int(server_args.get(args, "--fit-target") or sv.get("fit_margin_mib", 1024))
         usable = total - margin - other - int(sv.get("gpu_overhead_mib", 0))
         need = est["gpu_model"] + est["gpu_ctx"] + est["gpu_compute"] + \
             ((mmproj_mib + int(sv.get("mmproj_compute_mib", 0))) if mmproj_on_gpu else 0)
         spill = need - usable if need - usable >= int(sv.get("spill_noise_mib", 0)) else 0
-        context = int(server_args.get(args, "-c") or 0) or None
+        context = settings.get("context")
         has_table = server_args.has(args, "--lazy-mode")
         f = {"gpu_total_mib": total, "gpu_other_mib": other, "gpu_servers_ignored_mib": servers,
              "gpu_usable_mib": usable, "gpu_need_mib": need, "spill_mib": spill, "spill_raw_mib": need - usable,
@@ -230,6 +236,8 @@ def _fill(obj, v):
         return {k: _fill(x, v) for k, x in obj.items()}
     if isinstance(obj, list):
         return [_fill(x, v) for x in obj]
+    if obj == "{value}":   # the size itself stays a number: a setting like `context` takes nothing else
+        return v["value"]
     return _fmt(obj, v) if isinstance(obj, str) else obj
 
 
@@ -256,7 +264,6 @@ def plan(study: dict, cfgs: dict, facts: dict, root: Path) -> dict:
     cands, notes = [], {}
     for group in study["groups"]:
         base = explore.group_base(study, cfgs, group)
-        base_args = [str(x) for x in base["endpoint"].get("args", [])]
         v = _vars(study, facts[group])
         gnotes = notes.setdefault(group, [])
         cands.append(_cand(study, group, base, {}, [], 1, "the base setup"))
@@ -279,7 +286,7 @@ def plan(study: dict, cfgs: dict, facts: dict, root: Path) -> dict:
                 continue
             kept = []
             for lv, ch in levels.items():
-                if explore.apply_change(base_args, ch) == base_args:
+                if explore.apply_change(base, ch) == base:
                     continue   # the base setup already has this level: it is the reference
                 kept.append(lv)
                 cands.append(_cand(study, group, base, {name: lv}, [ch], 1,
@@ -291,13 +298,10 @@ def plan(study: dict, cfgs: dict, facts: dict, root: Path) -> dict:
 
 
 def _cand(study, group, base, axes, changes, stage, why):
-    cfg = json.loads(json.dumps(base))
-    e = cfg["endpoint"]
-    for ch in changes:
-        from .explore import apply_change
-        e["args"] = apply_change(e.get("args", []), ch)
-        if ch and ch.get("model"):
-            e["model"] = ch["model"]
+    from .explore import apply_change
+    cfg = base
+    for ch in [None, *changes]:
+        cfg = apply_change(cfg, ch)
     name = "+".join(f"{k}={x}" for k, x in axes.items()) or "reference"
     cfg["name"] = f"explore-{study['name']}-{group}-{name}"
     return {"group": group, "name": name, "axes": axes, "cfg": cfg, "is_reference": int(not axes), "stage": stage,

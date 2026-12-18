@@ -48,11 +48,11 @@ def record(turns, then):
     if then == "down":
         httpd.shutdown()
         httpd.server_close()
-    srv = types.SimpleNamespace(ep={"type": "openai", "model": "stub"}, base=base, url=base + "/v1/chat/completions")
+    srv = types.SimpleNamespace(base=base, url=base + "/v1/chat/completions")
     mod = harness._module(ROOT, "h2h2")
     task = next(t["id"] for t in mod.all_tasks() if t.get("cat") == "agent")
     try:
-        return harness.run(ROOT, srv, {"name": "stub", "endpoint": srv.ep},
+        return harness.run(ROOT, srv, {"name": "stub", "engine": "external", "url": srv.url, "served_model": "stub"},
                            {"harness": {"module": "h2h2", "task": task}}, {"seed": 1}, 1)[1]
     finally:
         if then != "down":

@@ -16,7 +16,7 @@ import yaml
 
 from evalkit import catalog, cli, configs, db, estimate, migrations, runner, specs, sync, views
 from test_ledger_errors import stub
-from test_ledger_fixture import build
+from test_ledger_fixture import build, stored_spec
 from test_ledger_rules import point_alpha_at, reply
 
 QUIET = dict(log=lambda *a: None)
@@ -40,7 +40,7 @@ def versions(con):
 # ---------- identity: name + resolved setup (#10) ----------
 
 def test_the_identity_of_a_config_version_is_its_name_and_its_setup():
-    spec = {"name": "a", "endpoint": {"type": "openai", "url": "u", "model": "m"}, "sampling": {}}
+    spec = {"name": "a", "engine": "external", "url": "u", "served_model": "m", "sampling": {}}
     assert db.config_hash("a", spec) != db.config_hash("b", {**spec, "name": "b"})   # same setup, two configs
     assert db.config_hash("a", spec) != db.config_hash("a", {**spec, "sampling": {"temperature": 1}})
     # the config's name decides, not the name the stored spec carries (a config renamed before this rule)
@@ -122,9 +122,9 @@ def _at_schema_5(root, path, monkeypatch):
         m.setattr(views, "stored_current", lambda con: True)
         con = db.open_raw(path)
         migrations.migrate(con, **QUIET)
-    for name, c in configs.load_all(root).items():
+    for name in configs.load_all(root):
         con.execute("UPDATE config_version SET is_current = (hash = ?) WHERE config_id = (SELECT id FROM config"
-                    " WHERE name = ?)", (db.setup_hash(configs.resolve(con, c)), name))
+                    " WHERE name = ?)", (db.setup_hash(stored_spec(name)), name))
     con.commit()
     return con
 
@@ -151,8 +151,8 @@ def test_step_6_rekeys_the_versions_in_place_and_changes_no_answer(tmp_path, mon
     assert new.keys() == old.keys()
     names = dict(con.execute("SELECT id, name FROM config").fetchall())
     for i, r in new.items():
-        assert (r["config_id"], r["version"], r["spec"], r["is_current"]) == \
-               (old[i]["config_id"], old[i]["version"], old[i]["spec"], old[i]["is_current"])
+        assert (r["config_id"], r["version"], r["is_current"]) == \
+               (old[i]["config_id"], old[i]["version"], old[i]["is_current"])
         assert r["hash"] == db.config_hash(names[r["config_id"]], json.loads(r["spec"])) != old[i]["hash"]
     assert [tuple(r) for r in con.execute(NEW_STATE)] == before
     # the sync finds the same current versions under the new hashes
@@ -254,8 +254,8 @@ def test_a_restored_yaml_that_does_not_resolve_leaves_the_config_retired(history
     yml.unlink()
     sync.run(con, root, **QUIET)
     before = dump(con)
-    yml.write_text(yaml.safe_dump({"endpoint": {"type": "llama-server", "binary": str(tmp_path / "no-server"),
-                                                "model": str(tmp_path / "no-model.gguf")}}))
+    yml.write_text(yaml.safe_dump({"engine": "llama-server", "build": str(tmp_path / "no-server"),
+                                   "model": {"file": str(tmp_path / "no-model.gguf")}}))
     lines = []
     sync.run(con, root, log=lines.append)
     assert con.execute("SELECT retired FROM config WHERE name = 'beta'").fetchone()[0] == 1
@@ -308,7 +308,7 @@ def test_deleting_a_file_another_file_lists_stops_the_sync_with_a_message(histor
     root, con = history
     monkeypatch.setenv("EVALKIT_ROOT", str(root))
     (root / "configs" / "local.yaml").write_text(yaml.safe_dump(
-        {"endpoint": {"type": "llama-server", "binary": "/none/llama-server", "model": "/none/m.gguf"}}))
+        {"engine": "llama-server", "build": "/none/llama-server", "model": {"file": "/none/m.gguf"}}))
     (root / "explore").mkdir()
     (root / "explore" / "speedup.yaml").write_text(yaml.safe_dump(
         {"description": "d", "groups": {"g": {"base": "local"}}, "axes": {"kv": {"f16": None}}}))
@@ -422,7 +422,7 @@ def test_explore_still_matches_its_candidates_by_setup_alone(history):
     _, con = history
     run_id = con.execute("INSERT INTO explore_run(study, study_hash, spec, started_at, status) VALUES"
                          " ('s', 'h', '{}', 0, 'running')").lastrowid
-    cfg = {"name": "base", "endpoint": {"type": "openai", "url": "http://127.0.0.1:9/v1", "model": "m"}}
+    cfg = {"name": "base", "engine": "external", "url": "http://127.0.0.1:9/v1", "served_model": "m"}
     study = {"groups": {"g": {"base": "base"}}}
     cand = lambda name: {"group": "g", "name": name, "axes": {}, "is_reference": 1, "cfg": {**cfg, "name": name}}
     first = explore._register(con, run_id, study, [cand("kv-f16")], 1)

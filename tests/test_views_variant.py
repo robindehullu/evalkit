@@ -47,7 +47,7 @@ def test_a_configs_first_run_stores_its_model_variant(history):
 
 def test_a_config_row_needs_a_label(history):
     _, con = history
-    spec = {"name": "epsilon", "endpoint": {"type": "openai", "url": "u", "model": "m"}}
+    spec = {"name": "epsilon", "engine": "external", "url": "u", "served_model": "m"}
     with pytest.raises(ValueError):
         db.upsert_config_version(con, "epsilon", spec, label="")
     assert con.execute("SELECT 1 FROM config WHERE name = 'epsilon'").fetchone() is None

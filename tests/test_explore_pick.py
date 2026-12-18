@@ -148,8 +148,9 @@ def test_an_equivalent_candidate_is_no_trade_off():
 
 # ---------- candidates ----------
 
-CFGS = {"base": {"endpoint": {"type": "llama-server", "binary": "b", "model": "m.gguf", "args": ["-c", "8192"]}},
-        "other": {"endpoint": {"type": "openai", "url": "http://x/v1"}}}
+CFGS = {"base": {"engine": "llama-server", "build": "b", "model": {"file": "m.gguf"}, "settings": {"context": 8192},
+                 "args": ["-ngl", "99"]},
+        "other": {"engine": "external", "url": "http://x/v1"}}
 
 
 def study(**kw):
@@ -163,7 +164,7 @@ def test_a_study_without_axes_has_one_candidate_the_base():
 
 
 def test_every_combination_of_the_axes_is_a_candidate_per_group():
-    axes = {"kv": {"f16": None, "q8": {"add": ["-ctk", "q8_0"]}}, "fa": {"on": {"add": ["-fa"]}, "off": None}}
+    axes = {"kv": {"f16": None, "q8": {"settings": {"kv": "q8_0"}}}, "fa": {"on": {"add": ["-fa"]}, "off": None}}
     cands = explore.candidates(study(axes=axes, groups={"g1": {"base": "base"}, "g2": {"base": "base"}}), CFGS)
     assert len(cands) == 2 * 2 * 2
     assert {c["group"] for c in cands} == {"g1", "g2"}
@@ -171,20 +172,27 @@ def test_every_combination_of_the_axes_is_a_candidate_per_group():
 
 
 def test_a_candidates_server_arguments_have_its_changes_applied():
-    axes = {"ctx": {"small": {"set": {"-c": "4096"}}, "large": {"set": {"--ctx-size": "32768"}}}}
-    args = {c["name"]: c["cfg"]["endpoint"]["args"] for c in explore.candidates(study(axes=axes), CFGS)}
-    assert args["small"] == ["-c", "4096"] and args["large"] == ["-c", "32768"]
+    axes = {"ngl": {"few": {"set": {"-ngl": "10"}}, "many": {"set": {"--n-gpu-layers": "50"}}}}
+    args = {c["name"]: c["cfg"]["args"] for c in explore.candidates(study(axes=axes), CFGS)}
+    assert args["few"] == ["-ngl", "10"] and args["many"] == ["-ngl", "50"]
+
+
+def test_a_change_sets_settings_and_variables_and_null_removes_them():
+    axes = {"o": {"a": {"settings": {"context": 4096, "kv": "q8_0"}, "env": {"X": 1}}, "b": {"settings": {"context": None}}}}
+    cfgs = {c["name"]: c["cfg"] for c in explore.candidates(study(axes=axes), CFGS)}
+    assert cfgs["a"]["settings"] == {"context": 4096, "kv": "q8_0"} and cfgs["a"]["env"] == {"X": 1}
+    assert cfgs["b"]["settings"] == {} and "env" not in cfgs["b"]
 
 
 def test_a_change_can_swap_the_model_file():
     axes = {"quant": {"q4": {"model": "m-q4.gguf"}, "q8": None}}
-    models = {c["name"]: c["cfg"]["endpoint"]["model"] for c in explore.candidates(study(axes=axes), CFGS)}
+    models = {c["name"]: c["cfg"]["model"]["file"] for c in explore.candidates(study(axes=axes), CFGS)}
     assert models == {"q4": "m-q4.gguf", "q8": "m.gguf"}
 
 
 def test_candidates_leave_the_base_config_alone():
-    explore.candidates(study(axes={"ctx": {"a": {"set": {"-c": "1"}}}}), CFGS)
-    assert CFGS["base"]["endpoint"]["args"] == ["-c", "8192"]
+    explore.candidates(study(axes={"ctx": {"a": {"settings": {"context": 1}, "set": {"-ngl": "1"}}}}), CFGS)
+    assert (CFGS["base"]["settings"], CFGS["base"]["args"]) == ({"context": 8192}, ["-ngl", "99"])
 
 
 def test_exclude_drops_the_combinations_it_matches():
@@ -206,8 +214,8 @@ def test_the_reference_is_the_candidate_with_the_named_axis_values():
     assert [c["name"] for c in cands if c["is_reference"]] == ["f16-off"]
 
 
-def test_a_group_whose_base_is_not_a_llama_server_config_is_an_error():
-    with pytest.raises(ValueError, match="not a llama-server config"):
+def test_a_group_whose_base_studies_cannot_change_is_an_error():
+    with pytest.raises(ValueError, match="studies cannot change"):
         explore.candidates(study(groups={"g": {"base": "other"}}), CFGS)
 
 
@@ -217,9 +225,9 @@ def test_a_group_with_an_unknown_base_is_an_error():
 
 
 def test_a_group_can_change_its_own_base():
-    s = study(groups={"g": {"base": "base", "change": {"set": {"-c": "2048"}, "model": "g.gguf"}}})
+    s = study(groups={"g": {"base": "base", "change": {"settings": {"context": 2048}, "model": "g.gguf"}}})
     [c] = explore.candidates(s, CFGS)
-    assert c["cfg"]["endpoint"]["args"] == ["-c", "2048"] and c["cfg"]["endpoint"]["model"] == "g.gguf"
+    assert c["cfg"]["settings"] == {"context": 2048} and c["cfg"]["model"] == {"file": "g.gguf"}
 
 
 # ---------- estimates ----------

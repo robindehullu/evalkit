@@ -131,10 +131,10 @@ def test_the_running_servers_next_slot_comes_after_front_items(rq):
 
 
 def test_the_same_openai_endpoint_and_model_is_one_server_other_models_are_not(rq):
-    cfg = {"endpoint": {"type": "openai", "url": "http://127.0.0.1:1/v1/", "model": "m"}}
-    other = {"endpoint": {"type": "openai", "url": "http://127.0.0.1:1/v1", "model": "n"}}
+    cfg = {"engine": "external", "url": "http://127.0.0.1:1/v1/", "served_model": "m"}
+    other = {"engine": "external", "url": "http://127.0.0.1:1/v1", "served_model": "n"}
     key = rq.server_key
-    cfgs = {"p": cfg, "q": {"endpoint": {**cfg["endpoint"], "url": "http://127.0.0.1:1/v1"}}, "r": other}
+    cfgs = {"p": cfg, "q": {**cfg, "url": "http://127.0.0.1:1/v1"}, "r": other}
     assert key("p", cfgs) == key("q", cfgs) != key("r", cfgs)
 
 

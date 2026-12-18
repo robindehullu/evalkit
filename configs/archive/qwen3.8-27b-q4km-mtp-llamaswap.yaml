@@ -1,4 +1,5 @@
 description: Qwen3.8-27B via llama-swap (see ~/llm/config.yaml)
+archived: "replaced by qwen3.8-27b-q4km-mtp, 2026-12-18: evalkit starts the same setup itself, so its flags, files and build are recorded. Behind llama-swap they were not, so these answers could not be carried over"
 # descriptive only, not part of the config's identity. The llama-swap entry qwen3.8-27b is unchanged since
 # 2026-11-06 (backups in ~/llm/config.yaml.bak-*); the request sends no sampling, so the server's cmd-line values
 # apply. engine_build comes from the answers.
@@ -10,5 +11,7 @@ info:
 # same llama-swap entry, same GGUF files, same harness sampling (none sent); only the llama.cpp build differs
 # (~/src/llama-serve at tag v0.9.0 then, b13171 since 2026-12-13)
 imported: {engine_build: "v0.9.0 (cd959bae9)"}
-endpoint: {type: openai, url: "http://127.0.0.1:8080/v1", model: qwen3.8-27b}
+engine: external
+url: http://127.0.0.1:8080/v1
+served_model: qwen3.8-27b
 service: llama-swap.service   # started by evalkit when it is down; not part of the config's identity

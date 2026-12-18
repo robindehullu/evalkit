@@ -40,18 +40,6 @@ def gpu_memory_total(timeout=30) -> int:
     return int(_query("memory.total", timeout).split()[0])
 
 
-def gpu_compute_apps(timeout=30) -> list[tuple[str, int]]:
-    """(process name, MiB) of every compute process on the GPUs."""
-    out = _smi("--query-compute-apps=process_name,used_memory", "--format=csv,noheader,nounits", timeout=timeout)
-    apps = []
-    for line in out.splitlines():
-        if "," not in line:
-            continue
-        name, mib = line.rsplit(",", 1)
-        apps.append((name, int(mib)))
-    return apps
-
-
 def gpu_processes(timeout=15) -> tuple[int, list[tuple[int, str, str, int]]]:
     """(the first GPU's memory used in MiB, [(pid, type, process name, MiB)] from nvidia-smi's process table, graphics
     processes included). The process name is the executable's file name."""

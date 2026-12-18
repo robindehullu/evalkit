@@ -110,27 +110,40 @@ def test_a_good_suite_and_collection_pass():
 # ---------- configs ----------
 
 def config(**kw):
-    return {"description": "d", "endpoint": {"type": "openai", "url": "http://x/v1", "model": "m"}, **kw}
+    return {"description": "d", "engine": "external", "url": "http://x/v1", "served_model": "m", **kw}
 
 
-LLAMA = {"type": "llama-server", "binary": "~/llama-server", "model": "~/m.gguf", "args": ["-c", "4096", "-ngl", 99]}
+def llama(**kw):
+    return {"description": "d", "engine": "llama-server", "build": "~/llama-server", "model": {"file": "~/m.gguf"}, **kw}
+
+
+FULL = llama(model={"file": "~/m.gguf", "vision": "~/v.gguf", "drafter": "~/d.gguf"}, args=["-ngl", 99], env={"A": 1},
+             settings={"context": 4096, "vision": "cpu", "drafter": {"type": "mtp", "max_tokens": 2}, "kv": "q8_0"})
 
 
 def test_good_configs_pass():
     assert specs.check_config(config()) == []
-    assert specs.check_config(config(endpoint=LLAMA, sampling={"temperature": 1.0}, structured_output=False,
-                                     request_extra={"chat_template_kwargs": {"enable_thinking": False}})) == []
-    assert specs.check_config(config(endpoint={"type": "command", "command": ["python", "s.py"], "hash_files": ["/a/*"]})) == []
+    assert specs.check_config(llama()) == [] and specs.check_config(FULL) == []
+    assert specs.check_config({**FULL, "sampling": {"temperature": 1.0}, "structured_output": False,
+                               "request_extra": {"chat_template_kwargs": {"enable_thinking": False}}}) == []
+    assert specs.check_config({"description": "d", "engine": "command", "command": ["python", "s.py"],
+                               "hash_files": ["/a/*"]}) == []
 
 
 @pytest.mark.parametrize("spec", [
-    config(endpint={}),                                              # a typo
-    {"description": "d"},                                            # no endpoint
-    config(endpoint={"type": "vllm", "url": "u"}),                   # unknown type
-    config(endpoint={"type": "openai"}),                             # missing url
-    config(endpoint={**LLAMA, "args": ["-c", "4096", "--flash-attn", False]}),   # yaml read `off` as false
-    config(endpoint={**LLAMA, "prot": 5910}),
-    config(endpoint={"type": "openai", "url": "u", "args": []}),     # args are for servers evalkit starts
+    config(engin="external"),                                        # a typo
+    {"description": "d"},                                            # no engine
+    {"description": "d", "endpoint": {"type": "openai", "url": "u"}},   # the format from before engines
+    config(engine="vllm"),                                           # unknown engine
+    {"description": "d", "engine": "external"},                      # missing url
+    llama(args=["--flash-attn", False]),                             # yaml read `off` as false
+    llama(prot=5910),
+    llama(args=["-c", "4096"]), llama(args=["--ctx-size", "4096"]),  # written as settings.context, in any spelling
+    llama(args=["--cache-type-k", "q8_0"]), llama(args=["--port", "1"]),
+    llama(settings={"contxt": 1}), llama(settings={"context": "4096"}), llama(settings={"kv": "q9"}),
+    llama(settings={"vision": "cpu"}),                               # no projector file to run there
+    llama(model={"file": "m", "drafter": "d"}),                      # a drafter nothing uses
+    config(args=[]),                                                 # args are for servers evalkit starts
     config(service=True), config(preferred=True), config(sampling={"temperature": "hot"}),
     config(structured_output="no"), config(info={"modle": "x"}), config(name=3),
 ])

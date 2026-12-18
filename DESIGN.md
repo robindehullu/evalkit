@@ -42,12 +42,26 @@ quality-all) and vary only the tasks and reps; then every larger suite reuses ev
 
 ### Configs
 A config describes how answers are produced:
-- `endpoint.type: llama-server`: evalkit starts the binary with the given args, on its own port, and stops it afterwards.
-- `endpoint.type: openai`: an already running OpenAI-compatible endpoint (llama-swap, vLLM, remote API).
-  `service: <unit>` next to `endpoint` names the systemd user service behind it (`llama-swap.service`): evalkit starts
-  it when the endpoint does not answer and leaves it running. It is not part of the config's identity.
-The fingerprint includes sha256 of every `.gguf` referenced (cached; known hashes from `~/llm/models*.txt` are used),
-`llama-server --version`, the full argv and the sampling defaults. Changing any of these makes a new config version.
+- `engine: llama-server`: evalkit starts llama.cpp's server on its own port and stops it afterwards.
+- `engine: command`: evalkit starts any other OpenAI-compatible server from a command line.
+- `engine: external`: a server that already runs (llama-swap, vLLM, remote API). `service: <unit>` names the systemd
+  user service behind it (`llama-swap.service`): evalkit starts it when the server does not answer and leaves it
+  running. It is not part of the config's identity. evalkit cannot see the flags, files and build behind a URL, so a
+  change there goes unnoticed: prefer an engine evalkit starts.
+
+What differs between engines is in one adapter each (`evalkit/engines/`; `base.py` lists what evalkit asks): the keys
+it takes, its command line, its files and build, when its server is ready, and what it can do (answer grammars,
+next-token distributions, studies). The runner, the queue, the sync and the planner ask the adapter and never the
+engine's name, so a new engine is one adapter file, entered in `SETUPS` of `tests/test_engines.py`, and, for studies,
+an options catalogue. `settings` (context, vision, drafter, kv) mean the same for every engine; `args` and `env` hold
+what only that engine knows. An argument that repeats a setting is an error in lint: one fact, one place.
+
+The identity is the engine, its build, the sha256 of every file by role (cached; known hashes from
+`~/llm/models*.txt` are used), settings, arguments, variables, sampling and request extras. Changing any of these makes
+a new config version. Where a server listens, where its files are and the order and spelling of its arguments change no
+answer, so they are left out; the version keeps them under `launch`, as they were when it was first stored. A server
+evalkit starts does not inherit variables its engine reads as settings (`LLAMA_ARG_*`): one left in a shell would
+change the setup without a trace.
 The config's name is part of each version's identity (one rule for everything that affects a result: identity =
 name + hash of the inputs). Without it, two yamls that resolve to the same setup shared one version, and every run
 moved it to the config that ran last. So a renamed yaml is a new config: the old name is retired with its answers,
@@ -162,8 +176,7 @@ forgotten when it changes.
 - **The machine's values** (`site.toml`, read by `evalkit/site_config.py`): ports, URLs, disks, sensor names and model
   lists are a fact about this desktop, not about evalkit's rules. The file is tracked in git because a run records
   only the commit it ran at; then the values a run used are recoverable from that commit, and `code_state` marks a run
-  made with an edited `site.toml` as dirty. The default port and host are in every config version's argv, so those two
-  values (parsed, not the file's bytes) are in the sync fingerprint, and nothing else in the file is. Parsing is
+  made with an edited `site.toml` as dirty. Nothing in it is part of a config version or makes a sync due. Parsing is
   strict: a typo must not turn into a default.
 - **The hardware** (`evalkit/hw.py`): the only caller of `nvidia-smi` and the only reader of `/proc/meminfo` and
   `/sys/class/hwmon`. The runner, the exploration planner, the environment capture and the dashboard used to

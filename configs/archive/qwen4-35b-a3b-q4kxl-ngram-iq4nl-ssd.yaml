@@ -1,10 +1,15 @@
 description: Qwen4-35B-A3B UD-Q4_K_XL, IQ4_NL n-gram table read from SSD
 archived: "replaced by qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram with a 4 GiB expert cache (explore qwen4-35b-a3b run 1, 2026-12-14): without the cache 19% slower; with it 3% slower and 10 GiB less RAM held. This file keeps the setup its answers were made with (131k context, vision projector on GPU)"
 info: {model: qwen4-35b-a3b, quant: UD-Q4_K_XL, variant: n-gram table IQ4_NL read from SSD}   # descriptive only, not part of the config's identity
-endpoint:
-  type: llama-server
-  binary: ~/src/llama-serve/build/bin/llama-server
-  model: ~/models/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
-  port: 5910
-  args: ["--mmproj", "~/models/mmproj-Qwen4-35B-A3B-F16.gguf", "-c", "131072", "-ngl", "auto", "--parallel", "1", "--flash-attn", "auto", "--jinja", "--load-mode", "mmap", "--spec-type", "draft-mtp", "--spec-draft-n-max", "2", "--lazy-mode", "on"]
+engine: llama-server
+build: ~/src/llama-serve/build/bin/llama-server
+model:
+  file: ~/models/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf
+  vision: ~/models/mmproj-Qwen4-35B-A3B-F16.gguf
+settings:
+  context: 131072
+  vision: gpu
+  drafter: {type: mtp, max_tokens: 2}
+args: ["-ngl", "auto", "--parallel", "1", "--flash-attn", "auto", "--jinja", "--load-mode", "mmap", "--lazy-mode", "on"]
+port: 5910
 sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}

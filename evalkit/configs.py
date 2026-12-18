@@ -3,24 +3,38 @@ The schema of a config file is `CONFIG` in evalkit/specs.py: unknown keys and wr
 the files are loaded and by `evalkit lint`.
 
 configs/<name>.yaml
-  name: qwen4-xs-nl-ram
   description: ...
-  endpoint:
-    type: llama-server                  # evalkit starts/stops it
-    binary: ~/src/llama-serve/build/bin/llama-server
-    model: ~/models/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
-    args: [--mmproj, ~/models/..., -c, "131072", ...]
-    port: 5910
-  # or
-  endpoint:
-    type: openai                        # already running server (llama-swap, vLLM, remote)
-    url: http://127.0.0.1:8080/v1
-    model: gemma-4-26b
-  service: llama-swap.service           # openai endpoints only: systemd user service behind the endpoint; evalkit
-                                        # starts it when the endpoint does not answer. Not part of the identity.
+  engine: llama-server                  # which adapter runs it: evalkit/engines/
+  build: ~/src/llama-serve/build/bin/llama-server
+  model:
+    file: ~/models/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf
+    vision: ~/models/mmproj-Qwen4-35B-A3B-F16.gguf     # optional, the vision projector
+    drafter: ~/models/mtp-....gguf                     # optional, a drafter in a file of its own
+  settings:                             # the same words for every engine; what is left out is the engine's default
+    context: 110592
+    vision: cpu                         # gpu | cpu | off
+    drafter: {type: mtp, max_tokens: 2}
+    kv: q8_0
+  args: [-ngl, auto, --jinja]           # what only this engine knows; never repeats a setting (lint)
+  env: {NAME: value}                    # likewise, as environment variables
+  port: 5910                            # default: site.toml. Not part of the identity.
   sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}
   structured_output: false              # optional opt-out: answer lines are enforced by grammar by default on
-                                        # llama.cpp endpoints (llama-server, openai); see evalkit/structured.py
+                                        # engines that take one (see evalkit/structured.py)
+  # or any OpenAI-compatible server evalkit starts with a command
+  engine: command
+  command: [python, server.py, --model, ...]           # evalkit adds --host and --port
+  hash_files: [~/models/x/*.safetensors]               # the files that are part of the identity
+  # or a server that already runs
+  engine: external
+  url: http://127.0.0.1:8080/v1
+  served_model: gemma-4-26b
+  service: llama-swap.service           # the systemd user service behind it; evalkit starts it when the URL does
+                                        # not answer. Not part of the identity.
+
+A config version's identity (db.config_hash) is everything `resolve` returns except `launch`: the engine and its
+build, the content of the files by role, the settings, args (in any order and spelling) and env, the sampling and the
+request extras. `launch` is how this machine starts it (the exact command, host, port, file paths).
 """
 import glob
 import os
@@ -31,7 +45,7 @@ from pathlib import Path
 
 import yaml
 
-from . import db, hw, site_config, specs
+from . import db, engines, hw, site_config, specs
 
 
 def expand(x):
@@ -142,66 +156,33 @@ def file_sha256(con, path: str, store=True) -> dict:
     return {"path": str(path), "size": st.st_size, "sha256": h, "hash_source": src}
 
 
-def _split_siblings(model: Path) -> list[Path]:
-    """llama.cpp loads all shards of a split GGUF given the first one."""
-    m = re.match(r"(.*)-00001-of-(\d{5})\.gguf$", model.name)
-    if not m:
-        return [model]
-    n = int(m.group(2))
-    return [model.with_name(f"{m.group(1)}-{i:05d}-of-{n:05d}.gguf") for i in range(1, n + 1)]
-
-
-def _binary_info(binary: str) -> dict:
-    info = {"binary": binary}
-    try:
-        r = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=30)
-        info["version"] = (r.stdout + r.stderr).strip().splitlines()[-2:]
-    except OSError as e:
-        info["version_error"] = str(e)
-    src = Path(binary).resolve()
-    for parent in src.parents:
-        if (parent / ".git").exists():
-            r = subprocess.run(["git", "-C", str(parent), "rev-parse", "HEAD"], capture_output=True, text=True)
-            d = subprocess.run(["git", "-C", str(parent), "status", "--porcelain", "--untracked-files=no"],
-                               capture_output=True, text=True)
-            info.update(source=str(parent), commit=r.stdout.strip(), dirty=bool(d.stdout.strip()))
-            break
-    return info
-
-
-def identity_files(ep: dict) -> list[str]:
-    """The files whose hashes are part of a config's identity (resolve: spec["files"]), for an expanded endpoint:
-    a llama-server's model (every shard of a split GGUF) and the .gguf files in its args (--mmproj, a draft model);
-    a command endpoint's hash_files."""
-    if ep.get("type") == "llama-server":
-        return [str(f) for f in _split_siblings(Path(ep["model"]))] + [str(a) for a in ep.get("args", [])
-                                                                       if str(a).endswith(".gguf")]
-    if ep.get("type") == "command":
-        return sorted({str(f) for pat in ep.get("hash_files", []) for f in Path("/").glob(str(pat).lstrip("/"))})
-    return []
+def identity_paths(cfg: dict) -> list[str]:
+    """The files on this machine a config's identity depends on, for an expanded yaml: the ones whose content is
+    hashed, and the engine's program."""
+    eng = engines.of(cfg)
+    return [p for _, p in eng.files(cfg)] + eng.program(cfg)
 
 
 def resolve(con, cfg: dict, store=True) -> dict:
-    """Expand paths and add everything that identifies the config: file hashes, server build, argv. store=False:
-    file hashes computed now are not cached (a read-only connection)."""
+    """The exact setup a config yaml stands for on this machine: {name, engine, what identifies it ..., launch}; see
+    the module docstring. store=False: file hashes computed now are not cached (a read-only connection)."""
     cfg = expand(cfg)
-    site = site_config.get()
-    ep = cfg["endpoint"]
-    spec = {"name": cfg["name"], "endpoint": ep, "sampling": cfg.get("sampling", {}),
-            "request_extra": cfg.get("request_extra", {})}
+    eng = engines.of(cfg)
+    files = sorted(({"role": role, **file_sha256(con, path, store)} for role, path in eng.files(cfg)),
+                   key=lambda f: (f["role"], f["sha256"]))
+    spec = {"name": cfg["name"], "engine": eng.name, **eng.own(cfg)}
+    parts = {"build": eng.build(cfg), "settings": eng.settings(cfg), "env": eng.env(cfg),
+             "files": [{k: f[k] for k in ("role", "size", "sha256")} for f in files]}
+    spec.update({k: v for k, v in parts.items() if v})
+    spec.update(sampling=cfg.get("sampling", {}), request_extra=cfg.get("request_extra", {}))
     if "structured_output" in cfg:   # only when set, so configs without it keep their identity
         spec["structured_output"] = bool(cfg["structured_output"])
-    if ep["type"] == "llama-server":
-        model = Path(ep["model"])
-        spec["files"] = [file_sha256(con, f, store) for f in identity_files(ep)]
-        spec["server"] = _binary_info(ep["binary"])
-        spec["argv"] = [ep["binary"], "-m", str(model), *map(str, ep.get("args", [])),
-                        "--host", site.server_host, "--port", str(ep.get("port", site.server_port))]
-    elif ep["type"] == "command":
-        # Any OpenAI-compatible server that evalkit starts itself (e.g. a transformers wrapper).
-        spec["files"] = [file_sha256(con, f, store) for f in identity_files(ep)]
-        spec["argv"] = [*map(str, ep["command"]), "--host", site.server_host,
-                        "--port", str(ep.get("port", site.server_port))]
+    spec["launch"] = {}
+    if eng.managed:
+        site = site_config.get()
+        host, port = site.server_host, cfg.get("port", site.server_port)
+        spec["launch"] = {"argv": eng.argv(cfg, host, port), "env": eng.env(cfg), "host": host, "port": port,
+                          "files": files, **({"load_timeout": cfg["load_timeout"]} if "load_timeout" in cfg else {})}
     return spec
 
 

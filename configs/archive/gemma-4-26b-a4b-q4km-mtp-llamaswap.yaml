@@ -1,4 +1,5 @@
 description: Gemma 4 26B-A4B via llama-swap (see ~/llm/config.yaml)
+archived: "replaced by gemma-4-26b-a4b-q4km-mtp, 2026-12-18: evalkit starts the same setup itself, so its flags, files and build are recorded. Behind llama-swap they were not, so these answers could not be carried over"
 # descriptive only, not part of the config's identity. The llama-swap entry gemma-4-26b is unchanged since
 # 2026-11-06 (backups in ~/llm/config.yaml.bak-*); the request sends no sampling, so the server's cmd-line values
 # apply (other samplers: llama.cpp defaults, e.g. min_p 0.05 per /props). engine_build comes from the answers.
@@ -10,5 +11,7 @@ info:
 # sent); only the llama.cpp build differs: ~/src/llama-serve was at tag v0.9.0 then (reflog 2026-11-06, moved to
 # b13171 on 2026-12-13; old binary kept as ~/src/llama-server-v0.9.0.bak)
 imported: {engine_build: "v0.9.0 (cd959bae9)"}
-endpoint: {type: openai, url: "http://127.0.0.1:8080/v1", model: gemma-4-26b}
+engine: external
+url: http://127.0.0.1:8080/v1
+served_model: gemma-4-26b
 service: llama-swap.service   # started by evalkit when it is down; not part of the config's identity

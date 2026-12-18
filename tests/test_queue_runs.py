@@ -54,7 +54,7 @@ def run_root(queue_worker, monkeypatch, tmp_path):
     yield queue_worker
     runner.stop_kept(d / "data")
     for f in (d / "configs").glob("stub-*.yaml"):      # servers of a test that failed half-way
-        port = (yaml.safe_load(f.read_text())["endpoint"].get("port"))
+        port = (yaml.safe_load(f.read_text()).get("port"))
         if port:
             subprocess.run(["pkill", "-f", f"fake_server.py --host 127.0.0.1 --port {port}"])
 
@@ -62,15 +62,15 @@ def run_root(queue_worker, monkeypatch, tmp_path):
 def managed_config(root, name, port, temperature=0.1):
     """A config whose model server evalkit starts itself: the stub server on `port`."""
     write_yaml(root / "configs" / f"{name}.yaml", {
-        "description": "test", "endpoint": {"type": "command", "command": [sys.executable, str(REPO / "tests" / "fake_server.py")],
-                                            "port": port, "load_timeout": 60},
+        "description": "test", "engine": "command", "command": [sys.executable, str(REPO / "tests" / "fake_server.py")],
+        "port": port, "load_timeout": 60,
         "sampling": {"temperature": temperature}})
 
 
 def stub_openai_config(root, server):
     write_yaml(root / "configs" / f"{STUB}.yaml", {
         "description": "test", "info": {"model": "stub", "engine": "stub"},
-        "endpoint": {"type": "openai", "url": f"http://127.0.0.1:{server.server_port}/v1", "model": "fake"}})
+        "engine": "external", "url": f"http://127.0.0.1:{server.server_port}/v1", "served_model": "fake"})
 
 
 def answers(root, table_filter="status='ok'"):
