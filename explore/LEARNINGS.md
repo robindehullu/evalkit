@@ -88,6 +88,27 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
 
 ### Strata (v0.2.34, engine 0.1.84; read from the source, and one start by hand on 2026-12-18)
 
+**Study `qwen4-35b-a3b-strata` (2026-12-18, run 6, two rounds, cold starts, 110,592 context), against the
+llama.cpp configs in the same session.** Speed and memory only: quality is for the suites.
+
+| group | 4k answer tok/s | first answer | prompt tok/s at 6k / 96k | RAM held | VRAM |
+|---|---|---|---|---|---|
+| Strata IQ4_XS, MTP drafter (3) | 254.9 | 232.2 | 4,784 / 5,047 | 33.3 GiB | 22.6 GB |
+| Strata IQ4_XS, lookup drafting (2) | 186.3 | 185.1 | 4,952 / 5,111 | 33.2 GiB | 21.4 GB |
+| llama.cpp IQ4_XS (n-gram table in RAM, MTP 2) | 174.2 | 128.9 | 3,835 / 3,525 | 15.0 GiB | 23.0 GB |
+| Strata Q4_K_XL, MTP drafter (3) | 195.0 | 140.4 | 3,685 / 4,846 | 36.9 GiB | 23.6 GB |
+| llama.cpp Q4_K_XL (table in RAM, 4 GiB expert cache) | 121.6 | 59.8 | 1,435 / 1,304 | 29.8 GiB | 23.3 GB |
+
+- **Strata is faster on both quants:** +46% decode on IQ4_XS, +60% on Q4_K_XL, and prompts 1.2-1.4x (IQ4_XS) and
+  2.6-3.7x (Q4_K_XL) as fast, holding up to a 98k-token prompt. Its MTP drafter is worth +37% over lookup
+  drafting alone; lookup alone is still a little faster than llama.cpp with its MTP drafter.
+- **It costs RAM:** Strata holds 33-37 GiB (about 21-25 GiB of it its own, the rest mapped model files), where
+  llama.cpp IQ4_XS holds 15 GiB. Loads were 14-20 s from a cold page cache, not the 80 s of the first hand start.
+- **Strata Q4_K_XL's greedy answers changed between rounds** (the report's note): without `--deterministic` a
+  greedy reply is not repeatable on it, so answer differences say nothing about a setting there.
+- **Not compared:** KL (Strata gives no next-token distributions) and quality. Run the hard-coding suites on both
+  before a Strata config becomes a top config.
+
 One start of Qwen4 UD-IQ4_XS at 8K context, without the MTP drafter, outside evalkit. No study has run yet.
 - **Start:** ready after about 80 s. The log names two long parts: reading the experts into RAM (16.25 GiB at
   0.35 GiB/s, done 57 s in) and warming the GEMM libraries (47 s). All 10,240 experts fit the GPU cache (16.25 GiB), and the card held
