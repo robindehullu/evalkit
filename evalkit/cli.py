@@ -5,6 +5,7 @@ no command migrates or syncs as a side effect (`evalkit migrate`, `evalkit sync`
 import argparse
 import contextlib
 import getpass
+import json
 import os
 import sys
 from pathlib import Path
@@ -40,6 +41,18 @@ def all_samples(con):
     return views.valid_answers(con)
 
 
+def _worker_line(rq, q):
+    """`evalkit queue list`'s first line: the worker, from runqueue.read()."""
+    hold = " (on hold)" if q["paused"] else ""
+    if rq.worker_alive(q):
+        return f"worker: running, {q['worker'].get('status', '')}{hold}"
+    if q["worker_needed"]:
+        return f"worker: not running, though there is work for one: start it with `evalkit queue start`{hold}"
+    if q["paused"]:
+        return "worker: none; the queue is on hold: nothing starts until `evalkit queue release`"
+    return "worker: none; one starts by itself when a run is queued"
+
+
 def queue_command(a):
     """`evalkit queue ACTION`: the run queue (evalkit/runqueue.py)."""
     from . import runqueue as rq
@@ -51,10 +64,13 @@ def queue_command(a):
             print(rq.add(a.suite, a.config, a.reps, a.notes, a.front))
         else:
             sys.exit("evalkit queue add: needs -s SUITE and -c CONFIG, or -e STUDY")
+        if rq.on_hold():
+            print("the queue is on hold: nothing starts until `evalkit queue release`")
+    elif act == "list" and a.json:
+        print(json.dumps(rq.status()))
     elif act == "list":
         q = rq.read()
-        print(f"worker: {'running, ' + q['worker'].get('status', '') if rq.worker_alive(q) else 'not running'}"
-              f"{' (on hold)' if q['paused'] else ''}")
+        print(_worker_line(rq, q))
         g = rq.holder("gpu")
         if g:
             print(f"GPU: {rq.describe(g)}")
@@ -62,7 +78,10 @@ def queue_command(a):
             what = f"study {x['study']}" if x.get("kind") == "explore" else f"{x['suite']:<26} {x['config']}"
             print(f"#{x['id']:<4} {x['state']:<11} {what}")
     elif act == "work":
-        rq.work()
+        if rq.work() == rq.RESTART:   # the code changed: go on as the new code
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os.execv(str(rq.EVALKIT), [str(rq.EVALKIT), "queue", "work"])
     elif act == "start":
         print(rq.start_worker())
     elif act in ("hold", "release"):
@@ -164,9 +183,13 @@ def main(argv=None):
     qa.add_argument("-s", "--suite"); qa.add_argument("-c", "--config")
     qa.add_argument("-e", "--explore", help="queue a study (explore/<name>.yaml) instead of a suite")
     qa.add_argument("--reps", type=int); qa.add_argument("--notes"); qa.add_argument("--front", action="store_true")
-    qs.add_parser("list", help="the items, the worker and who holds the GPU")
-    qs.add_parser("work", help="be the worker: run the waiting items one at a time")
-    qs.add_parser("start", help="start the worker in tmux session evalkit-queue")
+    ql = qs.add_parser("list", help="the items, the worker and who holds the GPU")
+    ql.add_argument("--json", action="store_true",
+                    help="print it as one JSON object, for programs (runqueue.status: items, paused = on hold,"
+                         " worker, worker_needed, gpu); reads only")
+    qs.add_parser("work", help="be the worker: run the waiting items one at a time, stop when none is left")
+    qs.add_parser("start", help="start a worker if there is work and none runs (the queue starts its own; this is"
+                  " for after a reboot or a crash)")
     qs.add_parser("hold", help="the running item stops at its next boundary; nothing new starts")
     qs.add_parser("stop", help="hold, and pause the running item now (its answers are kept)")
     qs.add_parser("release", help="end the hold")

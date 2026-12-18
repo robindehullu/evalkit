@@ -90,6 +90,27 @@ def queue_root(tmp_path, monkeypatch):
     return runqueue
 
 
+@pytest.fixture(autouse=True)
+def no_worker_processes(monkeypatch):
+    """No test starts a real queue worker: the queue's own starts (add, resume, release ...) go to a Spawned."""
+    from evalkit import runqueue
+    monkeypatch.setattr(runqueue, "_spawn", Spawned(runqueue._spawn))
+
+
+class Spawned:
+    """runqueue._spawn in tests: counts the workers the queue starts by itself (add, resume, release ...) and starts
+    none, until a test's worker runs (Worker.start): from then on `then` starts each as a thread, as the real one
+    would. `real` is the real _spawn."""
+
+    def __init__(self, real):
+        self.real, self.calls, self.then = real, 0, None
+
+    def __call__(self):
+        self.calls += 1
+        if self.then:
+            self.then()
+
+
 def queue_db(rq):
     """A plain connection to the queue's database, for what only the worker or another process writes."""
     con = sqlite3.connect(rq.db_file(), isolation_level=None)
@@ -122,24 +143,43 @@ def drop_lease(rq, resource="gpu"):
 
 
 class Worker:
-    """The queue worker (`runqueue.work`) running in a thread of the test, on the throwaway queue of `queue_root`."""
+    """The queue worker (`runqueue.work`) running in threads of the test, on the throwaway queue of `queue_root`. Once
+    started, the workers the queue starts by itself (runqueue._spawn) are threads too. Each thread's return value is
+    in `results`; `code` stands in for the checkout's code state (runqueue._code)."""
 
     def __init__(self, rq):
-        self.rq, self.stopping, self.thread = rq, threading.Event(), None
+        self.rq, self.stopping, self.threads, self.results = rq, threading.Event(), [], []
+        self.code = lambda: "the code"
+
+    @property
+    def thread(self):
+        return self.threads[-1] if self.threads else None
 
     def start(self, poll=0.05):
-        self.thread = threading.Thread(target=self.rq.work, kwargs={"poll": poll, "stop_when": self.stopping},
-                                       daemon=True)
-        self.thread.start()
+        self.rq._spawn.then = lambda: self._thread(poll)
+        return self._thread(poll)
+
+    def _thread(self, poll):
+        def run():
+            self.results.append(self.rq.work(poll=poll, stop_when=self.stopping, code=lambda: self.code()))
+        t = threading.Thread(target=run, daemon=True)
+        self.threads.append(t)
+        t.start()
         return self
+
+    def gone(self, limit=10):
+        """Wait until every worker thread has ended."""
+        for t in list(self.threads):
+            t.join(timeout=limit)
+            assert not t.is_alive(), "a worker is still running"
 
     def stop(self):
         self.stopping.set()
         for x in self.rq.read()["items"]:           # a run that is still going would outlive the test
             if x["state"] == "running" and self.rq.alive(x.get("pid")):
                 os.killpg(x["pid"], signal.SIGKILL)
-        if self.thread:
-            self.thread.join(timeout=15)
+        for t in list(self.threads):
+            t.join(timeout=15)
 
     def item(self, iid):
         return next(x for x in self.rq.read()["items"] if x["id"] == iid)

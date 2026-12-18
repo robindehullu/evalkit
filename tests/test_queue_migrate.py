@@ -139,7 +139,7 @@ def test_step_9_without_a_queue_file_makes_an_empty_queue(tmp_path, monkeypatch)
     assert migrations.migrate(con, log=lambda *a: None) == [
         (9, {"tables added": 4, "columns added": 2}), (10, {"tables added": 1, "columns added": 1})]
     q = runqueue.read(path)
-    assert q == {"items": [], "paused": False, "worker": {}, "next_id": 1}
+    assert q == {"items": [], "paused": False, "worker": {}, "worker_needed": False, "next_id": 1}
 
 
 def test_runs_and_study_runs_get_a_queue_item_column(old):

@@ -276,7 +276,7 @@ wave write the same files. A wave starts from the previous wave's integration br
 | 2b | 4.3 configs, suites, provenance (Opus) · 4.3 graders, judges, `grade_override` (Opus) · dashboard rules into `evalkit/views.py` (Sonnet) | **done**, deployed to `master` 2026-12-16 |
 | 3 | 4.7 paths and hardware, #15 tools (Sonnet) · `golden` → `expected`/`reference` through the graders, all 57 task versions unchanged (Opus) | **done**, deployed to `master` 2026-12-16 |
 | 3b | the variant-name pair onto one owner · Usage shows one judge line (Sonnet planned, ran on Opus) | **done**, deployed to `master` 2026-12-16 |
-| 4 | 4.5 the queue owns the GPU: 4a the queue and the lease in SQLite (Opus), then 4b the dashboard reads them (Sonnet) | **planned** (§8) |
+| 4 | 4.5 the queue owns the GPU: 4a the queue and the lease in SQLite (Opus), then 4b the dashboard reads them (Sonnet) | **4a, 4b and the pause fix in `wave4-integration`** (`92ab976`); ready to deploy (§8) |
 
 ## 7. What not to change
 
@@ -705,6 +705,179 @@ or the orchestrator's view: they review the code, not its claims.
 
 Findings go back to the 4a session, which fixes them on its branch, and each fix starts with a test that fails.
 Every number that differs between old and new needs a decision or a bug fix behind it.
+
+**4a, first round.**
+- Branch `claude/musing-perlman-f569cc`, commits `11b8468` and `4d23dc7` on `e639cca`, not merged.
+- The session reports 801 fast tests, 6 slow tests and lint passing.
+- Outside its row it edited three test files, each approved before the edit: `test_lifecycle_migrate.py` (the
+  unfinished-run test now follows the lease rule), `test_dashboard_http.py` (the two `QFILE`/`LOCK` patches, with the
+  constants deleted from `runqueue.py`) and `test_answer_reference_migrate.py` (step 8's entry only).
+- Behaviour it changed and named:
+  - queue runs record `run.queue_item_id`, and their notes no longer start with "queue item N:" (old rows are not
+    backfilled);
+  - on schema 9, a `running` row with no live lease no longer blocks `migrate`;
+  - removed and cleared items keep their row (`removed_at`);
+  - `busy_since` gives no countdown for a run that isn't live;
+  - an uncommitted `DELETE` in `explore` that held the write lock while a candidate's server started is fixed.
+- The live queue is on hold after the migration, because the file says `paused: true`, so nothing runs until
+  `evalkit queue release`.
+
+**Review of 4a, first round (2026-12-17).** Reviewer A and Reviewer B, plus the orchestrator's diff read. The first
+Reviewer B was stopped by accident early on and was started again with the same brief.
+
+- **Reviewer A, migration and data ✔.**
+  - Step 9 on a copy: all 9 items with every field (study items drop `suite`/`config` by decision 1), in order;
+    the hold is kept; the next item is #64.
+  - A second migrate leaves the file hash unchanged. SIGKILL inside the step leaves schema 8 intact, and a rerun
+    finishes.
+  - Refusals: a live running item and a fresh heartbeat refuse; a `running` run row blocks unless
+    `EVALKIT_MIGRATE_IGNORE_RUNS` names its id.
+  - Old against new: all 26 earlier tables have equal row counts. 44 of 45 views are identical row for row;
+    `fact_run` differs only by `live`, 0 on all 163 runs. All 23 reports, 12 dry runs and 345 estimates are
+    byte-identical.
+  - `queue_api.queue()` and 30 POST actions give identical results on old and new code.
+  - Old code refuses schema 9 for `run`, `sync`, `grade` and `migrate`. An old worker, once its hold is released,
+    fails its item (the child refuses the schema).
+- **Reviewer B, runtime.** Stub servers in throwaway roots; strace showed no connection to 8080, 5910, 5999 or 8002
+  and no open under the live `data/`.
+  - ✔ End to end in 7 s: the second item adopts the kept server ("no reload"); an idle worker stops it in 0.2 s.
+  - ✔ Hold, stop, release, cancel and retry. Hold stops a collection between suites in 2 s, and a real study on a
+    stub `llama-server` between candidates (rc 75), and both continue after release. Stop pauses in 0.2 s, and
+    resume reuses its answers: each task asked once.
+  - ✔ Lease races 50/50 with one winner. A direct run refuses with the holder named, and the worker waits for a
+    direct run.
+  - Fast suite 801 passed. Slow suite 5 of 6; the hold test failed (finding 1).
+
+Findings, sent to the 4a session to fix on its branch, each with a check that fails first:
+
+| # | Severity | Finding | Found by |
+|---|---|---|---|
+| 1 | loses answers | `structured.insert_replacing` reads in a SAVEPOINT before it writes, so under WAL its write returns `database is locked` at once instead of waiting. Any queue write during a run (hold, add, pause, a dashboard POST) can crash the run: 2 of 3 items under dashboard-like writes every 2 s, and the slow hold test. Old code, exposed now that the queue writes to the same database. Fix: take the write lock first; check the other read-then-write transactions on the run path. Editing `structured.py` for this was approved. | B |
+| 2 | two models at once | A run that lost its lease keeps running: nothing reads `Lease.lost`. A run stopped for 27 s lost the GPU to a second run, and after it continued both answered for 10 s. It must stop at its next boundary, as interrupted. | orchestrator, B confirmed |
+| 3 | two models at once | The lease can lapse while its holder is alive: the busy timeout (60 s) exceeds `LEASE_S` (30 s). The worker ignores `renew()`'s result, and an `OperationalError` in it ends the worker and orphans its child. A 40 s write lock from another connection let the lease lapse and a second taker win. Renewals retry on busy (caught by error code, not all `OperationalError`) and never block past expiry. | orchestrator, B confirmed |
+| 4 | two models at once | Killing an item's child leaves its model server running, because a server in use has no row. The next item loads a second server, a later one fails with `PortBusy`, and the idle worker never stops it. Existed before; fixed now that the table is there. | B |
+| 5 | wrong state | A SIGKILLed child leaves its item `failed` (rc -9), which can't be resumed; the spec says interrupted. | B |
+| 6 | wrong state | An orphaned child that finishes (rc 0) after its worker died is marked interrupted by `_reap`; only `run.status` still shows done. | orchestrator, B confirmed |
+| 7 | wrong behaviour | After a worker crash `evalkit queue work` exits for up to 30 s ("another worker is running"), and a fresh power-loss state refuses for 25 s; it should wait. Under `queue start` the tmux session just ends. | B |
+| 8 | wrong behaviour | Step 9 doesn't check `data/kept-server.json`: a live kept server is left with no row and no lease, and nothing stops it. | A |
+| 9 | wrong behaviour | `python -m evalkit.runqueue …` exits 0 and does nothing; old habits and an old dashboard's Start fail without a word. | A |
+| 10 | read-only rule | `read()`, `holder()` and `queue list` open write connections. On a WAL left by a crashed writer, `queue list` checkpoints and changes the file's bytes. | A |
+| 11 | deploy | An old dashboard or CLI still running after `migrate` writes queue actions to `run-queue.json`, which nothing reads, and they are silently lost. Stop both before `migrate`. | A |
+| 12 | nit | A malformed `run-queue.json` crashes step 9 with a traceback (it rolls back correctly) instead of a named error. | A |
+| 13 | nit | The hold is read inline in `read()` and `_start_next` beside `on_hold()`. | B |
+
+**Decided during the review:**
+- A lease whose holder process no longer exists on this machine is free at once (`os.kill(pid, 0)` on the lease's
+  own pid); otherwise a new worker waits instead of exiting. The same rule applies to the `gpu` lease.
+- Every model server evalkit starts has a row while it runs, with its holder, not only when it is kept. Whoever
+  takes the GPU stops a server whose holder is gone. This changes `kept_server` (decision 1).
+- A run, study or survey that loses the lease stops at its next answer or candidate boundary, marked interrupted,
+  so its item can be resumed.
+
+**Accepted as they are:**
+- Step 9 converts a running item whose process is dead (interrupted, or paused if a pause was asked) instead of
+  refusing; the docs say so.
+- Old runs keep `queue_item_id` NULL; the "queue item N" notes are not parsed.
+- `queue_control.changed_at` is the migration time.
+- Unknown keys in the queue file are dropped (none exist).
+
+**4a, second round.** Commit `ff8c12d` fixes the 13 findings, each with a check that fails first. Outside the row
+it changed only `structured.py` (`insert_replacing`, approved). Two things changed from the plan: `LEASE_S` is 60 s
+(renewed every 5 s, a 2 s busy wait per try), and `kept_server` became `model_server`, one row per server evalkit
+starts.
+
+**Re-check of the fixes (2026-12-17).** A background Opus reviewer ran Reviewer B's scripts again, plus new ones,
+in throwaway roots. The orchestrator read the diff.
+- ✔ Fast suite 833 passed, slow suite 6 passed, lint ok, all from the worktree.
+- ✔ Findings 1–10 and 12 fixed, each shown by a run:
+  - `load.py` ran twice for 240 s each: 360 of 360 answers, no lock errors. The old `structured.py` fails
+    `test_queue_concurrency`.
+  - A stopped run that loses its lease exits as `interrupted` with a named `LeaseLost`, and the two runs are never
+    both alive.
+  - The lease held through a 40 s foreign write lock, on a direct run and on a queue item.
+  - A killed child's server is stopped by the next GPU taker, or by the idle worker within 2 s.
+  - A SIGKILLed child leaves its item `interrupted`; `live` drops to 0 in 0.6 s, and the next item starts.
+  - An orphan that finishes leaves its item `done`. A second worker waits.
+  - A live kept server and a malformed queue file make step 9 refuse with a named error.
+- Findings 11 and 13 were only read.
+- Lease races, 50 trials in each of 4 starting states: exactly one winner every time, or none while a live holder
+  has it.
+- The orchestrator's diff read: no `pgrep` or `except Exception` in `evalkit/`, one `HELD_RC`, nothing read from
+  `run-queue.json` outside step 9, no edits outside the row apart from the approved ones.
+
+Noticed, not blocking, not fixed:
+- A foreign write lock longer than 60 s crashes a run, and its lease lapses at the same moment. Nothing measured came
+  near that: `sync` held the lock for 0.03 s.
+- A run that lost its lease keeps its model server until it reaches its next boundary, so two servers can exist for
+  a moment (the decided rule).
+- `_finish` doesn't check that the item is still the one this worker started. Only read, and contrived: it needs a
+  worker stopped for more than 60 s while a second worker restarts its item.
+- A queue item can read `running` with no GPU lease for up to one worker poll.
+
+Merged into `wave4-integration` at `9d23203` (from `master` at `0f79ccd`). The code is identical to the reviewed
+branch.
+
+**4b (2026-12-17).** Branch `claude/wave4b-dashboard-lease-5d39d7`, commit `ad154f2` on `9d23203`, not merged. Ran
+on Sonnet. No edits outside its row.
+- `runs()` takes running or stalled from `fact_run.live`; `explorations()` lists `study_run WHERE live = 1`. The
+  `pgrep` and 4-hour rules and `machine.run_alive` / `explore_alive` are gone. `evalkit_processes` is now only a
+  display list.
+- `/api/queue` has a `gpu` key (from `runqueue.holder` and `describe`). The Runs tab shows it and no longer parses
+  `worker.status`.
+- New POST actions `hold`, `release` and `stop`. The Runs tab has **Hold queue**, **Release hold** and **Stop now**
+  (which asks for confirmation).
+- CLAUDE.md now says there are no known duplicates.
+- Behaviour it changed and named:
+  - `pause` and `resume` over POST need an `id`. Without one they used to mean hold and release; now they get 400.
+  - The running item's "Stop for good" button is `cancel-run`, so it doesn't clash with Stop now.
+- The orchestrator's checks:
+  - ✔ Fast suite 853 passed in the foreground. The session's 7 failures came from running pytest in the background,
+    where children ignore SIGINT.
+  - ✔ Lint passes.
+  - ✔ The diff is read, and no caller of the deleted functions is left.
+  - Not checked: `runs_tab.js` hasn't run in a browser (no browser connection, no node).
+
+Merged into `wave4-integration` at `cf7b603`. The tree is identical to `ad154f2`, which passed the fast suite.
+
+**Found after the merge: a pause can hang for 60 s under load (4a's code).**
+- Symptom: the slow test `test_a_paused_run_stops_its_server_instead_of_keeping_it` fails now and then. The item is
+  still `running` 60 s after `pause`.
+  - It failed in 1 of 3 full slow-suite runs on `wave4-integration` while the machine's load average was 8.
+  - It failed in 1 of 5 and 1 of 27 runs alone, with 8 and 16 busy CPU processes.
+  - It passes when the machine is idle. 4b changed no queue code, so this comes from 4a.
+- What the logs show:
+  - The child stores its first answer (the test sees it) but never prints `[1/30]`. It hangs between
+    `insert_replacing`'s commit and the progress line: the `SELECT` of the sample, then `graders.grade_sample`.
+  - Its own GPU lease renewal prints "the database is locked", and so does the worker's renewal. So a connection
+    holds the write lock, or waits on it, for about the 60 s busy timeout, and Ctrl-C from `pause` can't stop the
+    child in that time.
+- Ruled out by reading: `graders._insert` commits, so `grade_sample` leaves no write open.
+- The lock holder wasn't caught: the `/proc/locks` snapshots were cut off before the test database's lines.
+- On a real model this would stall the queue and could let a lease lapse.
+- Repro: run the test with `--basetemp`, under CPU load, in a loop (orchestrator scratchpad `pz/`). The child's log
+  is `data/logs/queue-item-1.log` under the basetemp.
+
+**Cause and fix (orchestrator, 2026-12-17), commit `09928ab` on the 4a branch.**
+- The cause is a self-deadlock in the child. The test pauses as soon as it sees the first answer, which is when the
+  run is grading it. Ctrl-C landed between `graders._insert`'s INSERT and its commit, so the run's connection kept a
+  write open. The run then left its `Server` block, before `_run_todo`'s `finally` commits. `Server.__exit__` wrote
+  `model_server` through a connection of its own, which waited for that open write until the busy timeout.
+- Before schema 9 the server's state was a file, so nothing waited.
+- `explore`'s two `Server` blocks had the same exposure (`Probe.store`).
+- Fix: `Server(..., con=)` takes the caller's connection, and an error exit rolls back its open write before the
+  server's row changes. The runner and both `explore` blocks pass it.
+- Outside the 4a row: `tests/test_lifecycle_sync.py`, whose fake `Server` now accepts keywords.
+- Checks:
+  - ✔ A new test in `test_queue_servers.py` (a grade left uncommitted, then `KeyboardInterrupt`) failed with
+    "database is locked" in `Server.__exit__`, and passes now.
+  - ✔ The slow pause test passes 40 of 40 runs under the load that failed it in 1 of 5 and 1 of 27 runs before.
+  - ✔ Merged into `wave4-integration` at `401488b`: fast suite 854 passed, slow suite 6 passed, lint ok.
+- `test_whoever_takes_the_gpu_stops_a_server_whose_holder_is_gone` took 60 s. Its "orphan" was the test's own child,
+  which stayed a zombie after SIGTERM, so `_stop_pid` waited its full 60 s. In production the orphan's parent is gone,
+  so this was test-only. ✔ Commit `89ebbd2` reaps it from a thread: 0.55 s. Merged as `92ab976`, which is now the
+  head of `wave4-integration`.
+
+**Next: deploy** (queue idle, the user's go-ahead), as "To deploy" below says. The follow-up doc is not committed.
 
 **Brief 4b (Sonnet, base `wave4-integration` after 4a is reviewed).** Goal: the dashboard computes nothing about
 liveness. `runs()` and `explorations()` read `live` from the views, and the `pgrep` + 4-hour rules and

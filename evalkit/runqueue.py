@@ -5,12 +5,23 @@ Everything lives in the database (schema 9, SCHEMA.md "The queue and the GPU"): 
 `model_server` (evalkit/runner.py). The dashboard, the command line and the worker all change it, each in its own short
 write transaction. The commands (`evalkit queue ...`, evalkit/cli.py):
 
-  evalkit queue work                                  # the worker, usually in tmux session "evalkit-queue"
-  evalkit queue start                                 # start the worker there
+  evalkit queue start                                 # start a worker if one is needed (after a reboot)
+  evalkit queue work                                  # be the worker, in this terminal
   evalkit queue add -s core-skills -c flung-8b-bf16 [--front] [--reps N] [--notes ..]
   evalkit queue add -e qwen4-35b-a3b                  # a study (explore/<name>.yaml)
   evalkit queue list | remove ID | cancel ID | retry ID | pause ID | resume ID | move ID -1|+1 | regroup | clear
   evalkit queue hold | stop | release                 # the whole queue
+
+The worker runs only while there is work, and starts itself. Adding an item, resuming or retrying one and releasing
+the hold start a worker (start_worker) when the queue has something to run and no worker holds the `worker` lease: a
+process of its own (`evalkit queue work`, output in data/logs/queue-worker.log) that outlives the command or the
+dashboard that started it. It stops when nothing is left to start: no item waits, or the queue is on hold. It decides
+that in the same write transaction as it lets the lease go (Lease.release_if), so an item added meanwhile is either
+seen by it or finds no worker and starts one. Before it stops it stops a kept model server, if the GPU is free.
+Between items it compares the checkout's code with the code it started on: when it changed (a merge), it stops and
+`evalkit queue work` runs itself again on the new code. A worker is needed but not running (read()'s
+`worker_needed`) only after a reboot or a crash: items wait, or an item was left running that nobody holds the GPU for;
+`evalkit queue start` starts one.
 
 The GPU lease. A process that runs models (`evalkit run`, `evalkit explore`, the survey) holds the `gpu` lease and
 renews it every RENEW_S seconds. A lease whose holder process is gone is free at once; one whose holder is alive but
@@ -67,7 +78,7 @@ from . import db, paths
 ROOT = paths.root()   # the data and repo files; the code and its .venv are paths.CHECKOUT
 LOGDIR = ROOT / "data" / "logs"
 EVALKIT = paths.CHECKOUT / ".venv" / "bin" / "evalkit"
-TMUX = "evalkit-queue"
+RESTART = "restart"   # work() returns it when the code changed: `evalkit queue work` runs itself again
 HELD_RC = 75   # `evalkit run` / `evalkit explore` stopped at a boundary because the queue was put on hold
 FINISHED = ("done", "failed", "cancelled", "interrupted")  # "paused" is not finished: it can be resumed
 ITEM_ENV = "EVALKIT_QUEUE_ITEM"   # set by the worker for the process of the item it starts: the item's id
@@ -306,6 +317,25 @@ class Lease:
             con.execute(f"DELETE FROM lease WHERE {w}", args)
         self.acquired = None
 
+    def release_if(self, cond) -> bool:
+        """Let the resource go if cond(con) holds, decided in the same write transaction as the release, so nothing
+        another process writes falls between the two. When it does not hold, keep the lease and its renewals and
+        return False."""
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=BUSY_S + 5)
+        w, args = self._where()
+        with _tx(self.path) as con:
+            let_go = cond(con)
+            if let_go:
+                con.execute(f"DELETE FROM lease WHERE {w}", args)
+        if let_go:
+            self.acquired = None
+            return True
+        self._stop = threading.Event()
+        self.keep_renewed()
+        return False
+
     def keep_renewed(self, quiet=False):
         """Renew the lease every RENEW_S seconds from a thread of this process until release(). While the database is
         locked, each try waits BUSY_S and the next follows at once, so a renewal goes through as soon as the lock is
@@ -387,6 +417,37 @@ def on_hold(path=None) -> bool:
     con = connect(path, readonly=True)
     try:
         return _on_hold(con)
+    finally:
+        con.close()
+
+
+def _startable(con) -> bool:
+    """The queue would start an item now if the GPU were free: it is not on hold and an item waits."""
+    return not _on_hold(con) and con.execute(
+        "SELECT 1 FROM queue_item WHERE state = 'waiting' AND removed_at IS NULL LIMIT 1").fetchone() is not None
+
+
+def _orphans(con, mine=None) -> list:
+    """Items left running that nobody holds the GPU for: their process ended while no worker watched it (a crash, a
+    reboot, a worker that died). Only a worker records how they ended (_reap)."""
+    out = []
+    for x in con.execute("SELECT * FROM queue_item WHERE state = 'running' AND id IS NOT ?", (mine,)).fetchall():
+        r = con.execute("SELECT * FROM lease WHERE resource = 'gpu' AND queue_item_id = ?", (x["id"],)).fetchone()
+        if not (r and held(r)):
+            out.append(x)
+    return out
+
+
+def _needs_work(con) -> bool:
+    """There is work for a worker: an item to start, or one to reap."""
+    return _startable(con) or bool(_orphans(con))
+
+
+def needs_work(path=None) -> bool:
+    """_needs_work, on a connection of its own. Reads only."""
+    con = connect(path, readonly=True)
+    try:
+        return _needs_work(con)
     finally:
         con.close()
 
@@ -498,17 +559,36 @@ def _worker(con, hold):
     return {"pid": w["holder_pid"], "seen": w["renewed_at"], "expires": w["expires_at"], "status": status}
 
 
+def _read(con, gpu=False):
+    con.execute("BEGIN")   # one snapshot
+    hold = _on_hold(con)
+    seq = con.execute("SELECT seq FROM sqlite_sequence WHERE name = 'queue_item'").fetchone()
+    w = _worker(con, hold)
+    q = {"items": [shape(r) for r in _line(con)], "paused": hold, "worker": w,
+         "worker_needed": not w and _needs_work(con), "next_id": (seq[0] if seq else 0) + 1}
+    if gpu:
+        q["gpu"] = holder("gpu", con=con)
+    con.execute("COMMIT")
+    return q
+
+
 def read(path=None):
-    """The queue: {items, paused (on hold), worker {pid, seen, expires, status} or {}, next_id}."""
+    """The queue: {items, paused (on hold), worker {pid, seen, expires, status} or {}, worker_needed, next_id}.
+    worker_needed: no worker runs though there is work for one (after a reboot or a crash; `evalkit queue start`)."""
     con = connect(path, readonly=True)
     try:
-        con.execute("BEGIN")   # one snapshot
-        hold = _on_hold(con)
-        seq = con.execute("SELECT seq FROM sqlite_sequence WHERE name = 'queue_item'").fetchone()
-        q = {"items": [shape(r) for r in _line(con)], "paused": hold, "worker": _worker(con, hold),
-             "next_id": (seq[0] if seq else 0) + 1}
-        con.execute("COMMIT")
-        return q
+        return _read(con)
+    finally:
+        con.close()
+
+
+def status(path=None):
+    """read(), plus `gpu`: the GPU lease's row (holder()) or None when the GPU is free, in the same snapshot. This is
+    what `evalkit queue list --json` prints for programs outside evalkit (desk, gamekit's gaming hold): the hold is
+    `paused`, the running items are those with state "running". Reads only."""
+    con = connect(path, readonly=True)
+    try:
+        return _read(con, gpu=True)
     finally:
         con.close()
 
@@ -574,7 +654,9 @@ def add_explore(study, notes=None, front=False):
     cfgs = _configs()
     with _tx() as con:
         items = _line(con)
-        return _insert(con, it, _first_waiting(items) if front else _grouped_pos(items, it, cfgs))
+        x = _insert(con, it, _first_waiting(items) if front else _grouped_pos(items, it, cfgs))
+    start_worker()
+    return x
 
 
 def add(suite, config, reps=None, notes=None, front=False, estimate=None):
@@ -592,7 +674,9 @@ def add(suite, config, reps=None, notes=None, front=False, estimate=None):
     cfgs = _configs()
     with _tx() as con:
         items = _line(con)
-        return _insert(con, it, _first_waiting(items) if front else _grouped_pos(items, it, cfgs))
+        x = _insert(con, it, _first_waiting(items) if front else _grouped_pos(items, it, cfgs))
+    start_worker()
+    return x
 
 
 def _find(q, iid):
@@ -661,7 +745,9 @@ def resume(iid, estimate=None):
         con.execute("UPDATE queue_item SET state = 'waiting', resumed_at = ?, finished_at = NULL, rc = NULL,"
                     " stop_asked = NULL, estimate = COALESCE(?, estimate) WHERE id = ?",
                     (time.time(), json.dumps(estimate) if estimate else None, x["id"]))
-        return shape(_row(con, x["id"]))
+        x = shape(_row(con, x["id"]))
+    start_worker()
+    return x
 
 
 def cancel(iid):
@@ -700,8 +786,10 @@ def hold():
 
 
 def release():
+    """End the hold; a worker starts if something waits."""
     with _tx() as con:
         con.execute("UPDATE queue_control SET on_hold = 0, changed_at = ? WHERE id = 1", (time.time(),))
+    start_worker()
 
 
 def stop():
@@ -728,13 +816,33 @@ def worker_alive(q):
     return (q.get("worker") or {}).get("expires", 0) > time.time()
 
 
-def start_worker():
-    """Start the worker in tmux session evalkit-queue (it outlives the dashboard)."""
-    if worker_alive(read()):
-        return "already running"
-    subprocess.run(["tmux", "new-session", "-d", "-s", TMUX, "-c", str(paths.CHECKOUT), "-e", f"EVALKIT_ROOT={ROOT}",
-                    f"{EVALKIT} queue work"], check=True)
+def start_worker() -> str:
+    """Start a worker when there is work for one and none runs: "started", "already running", "on hold" or "nothing
+    to run". The queue's own actions call it (add, resume, retry, release); `evalkit queue start` and the dashboard's
+    button too, after a reboot or a crash."""
+    con = connect(readonly=True)
+    try:
+        if holder("worker", con=con):
+            return "already running"
+        if not _needs_work(con):
+            return "on hold" if _on_hold(con) else "nothing to run"
+    finally:
+        con.close()
+    _spawn()
     return "started"
+
+
+def _spawn() -> int:
+    """Start `evalkit queue work` in a session of its own, so it outlives whoever started it (a command, the
+    dashboard), its output appended to data/logs/queue-worker.log. A thread waits for it: a starter that lives on (the
+    dashboard) keeps no zombie, which would count as alive and hold the worker lease. Returns its pid."""
+    LOGDIR.mkdir(parents=True, exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if k != ITEM_ENV}
+    with open(LOGDIR / "queue-worker.log", "a") as log:
+        p = subprocess.Popen([str(EVALKIT), "queue", "work"], cwd=paths.CHECKOUT, stdout=log, stderr=subprocess.STDOUT,
+                             stdin=subprocess.DEVNULL, start_new_session=True, env={**env, "EVALKIT_ROOT": str(ROOT)})
+    threading.Thread(target=p.wait, daemon=True, name="queue-worker-wait").start()
+    return p.pid
 
 
 # ---------- the worker ----------
@@ -778,12 +886,9 @@ def _end(x, rc) -> tuple[str, dict]:
 
 
 def _reap(con, mine=None):
-    """Items left running that nobody holds the GPU for: their process ended while no worker watched it (a crash, a
-    reboot, a worker that died). Each gets the end its process recorded, or interrupted."""
-    for x in con.execute("SELECT * FROM queue_item WHERE state = 'running' AND id IS NOT ?", (mine,)).fetchall():
-        r = con.execute("SELECT * FROM lease WHERE resource = 'gpu' AND queue_item_id = ?", (x["id"],)).fetchone()
-        if r and held(r):
-            continue
+    """Each item left running that nobody holds the GPU for (_orphans) gets the end its process recorded, or
+    interrupted."""
+    for x in _orphans(con, mine):
         state, extra = _end(x, None)
         sets = {"state": state, "pid": None, **extra}
         con.execute(f"UPDATE queue_item SET {', '.join(f'{k} = ?' for k in sets)} WHERE id = ?",
@@ -847,28 +952,41 @@ def _finish(iid, rc):
     print(f"{time.strftime('%T')} {state} #{iid} rc={rc}", flush=True)
 
 
-def work(poll=3, stop_when=None):
-    """The worker: start the waiting items one at a time. While another worker holds the worker lease it waits; one
-    whose process is gone frees it at once. stop_when (a threading.Event) ends the loop between polls."""
+def _code():
+    """The checkout's code as the worker compares it between items: its commit and its uncommitted changes."""
+    from .code_state import code_state
+    st = code_state(paths.CHECKOUT)
+    return st["commit"], st["diff_sha"]
+
+
+def work(poll=3, stop_when=None, code=_code):
+    """The worker: start the waiting items one at a time, and stop when nothing is left to start (none waits, or the
+    queue is on hold). While another worker holds the worker lease it waits, as long as there is work; one whose
+    process is gone frees it at once. Returns RESTART when the code (code()) changed after an item, None otherwise.
+    stop_when (a threading.Event) ends the loop between polls."""
     me = os.getpid()
     done = stop_when.is_set if stop_when else (lambda: False)
     wl, told = Lease(db_file(), "worker", "worker"), None
     while not wl.take():
+        if done() or not needs_work():
+            return None
         h = holder("worker")
         if h and h["holder_pid"] != told:
             print(f"another worker is running ({describe(h)}): waiting until it stops", flush=True)
             told = h["holder_pid"]
-        if done():
-            return
         time.sleep(poll)
     wl.keep_renewed()
-    print(f"queue worker {me} on {db_file()}", flush=True)
+    started_on = code()
+    print(f"{time.strftime('%F %T')} queue worker {me} on {db_file()}", flush=True)
     try:
         while not done() and wl.ours():
             started = _start_next(me)
             if not started:
                 if holder("gpu") is None:
                     _stop_kept()   # nothing to start and nobody on the GPU: free it
+                if not needs_work() and wl.release_if(lambda con: not _needs_work(con)):
+                    print(f"{time.strftime('%T')} nothing left to start: the worker stops", flush=True)
+                    return None
                 time.sleep(poll)
                 continue
             x, p, lf, res = started
@@ -877,10 +995,14 @@ def work(poll=3, stop_when=None):
             res.release()   # the reservation, when the item's process never took it over
             lf.close()
             _finish(x["id"], p.returncode)
+            if code() != started_on:
+                print(f"{time.strftime('%T')} evalkit's code changed: the worker starts again on it", flush=True)
+                return RESTART
         if not done():
             print("another worker took the worker lease (this one was stopped too long): this one stops", flush=True)
     finally:
         wl.release()
+    return None
 
 
 if __name__ == "__main__":

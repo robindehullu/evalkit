@@ -79,21 +79,23 @@ function runBody(a) {
 }
 
 /** the worker, the hold and who holds the GPU (q.gpu, from the lease) with the two queue-wide actions: Hold queue (the
-    running item stops at its next clean boundary, nothing new starts) and Stop now (hold, and pause the running item) */
+    running item stops at its next clean boundary, nothing new starts) and Stop now (hold, and pause the running item).
+    The worker starts itself when a run is queued and stops when none is left, so no worker is the normal idle state;
+    q.worker_needed (runqueue.read) is the one case that asks for Start worker: work waits and no worker runs. */
 function status(q, run, wait) {
   const g = q.gpu, outside = g && g.queue_item_id == null;   // a lease held for no queue item: a run started by hand
-  const text = !q.worker_alive ? "Worker not running: queued runs will not start."
+  const text = q.worker_needed ? "Worker not running: the waiting runs will not start until it does."
     : q.paused ? "Queue on hold: nothing new starts. A running collection or study stops at its next clean boundary; a plain suite finishes."
     : outside ? "Waiting: a run started outside the queue is using the GPU."
-    : run ? "Working through the queue." : wait.length ? "Starting the next run…" : "Idle: add a run to start it.";
-  const state = !q.worker_alive ? "stopped" : q.paused ? "on hold" : "on";
+    : run ? "Working through the queue." : wait.length ? "Starting the next run…" : "Idle: adding a run starts the worker.";
+  const state = q.worker_needed ? "stopped" : q.paused ? "on hold" : q.worker_alive ? "on" : "idle";
   const stopping = run && (run.pause || run.cancel);
-  const btn = !q.worker_alive ? `<button class="btn primary" data-act="start">${icon("play")}Start worker</button>`
+  const btn = q.worker_needed ? `<button class="btn primary" data-act="start">${icon("play")}Start worker</button>`
     : q.paused ? `<button class="btn primary" data-act="release" title="End the hold: the queue starts its next item (an item the hold stopped continues from the answers it has).">${icon("play")}Release hold</button>`
     : `<button class="btn" data-act="hold" title="The running item stops at its next clean boundary (between the suites of a collection, between the candidates of a study; a plain suite finishes) and nothing new starts.">${icon("pause")}Hold queue</button>`;
   const stop = run ? `<button class="btn danger" data-act="stop-now" ${stopping ? "disabled" : ""} title="Hold the queue and pause the running item now. Its answers are kept; Resume continues where it stopped.">${icon("square")}Stop now</button>` : "";
   return `<div class="card" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
-    <span class="pill ${!q.worker_alive ? "failed" : q.paused ? "waiting" : "running"}">Worker ${state}</span><span>${text}</span>
+    <span class="pill ${q.worker_needed ? "failed" : q.paused || !q.worker_alive ? "waiting" : "running"}">Worker ${state}</span><span>${text}</span>
     <span class="muted" style="font-size:12px" title="${g ? esc(g.text) : ""}">GPU: ${g ? esc(g.text.slice(0, 110)) : "free"}</span>
     <span style="margin-left:auto" class="qacts">${btn}${stop}</span></div>`;
 }
@@ -114,7 +116,7 @@ function nowRunning(q, run, wait, lv) {
     return card(title, `<div class="t" style="font-weight:600;font-size:16px">${suiteHtml(ext.suite)} <span class="muted">·</span> ${cfgHtml(ext.config)}</div>
       <div class="tag" style="margin:4px 0 12px">run #${ext.run_id} · started outside the queue ${ago(ext.started_at)}</div>${runBody(ext)}`);
   }
-  return card(title, `<div class="empty">${!wait.length ? "Nothing is running from the queue." : !q.worker_alive ? "Start the worker to run the queue." : "The next run starts as soon as the GPU is free."}</div>`);
+  return card(title, `<div class="empty">${!wait.length ? "Nothing is running from the queue." : q.worker_needed ? "Start the worker to run the queue." : "The next run starts as soon as the GPU is free."}</div>`);
 }
 
 const detail = x => {

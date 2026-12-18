@@ -253,6 +253,14 @@ definitions; the reasons:
 - The queue's two queue-wide actions are named for what they do: `hold` lets the running item reach its next clean
   boundary (between the suites of a collection, between the candidates of a study) and starts nothing new; `stop`
   holds and pauses the running item now. Both keep every answer made, and resuming reuses them.
+- The worker runs only while there is work, and the queue starts it (`runqueue.start_worker`), as gamekit's queue
+  worker plays until its queue is empty and exits. A worker that stayed up kept running the code it started on:
+  every merge needed someone to restart it, and one that was missed launched runs with an old command line that
+  failed. Now a worker is started from the code on disk, and one that is working checks the code between items
+  and runs itself again when it changed. It stops in the same write transaction that finds nothing left to start,
+  and an add starts a worker after its own write when it finds none, so an item can't be left waiting between the
+  two. It is not a systemd service: after a reboot waiting items need `evalkit queue start`, which keeps a reboot
+  from starting a model on its own.
 - A reader that does not sync reads what each config can take from the yamls as they are now
   (`views.with_yaml_support`), so a yaml edited since the last sync, or a database just migrated, shows the right
   n/a and the right work left.

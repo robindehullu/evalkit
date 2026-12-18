@@ -421,12 +421,12 @@ def test_the_command_line_adds_lists_holds_and_releases(rq, capsys):
     capsys.readouterr()
     queue("list")
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "worker: not running"
+    assert out[0].startswith("worker: not running, though there is work for one")   # nothing here starts one
     assert out[1].split() == ["#1", "paused", "s1", "a"] and out[2].split() == ["#2", "waiting", "study", "grid"]
     queue("hold")
     assert rq.read()["paused"] is True
     queue("list")
-    assert "(on hold)" in capsys.readouterr().out.splitlines()[0]
+    assert "on hold" in capsys.readouterr().out.splitlines()[0]
     queue("release")
     queue("resume", 1)
     assert rq.read()["paused"] is False and states(rq)[1] == "waiting"
@@ -451,6 +451,30 @@ def test_the_command_line_cancels_removes_retries_clears_moves_and_regroups(rq, 
     capsys.readouterr()
     queue("regroup")
     assert capsys.readouterr().out.strip() == "waiting, in run order: #3"
+
+
+def test_the_command_line_lists_the_queue_as_json_for_programs(rq, capsys):
+    """desk and gamekit's gaming hold read the hold, the running items and the GPU lease from `queue list --json`."""
+    import json
+    queue("add", "-s", "s1", "-c", "a")
+    queue("add", "-s", "s1", "-c", "o")
+    capsys.readouterr()
+    queue("list", "--json")
+    q = json.loads(capsys.readouterr().out)
+    assert q["paused"] is False and q["gpu"] is None and q["worker"] == {}
+    assert [(x["id"], x["state"]) for x in q["items"]] == [(1, "waiting"), (2, "waiting")]
+    set_state(rq, 1, state="running", pid=os.getpid())
+    hold_lease(rq, "gpu", "queue_item", queue_item_id=1)
+    queue("hold")
+    before = (rq.db_file().stat().st_mtime_ns, rq.read())
+    capsys.readouterr()
+    queue("list", "--json")
+    q = json.loads(capsys.readouterr().out)
+    assert q["paused"] is True
+    assert [x["id"] for x in q["items"] if x["state"] == "running"] == [1]
+    assert q["gpu"]["purpose"] == "queue_item" and q["gpu"]["queue_item_id"] == 1
+    assert (rq.db_file().stat().st_mtime_ns, rq.read()) == before   # it reads only
+    assert {k: v for k, v in q.items() if k != "gpu"} == json.loads(json.dumps(rq.read()))
 
 
 def test_the_command_line_lists_who_holds_the_gpu(rq, capsys):
