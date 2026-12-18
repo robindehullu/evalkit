@@ -23,8 +23,10 @@ pytestmark = pytest.mark.slow
 
 REPO = Path(__file__).resolve().parent.parent
 WRAPPER = f"""#!{sys.executable}
-import sys
+import os, signal, sys
 sys.path.insert(0, {str(REPO)!r})
+if os.environ.get("LOSE_CTRL_C"):   # the queue's Ctrl-C never arrives (CPython can drop it while a finalizer runs)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
 from evalkit.cli import main
 sys.exit(main())
 """
@@ -260,6 +262,26 @@ def test_a_paused_run_stops_its_server_instead_of_keeping_it(run_root, tmp_path,
     w.wait(a, "paused", "done", "failed", "cancelled", limit=60)
     w.wait_until("the server to stop", lambda: not listening(port), limit=30)
     assert w.item(a)["state"] == "paused" and not kept_row(tmp_path)
+
+
+def test_a_paused_run_whose_ctrl_c_is_lost_still_stops_at_its_next_answer(run_root, tmp_path, monkeypatch):
+    """The pause's one SIGINT can be lost: CPython drops the KeyboardInterrupt when its handler runs inside a
+    finalizer (seen as "Exception ignored in: <function Popen.__del__>" right after a python_tests grade). The run
+    then reads the pause from its queue item at its next answer."""
+    w, rq = run_root, run_root.rq
+    monkeypatch.setenv("FAKE_SERVER_DELAY", "0.3")
+    monkeypatch.setenv("LOSE_CTRL_C", "1")
+    port = free_port()
+    managed_config(tmp_path, "stub-a", port)
+    a = rq.add(SUITE, "stub-a", reps=10)["id"]
+    w.start()
+    w.wait(a, "running")
+    w.wait_until("the first answers", lambda: answers(tmp_path), limit=120)
+    rq.pause(a)
+    x = w.wait(a, "paused", "done", "failed", "cancelled", limit=60)
+    assert x["state"] == "paused" and len(answers(tmp_path)) < 30
+    w.wait_until("the server to stop", lambda: not listening(port), limit=30)
+    assert fact_runs(tmp_path)[-1]["status"] == "interrupted" and not kept_row(tmp_path)
 
 
 # ---------- hold between the suites of a collection ----------
