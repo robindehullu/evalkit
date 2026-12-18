@@ -421,12 +421,12 @@ def test_the_command_line_adds_lists_holds_and_releases(rq, capsys):
     capsys.readouterr()
     queue("list")
     out = capsys.readouterr().out.splitlines()
-    assert out[0] == "worker: not running"
+    assert out[0].startswith("worker: not running, though there is work for one")   # nothing here starts one
     assert out[1].split() == ["#1", "paused", "s1", "a"] and out[2].split() == ["#2", "waiting", "study", "grid"]
     queue("hold")
     assert rq.read()["paused"] is True
     queue("list")
-    assert "(on hold)" in capsys.readouterr().out.splitlines()[0]
+    assert "on hold" in capsys.readouterr().out.splitlines()[0]
     queue("release")
     queue("resume", 1)
     assert rq.read()["paused"] is False and states(rq)[1] == "waiting"
