@@ -76,3 +76,22 @@ def test_an_anchor_comes_with_the_study(client, dash):
 def test_a_bad_study_request_is_an_http_error(client, query, status):
     code, body = client.get("/api/study?" + query)
     assert code == status and "error" in body
+
+
+def _strict(raw):
+    def refuse(name):
+        raise ValueError(f"not JSON: {name}")
+    return json.loads(raw, parse_constant=refuse)
+
+
+def test_non_finite_numbers_are_null_so_a_browser_can_parse_the_body(client, dash, monkeypatch):
+    import http.client
+    monkeypatch.setattr(dash.explore, "summary", lambda con, run_id: {
+        "run": {"id": run_id}, "groups": {"g": {"rows": [{"score": {"margin": float("inf"), "x": [float("nan"), 1.5]}}]}}})
+    run_id = make_study(dash.DB)
+    conn = http.client.HTTPConnection("127.0.0.1", client.port, timeout=30)
+    conn.request("GET", f"/api/study?run={run_id}", headers={"Host": f"127.0.0.1:{client.port}"})
+    r = conn.getresponse()
+    body = _strict(r.read())
+    assert r.status == 200
+    assert body["groups"]["g"]["rows"][0]["score"] == {"margin": None, "x": [None, 1.5]}

@@ -15,6 +15,7 @@ import argparse
 import contextlib
 import hmac
 import json
+import math
 import os
 import secrets
 import sqlite3
@@ -234,7 +235,18 @@ def study(run_id):
     c = request_con()
     if not c.execute("SELECT 1 FROM study_run WHERE id = ?", (run_id,)).fetchone():
         raise NotFound(f"no study run {run_id}")
-    return explore.summary(c, run_id)
+    return finite(explore.summary(c, run_id))
+
+
+def finite(x):
+    """x with every infinite or NaN number null: JSON has no such numbers, and a browser refuses the body."""
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    if isinstance(x, dict):
+        return {k: finite(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [finite(v) for v in x]
+    return x
 
 
 def run_eta(r):
