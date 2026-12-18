@@ -128,14 +128,16 @@ with an edited `site.toml` is recorded as dirty.
 ```
 
 It listens on 127.0.0.1 only; reach it from another device through an SSH tunnel. It opens the database read-only
-and shows the views as they are: tabs Live, Runs, Leaderboards and Usage (the front end is ES modules under
+and shows the views as they are: tabs Live, Runs, Leaderboards, Studies and Usage (the front end is ES modules under
 `dashboard/static/`). Changes (adding, moving, pausing queue items, holding the queue) need the token in `data/dashboard-token` (mode
 0600, made on first start; the server prints its path): paste it once into the page, and the browser keeps it. The
 run preview shows what the database says is still to run as of the last sync, and says when a sync is due.
 
 The server picks rows and shapes them; the rules are in `evalkit/views.py` and `evalkit/combined.py` (the combined
 board: `/api/combined?suites=&configs=&view=&weight=&archived=`; without `suites` or `configs` it takes every graded
-suite and the widest fair comparison). Whether a run is running is the GPU lease's to say, not the server's: a run whose
+suite and the widest fair comparison). The Studies tab shows `explore.summary` of one study run (`/api/studies`,
+`/api/study?run=N`), as `evalkit explore NAME --report` prints it. Whether a run is running is the GPU lease's to
+say, not the server's: a run whose
 row says running is shown running while the lease is held for it (`fact_run.live`, `study_run.live`) and stalled
 otherwise (it crashed, or its lease has expired: a run killed outright shows stalled within a minute). `/api/queue`
 also says who holds the GPU (`gpu`: what for, which queue item, run or study run, which process, since when). The Runs
@@ -253,7 +255,7 @@ ram_budget_gib: 40                                 # a candidate holding more RA
 groups:
   strata:
     base: <config name>
-    axes: {kv: {int8: {settings: {kv: fp8}}, q4: {settings: {kv: q4}}}}   # axes of this group only
+    axes: {kv: {fp8: {settings: {kv: fp8}}, q4: {settings: {kv: q4}}}}   # axes of this group only
 probe: {score_text: v1, score_positions: 2256, loss_max: 0.05}
 ```
 
@@ -278,10 +280,16 @@ probe: {score_text: v1, score_positions: 2256, loss_max: 0.05}
 `--new` starts a new run, and scores again: scores from before it do not count, also when the run is resumed. Without
 it, a setup with a stored score on this text, from any earlier study, is not scored again.
 
-`evalkit explore <study> --adopt <group>` prints the config change for the group's pick, with its evidence (the
-numbers above). With `--write` it applies the change to `configs/<base>.yaml`. It refuses a file with uncommitted
-changes, and says first that the change makes a new config version, so earlier answers of that config go out of
-date. Commit the change before a run.
+`evalkit explore <study> --adopt <group> [--run N] [--write]` prints the config change for the group's pick, as the
+lines of `configs/<base>.yaml` that change, with its evidence (the numbers above), and says first that writing it
+makes a new config version, so the config's earlier answers go out of date. The change is the whole difference
+between the base config and the setup the pick ran, the group's own `change` included. It changes nothing when the
+pick is the reference or the config already is the pick's setup, and refuses a pick whose quality is not trusted, or
+whose setup, rebuilt from today's configs, is no longer the one the run measured (run the study again). `--write`
+applies it, keeping the file's comments; it refuses a run that is not done, a file that is untracked or has
+uncommitted changes, and a change the file's text can't take (then it says what to change by hand). A config's
+`preferred:` note, if it has one, is replaced by the new evidence. Then commit the config and `evalkit sync`; full
+suites for it are queued separately.
 
 `evalkit explore <study> --quality` still measures only next-token distributions (llama.cpp, KL): it gives runs from
 before the check their KL, and measures the reference twice for the noise floor. It makes no score.
