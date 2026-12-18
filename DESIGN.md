@@ -73,8 +73,7 @@ Some engines take their settings as a file rather than a command line (Strata's 
 derives that file from the yaml (`Engine.launch_files`), as it derives argv, so it is no part of the identity, and
 the file can carry what only this machine needs (how long the engine may load). `runner.Server` writes the files
 into a directory of their own beside the server's log and starts the server in it, so the command line names them
-by their bare name and anything the server writes by a relative path (Strata's ready file and engine log) lands
-there too. The name carries the start of the content's hash: a kept server is taken over only when argv and the
+by their bare name and anything the server writes by a relative path (Strata's engine log) lands there too. The name carries the start of the content's hash: a kept server is taken over only when argv and the
 variables are the same, so a run config that changed gives another argv. Why not a file in the repo or under
 `~/.config`: it would be a second place for the same facts, and an old copy could start a server the config no
 longer describes.

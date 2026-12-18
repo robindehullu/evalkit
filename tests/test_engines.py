@@ -348,7 +348,7 @@ def test_strata_gets_this_command_and_run_config(files):
     name = argv[argv.index("--config") + 1]
     assert name.startswith("strata-") and name.endswith(".json")
     assert argv == [sys.executable, f"{d}/Strata/terminal/serve/server.py", "--engine", "strata", "--config", name,
-                    "--ready-file", "ready.json", "--offline", "--parallel", "1", "--no-fit-max-tokens",
+                    "--offline", "--parallel", "1", "--no-fit-max-tokens",
                     "--host", "127.0.0.1", "--port", "5999"]
     assert run_config(spec) == {
         "exe": f"{d}/Strata/build-q4lite/strata", "cwd": f"{d}/Strata", "tokenizer": f"{d}/sp/pack/tokenizer",
@@ -607,8 +607,7 @@ def test_a_strata_server_starts_from_its_run_config_and_stops_with_its_engine(qu
         health = strata_health(srv)
         engine = health["engine_pid"]
         assert health["config"] == run_config(spec)   # written before the start: the server read it as it started
-        here = srv.log.with_suffix("")
-        assert (here / "ready.json").exists() and json.loads((here / "ready.json").read_text())["pid"] == srv.pid
+        assert (srv.log.with_suffix("") / spec["launch"]["argv"][5]).exists()
         assert runner._served(engine, runner.server_groups(data))
     assert gone(engine)
 

@@ -6,7 +6,7 @@ It does what evalkit relies on in the real one (measured on 2026-12-18, explore/
   - it starts its engine as a child in a process group of its own (Strata's `strata-host`), in the server's session;
   - its port opens only once the model is loaded (STUB_LOAD_S seconds, default 0.3), and /health then says
     {"status": "ok", "loaded": true, "max_context": <the engine's --max-context>, ...};
-  - --ready-file gets a JSON record once it listens.
+  - --ready-file gets a JSON record once it listens; a relative path is an error (exit 2), as in the real one.
 /health also gives the engine's pid (`engine_pid`) and the run config it read (`config`), which the real one does not.
 STUB_IGNORE_TERM=1: the server ignores SIGTERM, so only SIGKILL stops it."""
 import argparse
@@ -28,6 +28,8 @@ ap.add_argument("--parallel", type=int)
 ap.add_argument("--offline", action="store_true")
 ap.add_argument("--no-fit-max-tokens", action="store_true")
 a = ap.parse_args()
+if a.ready_file and not os.path.isabs(a.ready_file):
+    ap.error("--ready-file must be an absolute path")
 
 with open(a.config) as f:   # relative: the server runs in the directory that holds it
     cfg = json.load(f)

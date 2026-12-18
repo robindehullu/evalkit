@@ -298,7 +298,7 @@ in the drafter folder, so choosing another one (`en` saves about 110 MiB of VRAM
 drafts from the text it has seen even without a drafter.
 
 evalkit writes Strata's run config (JSON) itself, beside the server's log in `data/logs/server-<config>-<time>/`, with
-the engine's own log (`engine.log`) and the ready file. Read `engine.log` when a start fails: the server's log only
+the engine's own log (`engine.log`). Read `engine.log` when a start fails: the server's log only
 says that the engine ended. A run config of your own is never read.
 
 ### Part 2: benchmark

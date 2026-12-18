@@ -45,7 +45,7 @@ DRAFTERS = ("mtp", "lookup", "dflash2")
 WITH_FILE = ("mtp", "dflash2")
 KV = ("int8", "q4_0", "k8v4", "fp8", "fp16")
 FIXED = {"STRATA_NO_ACQUIRE": "1", "STRATA_UPDATE_CHECK": "0", "STRATA_NO_AUTO_CONVERSATION_CACHE": "1"}
-SERVER_FLAGS = ["--ready-file", "ready.json", "--offline", "--parallel", "1", "--no-fit-max-tokens"]
+SERVER_FLAGS = ["--offline", "--parallel", "1", "--no-fit-max-tokens"]   # no --ready-file: it must be absolute, and /health says it
 MODEL_FLAGS = {"native": "--native", "dense": "--native-dense-gguf", "ple": "--ple-gguf", "profile": "--expert-profile"}
 ENGINE_LOG = "engine.log"
 

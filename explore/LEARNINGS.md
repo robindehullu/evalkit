@@ -120,5 +120,7 @@ One start of Qwen4 UD-IQ4_XS at 8K context, without the MTP drafter, outside eva
   from Qwen's BF16 MTP tensors (a 1.72 GB download for Qwen4, 5.21 GB for Flash-Next). Flash-Next GSQ-RCO Q2_0
   packed in 5 s with no conversions; Qwen4's `--compat-bf16` rounds 302 tensors to BF16 (largest error 0.0156 for
   IQ4_XS, 0.0078 for Q4_K_XL). Q4_K_XL took 29 s: a 24.1 GB trunk and a 0.8 GB pack.
+- **The server refuses a relative `--ready-file`** (exit 2, "must be an absolute path"); a relative `log` in the
+  run config is fine (the server opens it). evalkit passes no ready file: `/health` says when it is ready.
 - **`strata --help` crashes** (segmentation fault) after printing about 200 lines: read the rest of the flags in
   `engine/src/program/generate.cpp`.
