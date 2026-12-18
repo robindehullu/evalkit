@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from evalkit import cli, db, graders, migrations, sync
+from evalkit import cli, db, graders, migrations
 from evalkit.graders import cc_judge as CC
 from test_versioning_graders import history  # noqa: F401  (fixture)
 

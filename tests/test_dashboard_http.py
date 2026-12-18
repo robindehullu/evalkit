@@ -8,12 +8,12 @@ import os
 import socket
 import stat
 import sys
-import threading
 from pathlib import Path
 
 import pytest
 
-from evalkit import estimate, migrations, runqueue, sync
+from conftest import serve
+from evalkit import estimate, migrations, runqueue
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_ledger_fixture as F  # noqa: E402
@@ -24,9 +24,8 @@ DASHBOARD = Path(__file__).resolve().parents[1] / "dashboard"
 @pytest.fixture
 def dash(tmp_path, monkeypatch):
     """The dashboard's server module pointed at a temporary root: its database (migrated and synced), its queue."""
-    root, path = F.build(tmp_path)
+    root, path = F.synced(tmp_path)
     con = migrations.migrated(path)
-    sync.run(con, root, log=lambda *a: None)
     con.close()
     monkeypatch.syspath_prepend(str(DASHBOARD))
     server = importlib.import_module("server")
@@ -71,8 +70,7 @@ class Client:
 
 @pytest.fixture
 def client(dash):
-    httpd = dash.make_server(0)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    httpd = serve(dash.make_server(0))
     token = (dash.ROOT / "data" / "dashboard-token").read_text().strip()
     yield Client(httpd, token)
     httpd.shutdown()

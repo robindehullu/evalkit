@@ -8,7 +8,7 @@ A request carries no task id, so the server finds the task by the prompt the tas
 changes nothing here; a task REPLIES does not list gets the default reply.
 
 Tests can also start one in-process: `server = make_server(0)` (port 0 picks a free port; `server.server_port`), then
-`threading.Thread(target=server.serve_forever, daemon=True).start()`. FAKE_SERVER_DELAY (seconds, read per request)
+`conftest.serve(server)`. FAKE_SERVER_DELAY (seconds, read per request)
 slows every answer, so a test can pause a run in the middle."""
 import json
 import os
