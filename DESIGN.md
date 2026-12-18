@@ -47,6 +47,11 @@ A config describes how answers are produced:
   engine would otherwise decide for itself is fixed or must be stated: one conversation at a time, no downloads, the
   drafter named, and the loop guards and empty-reply retries (they change answers) in `args`. It has no answer
   grammar and gives no next-token distributions.
+- `engine: strata`: evalkit starts Strata's server (`terminal/serve/server.py` of a checkout), which starts the C++
+  engine as a child. As for QEngine, what it would decide by itself is fixed or must be stated: no downloads or update
+  check, no conversation cache sized from the free RAM at start, no draft-cost table learned on this machine, one
+  conversation at a time, and how it drafts (a pack drafts by lookup even without a drafter file). It has no answer
+  grammar and gives no next-token distributions.
 - `engine: command`: evalkit starts any other OpenAI-compatible server from a command line.
 - `engine: external`: a server that already runs (llama-swap, vLLM, remote API). `service: <unit>` names the systemd
   user service behind it (`llama-swap.service`): evalkit starts it when the server does not answer and leaves it
@@ -61,14 +66,32 @@ an options catalogue. `settings` (context, vision, drafter, kv) mean the same fo
 what only that engine knows. An argument that repeats a setting is an error in lint: one fact, one place. A harness
 that needs something an engine lacks gets it from the adapter in `evalkit/harness.py`, never by editing the harness
 (which would make new task versions): the 64k harness counts tokens with llama.cpp's `/apply-template` and
-`/tokenize`, and on QEngine those two calls are answered through its `/v1/messages/count_tokens`.
+`/tokenize`, and on QEngine and Strata those two calls are answered through their `/v1/messages/count_tokens`.
+
+Some engines take their settings as a file rather than a command line (Strata's run config, JSON). The adapter
+derives that file from the yaml (`Engine.launch_files`), as it derives argv, so it is no part of the identity, and
+the file can carry what only this machine needs (how long the engine may load). `runner.Server` writes the files
+into a directory of their own beside the server's log and starts the server in it, so the command line names them
+by their bare name and anything the server writes by a relative path (Strata's ready file and engine log) lands
+there too. The name carries the start of the content's hash: a kept server is taken over only when argv and the
+variables are the same, so a run config that changed gives another argv. Why not a file in the repo or under
+`~/.config`: it would be a second place for the same facts, and an old copy could start a server the config no
+longer describes.
+
+A server evalkit starts gets a session of its own (`start_new_session`), whose id is the server's pid and its
+process group. A process belongs to a model server when its group or its session is one evalkit started (table
+`model_server`): Strata's server puts its engine (`strata-host`, the process that holds the VRAM) in a group of its
+own but leaves it in the session, so matching the group alone counted the engine as foreign VRAM. Stopping a server
+stops its group and then what is left of its session, so such a child cannot outlive it either (Strata's engine also
+ends with its server by itself, through PDEATHSIG). A study's RAM figures (RSS) are summed over the session's
+processes too (`runner.server_processes`): Strata's engine, not its server, holds the model.
 
 The identity is the engine, its build, the sha256 of every file by role (cached; known hashes from
 `~/llm/models*.txt` are used), settings, arguments, variables, sampling and request extras. Changing any of these makes
 a new config version. Where a server listens, where its files are and the order and spelling of its arguments change no
 answer, so they are left out; the version keeps them under `launch`, as they were when it was first stored. A server
 evalkit starts does not inherit variables its engine reads as settings (`LLAMA_ARG_*`, QEngine's `QE_*` and
-`FLASH_*`): one left in a shell would
+`FLASH_*`, Strata's `STRATA_*`): one left in a shell would
 change the setup without a trace.
 A new build of an engine is a new version of every config that names it, though most commits of llama.cpp change
 nothing we run. So another build can count as a config version's setup, when there is evidence

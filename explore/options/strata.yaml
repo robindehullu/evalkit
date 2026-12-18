@@ -1,0 +1,79 @@
+# Server options the exploration planner may try on Strata (see llama-server.yaml for the format). Strata has no
+# tool that estimates memory before a start, so the survey measures only the card, the RAM and the settings:
+# gpu_total_mib, gpu_other_mib, ram_total_mib, ram_available_mib, context, has_drafter. A condition on any other fact
+# is unknown here, and that option is skipped with that reason. has_drafter always holds: a Strata setup always says
+# how it drafts (evalkit/engines/strata.py).
+#
+# Strata gives no next-token distributions, so a candidate whose option is not of kind `data` stays "quality not
+# measured" and is never picked on speed alone: run a quality suite on it first. Sources: the engine's `--help` and
+# log at v0.2.34 (engine 0.1.84), and the one start on this machine (explore/LEARNINGS.md, 2026-12-18). The owner's
+# claims are marked as claims.
+
+options:
+  kv_q4:
+    does: "4-bit K/V after a Hadamard rotation (settings.kv: q4_0) instead of int8"
+    kind: numerics
+    trades: "attention precision for half of int8's K/V memory (engine --help); its effect on answers is not measured here"
+    why: "a smaller K/V leaves room for a longer context or more of the expert cache"
+    levels:
+      q4_0: {settings: {kv: q4_0}}
+
+  kv_k8v4:
+    does: "INT8 K and rotated Q4_0 V (settings.kv: k8v4) instead of int8 for both"
+    kind: numerics
+    trades: "V precision for 816 instead of 1,056 bytes per cell; the engine's --help says K stays exact"
+    why: "the K/V of a long context is the largest buffer after the expert cache"
+    levels:
+      k8v4: {settings: {kv: k8v4}}
+
+  kv_fp16:
+    does: "fp16 K/V (settings.kv: fp16) instead of int8"
+    kind: numerics
+    trades: "twice int8's K/V memory for unquantised attention: the reference the int8 default is judged against"
+    why: "whether int8 K/V costs quality on this model"
+    levels:
+      fp16: {settings: {kv: fp16}}
+
+  expert_cache:
+    does: "a fixed number of expert slots in VRAM (--expert-cache N) instead of `auto` (as many as fit)"
+    kind: numerics
+    trades: "VRAM for decode speed: an expert outside the cache runs on the CPU, and the engine's log says the GPU rounds differently from the CPU, so replies can differ slightly. Qwen4 IQ4_XS at 8K: auto holds all 10,240 experts (16.25 GiB)"
+    why: "fewer slots leave VRAM for a longer context or other programs; on a model that does not fit, the share on the GPU sets the speed"
+    levels:
+      half: {set: {--expert-cache: "5120"}}
+      three_quarters: {set: {--expert-cache: "7680"}}
+
+  resident_budget:
+    does: "the GiB of experts outside the GPU cache kept in RAM (--resident-budget-gib); the rest is read from disk"
+    kind: data
+    trades: "RAM held for reads from disk; the owner claims replies stay the same (only where the weights are read from changes)"
+    why: "Strata keeps the experts in RAM: 33 GB resident for Qwen4 IQ4_XS, which other work on this machine competes for"
+    levels:
+      g16: {set: {--resident-budget-gib: "16"}}
+      g24: {set: {--resident-budget-gib: "24"}}
+
+  drafter_spec:
+    does: "how many tokens the drafter proposes per check (settings.drafter.max_tokens, --spec)"
+    kind: numerics
+    trades: "longer windows pay where drafts are accepted (code) and cost where they are not; the owner's setup writes 4, and drafting can change sampled tokens"
+    when: has_drafter
+    why: "the setup drafts; Strata's measured lookup drafting at --spec 2 accepted 78 of 133 drafts"
+    levels:
+      s1: {settings: {drafter: {max_tokens: 1}}}
+      s2: {settings: {drafter: {max_tokens: 2}}}
+      s3: {settings: {drafter: {max_tokens: 3}}}
+
+  drafter_dflash2:
+    does: "the DFlash2 drafter (settings.drafter.type: dflash2) instead of the MTP layer; the study names its pack in its `options` block"
+    kind: numerics
+    trades: "the DFlash2 pack's VRAM for longer drafts; the engine's --help says it is for Qwen3.8-Flash-Next only"
+    when: has_drafter
+    why: "the owner claims DFlash2 drafts more tokens per check than MTP on Flash-Next"
+
+  deterministic:
+    does: "the same prompt and settings give the same answer on every run (--deterministic): every missed expert is computed on the GPU"
+    kind: numerics
+    trades: "speed where experts are missed, for repeatable answers (engine --help); with every expert in the cache it should cost little"
+    why: "sampled answers cannot be repeated without it"
+    levels:
+      det: {add: [--deterministic]}

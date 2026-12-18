@@ -34,7 +34,8 @@ configs/<name>.yaml
 
 A config version's identity (db.config_hash) is everything `resolve` returns except `launch`: the engine and its
 build, the content of the files by role, the settings, args (in any order and spelling) and env, the sampling and the
-request extras. `launch` is how this machine starts it (the exact command, host, port, file paths).
+request extras. `launch` is how this machine starts it (the exact command, host, port, file paths, and the files
+an engine takes its settings from: `write`, Engine.launch_files).
 """
 import glob
 import os
@@ -182,7 +183,8 @@ def resolve(con, cfg: dict, store=True) -> dict:
         site = site_config.get()
         host, port = site.server_host, cfg.get("port", site.server_port)
         spec["launch"] = {"argv": eng.argv(cfg, host, port), "env": eng.launch_env(cfg), "host": host, "port": port,
-                          "files": files, **({"load_timeout": cfg["load_timeout"]} if "load_timeout" in cfg else {})}
+                          "files": files, **({"load_timeout": cfg["load_timeout"]} if "load_timeout" in cfg else {}),
+                          **({"write": w} if (w := eng.launch_files(cfg)) else {})}
     return spec
 
 

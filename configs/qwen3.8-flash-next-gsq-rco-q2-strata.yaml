@@ -1,0 +1,20 @@
+description: Qwen3.8-Flash-Next (ISTA-DASLab GSQ-RCO Q2_0 GGUF) on Strata (experts in RAM, a cache of them in VRAM), lookup drafting, no vision
+info: {model: qwen3.8-flash-next, quant: GSQ-RCO Q2_0, engine: Strata, mode: Strata, variant: "lookup drafting (no drafter file), int8 K/V"}   # mode: the leaderboards show it beside its llama.cpp twin; descriptive only, not part of the identity
+engine: strata
+build: ~/src/Strata/build/strata   # the flash_next geometry (Strata's default build)
+model:
+  # the pack is made from the llama.cpp twin's first shard; the engine reads both shards in place
+  file: ~/models/strata/qwen3.8-flash-next-gsq-rco-q2/pack
+  native: ~/models/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf
+  ple: ~/models/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf
+  profile: ~/src/Strata/terminal/data/expert-profile.bin
+settings:
+  # the context of qwen3.8-flash-next-gsq-rco-q2-llama-server. The MTP drafter comes once its download is prepared
+  # (README); until then the engine drafts by lookup. Never started yet.
+  context: 65536
+  vision: "off"                 # quoted: YAML reads a bare off as false
+  drafter: {type: lookup, max_tokens: 2}
+  kv: int8
+args: [--expert-cache, auto, --prefill, 4096, --vram-reserve-mib, 512]
+port: 5910
+sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}

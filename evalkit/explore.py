@@ -246,6 +246,13 @@ def proc_mem(pid) -> dict:
     return {"rss_mib": out.get("VmRSS"), "rss_anon_mib": out.get("RssAnon"), "rss_file_mib": out.get("RssFile")}
 
 
+def server_mem(pid) -> dict:
+    """proc_mem of every process of a model server, summed (runner.server_processes: Strata's engine is a child)."""
+    mems = [proc_mem(p) for p in runner.server_processes(pid) or [pid]]
+    return {k: sum(m[k] for m in mems if m[k] is not None) if any(m[k] is not None for m in mems) else None
+            for k in ("rss_mib", "rss_anon_mib", "rss_file_mib")}
+
+
 def system_ram_used_mib():
     try:
         return hw.ram_used_mib()
@@ -262,7 +269,7 @@ def vram_used_mib():
 
 def snapshot(srv, spec) -> dict:
     files = {Path(p).name: resident_mib(p) for p in model_files(spec)}
-    return {**proc_mem(server_pid(srv)), "ram_used_mib": system_ram_used_mib(), "vram_mib": vram_used_mib(),
+    return {**server_mem(server_pid(srv)), "ram_used_mib": system_ram_used_mib(), "vram_mib": vram_used_mib(),
             "resident_mib": sum(v for v in files.values() if v) if files else None,
             "extra": {"resident_by_file": files}}
 

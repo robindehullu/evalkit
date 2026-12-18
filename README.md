@@ -185,7 +185,8 @@ did; putting the file back brings it back.
 1. **Write the base config.** Add the model to `models.yaml`, with its real `context_max` and `modalities` (they decide
    which questions are n/a, see below), and write one `configs/<name>.yaml` per size or quant (the
    format: `evalkit/configs.py`; an engine's own keys: its file in `evalkit/engines/`; names: NAMING.md). Use
-   `engine: llama-server` (or `qengine` for a QEngine checkpoint) where possible: a study cannot change the setup of an
+   `engine: llama-server` (or `qengine` for a QEngine checkpoint, `strata` for a model prepared for Strata, below)
+   where possible: a study cannot change the setup of an
    `external` or `command` config. For those, set the context (step 2) and go to part 2.
 2. **Set the context window** (`settings.context`) as high as the model and the GPU allow, so it can run as many benchmark tasks
    as possible:
@@ -214,8 +215,8 @@ did; putting the file back brings it back.
 
    `evalkit explore <model> --survey` shows what fits on the GPU, the size of the context cache (KV), and which
    options are worth trying and why. It stops a kept server and runs llama-fit-params, so use it while the GPU is
-   free. On QEngine it measures only the card, the RAM and the settings, since nothing estimates its memory before a
-   start. Use it to settle the context: raise it while the plan still says "everything fits".
+   free. On QEngine and Strata it measures only the card, the RAM and the settings, since nothing estimates their
+   memory before a start. Use it to settle the context: raise it while the plan still says "everything fits".
    - **Only the reference left in a group?** Then there is nothing to compare: leave that group out, and skip the
      study if no group is left.
    - **Model-specific options** that are not in the engine's `explore/options/<engine>.yaml` (another table file, a
@@ -256,6 +257,49 @@ show that the new build gives the same predictions:
 Speed is recorded, not judged; a leaderboard row whose answers come from two builds is tagged. The probe reads ~290
 tokens of plain text, so it does not see images, long contexts or the drafter (the accept output shows how many
 greedy answers stayed the same, which do use the drafter). Why it works this way: DESIGN.md, "Configs".
+
+### A model on Strata
+
+Strata (github.com/Niko1221/Strata) keeps a MoE model's experts in RAM with a cache of them in VRAM. evalkit runs it
+from a source checkout at a release tag, `~/src/Strata` (v0.2.34 here), never through Strata's own setup or updater.
+The engine's geometry is fixed when it is built, so there is one build per model shape, and a config's `build:` names
+that engine program. Its keys are in `evalkit/engines/strata.py`; the configs `qwen4-35b-a3b-iq4xs-strata` and
+`qwen3.8-flash-next-gsq-rco-q2-strata` are examples.
+
+A GGUF is not a file Strata starts from: its own tools make a pack from it once, on the CPU and the disk (Qwen4
+about 30 s, a 20 GB trunk and a 0.8 GB pack). evalkit builds no packs: the step is Strata's and changes with its
+versions. As it was run here, from the checkout, with `P=.venv/bin/python` and `M=~/models/strata`:
+
+```sh
+# the engines, one per model shape
+cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=86
+cmake --build build --target strata                       # Flash-Next
+cmake -S engine -B build-q4lite -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_NATIVE_EXPERTS=ON \
+      -DSTRATA_BUILD_TESTS=OFF -DSTRATA_GEOMETRY=q4_lite -DCMAKE_CUDA_ARCHITECTURES=86
+cmake --build build-q4lite --target strata                # Qwen4
+uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r terminal/requirements.txt
+# Qwen4 UD-IQ4_XS (the same two steps for UD-Q4_K_XL)
+$P terminal/tools/qwen4_split_gguf.py --gguf ~/models/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --out $M/qwen4-35b-a3b-ud-iq4xs/trunk40.gguf
+$P terminal/tools/iq_pack.py --gguf $M/qwen4-35b-a3b-ud-iq4xs/trunk40.gguf --out $M/qwen4-35b-a3b-ud-iq4xs/pack --compat-bf16
+# the Qwen4 MTP drafter (shared by every Qwen4 quant)
+$P terminal/tools/mtp_fetch.py fetch --family qwen4-35b-a3b --out $M/mtp-bf16-qwen4      # then: verify
+$P terminal/tools/mtp_pack.py --src $M/mtp-bf16-qwen4 --experts q8_0 --out $M/mtp-bf16-qwen4/mtp-q8_0.gguf
+$P terminal/tools/mtp_rt.py --gguf $M/mtp-bf16-qwen4/mtp-q8_0.gguf --out $M/qwen4-35b-a3b-mtp-rt
+cp terminal/data/draft_vocab.bin $M/qwen4-35b-a3b-mtp-rt/       # setup's default subset (cjk)
+# Flash-Next GSQ-RCO Q2_0
+$P terminal/tools/iq_pack.py --gguf ~/models/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf --out $M/qwen3.8-flash-next-gsq-rco-q2/pack
+STRATA_MTP_MAX_MIN=0 $P terminal/tools/mtp_fetch.py fetch --family qwen3.8-flash-next --out $M/mtp-bf16-flash-next   # 5.21 GB
+```
+
+Then the config names each file the engine reads (`model.file` the pack, `native`, `dense`, `ple`, `profile`, and
+`drafter` the `mtp_rt.py` folder), and evalkit hashes each one, every file of a folder. The draft vocabulary is a file
+in the drafter folder, so choosing another one (`en` saves about 110 MiB of VRAM) is another config version.
+`settings.drafter` is always stated: `mtp` with the drafter folder, or `lookup` without one, because a Qwen4 pack
+drafts from the text it has seen even without a drafter.
+
+evalkit writes Strata's run config (JSON) itself, beside the server's log in `data/logs/server-<config>-<time>/`, with
+the engine's own log (`engine.log`) and the ready file. Read `engine.log` when a start fails: the server's log only
+says that the engine ended. A run config of your own is never read.
 
 ### Part 2: benchmark
 
@@ -389,7 +433,7 @@ format enforced at decoding time **by default**, on every config whose engine ca
 answer lines, then the end of the reply. A value must be a plain integer when the expected answer is one (so
 `617 units` or `4,001` cannot happen); otherwise it is any single line. Thinking is not constrained: llama.cpp applies
 the grammar after the reasoning block. Format tasks (`instructions.*`) and coding tasks are never constrained, because
-their format is part of what they measure. `qengine` and `command` configs (FLUNG) and imported answers are not enforced; a config
+their format is part of what they measure. `qengine`, `strata` and `command` configs (FLUNG) and imported answers are not enforced; a config
 can opt out with `structured_output: false`.
 
 Every answer on such a task has a state in `sample.structured`: `enforced`, `conforms` (made before enforcement but

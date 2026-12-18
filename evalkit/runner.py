@@ -196,10 +196,12 @@ FOREIGN_VRAM_WARN = 300   # MiB; headless, only the driver's own ~25 MiB is left
 
 
 def _served(pid, groups) -> bool:
-    """Does this process belong to a model server: one evalkit started (its process group is in `groups`), or one
-    llama-swap runs, which is unloaded before evalkit starts its own (free_llama_swap)?"""
+    """Does this process belong to a model server: one evalkit started, or one llama-swap runs, which is unloaded
+    before evalkit starts its own (free_llama_swap)? evalkit starts each server in a session of its own, whose id is
+    the server's pid and its process group (`groups`); a child the server puts in a group of its own (Strata's engine)
+    stays in that session."""
     try:
-        if os.getpgid(pid) in groups:
+        if os.getpgid(pid) in groups or os.getsid(pid) in groups:
             return True
         while pid > 1:
             stat = Path(f"/proc/{pid}/stat").read_text()
@@ -298,7 +300,14 @@ _procs = {}                 # servers started by this process, so stopping one a
 
 
 def _stop_pid(pid, wait=60):
-    """Stop a server's process group: SIGTERM, then SIGKILL after `wait` seconds."""
+    """Stop a server: its process group (SIGTERM, then SIGKILL after `wait` seconds), then what is left of its session,
+    such as a child it put in a process group of its own (Strata's engine), the same way."""
+    _stop_group(pid, wait)
+    if isinstance(pid, int):
+        _stop_session(pid, wait)
+
+
+def _stop_group(pid, wait):
     p = _procs.pop(pid, None)
     try:
         os.killpg(pid, signal.SIGTERM)
@@ -309,6 +318,7 @@ def _stop_pid(pid, wait=60):
             p.wait(wait)
         except subprocess.TimeoutExpired:
             os.killpg(pid, signal.SIGKILL)
+            p.wait()
         return
     t0 = time.time()
     while time.time() - t0 < wait:
@@ -319,6 +329,41 @@ def _stop_pid(pid, wait=60):
         time.sleep(.5)
     with contextlib.suppress(OSError):
         os.killpg(pid, signal.SIGKILL)
+
+
+def server_processes(pid) -> list[int]:
+    """The live processes of a server evalkit started: its session (zombies left out). A child the server put in a
+    process group of its own (Strata's engine, which holds the model) is one of them."""
+    return _session(pid)
+
+
+def _session(sid) -> list[int]:
+    """The live processes of a session (zombies left out)."""
+    out = []
+    for d in Path("/proc").iterdir():
+        if d.name.isdigit():
+            try:
+                stat = (d / "stat").read_text()
+            except OSError:
+                continue
+            fields = stat[stat.rindex(")") + 2:].split()   # state, ppid, pgrp, session, ...
+            if int(fields[3]) == sid and fields[0] != "Z":
+                out.append(int(d.name))
+    return out
+
+
+def _stop_session(sid, wait):
+    left = _session(sid)
+    for p in left:
+        with contextlib.suppress(OSError):
+            os.kill(p, signal.SIGTERM)
+    t0 = time.time()
+    while left and time.time() - t0 < wait:
+        time.sleep(.1)
+        left = _session(sid)
+    for p in left:
+        with contextlib.suppress(OSError):
+            os.kill(p, signal.SIGKILL)
 
 
 def _servers_db(datadir: Path):
@@ -455,9 +500,15 @@ class Server:
         free_llama_swap()
         self.logdir.mkdir(parents=True, exist_ok=True)
         self.log = self.logdir / f"server-{self.spec['name']}-{time.strftime('%Y%m%d-%H%M%S')}.log"
+        cwd = None
+        if self.launch.get("write"):   # the files it takes its settings from (Engine.launch_files): it starts beside them
+            cwd = self.log.with_suffix("")
+            cwd.mkdir(exist_ok=True)
+            for name, text in self.launch["write"].items():
+                (cwd / name).write_text(text)
         t0 = time.time()
         self.proc = subprocess.Popen(self.launch["argv"], stdout=open(self.log, "w"), stderr=subprocess.STDOUT,
-                                     start_new_session=True, env=self._environment())
+                                     start_new_session=True, env=self._environment(), cwd=cwd)
         self.pid = self.proc.pid
         _procs[self.pid] = self.proc
         try:

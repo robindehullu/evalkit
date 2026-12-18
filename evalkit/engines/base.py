@@ -8,6 +8,7 @@ for every engine, and the adapter translates them:
   kv        the KV cache's precision, in the engine's own names; {k, v} when the two differ
 `args` and `env` hold what only this engine knows. A setting that is left out is not passed: the engine's default.
 """
+import hashlib
 import json
 import subprocess
 import urllib.error
@@ -81,6 +82,13 @@ class Engine:
         """The variables its server is started with: `env`, and what is no part of the setup (a path)."""
         return self.env(cfg)
 
+    def launch_files(self, cfg: dict) -> dict[str, str]:
+        """Files its server is started with, {name: text}, for an engine that takes its settings as a file. They are
+        no part of the setup (derived from the config, like argv). runner.Server writes them into a directory of their
+        own beside the server's log and starts the server there, so argv names each by its bare name, which
+        `launch_name` gives: a kept server is taken over only with the same argv, so the name carries the content."""
+        return {}
+
     def count_tokens(self, base: str, messages: list) -> int:
         """The tokens of a conversation, with the chat template applied (own_token_count engines)."""
         raise NotImplementedError
@@ -111,6 +119,11 @@ class Engine:
     def buffers(self, log) -> dict:
         """{what and where: MiB} the server's log says it allocated; {} when it does not say."""
         return {}
+
+
+def launch_name(stem: str, suffix: str, text: str) -> str:
+    """The name of a launch file: its stem and the start of its content's hash (Engine.launch_files)."""
+    return f"{stem}-{hashlib.sha256(text.encode()).hexdigest()[:12]}{suffix}"
 
 
 def git_state(path) -> dict:

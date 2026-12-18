@@ -85,3 +85,39 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
   10 GiB less, the same trade as IQ4_XS.
 - **Q4_K_XL vs IQ4_XS:** even with the cache, Q4_K_XL decodes at ~2/3 of IQ4_XS and prefills at ~1/3; its gain is
   quality, not speed.
+
+### Strata (v0.2.34, engine 0.1.84; read from the source, and one start by hand on 2026-12-18)
+
+One start of Qwen4 UD-IQ4_XS at 8K context, without the MTP drafter, outside evalkit. No study has run yet.
+- **Start:** ready after about 80 s. The log names two long parts: reading the experts into RAM (16.25 GiB at
+  0.35 GiB/s, done 57 s in) and warming the GEMM libraries (47 s). All 10,240 experts fit the GPU cache (16.25 GiB), and the card held
+  20.3 GiB in all. `ps` shows the engine as `strata-host`, with 33 GB resident (mapped GGUF pages).
+- **Speed:** a 400-token reply decoded at 211 tok/s (llama.cpp's pick for this quant, with its MTP drafter: 171). That figure already includes
+  drafting: **without `--mtp`, `--spec 2` still drafts** from the text seen so far (78 of 133 drafts accepted). So a
+  Strata setup always drafts, and a speed comparison with llama.cpp has to say how each one drafts.
+- **Replies:** each one has llama.cpp's `timings` (with `draft_n` and `draft_n_accepted`), and
+  `usage.completion_tokens_details.reasoning_tokens`. `/v1/messages/count_tokens` gave 37, the same as
+  `prompt_tokens`: it is exact (the template is rendered and tokenized; the model does not run).
+- **Readiness:** the port opens only once the model is loaded, and `/health` then says `loaded: true` and
+  `max_context`. `/props.build_info` is "Strata 0.1.84", the engine's version, not the release's.
+- **Processes:** the server is its own session and group, and the engine has a group of its own in that session.
+  SIGTERM to the server's group ended both within 4 s and freed the GPU: the engine follows its server by PDEATHSIG.
+  evalkit matches and stops a server by its session as well as its group (DESIGN.md, Configs).
+- **What the server decides by itself** (`terminal/serve/server.py`, `engine_args`). It sized a conversation cache
+  from the free RAM at start (`--conversation-cache-mib 13056`, another run 13312): the engine's flags then depend on
+  the moment, so evalkit sets `STRATA_NO_AUTO_CONVERSATION_CACHE=1`. Its default `max_tokens` handling quietly
+  shortens a request that does not fit the context (`--no-fit-max-tokens` makes it answer 400, as llama.cpp does).
+  With evalkit's run config (engine program named `strata`, no `arch` key) it adds no other flag: checked by calling
+  `engine_args` on both configs' run configs.
+- **No network by itself:** neither the server nor the engine downloads or updates on start. `STRATA_NO_ACQUIRE=1`,
+  `STRATA_UPDATE_CHECK=0` and `--offline` (no image URLs, no MCP children) make that explicit.
+- **Rounding:** the engine's log says the GPU computes the experts in its cache and "rounds differently from the CPU,
+  so a reply can differ slightly". A different `--expert-cache` size is therefore `numerics`, not `data`.
+  `--deterministic` (or `STRATA_DETERMINISTIC=1`) computes every missed expert on the GPU, so the same prompt gives
+  the same answer; without it, sampled answers cannot be repeated.
+- **Preparing:** a pack is per model and per Strata version (README, "A model on Strata"). The MTP blocks inside the
+  Unsloth Qwen4 shards have Q5_K experts, which `mtp_qwen4_rt.py` does not take; Strata's route builds the drafter
+  from Qwen's BF16 MTP tensors (a 1.72 GB download for Qwen4, 5.21 GB for Flash-Next). Flash-Next GSQ-RCO Q2_0
+  packed in 5 s with no conversions; Qwen4's `--compat-bf16` rounds 302 tensors to BF16 (largest error 0.0156).
+- **`strata --help` crashes** (segmentation fault) after printing about 200 lines: read the rest of the flags in
+  `engine/src/program/generate.cpp`.

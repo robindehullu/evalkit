@@ -1,11 +1,17 @@
 """The engine adapters (evalkit/engines/): what every one of them owes the rest of evalkit, what makes two setups the
 same, and how evalkit starts their servers. A new engine goes into SETUPS and has to pass the same checks."""
+import contextlib
 import copy
+import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
 import textwrap
+import time
+
+from pathlib import Path
 
 import pytest
 
@@ -25,6 +31,14 @@ def files(tmp_path):
               "ckpt/notes.md", "dflash2.safetensors"):
         (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / f).write_text(f)
+    (tmp_path / "Strata/terminal/serve").mkdir(parents=True)
+    shutil.copy(Path(__file__).with_name("fake_strata.py"), tmp_path / "Strata/terminal/serve/server.py")
+    for f in ("Strata/build-q4lite/strata", "sp/pack/dense.bin", "sp/pack/index.txt", "sp/pack/tokenizer/tokenizer.json",
+              "sp/trunk40.gguf", "ple.gguf", "ranks.bin", "mtp-rt/experts.bin", "mtp-rt/draft_vocab.bin"):
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text(f)
+    (tmp_path / "Strata/build-q4lite/strata").write_text("#!/bin/sh\necho 'strata 0.1.84'\n")
+    (tmp_path / "Strata/build-q4lite/strata").chmod(0o755)
     return tmp_path
 
 
@@ -39,6 +53,11 @@ def setups(d):
                     "model": {"file": f"{d}/ckpt", "drafter": f"{d}/dflash2.safetensors"},
                     "settings": {"context": 8192, "vision": "gpu", "drafter": {"type": "dflash2"}, "kv": "q4"},
                     "args": ["--empty-retry", 0, "--loop-guard-tokens", 600, "--loop-guard-turns", 0], "port": 5999},
+        "strata": {"name": "c", "engine": "strata", "build": f"{d}/Strata/build-q4lite/strata", "python": sys.executable,
+                   "model": {"file": f"{d}/sp/pack", "native": f"{d}/sp/trunk40.gguf", "dense": f"{d}/sp/trunk40.gguf",
+                             "ple": f"{d}/ple.gguf", "profile": f"{d}/ranks.bin", "drafter": f"{d}/mtp-rt"},
+                   "settings": {"context": 8192, "vision": "off", "drafter": {"type": "mtp", "max_tokens": 3}, "kv": "int8"},
+                   "args": ["--expert-cache", "auto", "--prefill", 4096, "--spec-min-p", 0.5], "port": 5999},
         "command": {"name": "c", "engine": "command", "command": ["python", f"{d}/server.py"],
                     "hash_files": [f"{d}/server.py"], "env": {"X": "1"}, "port": 5999},
         "external": {"name": "c", "engine": "external", "url": "http://127.0.0.1:1/v1", "served_model": "m"},
@@ -300,6 +319,129 @@ def test_qengine_declares_the_variables_it_reads():
     assert engines.get("qengine").env_prefixes == ("QE_", "FLASH_")
 
 
+# ---------- Strata ----------
+
+def run_config(spec):
+    """The run config a Strata server is started with: the one launch file its command line names."""
+    (name, text), = spec["launch"]["write"].items()
+    argv = spec["launch"]["argv"]
+    assert argv[argv.index("--config") + 1] == name
+    return json.loads(text)
+
+
+def test_strata_gets_this_command_and_run_config(files):
+    d, spec = files, resolve(setups(files)["strata"])
+    argv = spec["launch"]["argv"]
+    name = argv[argv.index("--config") + 1]
+    assert name.startswith("strata-") and name.endswith(".json")
+    assert argv == [sys.executable, f"{d}/Strata/terminal/serve/server.py", "--engine", "strata", "--config", name,
+                    "--ready-file", "ready.json", "--offline", "--parallel", "1", "--no-fit-max-tokens",
+                    "--host", "127.0.0.1", "--port", "5999"]
+    assert run_config(spec) == {
+        "exe": f"{d}/Strata/build-q4lite/strata", "cwd": f"{d}/Strata", "tokenizer": f"{d}/sp/pack/tokenizer",
+        "model_name": "c", "log": "engine.log", "parallel": 1, "sampling": {}, "draft_costs": False,
+        "args": ["--pack", f"{d}/sp/pack", "--native", f"{d}/sp/trunk40.gguf", "--native-dense-gguf", f"{d}/sp/trunk40.gguf",
+                 "--ple-gguf", f"{d}/ple.gguf", "--expert-profile", f"{d}/ranks.bin", "--max-context", "8192",
+                 "--kv", "int8", "--mtp", f"{d}/mtp-rt", "--spec", "3",
+                 "--expert-cache", "auto", "--prefill", "4096", "--spec-min-p", "0.5"]}
+    assert spec["launch"]["env"] == {"STRATA_NO_ACQUIRE": "1", "STRATA_UPDATE_CHECK": "0",
+                                     "STRATA_NO_AUTO_CONVERSATION_CACHE": "1"}
+    assert {f["role"] for f in spec["files"]} == {
+        "model/dense.bin", "model/index.txt", "model/tokenizer/tokenizer.json", "native", "dense", "ple", "profile",
+        "drafter/experts.bin", "drafter/draft_vocab.bin", "library/strata"}
+    assert spec["settings"] == {"context": 8192, "drafter": {"type": "mtp", "max_tokens": 3}, "kv": "int8"}
+    assert not engines.get("strata").takes_images(setups(files)["strata"])
+
+
+def test_strata_drafts_by_lookup_without_a_drafter_file(files):
+    cfg = {**setups(files)["strata"], "settings": {"drafter": {"type": "lookup", "max_tokens": 2}},
+           "model": {k: v for k, v in setups(files)["strata"]["model"].items() if k != "drafter"}}
+    args = run_config(resolve(cfg))["args"]
+    assert "--mtp" not in args and "--draft" not in args and args[args.index("--spec") + 1] == "2"
+    assert "drafter/experts.bin" not in {f["role"] for f in resolve(cfg)["files"]}
+
+
+def test_a_change_of_the_run_config_changes_the_command_line(files):
+    """A kept server is taken over only when its command line and variables are the same: the run config's name
+    carries its content."""
+    cfg = setups(files)["strata"]
+    argv = lambda c: resolve(c)["launch"]["argv"]
+    assert argv(change(cfg, ("settings", "kv"), "q4_0")) != argv(cfg)
+    assert argv(change(cfg, ("args",), ["--expert-cache", "auto", "--prefill", 2048, "--spec-min-p", 0.5])) != argv(cfg)
+
+
+def test_what_only_the_run_config_says_about_this_machine_is_no_part_of_the_setup(files):
+    cfg = setups(files)["strata"]
+    waits = {**cfg, "load_timeout": 600}
+    assert run_config(resolve(waits))["engine_ready_s"] == 600 and "engine_ready_s" not in run_config(resolve(cfg))
+    assert setup(waits) == setup(cfg)
+    (files / "elsewhere").mkdir()
+    shutil.copytree(files / "sp/pack", files / "elsewhere/pack")
+    assert setup(change(cfg, ("model", "file"), f"{files}/elsewhere/pack")) == setup(cfg)
+
+
+@pytest.mark.parametrize("path, value", [
+    (("settings", "kv"), "q4_0"), (("settings", "context"), 4096), (("settings", "drafter"), {"type": "mtp", "max_tokens": 2}),
+    (("args",), ["--expert-cache", "auto", "--prefill", 2048, "--spec-min-p", 0.5]), (("env",), {"STRATA_DETERMINISTIC": 1}),
+    (("model", "profile"), "other"), (("model", "dense"), None),
+], ids=["kv", "context", "draft length", "an argument", "a variable", "another profile", "no dense projections"])
+def test_any_change_of_a_strata_setup_is_a_new_version(files, path, value):
+    cfg = setups(files)["strata"]
+    if value == "other":
+        value = f"{files}/other.gguf"
+    other = change(cfg, path, value)
+    if value is None:
+        del other["model"]["dense"]
+    assert setup(other) != setup(cfg)
+
+
+def test_a_rebuilt_strata_engine_or_another_pack_file_is_a_new_version(files):
+    cfg = setups(files)["strata"]
+    before = setup(cfg)
+    (files / "Strata/build-q4lite/strata").write_text("#!/bin/sh\necho 'strata 0.1.85'\n")
+    assert setup(cfg) != before
+    (files / "Strata/build-q4lite/strata").write_text("#!/bin/sh\necho 'strata 0.1.84'\n")
+    assert setup(cfg) == before
+    (files / "sp/pack/index.txt").write_text("repacked")
+    assert setup(cfg) != before
+
+
+@pytest.mark.parametrize("edit, says", [
+    (lambda c: {**c, "args": [*c["args"], "--pack", "x"]}, "model.file"),
+    (lambda c: {**c, "args": [*c["args"], "--max-context", 4096]}, "settings.context"),
+    (lambda c: {**c, "args": [*c["args"], "--spec", 4]}, "settings.drafter.max_tokens"),
+    (lambda c: {**c, "env": {"STRATA_NO_ACQUIRE": 0}}, "evalkit"),
+    (lambda c: {**c, "model": {k: v for k, v in c["model"].items() if k != "drafter"}}, "model.drafter"),
+    (lambda c: {**c, "settings": {**c["settings"], "drafter": {"type": "lookup", "max_tokens": 2}}}, "model.drafter"),
+    (lambda c: {**c, "settings": {**c["settings"], "drafter": {"type": "mtp"}}}, "max_tokens"),
+    (lambda c: {**c, "settings": {**c["settings"], "vision": "gpu"}}, "vision"),
+    (lambda c: {**c, "settings": {k: v for k, v in c["settings"].items() if k != "drafter"}}, "drafter"),
+], ids=["the pack as a flag", "context as a flag", "draft length as a flag", "a fixed variable", "mtp without its file",
+        "lookup with a file", "no draft length", "vision", "no drafting said"])
+def test_strata_refuses_a_setup_it_would_decide_by_itself(files, edit, says):
+    cfg = {k: v for k, v in edit(setups(files)["strata"]).items() if k != "name"}
+    assert any(says in e for e in specs.check_config(cfg)), specs.check_config(cfg)
+
+
+def test_strata_is_ready_only_once_the_model_is_loaded():
+    s = engines.get("strata")
+    assert s.healthy({"status": "ok", "loaded": True, "max_context": 8192})
+    assert not s.healthy({"status": "ok", "loaded": False, "max_context": 8192})
+    assert not s.healthy({"status": "ok"})
+
+
+def test_strata_counts_tokens_as_qengine_does(qengine_stub):
+    base, seen = qengine_stub
+    assert engines.get("strata").count_tokens(base, [{"role": "user", "content": "hi"}]) == 10
+    assert seen[-1] == ("/v1/messages/count_tokens", {"messages": [{"role": "user", "content": "hi"}]})
+
+
+def test_strata_declares_what_it_reads_and_lacks():
+    s = engines.get("strata")
+    assert s.env_prefixes == ("STRATA_",) and s.studies and s.own_token_count
+    assert not (s.answer_grammar or s.distributions or s.cache_control or s.fit_tool)
+
+
 # ---------- the server evalkit starts ----------
 
 SERVER = """
@@ -398,3 +540,96 @@ def test_the_groups_of_evalkits_servers_come_from_the_database(queue_root, serve
     with runner.Server(server(free_port()), data / "logs") as srv:
         assert runner.server_groups(data) == {srv.pid} == {os.getpgid(srv.pid)}
     assert runner.server_groups(data) == set()
+
+
+ENGINE_CHILD = "import os, sys, time; os.setpgid(0, 0); print(os.getpid(), flush=True); time.sleep(30)"
+
+
+def test_a_child_in_a_process_group_of_its_own_still_belongs_to_its_server(tmp_path, monkeypatch):
+    """Strata's server starts its engine (`strata-host`) in a process group of its own, in the server's session: its
+    VRAM is the server's, not foreign."""
+    server = subprocess.Popen([sys.executable, "-c", f"import subprocess, sys; subprocess.run([sys.executable, '-c', {ENGINE_CHILD!r}])"],
+                              start_new_session=True, stdout=subprocess.PIPE, text=True)
+    stranger = subprocess.Popen(["sleep", "30"], start_new_session=True)
+    try:
+        engine = int(server.stdout.readline())
+        assert os.getpgid(engine) == engine != server.pid and os.getsid(engine) == server.pid
+        monkeypatch.setattr(runner, "server_groups", lambda datadir: {server.pid})
+        monkeypatch.setattr(runner, "gpu_processes", lambda: (1000, [(engine, "C", "strata-host", 700),
+                                                                     (stranger.pid, "C", "python3", 250)]))
+        assert runner.foreign_vram(tmp_path) == (300, [("python3", 250)])
+    finally:
+        os.killpg(server.pid, 9)
+        with contextlib.suppress(OSError):
+            os.killpg(engine, 9)
+        stranger.kill()
+        for p in (server, stranger):
+            p.wait()
+
+
+def gone(pid, wait=5.0):
+    """Has the process ended (a zombie waiting for init counts as ended)?"""
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        try:
+            stat = Path(f"/proc/{pid}/stat").read_text()
+        except OSError:
+            return True
+        if stat[stat.rindex(")") + 2] == "Z":
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def strata_health(srv):
+    import urllib.request
+    with urllib.request.urlopen(srv.base + "/health", timeout=5) as f:
+        return json.loads(f.read())
+
+
+def test_a_strata_server_starts_from_its_run_config_and_stops_with_its_engine(queue_root, files):
+    spec = resolve({**setups(files)["strata"], "port": free_port(), "load_timeout": 20})
+    data = queue_root.ROOT / "data"
+    with runner.Server(spec, data / "logs") as srv:
+        health = strata_health(srv)
+        engine = health["engine_pid"]
+        assert health["config"] == run_config(spec)   # written before the start: the server read it as it started
+        here = srv.log.with_suffix("")
+        assert (here / "ready.json").exists() and json.loads((here / "ready.json").read_text())["pid"] == srv.pid
+        assert runner._served(engine, runner.server_groups(data))
+    assert gone(engine)
+
+
+def test_a_server_that_ignores_sigterm_is_killed_with_its_engine(queue_root, files):
+    spec = resolve({**setups(files)["strata"], "port": free_port(), "load_timeout": 20, "env": {"STUB_IGNORE_TERM": 1}})
+    with runner.Server(spec, queue_root.ROOT / "data" / "logs") as srv:
+        engine = strata_health(srv)["engine_pid"]
+        runner._stop_pid(srv.pid, wait=0.5)
+        assert gone(srv.pid) and gone(engine)
+
+
+def test_a_server_with_less_context_than_strata_serves_fails_the_start(queue_root, files):
+    spec = resolve({**setups(files)["strata"], "port": free_port(), "load_timeout": 20})
+    with pytest.raises(runner.ServerStartError, match="4096 tokens of context.*8192"):
+        with runner.Server({**spec, "launch": {**spec["launch"], "write": {
+                name: text.replace('"--max-context", "8192"', '"--max-context", "4096"')
+                for name, text in spec["launch"]["write"].items()}}}, queue_root.ROOT / "data" / "logs"):
+            pass
+
+
+def test_a_studys_memory_snapshot_counts_an_engine_in_a_group_of_its_own():
+    """Strata's engine holds the model in RAM, not its server: a study's RAM numbers count every process of the
+    server's session."""
+    from evalkit import explore
+    engine_code = "import os, time; os.setpgid(0, 0); x = bytearray(300 << 20); print(os.getpid(), flush=True); time.sleep(30)"
+    server = subprocess.Popen([sys.executable, "-c", f"import subprocess, sys; subprocess.run([sys.executable, '-c', {engine_code!r}])"],
+                              start_new_session=True, stdout=subprocess.PIPE, text=True)
+    try:
+        engine = int(server.stdout.readline())
+        assert sorted(runner.server_processes(server.pid)) == sorted([server.pid, engine])
+        assert explore.server_mem(server.pid)["rss_mib"] >= 300 > explore.proc_mem(server.pid)["rss_mib"]
+    finally:
+        os.killpg(server.pid, 9)
+        with contextlib.suppress(OSError):
+            os.killpg(engine, 9)
+        server.wait()
