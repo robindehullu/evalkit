@@ -439,6 +439,38 @@ def _server_row(datadir: Path, sql: str, args=()) -> int:
         con.close()
 
 
+def environment(engine, env: dict) -> dict:
+    """What a program of an engine is started with: evalkit's own environment without the variables the engine reads
+    as settings, plus `env`. A setting left in the shell would change the setup without being recorded."""
+    return {**{k: v for k, v in os.environ.items() if not k.startswith(engine.env_prefixes)}, **env}
+
+
+@contextlib.contextmanager
+def gpu_process(engine, name: str, argv: list, env: dict, logdir: Path, cwd=None, **popen):
+    """Run a program that holds a model on the GPU without being a server (a scoring program, evalkit/scoring.py) the
+    way a server is run: in a session of its own, with the environment a server gets (`environment`), and with a row
+    in table model_server while it runs, so that whoever takes the GPU next stops it when this process dies. Its
+    output goes to a log in logdir (`proc.log`) unless popen redirects it. Yields the Popen; leaving stops the program
+    (its whole session) and deletes the row. It takes no lease: the caller holds the GPU."""
+    logdir = Path(logdir)
+    logdir.mkdir(parents=True, exist_ok=True)
+    log = logdir / f"{name}-{time.strftime('%Y%m%d-%H%M%S')}.log"
+    with open(log, "w") as out:
+        popen = {"stdout": out, "stderr": out, **popen}
+        proc = subprocess.Popen(argv, start_new_session=True, env=environment(engine, env), cwd=cwd, **popen)
+    proc.log = log
+    _procs[proc.pid] = proc
+    try:
+        _server_row(logdir.parent, "INSERT OR REPLACE INTO model_server (pid, argv, env, config, log, started_at,"
+                    " holder_pid, kept_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)",
+                    (proc.pid, json.dumps([str(a) for a in argv]), json.dumps(env), name, str(log), time.time(),
+                     os.getpid()))
+        yield proc
+    finally:
+        _stop_pid(proc.pid)
+        _server_row(logdir.parent, "DELETE FROM model_server WHERE pid = ?", (proc.pid,))
+
+
 class Server:
     """Starts the model server of a resolved config (spec: configs.resolve), or points at one that already runs. How
     a server is started and when it is ready is its engine's to say (evalkit/engines/).
@@ -478,9 +510,7 @@ class Server:
             return False
 
     def _environment(self) -> dict:
-        """evalkit's own environment without the variables this engine reads as settings, plus the config's: a
-        setting left in the shell would change the setup without being recorded."""
-        return {**{k: v for k, v in os.environ.items() if not k.startswith(self.engine.env_prefixes)}, **self.launch["env"]}
+        return environment(self.engine, self.launch["env"])
 
     def __enter__(self):
         if not self.engine.managed:

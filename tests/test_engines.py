@@ -85,6 +85,13 @@ def test_every_engine_resolves_a_valid_config_to_a_setup_that_names_it(files, na
 
 
 @pytest.mark.parametrize("name", NAMES)
+def test_an_engine_that_scores_a_text_says_how(name):
+    e = engines.get(name)
+    says = type(e).tokenize is not engines.Engine.tokenize and type(e).logprobs is not engines.Engine.logprobs
+    assert says == e.scores and e.score_positions in ("few", "many")
+
+
+@pytest.mark.parametrize("name", NAMES)
 def test_an_engine_refuses_a_key_it_does_not_know(files, name):
     cfg = {k: v for k, v in setups(files)[name].items() if k != "name"}
     assert specs.check_config({**cfg, "no_such_key": 1})
@@ -453,6 +460,7 @@ def test_strata_declares_what_it_reads_and_lacks():
     s = engines.get("strata")
     assert s.env_prefixes == ("STRATA_",) and s.studies and s.own_token_count
     assert not (s.answer_grammar or s.distributions or s.cache_control or s.fit_tool)
+    assert s.scores and s.score_positions == "many"
 
 
 # ---------- the server evalkit starts ----------
@@ -645,3 +653,210 @@ def test_a_studys_memory_snapshot_counts_an_engine_in_a_group_of_its_own():
         with contextlib.suppress(OSError):
             os.killpg(engine, 9)
         server.wait()
+
+
+# ---------- scoring a text (evalkit/scoring.py) ----------
+
+TESTS = Path(__file__).resolve().parent
+STRATA_TOKENIZER = f"""
+import sys
+sys.path.insert(0, {str(TESTS)!r})
+import fake_model
+class Tokenizer:
+    def __init__(self, tokens, merges, types, pre, special_ids, normalizer=None):
+        pass
+    def encode(self, text, parse_special=False):
+        return fake_model.tokenize(text)
+"""
+HF_TOKENIZERS = """
+import fake_model
+class Encoding:
+    def __init__(self, ids):
+        self.ids = ids
+class Tokenizer:
+    @staticmethod
+    def from_file(path):
+        return Tokenizer()
+    def encode(self, text, add_special_tokens=True):
+        return Encoding(fake_model.tokenize(text))
+"""
+
+
+@pytest.fixture
+def scoring_setup(files, queue_root, tmp_path, monkeypatch):
+    """Configs of every scoring engine whose programs are the fakes of fake_model, a small text, and the log
+    directory of a database with table model_server. Temporary files go to tmp_path/tmp, which starts empty."""
+    from evalkit import scoring
+    d = files
+    for path, fake in (("Strata/build-q4lite/strata", "fake_strata_engine.py"), ("QEngine/build/flash_run_q35", "fake_flash_run.py")):
+        (d / path).parent.mkdir(parents=True, exist_ok=True)
+        (d / path).write_text(f"#!/bin/sh\nexec {sys.executable} {TESTS / fake} \"$@\"\n")
+        (d / path).chmod(0o755)
+    (d / "Strata/terminal/tools").mkdir(parents=True)
+    (d / "Strata/terminal/tools/strata_tokenizer.py").write_text(STRATA_TOKENIZER)
+    for f, text in (("vocab.json", "{}"), ("merges.txt", ""), ("token_type.json", "[]")):
+        (d / "sp/pack/tokenizer" / f).write_text(text)
+    (d / "ckpt/config.json").write_text(json.dumps({"text_config": {"vocab_size": 50}}))
+    (tmp_path / "pylib").mkdir()
+    (tmp_path / "pylib/tokenizers.py").write_text(HF_TOKENIZERS)
+    monkeypatch.setenv("PYTHONPATH", f"{tmp_path / 'pylib'}:{TESTS}")
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path / "tmp"))
+    text = tmp_path / "text" / "explore" / "text" / "t"
+    text.mkdir(parents=True)
+    (text / "a.txt").write_text("The quick brown fox jumps over the lazy dog, twice.")
+    (text / "b.txt").write_text("Pack my box with five dozen liquor jugs, then rest.")
+    (text / "text.yaml").write_text("segments:\n  - {name: a, file: a.txt, first: 8, few: 4, many: 12}\n"
+                                    "  - {name: b, file: b.txt, first: 30, few: 3, many: 15}\n")
+    cfgs = setups(d)
+    cfgs["qengine"]["python"] = sys.executable
+    return {"cfg": cfgs, "text": scoring.load("t", tmp_path / "text"), "logs": queue_root.ROOT / "data" / "logs",
+            "tmp": tmp_path / "tmp", "db": lambda: queue_db(queue_root)}
+
+
+def expected(text, which):
+    """What fake_model gives each scored position: [(segment, k, log p of the real next token)]."""
+    import fake_model
+    from evalkit import scoring
+    out = []
+    for s in text.segments:
+        ids = fake_model.tokenize(s.text)
+        for k in range(s.first, s.first + scoring.scored(s, ids[:s.first + s.many], which)):
+            out.append((s.name, k, fake_model.logsoftmax(ids[:k])[ids[k]]))
+    return out
+
+
+def flat(score):
+    return [(s.name, s.first + i, lp) for s in score.segments for i, lp in enumerate(s.lp)]
+
+
+def records(path):
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def test_strata_scores_each_window_after_its_prefix_sent_one_token_short(scoring_setup, tmp_path, monkeypatch):
+    """Strata logs only what its verify windows read, at most --short-read new tokens: each window is read after its
+    prefix without the prefix's last token, which the prompt cache then holds."""
+    from evalkit import scoring
+    from evalkit.engines import strata
+    monkeypatch.setattr(strata, "WINDOW", 5)
+    monkeypatch.setenv("STUB_RECORD", str(tmp_path / "strata.jsonl"))
+    got = scoring.score(scoring_setup["cfg"]["strata"], scoring_setup["logs"], text=scoring_setup["text"])
+    assert flat(got) == [(s, k, pytest.approx(lp, abs=1e-4)) for s, k, lp in expected(scoring_setup["text"], "many")]
+    start, *gens = records(tmp_path / "strata.jsonl")
+    # segment a: positions 8-19 in windows 8-12, 13-17, 18-19; segment b: 30-44 in 30-34, 35-39, 40-44. A prefix
+    # the cache holds whole is read from its last token.
+    assert [(g["gen"], g["cached"]) for g in gens] == [
+        (7, 0), (13, 7), (12, 11), (18, 12), (17, 16), (20, 17),
+        (29, 0), (35, 29), (34, 33), (40, 34), (39, 38), (45, 39)]
+    argv = start["argv"]
+    assert argv[0] == "--serve" and argv[-2:] == ["--short-read", "500"]
+    assert argv[1:-2] == run_config(resolve(scoring_setup["cfg"]["strata"]))["args"]   # the config's own flags
+    assert start["env"]["STRATA_LOGPOS_TOPK"] == str(scoring.TOP) and start["env"]["STRATA_NO_ACQUIRE"] == "1"
+    assert not Path(start["env"]["STRATA_LOGPOS"]).exists() and list(scoring_setup["tmp"].iterdir()) == []
+    con = scoring_setup["db"]()
+    assert con.execute("SELECT COUNT(*) FROM model_server").fetchone()[0] == 0
+    con.close()
+
+
+def test_a_position_strata_leaves_out_is_an_error(scoring_setup, monkeypatch):
+    from evalkit import scoring
+    monkeypatch.setenv("STUB_DROP", "10")   # the row of position 10 scores the token at 11
+    with pytest.raises(scoring.ScoreError, match="position 11"):
+        scoring.score(scoring_setup["cfg"]["strata"], scoring_setup["logs"], text=scoring_setup["text"])
+    assert list(scoring_setup["tmp"].iterdir()) == []
+
+
+def test_qengine_scores_through_a_pipe_and_leaves_no_file(scoring_setup, tmp_path, monkeypatch):
+    from evalkit import scoring
+    monkeypatch.setenv("STUB_RECORD", str(tmp_path / "qe.json"))
+    got = scoring.score(scoring_setup["cfg"]["qengine"], scoring_setup["logs"], text=scoring_setup["text"])
+    assert flat(got) == [(s, k, pytest.approx(lp, abs=1e-4)) for s, k, lp in expected(scoring_setup["text"], "many")]
+    run = json.loads((tmp_path / "qe.json").read_text())
+    assert run["argv"][run["argv"].index("--ctx") + 1] == "8192"
+    assert (run["env"]["FLASH_KV_BITS"], run["env"]["FLASH_DFLASH"], run["env"]["FLASH_MAX_SEQS"]) == ("4", "1", "1")
+    assert run["env"]["FLASH_DFLASH_MODEL"] == scoring_setup["cfg"]["qengine"]["model"]["drafter"]
+    assert list(scoring_setup["tmp"].iterdir()) == []   # the pipe and the files beside it
+
+
+@pytest.mark.parametrize("stub", [{"STUB_FAIL_AFTER": "3"}, {"STUB_SHORT": "1"}], ids=["it fails", "a row too few"])
+def test_qengine_leaves_no_file_after_a_failure_and_a_missing_position_is_an_error(scoring_setup, monkeypatch, stub):
+    from evalkit import scoring
+    for k, v in stub.items():
+        monkeypatch.setenv(k, v)
+    with pytest.raises(scoring.ScoreError):
+        scoring.score(scoring_setup["cfg"]["qengine"], scoring_setup["logs"], text=scoring_setup["text"])
+    assert list(scoring_setup["tmp"].iterdir()) == []
+    con = scoring_setup["db"]()
+    assert con.execute("SELECT COUNT(*) FROM model_server").fetchone()[0] == 0
+    con.close()
+
+
+def test_qengine_rows_are_read_alike_with_and_without_numpy(tmp_path):
+    """qengine_rows.py runs with QEngine's Python, which has numpy; without it, plain Python reads the same."""
+    import struct
+    import fake_model
+    from evalkit.engines import qengine
+    contexts = [[1, 2, 3], [4], [7, 7, 7, 7]]
+    (tmp_path / "rows.f32").write_bytes(b"".join(struct.pack("<50f", *fake_model.logsoftmax(c)) for c in contexts))
+    (tmp_path / "targets").write_text("5,9,0")
+    r = subprocess.run([sys.executable, "-I", str(qengine.ROWS), str(tmp_path / "rows.f32"), "50", "3",
+                        str(tmp_path / "targets"), str(tmp_path / "out")], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    lines = (tmp_path / "out").read_text().splitlines()
+    for line, c, t in zip(lines, contexts, (5, 9, 0)):
+        lps = fake_model.logsoftmax(c)
+        lp, *top = line.split()
+        assert float(lp) == pytest.approx(lps[t], abs=1e-5)
+        assert [int(x.split(":")[0]) for x in top] == fake_model.ranked(lps)[:3]
+    (tmp_path / "targets").write_text("5,9,0,1")
+    r = subprocess.run([sys.executable, "-I", str(qengine.ROWS), str(tmp_path / "rows.f32"), "50", "3",
+                        str(tmp_path / "targets"), str(tmp_path / "out")], capture_output=True, text=True)
+    assert r.returncode == 3
+
+
+def test_llama_server_scores_the_few_positions_on_its_running_server(scoring_setup):
+    """One request per position; a real next token outside the listed ones gets the last listed log p."""
+    import fake_model
+    import fake_server
+    from conftest import serve
+    from evalkit import scoring
+    httpd = serve(fake_server.make_server(0))
+    try:
+        got = scoring.score(scoring_setup["cfg"]["llama-server"], scoring_setup["logs"],
+                            base=f"http://127.0.0.1:{httpd.server_port}", text=scoring_setup["text"])
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    want, outside = [], 0
+    for s, k, lp in expected(scoring_setup["text"], "few"):
+        ids = fake_model.tokenize(next(x.text for x in scoring_setup["text"].segments if x.name == s))
+        lps = fake_model.logsoftmax(ids[:k])
+        listed = fake_model.ranked(lps)[:fake_server.LISTED]
+        outside += ids[k] not in listed
+        want.append((s, k, pytest.approx(lp if ids[k] in listed else lps[listed[-1]], abs=1e-4)))
+    assert flat(got) == want and got.positions == 4 + 3 and outside
+    assert all(len(t) == scoring.TOP for s in got.segments for t in s.top)
+
+
+def test_one_model_scores_the_same_on_every_engine_that_reads_it_whole(scoring_setup):
+    """Strata and QEngine scores of the same model compare as equal: the same ids, no loss, no changed prediction."""
+    from evalkit import scoring
+    st, qe = (scoring.score(scoring_setup["cfg"][e], scoring_setup["logs"], text=scoring_setup["text"])
+              for e in ("strata", "qengine"))
+    assert st.ids_hash == qe.ids_hash and st.text_hash == qe.text_hash == scoring_setup["text"].hash
+    c = scoring.compare(st, qe)
+    assert c.n == st.positions and abs(c.difference) < 1e-4 and c.changed == 0 and c.kl < 1e-6
+
+
+def test_a_scoring_program_has_a_row_like_a_server_while_it_runs(queue_root):
+    """So whoever takes the GPU next stops it when evalkit dies; its VRAM counts as a model server's."""
+    data = queue_root.ROOT / "data"
+    with runner.gpu_process(engines.get("strata"), "score-c", [sys.executable, "-c", "import time; time.sleep(30)"],
+                            {"STRATA_X": "1"}, data / "logs") as proc:
+        con = queue_db(queue_root)
+        row = dict(con.execute("SELECT * FROM model_server").fetchone())
+        con.close()
+        assert (row["pid"], row["holder_pid"], row["config"], row["log"]) == (proc.pid, os.getpid(), "score-c", str(proc.log))
+        assert runner.server_groups(data) == {proc.pid} == {os.getpgid(proc.pid)}
+    assert gone(proc.pid) and runner.server_groups(data) == set()

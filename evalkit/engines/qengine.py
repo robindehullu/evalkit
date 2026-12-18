@@ -16,15 +16,25 @@ checkout built with cmake (`build/libq*.so`) and its own Python environment.
 
 What the engine would otherwise decide by itself is fixed here, so a run is what its config says: one card (the first
 visible one; `env: {CUDA_VISIBLE_DEVICES: …}` picks it), one conversation at a time (FLASH_MAX_SEQS=1), no downloads (QE_FETCH_ASSETS=0), the drafter named or switched off, no monitoring port
-and no log file of its own (evalkit keeps the log). It answers no grammar (answer lines are `unenforced`), gives no
-next-token distributions and keeps its prompt cache whatever a request asks (studies send a prompt it never saw).
+and no log file of its own (evalkit keeps the log). It answers no grammar (answer lines are `unenforced`), its server
+has no llama.cpp-style /completion distributions (Engine.distributions, explore's KL check) and keeps its prompt cache
+whatever a request asks (studies send a prompt it never saw).
+
+It scores a text (evalkit/scoring.py) with its own program, `build/flash_run_q35` (Qwen4 checkpoints), with FLASH_TF
+and the config's variables (FLASH_KV_BITS, the drafter's): every sequence is prefilled, then its scored positions run
+as decode forwards, and each one's log-softmax over the whole vocabulary goes to FLASH_TF_OUT. That is a named pipe
+here, read while it is written by qengine_rows.py (with the config's Python), which keeps the real next token and the
+most likely ones: about 1 MB a position never reaches a disk.
 """
 import json
+import os
+import subprocess
+import tempfile
 import urllib.request
 from pathlib import Path
 
-from .. import server_args, specs
-from .base import ARGS, ENV, PATH, EngineFailed, Engine, git_state
+from .. import paths, server_args, specs
+from .base import ARGS, ENV, PATH, EngineFailed, Engine, Position, ScoreError, git_state, run_json
 
 DRAFTERS = ("dflash2", "mtp")
 KV = {"fp8": "8", "q4": "4"}                     # settings.kv -> FLASH_KV_BITS
@@ -33,12 +43,20 @@ FIXED = {"FLASH_MAX_SEQS": "1", "QE_FETCH_ASSETS": "0"}
 # sampled request that sends none (the model card's per mode: 1.5 without thinking, where llama.cpp takes 0)
 STATED = ("--empty-retry", "--loop-guard-tokens", "--loop-guard-turns", "--presence-penalty")
 CHECKPOINT = (".safetensors", ".json", ".jinja", ".txt", ".model", ".bin")   # what of a checkpoint directory is hashed
+SCORER = "flash_run_q35"   # in <build>/build
+ROWS = paths.PACKAGE / "engines" / "qengine_rows.py"
+SCORE_TIMEOUT = 1800       # s for loading and scoring
+ROWS_TIMEOUT = 120         # s for the reader to finish after flash_run_q35 has
+TF_BATCH = "2048"          # FLASH_TF_BATCH: rows per prefill batch
+# Its tokenizer: argv[1] the checkpoint's tokenizer.json; the texts as JSON on stdin, their ids as JSON on stdout
+TOKENIZE = ("import json, sys; from tokenizers import Tokenizer; t = Tokenizer.from_file(sys.argv[1]); "
+            "json.dump([t.encode(x, add_special_tokens=False).ids for x in json.load(sys.stdin)], sys.stdout)")
 
 
 class QEngine(Engine):
     name = "qengine"
     label = "QEngine"
-    studies = True
+    studies = scores = True
     env_prefixes = ("QE_", "FLASH_")
     own_token_count = True
     fields = {
@@ -142,6 +160,61 @@ class QEngine(Engine):
         with urllib.request.urlopen(base + "/props", timeout=10) as f:
             return int(json.loads(f.read())["default_generation_settings"]["n_ctx"])
 
+    def tokenize(self, cfg, texts, base=None):
+        return run_json([self._python(cfg), "-c", TOKENIZE, str(Path(cfg["model"]["file"]) / "tokenizer.json")],
+                        texts, SCORE_TIMEOUT, "QEngine's tokenizer")
+
+    def logprobs(self, cfg, seqs, top, base=None, launch=None):
+        model, s = Path(cfg["model"]["file"]), self.settings(cfg)
+        conf = json.loads((model / "config.json").read_text())
+        vocab = conf.get("text_config", conf)["vocab_size"]
+        targets = [ids[k] for ids, first, n in seqs for k in range(first, first + n)]
+        with tempfile.TemporaryDirectory(prefix="qengine-score-") as tmp:
+            tmp = Path(tmp)
+            feed, pipe, rows, errors = tmp / "tf.txt", tmp / "rows.f32", tmp / "rows.txt", tmp / "rows.err"
+            # a line per sequence, `N:ids`: the last N of the ids are scored, each row the token after it; the
+            # sequence ends before its last target, which is only read as a target
+            feed.write_text("".join(f"{n}:{','.join(map(str, ids[:first + n - 1]))}\n" for ids, first, n in seqs))
+            (tmp / "targets.txt").write_text(",".join(map(str, targets)))
+            os.mkfifo(pipe)
+            with open(errors, "w") as err:
+                reader = subprocess.Popen([self._python(cfg), "-I", str(ROWS), str(pipe), str(vocab), str(top),
+                                           str(tmp / "targets.txt"), str(rows)], stderr=err)
+            try:
+                env = {**self.launch_env(cfg), "FLASH_TF": str(feed), "FLASH_TF_OUT": str(pipe), "FLASH_TF_BATCH": TF_BATCH}
+                argv = [str(Path(cfg["build"]) / "build" / SCORER), "--model", str(model), "--ids", "1,2", "--gen", "1",
+                        "--dev", "0", *(["--ctx", str(s["context"])] if "context" in s else []),
+                        *(["--k", str(s["drafter"]["max_tokens"])] if "max_tokens" in s["drafter"] else [])]
+                with launch(argv, env, cwd=cfg["build"]) as proc:
+                    try:
+                        rc = proc.wait(SCORE_TIMEOUT)
+                    except subprocess.TimeoutExpired:
+                        raise ScoreError(f"{SCORER} did not finish in {SCORE_TIMEOUT} s; see {proc.log}") from None
+                _release(pipe)
+                if rc:
+                    raise ScoreError(f"{SCORER} exited with {rc}; see {proc.log}")
+                try:
+                    rc = reader.wait(ROWS_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    raise ScoreError(f"qengine_rows.py did not finish in {ROWS_TIMEOUT} s") from None
+                if rc:
+                    raise ScoreError(f"qengine_rows.py exited with {rc}: {errors.read_text().strip()[-1000:]}")
+                lines = rows.read_text().splitlines()
+            finally:
+                if reader.poll() is None:
+                    _release(pipe)
+                    reader.kill()
+                    reader.wait()
+        out, i = [], 0
+        for _, _, n in seqs:
+            part = []
+            for line in lines[i:i + n]:
+                lp, *best = line.split()
+                part.append(Position(float(lp), [(int(t), float(v)) for t, v in (x.split(":") for x in best)]))
+            out.append(part)
+            i += n
+        return out
+
     def count_tokens(self, base, messages) -> int:
         """Tokens of a conversation in OpenAI form as the model reads it (the chat template applied)."""
         body = json.dumps(anthropic(messages)).encode()
@@ -149,6 +222,15 @@ class QEngine(Engine):
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=600) as f:
             return int(json.loads(f.read())["input_tokens"])
+
+
+def _release(pipe: Path):
+    """End the wait of a reader that still waits for the pipe's writer (one that never opened it): open it for
+    writing without waiting, and close it, which it reads as the end."""
+    try:
+        os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+    except OSError:   # ENXIO: no reader has it open any more
+        pass
 
 
 def anthropic(messages: list) -> dict:

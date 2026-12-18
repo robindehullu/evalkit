@@ -9,11 +9,13 @@ for every engine, and the adapter translates them:
 `args` and `env` hold what only this engine knows. A setting that is left out is not passed: the engine's default.
 """
 import hashlib
+import http.client
 import json
 import subprocess
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import NamedTuple
 
 from .. import specs
 
@@ -24,6 +26,16 @@ class EngineFailed(RuntimeError):
     """The server answers, but says it cannot serve: waiting longer does not help."""
 
 
+class ScoreError(RuntimeError):
+    """Scoring a text failed: the scoring program or server failed, or a position was left out (never skipped)."""
+
+
+class Position(NamedTuple):
+    """One scored position (Engine.logprobs)."""
+    lp: float    # natural log of the probability of the text's real next token
+    top: list    # [(id, log p)] of the most likely tokens
+
+
 class Engine:
     name = ""                    # `engine:` in a config yaml
     label = ""                   # how tables show it, when the yaml's info.engine does not say
@@ -31,6 +43,8 @@ class Engine:
     studies = False              # studies can change its settings (`evalkit explore`)
     answer_grammar = False       # takes a llama.cpp GBNF `grammar` field (evalkit/structured.py)
     distributions = False        # /tokenize and /completion give next-token distributions (explore's KL)
+    scores = False               # scores a text: tokenize and logprobs (evalkit/scoring.py)
+    score_positions = "many"     # which positions of the text it scores (explore/text/*/text.yaml): few | many
     cache_control = False        # a request with `cache_prompt: false` is computed from its first token
     own_token_count = False      # counts tokens itself (count_tokens), without llama.cpp's /apply-template, /tokenize
     fit_tool = False             # llama-fit-params says how much GPU memory a setup needs (explore_plan.survey)
@@ -93,6 +107,21 @@ class Engine:
         """The tokens of a conversation, with the chat template applied (own_token_count engines)."""
         raise NotImplementedError
 
+    # ---------- scoring a text (evalkit/scoring.py) ----------
+
+    def tokenize(self, cfg: dict, texts: list[str], base: str | None = None) -> list[list[int]]:
+        """Each text's token ids, by the model's own tokenizer: nothing added in front, and a special token written
+        out (<|im_start|>) is that token. base: the running server, for an engine that tokenizes there."""
+        raise NotImplementedError
+
+    def logprobs(self, cfg: dict, seqs: list, top: int, base: str | None = None, launch=None) -> list[list[Position]]:
+        """For each (ids, first, n) of seqs, at the context lengths k = first ... first + n - 1: the log probability
+        of the real next token ids[k] and of at least the `top` most likely tokens, one Position per k. Every position
+        or ScoreError: one left out is an error. base: the running server, for an engine that scores there;
+        launch(argv, env, cwd=None, **popen): how a program of its own is started (runner.gpu_process, bound to a name
+        and a log directory: a context manager that yields the Popen and stops the program on the way out)."""
+        raise NotImplementedError
+
     def server_key(self, cfg: dict) -> dict:
         """The keys of a config that decide which server it needs: configs that agree on them share one."""
         keys = ("engine", "build", "model", "settings", "args", "env", "port", *self.fields)
@@ -119,6 +148,30 @@ class Engine:
     def buffers(self, log) -> dict:
         """{what and where: MiB} the server's log says it allocated; {} when it does not say."""
         return {}
+
+
+def post_json(url: str, body: dict, timeout: float):
+    """POST body, the JSON reply; a failed request or an unreadable reply raises ScoreError."""
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as f:
+            return json.loads(f.read())
+    except (OSError, http.client.HTTPException, ValueError) as e:
+        raise ScoreError(f"{url}: {type(e).__name__}: {e}") from e
+
+
+def run_json(argv: list[str], data, timeout: float, what: str):
+    """Run a program with `data` as JSON on stdin; its JSON on stdout. A failure raises ScoreError."""
+    try:
+        r = subprocess.run(argv, input=json.dumps(data), capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise ScoreError(f"{what}: {type(e).__name__}: {e}") from e
+    if r.returncode:
+        raise ScoreError(f"{what} exited with {r.returncode}: {r.stderr.strip()[-2000:]}")
+    try:
+        return json.loads(r.stdout)
+    except ValueError as e:
+        raise ScoreError(f"{what} wrote no JSON: {r.stdout[:200]!r}") from e
 
 
 def launch_name(stem: str, suffix: str, text: str) -> str:

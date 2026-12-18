@@ -9,7 +9,10 @@ changes nothing here; a task REPLIES does not list gets the default reply.
 
 Tests can also start one in-process: `server = make_server(0)` (port 0 picks a free port; `server.server_port`), then
 `conftest.serve(server)`. FAKE_SERVER_DELAY (seconds, read per request)
-slows every answer, so a test can pause a run in the middle."""
+slows every answer, so a test can pause a run in the middle.
+
+For scoring a text (evalkit/scoring.py) it answers llama.cpp's /tokenize and /completion with `n_probs` from
+fake_model, listing at most LISTED tokens, as llama.cpp lists at most n_probs."""
 import json
 import os
 import sys
@@ -19,6 +22,10 @@ from pathlib import Path
 
 CHECKOUT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(CHECKOUT))   # the evalkit this file belongs to, not another install of it
+sys.path.insert(0, str(CHECKOUT / "tests"))
+import fake_model  # noqa: E402
+
+LISTED = 20   # tokens a /completion reply lists at most
 
 CODE = '''Here is a solution.
 
@@ -78,6 +85,10 @@ def handler(index: dict[str, str], delay: float | None = None):
         def do_POST(self):
             time.sleep(float(os.environ.get("FAKE_SERVER_DELAY", 0)) if delay is None else delay)   # lets a test pause a run
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if self.path == "/tokenize":
+                return self._send({"tokens": fake_model.tokenize(body["content"])})
+            if self.path == "/completion":
+                return self._send(completion(body))
             text = reply_for(index.get(prompt_of(body)))
             n = len(text.split())
             self._send({"choices": [{"message": {"role": "assistant", "content": text,
@@ -86,6 +97,14 @@ def handler(index: dict[str, str], delay: float | None = None):
                         "timings": {"prompt_n": 50, "predicted_n": n, "prompt_per_second": 1000.0,
                                     "predicted_per_second": 100.0, "draft_n": 10, "draft_n_accepted": 7}})
     return H
+
+
+def completion(body: dict) -> dict:
+    """llama.cpp's /completion reply to a prompt of token ids with n_probs: the most likely next tokens."""
+    lps = fake_model.logsoftmax(body["prompt"])
+    top = [{"id": v, "token": "", "bytes": [], "logprob": lps[v]}
+           for v in fake_model.ranked(lps)[:min(body.get("n_probs", 0), LISTED)]]
+    return {"content": "", "tokens": [], "completion_probabilities": [{**top[0], "top_logprobs": top}]}
 
 
 def make_server(port: int = 0, root: Path | None = None, delay: float | None = None, threaded=True) -> HTTPServer:
