@@ -453,6 +453,30 @@ def test_the_command_line_cancels_removes_retries_clears_moves_and_regroups(rq, 
     assert capsys.readouterr().out.strip() == "waiting, in run order: #3"
 
 
+def test_the_command_line_lists_the_queue_as_json_for_programs(rq, capsys):
+    """desk and gamekit's gaming hold read the hold, the running items and the GPU lease from `queue list --json`."""
+    import json
+    queue("add", "-s", "s1", "-c", "a")
+    queue("add", "-s", "s1", "-c", "o")
+    capsys.readouterr()
+    queue("list", "--json")
+    q = json.loads(capsys.readouterr().out)
+    assert q["paused"] is False and q["gpu"] is None and q["worker"] == {}
+    assert [(x["id"], x["state"]) for x in q["items"]] == [(1, "waiting"), (2, "waiting")]
+    set_state(rq, 1, state="running", pid=os.getpid())
+    hold_lease(rq, "gpu", "queue_item", queue_item_id=1)
+    queue("hold")
+    before = (rq.db_file().stat().st_mtime_ns, rq.read())
+    capsys.readouterr()
+    queue("list", "--json")
+    q = json.loads(capsys.readouterr().out)
+    assert q["paused"] is True
+    assert [x["id"] for x in q["items"] if x["state"] == "running"] == [1]
+    assert q["gpu"]["purpose"] == "queue_item" and q["gpu"]["queue_item_id"] == 1
+    assert (rq.db_file().stat().st_mtime_ns, rq.read()) == before   # it reads only
+    assert {k: v for k, v in q.items() if k != "gpu"} == json.loads(json.dumps(rq.read()))
+
+
 def test_the_command_line_lists_who_holds_the_gpu(rq, capsys):
     hold_lease(rq, "gpu", "study", explore_run_id=None)
     queue("list")

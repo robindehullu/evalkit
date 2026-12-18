@@ -67,6 +67,7 @@ worker runs the items one at a time, each as `evalkit run -s SUITE -c CONFIG --k
 .venv/bin/evalkit queue add -s everything -c <config> [--reps N] [--notes ".."] [--front]
 .venv/bin/evalkit queue add -e <study>              # a study (explore/<study>.yaml)
 .venv/bin/evalkit queue list                        # items, worker, who holds the GPU
+.venv/bin/evalkit queue list --json                 # the same as one JSON object, for programs such as desk (reads only)
 .venv/bin/evalkit queue pause ID | resume ID | cancel ID | retry ID | remove ID | move ID -1|+1
 .venv/bin/evalkit queue regroup | clear             # same-server items together | finished items off the list
 .venv/bin/evalkit queue hold                        # the running item stops at its next boundary; nothing new starts

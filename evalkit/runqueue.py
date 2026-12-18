@@ -499,17 +499,34 @@ def _worker(con, hold):
     return {"pid": w["holder_pid"], "seen": w["renewed_at"], "expires": w["expires_at"], "status": status}
 
 
+def _read(con, gpu=False):
+    con.execute("BEGIN")   # one snapshot
+    hold = _on_hold(con)
+    seq = con.execute("SELECT seq FROM sqlite_sequence WHERE name = 'queue_item'").fetchone()
+    q = {"items": [shape(r) for r in _line(con)], "paused": hold, "worker": _worker(con, hold),
+         "next_id": (seq[0] if seq else 0) + 1}
+    if gpu:
+        q["gpu"] = holder("gpu", con=con)
+    con.execute("COMMIT")
+    return q
+
+
 def read(path=None):
     """The queue: {items, paused (on hold), worker {pid, seen, expires, status} or {}, next_id}."""
     con = connect(path, readonly=True)
     try:
-        con.execute("BEGIN")   # one snapshot
-        hold = _on_hold(con)
-        seq = con.execute("SELECT seq FROM sqlite_sequence WHERE name = 'queue_item'").fetchone()
-        q = {"items": [shape(r) for r in _line(con)], "paused": hold, "worker": _worker(con, hold),
-             "next_id": (seq[0] if seq else 0) + 1}
-        con.execute("COMMIT")
-        return q
+        return _read(con)
+    finally:
+        con.close()
+
+
+def status(path=None):
+    """read(), plus `gpu`: the GPU lease's row (holder()) or None when the GPU is free, in the same snapshot. This is
+    what `evalkit queue list --json` prints for programs outside evalkit (desk, gamekit's gaming hold): the hold is
+    `paused`, the running items are those with state "running". Reads only."""
+    con = connect(path, readonly=True)
+    try:
+        return _read(con, gpu=True)
     finally:
         con.close()
 
