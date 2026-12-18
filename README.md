@@ -27,6 +27,8 @@ Which way of running a model is fastest on this machine (table in RAM or on SSD,
 exploration study, not a set of extra configs: `explore/<name>.yaml`, run with `evalkit explore <name>` or queued
 with `python -m evalkit.runqueue add -e <name>`, read with `evalkit explore <name> --report` (DESIGN.md).
 
+From another device, Claude Code uses evalkit over SSH with the `evalkit` skill ([client/SKILL.md](client/SKILL.md)).
+
 ## The database: migrate, sync, read
 
 Three steps, each explicit:

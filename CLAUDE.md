@@ -145,3 +145,6 @@ grader versions.
 - `judging/SKILL.md` is the source of the judge skill. Copy it to `~/.claude/skills/evalkit-judge/` after you
   edit it. The judging rules are `judging/RULES.md`, read from the repo and hashed into `judge_cc`'s version: edit
   them only to change how answers are judged, because every judgement then counts as out of date.
+- `client/SKILL.md` is the source of the `evalkit` skill, which tells Claude on other devices how to use evalkit over
+  SSH. Update it when a command it names changes, and copy it to `~/.claude/skills/evalkit/` after you edit it: Syncthing
+  brings that folder to every device.
