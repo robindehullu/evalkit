@@ -12,15 +12,17 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
   vision projector on CPU) gave the same speed, VRAM and greedy answers with 0, 2 and 4 GiB (2026-12-14). Sweep it
   only for setups that spill experts, like Q4_K_XL (+15% with 2 GiB in the 2026-12-13 quick test). Use a per-group
   exclusion (`exclude: [{group: iq4xs, moe_cache: 2g}]`) when an axis matters for one size only.
-- **Greedy answers cannot tell rounding from a real change: compare next-token distributions (KL).** Greedy
+- **Greedy answers cannot tell rounding from a real change: compare next-token distributions or a score.** Greedy
   decoding amplifies the smallest difference: one token flips and every word after it differs. Options that only
   move data (where the n-gram table lives, RAM or SSD) gave identical answers, but the MoE expert cache on Q4_K_XL,
   which runs some expert matmuls on the GPU instead of the CPU (same weights, other rounding), gave other answers
   for all 7 prompts, exactly like the Q8_0 n-gram table, which does change the weights. Judged on greedy answers,
   both were "DIFFER" and the study picked the slowest setup. The quality check (on by default, `kl_*` probe
-  settings) feeds every candidate the same text and compares its next-token distributions with the reference's:
-  mean KL divergence and how often the most likely token is the same. The verdict comes from the KL; the greedy
-  answers stay in the report as illustration. Runs from before the check: `evalkit explore <study> --quality`.
+  settings, llama.cpp) feeds every candidate the same text and compares its next-token distributions with the
+  reference's: mean KL divergence and how often the most likely token is the same. A KL within `kl_max` settles a
+  candidate as the same; a higher one no longer rejects it, the score on a fixed text decides (see "Scoring a fixed
+  text" below). The greedy answers stay in the report as illustration. Runs from before the check:
+  `evalkit explore <study> --quality`.
 - **Calibrate the KL threshold (`kl_max`) against the reference's own noise floor,** which the report shows (the
   reference measured twice, in fresh servers). Rough scale from llama.cpp quant studies: rounding noise ~1e-4,
   Q8_0 vs BF16 ~1e-3, a 4-bit quant vs BF16 ~1e-2.
@@ -106,8 +108,8 @@ llama.cpp configs in the same session.** Speed and memory only: quality is for t
   llama.cpp IQ4_XS holds 15 GiB. Loads were 14-20 s from a cold page cache, not the 80 s of the first hand start.
 - **Strata Q4_K_XL's greedy answers changed between rounds** (the report's note): without `--deterministic` a
   greedy reply is not repeatable on it, so answer differences say nothing about a setting there.
-- **Not compared:** KL (Strata gives no next-token distributions) and quality. Run the hard-coding suites on both
-  before a Strata config becomes a top config.
+- **Not compared then:** quality (the study predates scoring on a fixed text, see "Scoring a fixed text"). Run the
+  hard-coding suites on both before a Strata config becomes a top config.
 
 One start of Qwen4 UD-IQ4_XS at 8K context, without the MTP drafter, outside evalkit. No study has run yet.
 - **Start:** ready after about 80 s. The log names two long parts: reading the experts into RAM (16.25 GiB at
@@ -146,3 +148,42 @@ One start of Qwen4 UD-IQ4_XS at 8K context, without the MTP drafter, outside eva
   run config is fine (the server opens it). evalkit passes no ready file: `/health` says when it is ready.
 - **`strata --help` crashes** (segmentation fault) after printing about 200 lines: read the rest of the flags in
   `engine/src/program/generate.cpp`.
+
+### Scoring a fixed text (trial and GPU check, 2026-12-18, Qwen4-35B-A3B, RTX 3090)
+
+Every engine, including Strata and QEngine, can give next-token probabilities for a text it is fed; only the
+llama.cpp-style `/completion` distributions are missing on those two. Scoring reads the same tokens on each setup and
+takes the mean -log p of the real next token (`evalkit/scoring.py`; DESIGN.md, "Exploration studies").
+
+- **What it catches:** serious loss. Q4_K_XL requantised to Q3_K_S scored +1.07 ± 0.18, to Q2_K +1.64 ± 0.21, against
+  KL of 1.3 and 1.8 on short texts. Those copies were crude (made from a 4-bit file, no importance matrix) and say
+  nothing about good Q3 quants. Nothing between "no clear difference" and "badly broken" was tested.
+- **What it misses:** close setups (margin about ±0.02 to 0.03 at 2,256 positions, ±0.012 to 0.018 at 10,077), and
+  damage to positions. Rope positions scaled 0.9, 0.5 and 0.1 were not flagged at 16k tokens, nor were they by a
+  fact-recall score at 16k and 64k (the model recalls planted facts at -log p 0.001 to 0.003): ordinary text and
+  lookups by content survive position damage. A KL on short text sees it (0.017 to 0.027 on 256 positions), but KL
+  cannot be the verdict. So KV and context options also run the 64k recall task as pass or fail.
+- **KL on real text:** nearly every real change is above 0.003, Strata's more precise fp16 KV (0.036) included. A KL
+  near zero is good evidence that nothing changed; a larger one says only that predictions changed. llama.cpp's 4 GiB
+  expert cache on Q4_K_XL gave 0.002 and one changed prediction in 1,583 sure positions. Keeping 10 top tokens per
+  position instead of 64 understates the KL by about 20 to 25%.
+- **Identical across engines:** the same setup in a fresh server scored the same (difference 0.000) on all three
+  engines, so a reference's score is reused. The three tokenizers cut the text into identical ids. Strata IQ4_XS
+  against llama.cpp IQ4_XS: -0.002 ± 0.018; QEngine A-KF against it: -0.019 ± 0.028 (against Strata, 10,077
+  positions: -0.0185 ± 0.0121). QEngine's 4-bit KV against fp8: +0.024 ± 0.018, a small loss that is just clear.
+- **Time:** llama.cpp makes one request per position, 2,256 positions in about 90 s (10,000 would take 6 to 7
+  minutes). Strata read 10,077 positions in 59 s with its load, QEngine in 87 s.
+- **llama.cpp lists the 1,000 most likely tokens.** A real token outside them (28 of 2,256) gets the last listed value,
+  which is slightly too kind. Every engine caps -log p at 10.
+- **Strata logs only what its verify windows read.** A prompt with more than `--short-read` new tokens goes through the
+  batched path and logs nothing, so each scored window is two requests: the prefix without its last token, then the
+  window. Its conversation cache restored the previous window's prompt, so the second window of a segment lost its first
+  position: scoring runs it with `--conversation-cache-mib 0`. Each window's prefix is then read again whole, since
+  Strata reuses a prompt only when the new one extends it.
+- **QEngine writes the whole vocabulary per position,** about 1 MB (10,000 positions would be 10 GB). Its output goes to
+  a named pipe and is reduced to the real token and the 10 most likely while it is written.
+- **A scoring program is on the GPU** without being a server: it is recorded in `model_server` (`runner.gpu_process`) so
+  whoever takes the GPU next stops it if evalkit dies.
+- **Not covered by a score:** QEngine's server, the chat templates, sampling, and the drafters' own code. The free
+  checks on the speed answers (empty, reaching `max_tokens`, a loop) are for what shows there. Not run on the GPU: a
+  whole study, and the recall task on Strata and QEngine.

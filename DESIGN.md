@@ -190,16 +190,56 @@ and `info.mode` for real variations such as thinking on/off, e.g. "Qwen4-35B-A3B
 details; `evalkit lint` checks that each variant has one config that is not archived (its top config) and a note on
 every archived one. Configs with a `test:` note (the stub server) run but never show.
 
-Each candidate's quality against its group's reference is one of three states (`explore.SAME`, `DIFFERS`,
-`NOT_MEASURED`). Next-token distributions decide where the engine gives them: each candidate reads the same fixed
-text and its top-k probabilities at 256 positions are compared with the reference's (mean KL divergence, share of the
-same top token; `kl_*` probe settings), and a KL above `kl_max` marks it DIFFER. Greedy answers are only the fallback
-(one rounding difference changes every word after it): equal answers are the same, different ones differ unless the
-reference's own answers vary between rounds. With neither, the quality is not measured, which is not the same as
-unchanged: such a candidate cannot win, push another out or be combined, unless its options only move data (kind
-`data`), and the report says to run a quality suite on it. KL is compared only within a group, so within one engine;
-across engines only suite scores compare quality. `evalkit explore <study> --quality` measures runs from before the
-check, and the reference twice for the noise floor.
+Quality is judged against the group's reference, on the same tokens for every setup, never on generated answers.
+Generated answers drift: one different token changes every word after it, a short task set is noisy, and easy tasks
+are passed by every setup. So each setup reads a fixed text (`explore/text/<version>/`: code, docs, English,
+multilingual, an agent transcript and one long document; `evalkit/scoring.py`) and gives the probability of the real
+next token at each position. Its score is the mean of -log p: lower is better. The text is the judge, so the score
+has a direction, compares across engines and quantisations of one model (when the token ids are identical), and
+needs no BF16 reference. Its absolute value means little; only a difference on the same tokens counts, with a 95%
+margin from means of blocks of 20 positions, since neighbouring positions are not independent. Each engine's adapter
+says how it reads the text (Engine.scores), so no other code asks which engine it is.
+
+What it can and cannot see. It catches serious loss (a Q4 file requantised to Q3 or Q2 scored +1.1 and +1.6) and
+cannot rank close setups: the margin is about 0.02 to 0.03 at the lengths used. It does not see damage to
+positions (scaled rope, a 4-bit KV cache over long distances) even at 16k tokens, because ordinary text can often
+be predicted from the words nearby. So a candidate that changes the KV type, the context or the position setup also
+runs the 64k recall task (`long-context-recall-64k`) as pass or fail against the reference's result. A recall score
+was tried (a model's recall of planted facts) and did not work: the model recalls them almost perfectly, so damaged
+setups were not flagged; the existing task is the check that does flag them.
+
+KL divergence is no longer the verdict. Nearly every real change, Strata's more precise fp16 KV included, is above
+any threshold that still catches a broken setup, so a high KL says that predictions changed, not that they got
+worse. A KL within `kl_max` (llama.cpp) is still good evidence that nothing changed and settles a candidate without
+a score; a higher one leaves the decision to the score. `builds.py` keeps its own stricter use of KL.
+
+Each candidate's quality is one of four states (`explore.SAME`, `HOLDS`, `DIFFERS`, `NOT_MEASURED`):
+- `same`: the reference's own setup, or KL within `kl_max`. Trusted.
+- `holds`: not worse beyond the margin, and the difference plus the margin within `loss_max` (0.05, about 5% less
+  probability on the real token: the largest loss we accept not being able to rule out). Trusted. The report says
+  "no loss found", never "same quality".
+- `differs`: worse beyond the margin (also a tiny but clear loss: with many candidates about one harmless one in 40
+  is rejected by chance), or a free check failed where the reference's did not (an answer is empty, reaches its
+  `max_tokens`, or repeats itself in a loop: no extra run, they read the speed answers), or it changes KV, context
+  or positions and fails the recall task the reference passes. Not trusted.
+- `not measured`: no score (shown as pending while it can still be scored), a margin too wide to say, or a position
+  change whose recall task has not run. Not trusted.
+
+Only trusted candidates may win, push another out or be combined; so may a `not measured` one whose options only
+move data (kind `data`). Scoring is never timed together with the speed rounds. The reference is scored once, and a
+score is kept per setup and text, so later studies reuse it. Planned studies combine options that helped even when
+their quality is not known yet (pending); after the last stage the candidates are scored in ranking order, the
+best first, stopping at the first that holds, and a combination that fails gets its single options scored so the
+report names the one that costs quality.
+
+The winner is the best by the study's `objective` (a weighted geometric mean of speeds against the reference), within
+3% the one holding the least RAM, within `ram_budget_gib` and `min_context`. The score never breaks a tie: it is not
+precise enough. `anchor` compares each group's pick with one group's by score, so engines are tuned first and then
+compared, reusing the scores; the report says when the weights differ too. Full suites remain the judgement of the
+chosen config, queued separately and never used to choose between setups. Scoring covers a model's predictions on
+text, not the server's chat template, sampling or the drafters' own code; the free checks are for what shows in the
+answers. `evalkit explore <study> --quality` measures only distributions (llama.cpp, KL), for runs from before the
+check and for the reference's noise floor.
 
 Planned studies (`consider:` instead of `axes:`, evalkit/explore_plan.py) reason before they measure. A grid crawls
 every combination like a hyperparameter search, but most options can only matter in a known situation: an expert
@@ -214,10 +254,10 @@ up a capability) holds, sizes their levels from the facts, and records why for e
 tries each kept option alone against the reference; stage 2 combines only the options that helped on their own.
 Racing prunes within each stage. `--survey` shows the plan without running it (`--dry-run` changes nothing, so it cannot make the survey); the facts and the plan are stored with the run. A candidate whose
 quality differs, or was not measured, cannot be picked on speed alone (see above). An engine that keeps its prompt
-cache whatever a request asks (QEngine) gets prefill probes that start with a line no prompt had. `evalkit explore <name> --report` shows the table, a pick per group (fastest;
+cache whatever a request asks (QEngine) gets prefill probes that start with a line no prompt had. `evalkit explore <name> --report` shows the table, a pick per group (by the study's objective, by default the fastest decode;
 within 3%, the one holding the least RAM) and the trade-offs against it. Results live in `explore_*` tables, never in `sample`, so
-candidates do not become configs or leaderboard rows; the pick is then written into the real config by hand (a new
-config version). A study is one queue item (`evalkit queue add -e <name>`), resumes where it stopped, and stops
+candidates do not become configs or leaderboard rows; the pick is then written into the real config, by hand or
+with `evalkit explore <name> --adopt <group> --write` (a new config version). A study is one queue item (`evalkit queue add -e <name>`), resumes where it stopped, and stops
 between candidates when the queue is put on hold. Details: `evalkit/explore.py`.
 
 ## Paths, the site and the hardware
@@ -323,5 +363,6 @@ evalkit human [--suite S]
 evalkit report -s SUITE [-c CONFIG ...] [--by label|task]
 evalkit show SAMPLE_ID
 evalkit explore [STUDY] [--report] [--rounds N] [--only GROUP[/CANDIDATE]] [--new] [--dry-run] [--survey]
+                [--quality] [--adopt GROUP [--write]]
 evalkit queue add|list|pause|resume|cancel|retry|remove|move|regroup|clear|hold|stop|release|work|start
 ```
