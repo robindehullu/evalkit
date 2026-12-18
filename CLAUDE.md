@@ -14,8 +14,9 @@ For a change too big for one session, follow WORKING.md (waves of parallel sessi
 .venv/bin/evalkit sync                            # read the repo into the database (when anything changed)
 .venv/bin/evalkit run -s <suite> -c <config> --dry-run
 .venv/bin/evalkit queue list                      # the queue; every real run goes through it
-.venv/bin/python -m pytest -q tests -m 'not slow' # tests (temporary databases only)
-.venv/bin/python -m pytest -q tests -m slow       # the real-run queue tests (~45 s)
+.venv/bin/python -m pytest -q tests -m 'not slow' # tests (seconds on every core, temporary databases in RAM)
+.venv/bin/python -m pytest -q tests -m slow       # the real-run queue tests (~30 s); a separate command, see below
+.venv/bin/python -m pytest -q tests/test_x.py -n0 # one file while you work: one process starts faster
 ```
 
 Query the database read-only: `sqlite3 -readonly data/evalkit.sqlite`, or from Python where the CLI is missing:
@@ -98,6 +99,12 @@ owner and delete the copy.
   model replies.
 - Before you say something works, run it. When you report, say what you ran and what you only read, the way the
   recon report marks ✔.
+- While you work, run the test files of what you change (`-n0`, or `--lf` for the last failures). "The full pytest"
+  before a report or a merge is both commands above, one after the other: `-m 'not slow'`, then `-m slow`. Not
+  one command for both, because under the load of every worker a real run can miss its pause and the test fails.
+- Tests run on every core (pytest-xdist, `addopts` in pyproject.toml), so each test builds its own state: no order
+  between tests and no shared files outside `tmp_path`. Start servers with `conftest.serve`, which stops in 10 ms.
+  Take the fixture history from `test_ledger_fixture.build` or `.synced`: each process makes it once and copies it.
 
 ## Data and content
 
@@ -140,3 +147,6 @@ grader versions.
 - `judging/SKILL.md` is the source of the judge skill. Copy it to `~/.claude/skills/evalkit-judge/` after you
   edit it. The judging rules are `judging/RULES.md`, read from the repo and hashed into `judge_cc`'s version: edit
   them only to change how answers are judged, because every judgement then counts as out of date.
+- `client/SKILL.md` is the source of the `evalkit` skill, which tells Claude on other devices how to use evalkit over
+  SSH. Update it when a command it names changes, and copy it to `~/.claude/skills/evalkit/` after you edit it: Syncthing
+  brings that folder to every device.

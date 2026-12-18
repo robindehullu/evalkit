@@ -8,14 +8,13 @@ import yaml
 
 from evalkit import migrations, runner, sync
 from test_ledger_errors import stub
-from test_ledger_fixture import build
+from test_ledger_fixture import synced
 
 
 @pytest.fixture
 def history(tmp_path):
-    root, path = build(tmp_path)
+    root, path = synced(tmp_path)
     con = migrations.migrated(path)
-    sync.run(con, root, log=lambda *a: None)
     yield root, con
     con.close()
 

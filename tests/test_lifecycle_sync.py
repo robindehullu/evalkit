@@ -11,7 +11,7 @@ import yaml
 
 from evalkit import catalog, cli, configs, migrations, runner, specs, structured, sync, tasks
 from test_ledger_errors import stub
-from test_ledger_fixture import build
+import test_ledger_fixture as F
 from test_ledger_rules import point_alpha_at, reply
 
 QUIET = dict(log=lambda *a: None)
@@ -19,9 +19,8 @@ QUIET = dict(log=lambda *a: None)
 
 @pytest.fixture
 def synced(tmp_path):
-    root, path = build(tmp_path)
+    root, path = F.synced(tmp_path)
     con = migrations.migrated(path)
-    sync.run(con, root, **QUIET)
     yield root, con
     con.close()
 

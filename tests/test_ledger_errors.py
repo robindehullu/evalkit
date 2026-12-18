@@ -1,8 +1,6 @@
 """Failed answers are classified where they happen (runner.AnswerError and its kinds, stored in sample.error_kind),
 not by reading error text afterwards. A stub server answers each request with what the test asks for."""
 import json
-import socket
-import threading
 import time
 import types
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -10,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import free_port, serve
 from evalkit import db, harness, runner
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,15 +45,7 @@ def stub(replies):
             self.end_headers()
             self.wfile.write(b)
 
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    return httpd
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    return serve(ThreadingHTTPServer(("127.0.0.1", 0), H))
 
 
 @pytest.mark.parametrize("reply, kind", [

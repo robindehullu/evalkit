@@ -316,6 +316,57 @@ def test_a_run_that_lost_the_gpu_stops_at_its_next_answer_and_is_interrupted(syn
     assert con.execute("SELECT status FROM run ORDER BY id DESC LIMIT 1").fetchone()[0] == "interrupted"
 
 
+@pytest.mark.parametrize("asked", ["pause", "cancel"])
+def test_an_items_run_whose_ctrl_c_was_lost_stops_at_its_next_answer_when_asked(synced, monkeypatch, asked):
+    """The queue asks a running item to stop by writing stop_asked and sending Ctrl-C. CPython drops a
+    KeyboardInterrupt raised while a finalizer runs ("Exception ignored in: <function Popen.__del__>"), so that one
+    signal can be lost; the run reads its item's stop_asked at each answer and stops there instead."""
+    import signal
+    from conftest import set_item
+    from evalkit import runner
+    rq = synced
+    iid = rq.add("ok", "a")["id"]
+    set_item(rq, iid, state="running", pid=os.getpid())
+    monkeypatch.setenv(rq.ITEM_ENV, str(iid))
+    asked_n = []
+
+    def chat(self, body, timeout):
+        asked_n.append(1)
+        if len(asked_n) == 2:
+            set_item(rq, iid, stop_asked=asked)   # rq.pause/cancel without the signal: it never arrives
+        return {"choices": [{"message": {"role": "assistant", "content": "ANSWER: yes"}, "finish_reason": "stop"}],
+                "timings": {"prompt_n": 1, "predicted_n": 1, "predicted_per_second": 1.0}}
+    monkeypatch.setattr(runner.Server, "chat", chat)
+    monkeypatch.setattr(runner.Server, "__enter__", lambda self: self)
+    monkeypatch.setattr(runner.Server, "__exit__", lambda self, *a: None)
+    con = db.connect(rq.db_file())
+    before = signal.getsignal(signal.SIGINT)
+    try:
+        with pytest.raises(rq.StopAsked, match=asked):
+            runner.run(con, rq.ROOT, "ok", "a", reps=5, auto_grade=False)
+        assert signal.getsignal(signal.SIGINT) == signal.SIG_IGN   # the Ctrl-C still on its way can't cut the stop short
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert len(asked_n) == 2
+    assert con.execute("SELECT status FROM run ORDER BY id DESC LIMIT 1").fetchone()[0] == "interrupted"
+    q = queue_db(rq)
+    assert q.execute("SELECT outcome FROM queue_item WHERE id = ?", (iid,)).fetchone()[0] == "interrupted"
+    q.close()
+
+
+def test_a_run_by_hand_or_the_workers_reservation_has_no_item_stop_to_read(queue_root):
+    from conftest import set_item
+    rq = queue_root
+    iid = rq.add("s1", "a")["id"]
+    set_item(rq, iid, state="running", stop_asked="pause")
+    with rq.gpu_lease(rq.db_file(), "run") as lease:   # a run started by hand: no queue item
+        lease.check()
+    res = rq.Lease(rq.db_file(), "gpu", "queue_item", queue_item_id=iid)
+    assert res.take()
+    res.check()                                         # the worker's reservation for the item
+    res.release()
+
+
 @pytest.mark.parametrize("ending,outcome", [(None, "done"), (SystemExit(0), "done"), (SystemExit(75), "held"),
                                             (SystemExit(3), "failed"), (KeyboardInterrupt(), "interrupted"),
                                             (RuntimeError("a bug"), "failed")])

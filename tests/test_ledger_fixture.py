@@ -1,17 +1,21 @@
 """A small evalkit history for the ledger tests: a repo root and a database in the shape the live database had on
 2026-12-15 (schema 4), before answer states got columns of their own.
 
-`build(tmp_path)` returns (root, db path). The database holds answers that are superseded (by a newer config
+`build(tmp_path)` returns (root, db path); `synced(tmp_path)` the same migrated and synced, as `evalkit migrate` and
+`evalkit sync` leave it. Each test process makes each of the two once and copies it for every further call. The database holds answers that are superseded (by a newer config
 version and by the enforced answer format), invalid, made by an older config version or task version, n/a for
 their config, failed, imported, and graded, waiting for the judge or never graded. The ids below are the sample ids.
 Other ledger tests import this module; the test at the end checks that the fixture has the shapes it promises.
 """
 import json
+import shutil
 import sqlite3
 
+import pytest
 import yaml
 
-from evalkit import catalog, configs, db, structured, tasks
+import conftest
+from evalkit import catalog, configs, db, migrations, structured, sync, tasks
 
 # The tables and indexes of the live database on 2026-12-15 (sqlite_master, read-only), before migrations.
 LEGACY_DDL = """
@@ -167,6 +171,34 @@ def stored_spec(name, **kw):
 
 def build(tmp_path):
     """The repo root and the database file, in the 2026-12-15 shape. Nothing has migrated it yet."""
+    return _copy("legacy", tmp_path, _build)
+
+
+def synced(tmp_path):
+    """build's root and database after `evalkit migrate` and `evalkit sync`."""
+    def make(d):
+        root, path = _build(d)
+        con = migrations.migrated(path)
+        sync.run(con, root, log=lambda *a: None)
+        con.close()
+        return root, path
+    return _copy("synced", tmp_path, make)
+
+
+_TEMPLATES = {}   # kind: the root this test process made first; the database holds no path, so copies stay valid
+
+
+def _copy(kind, tmp_path, make):
+    if kind not in _TEMPLATES:
+        with pytest.MonkeyPatch.context() as mp:   # made the same whatever the test that comes first has set
+            mp.delenv("EVALKIT_ROOT", raising=False)
+            _TEMPLATES[kind] = make(conftest.TMP.mktemp(f"ledger-{kind}"))[0]
+    root = tmp_path / "root"
+    shutil.copytree(_TEMPLATES[kind], root)
+    return root, root / "data" / "evalkit.sqlite"
+
+
+def _build(tmp_path):
     root = tmp_path / "root"
     root.mkdir()
     write_root(root)

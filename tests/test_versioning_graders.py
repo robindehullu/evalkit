@@ -8,7 +8,7 @@ import re
 import pytest
 
 from evalkit import graders, migrations, sync
-from evalkit.graders import cc_judge as CC, deterministic, judge as J, version
+from evalkit.graders import cc_judge as CC, judge as J, version
 from test_ledger_fixture import build
 
 FORMAT = re.compile(r"^[a-z_]+@[0-9a-f]{8}$")

@@ -4,7 +4,7 @@ import shutil
 
 import yaml
 
-from evalkit import catalog, db, migrations, tasks
+from evalkit import catalog, migrations, tasks
 
 SUFFIX = tasks.ANSWER_SUFFIX
 

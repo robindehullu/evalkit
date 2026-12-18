@@ -5,8 +5,8 @@ import sqlite3
 
 import yaml
 
-from evalkit import catalog, configs, estimate, migrations, sync, views
-from test_ledger_fixture import build
+from evalkit import catalog, configs, estimate, migrations, views
+from test_ledger_fixture import build, synced
 
 
 def reader(path, root):
@@ -46,9 +46,8 @@ def test_right_after_the_migration(tmp_path):
 
 
 def test_a_yaml_added_or_edited_after_the_last_sync(tmp_path):
-    root, path = build(tmp_path)
+    root, path = synced(tmp_path)
     con = migrations.migrated(path)
-    sync.run(con, root, log=lambda *a: None)
     con.close()
     before = numbers(reader(path, root), "alpha")
     assert ("alpha", "long_context.doc") in before[2]

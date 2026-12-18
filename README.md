@@ -28,6 +28,8 @@ Which way of running a model is fastest on this machine (table in RAM or on SSD,
 exploration study, not a set of extra configs: `explore/<name>.yaml`, run with `evalkit explore <name>` or queued
 with `evalkit queue add -e <name>`, read with `evalkit explore <name> --report` (DESIGN.md).
 
+From another device, Claude Code uses evalkit over SSH with the `evalkit` skill ([client/SKILL.md](client/SKILL.md)).
+
 ## The database: migrate, sync, read
 
 Three steps, each explicit:
@@ -72,8 +74,8 @@ worker runs the items one at a time, each as `evalkit run -s SUITE -c CONFIG --k
 .venv/bin/evalkit queue release                     # end the hold
 ```
 
-- **Pause, resume, cancel.** Pausing a running item stops it with Ctrl-C: the run is marked interrupted, its server
-  stops, and every answer made so far is kept. Resuming puts it back at its place, and its next run reuses those
+- **Pause, resume, cancel.** Pausing a running item stops it with Ctrl-C (or, if that signal is lost, at its next
+  answer): the run is marked interrupted, its server stops, and every answer made so far is kept. Resuming puts it back at its place, and its next run reuses those
   answers. Cancel stops it for good the same way.
 - **Hold and stop.** `hold` lets the running item finish its current suite (a collection then waits before its next
   suite, a study before its next candidate) and goes back in line; `stop` also pauses the running item at once.

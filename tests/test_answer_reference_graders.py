@@ -4,10 +4,10 @@ import json
 
 import pytest
 
-from evalkit import graders, migrations, sync
+from evalkit import graders, migrations
 from evalkit.graders import cc_judge, deterministic, judge
 
-from test_ledger_fixture import build
+from test_ledger_fixture import synced
 
 RUBRIC = {"type": "judge", "rubric": "1. Says why.\nPass bar: item 1 met."}
 
@@ -49,9 +49,8 @@ def test_the_judge_never_shows_expected():
 
 
 def test_grading_the_fixture_history_reads_expected(tmp_path):
-    root, path = build(tmp_path)
+    root, path = synced(tmp_path)
     con = migrations.migrated(path)
-    sync.run(con, root, log=lambda *a: None)
     con.execute("DELETE FROM grade WHERE sample_id IN (5, 7)")   # a temporary database: grade them afresh
     con.commit()
     graders.grade_sample(con, 5)   # math.add, ANSWER: 4

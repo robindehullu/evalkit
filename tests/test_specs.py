@@ -1,5 +1,4 @@
 """Schemas of the yaml files (evalkit/specs.py): graders, tasks, suites, configs. Reads files only."""
-import re
 from pathlib import Path
 
 import pytest

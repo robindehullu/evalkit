@@ -1,12 +1,12 @@
 """The stub server answers by task id, so rewording a task does not change what it replies."""
 import json
-import threading
 import urllib.request
 from pathlib import Path
 
 import pytest
 import yaml
 
+import conftest
 import fake_server
 from evalkit import tasks
 
@@ -26,8 +26,7 @@ def serve():
     started = []
 
     def start(root):
-        srv = fake_server.make_server(0, root, delay=0)
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        srv = conftest.serve(fake_server.make_server(0, root, delay=0))
         started.append(srv)
         return srv
     yield start

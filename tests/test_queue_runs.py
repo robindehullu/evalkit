@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from conftest import free_port, listening, write_yaml
+from conftest import free_port, listening, serve, write_yaml
 from evalkit import db, runner
 import fake_server
 
@@ -23,8 +23,10 @@ pytestmark = pytest.mark.slow
 
 REPO = Path(__file__).resolve().parent.parent
 WRAPPER = f"""#!{sys.executable}
-import sys
+import os, signal, sys
 sys.path.insert(0, {str(REPO)!r})
+if os.environ.get("LOSE_CTRL_C"):   # the queue's Ctrl-C never arrives (CPython can drop it while a finalizer runs)
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
 from evalkit.cli import main
 sys.exit(main())
 """
@@ -107,10 +109,7 @@ def fact_runs(root):
 
 
 def serve_stub(root, delay):
-    import threading
-    srv = fake_server.make_server(0, root, delay=delay)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    return srv
+    return serve(fake_server.make_server(0, root, delay=delay))
 
 
 # ---------- pause and resume a running item ----------
@@ -131,7 +130,7 @@ def test_a_paused_run_keeps_its_answers_and_a_resumed_one_continues_from_them(ru
         x = w.wait(a["id"], "paused", "done", "failed", "cancelled", limit=60)
         kept = answers(tmp_path)
         assert x["state"] == "paused" and 0 < len(kept) < 18
-        time.sleep(3)
+        time.sleep(1)                                   # 20 polls of the test worker
         assert w.item(a["id"])["state"] == "paused" and w.item(b["id"])["state"] == "paused"    # the worker skips both
 
         rq.resume(a["id"])
@@ -262,6 +261,26 @@ def test_a_paused_run_stops_its_server_instead_of_keeping_it(run_root, tmp_path,
     assert w.item(a)["state"] == "paused" and not kept_row(tmp_path)
 
 
+def test_a_paused_run_whose_ctrl_c_is_lost_still_stops_at_its_next_answer(run_root, tmp_path, monkeypatch):
+    """The pause's one SIGINT can be lost: CPython drops the KeyboardInterrupt when its handler runs inside a
+    finalizer (seen as "Exception ignored in: <function Popen.__del__>" right after a python_tests grade). The run
+    then reads the pause from its queue item at its next answer."""
+    w, rq = run_root, run_root.rq
+    monkeypatch.setenv("FAKE_SERVER_DELAY", "0.3")
+    monkeypatch.setenv("LOSE_CTRL_C", "1")
+    port = free_port()
+    managed_config(tmp_path, "stub-a", port)
+    a = rq.add(SUITE, "stub-a", reps=10)["id"]
+    w.start()
+    w.wait(a, "running")
+    w.wait_until("the first answers", lambda: answers(tmp_path), limit=120)
+    rq.pause(a)
+    x = w.wait(a, "paused", "done", "failed", "cancelled", limit=60)
+    assert x["state"] == "paused" and len(answers(tmp_path)) < 30
+    w.wait_until("the server to stop", lambda: not listening(port), limit=30)
+    assert fact_runs(tmp_path)[-1]["status"] == "interrupted" and not kept_row(tmp_path)
+
+
 # ---------- hold between the suites of a collection ----------
 
 def test_the_hold_stops_a_collection_between_its_suites_and_it_continues_when_released(run_root, tmp_path, monkeypatch):
@@ -269,15 +288,15 @@ def test_the_hold_stops_a_collection_between_its_suites_and_it_continues_when_re
     monkeypatch.setenv("FAKE_SERVER_DELAY", "0.3")
     port = free_port()
     managed_config(tmp_path, "stub-a", port)
-    i = rq.add("pipeline-pair", "stub-a", reps=8)["id"]      # 24 answers per suite
+    i = rq.add("pipeline-pair", "stub-a", reps=4)["id"]      # 12 answers per suite, ~4 s
     w.start()
     w.wait(i, "running")
     w.wait_until("the first answers", lambda: answers(tmp_path), limit=120)
     rq.set_paused(True)
     x = w.wait(i, "waiting", "done", "failed", "cancelled", limit=120)
     assert x["state"] == "waiting" and "held_at" in x          # back in line at its place, not failed
-    assert len(answers(tmp_path)) == 24                        # the suite in progress finished, the next did not start
-    time.sleep(3)
+    assert len(answers(tmp_path)) == 12                        # the suite in progress finished, the next did not start
+    time.sleep(1)                                              # 20 polls of the test worker
     assert w.item(i)["state"] == "waiting" and not listening(port) and not kept_row(tmp_path)
 
     first = answers(tmp_path)
@@ -285,4 +304,4 @@ def test_the_hold_stops_a_collection_between_its_suites_and_it_continues_when_re
     x = w.wait(i, "done", "failed", "cancelled", limit=180)
     assert x["state"] == "done" and x["starts"] == 2
     final = answers(tmp_path)
-    assert len(final) == 48 and first <= final                  # the first suite was reused, the second made
+    assert len(final) == 24 and first <= final                  # the first suite was reused, the second made

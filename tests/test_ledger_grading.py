@@ -5,16 +5,15 @@ import io
 
 import pytest
 
-from evalkit import cli, graders, migrations, sync, views
+from evalkit import cli, graders, migrations, views
 from evalkit.graders import judge as J
-from test_ledger_fixture import build
+from test_ledger_fixture import synced
 
 
 @pytest.fixture
 def history(tmp_path, monkeypatch):
-    root, path = build(tmp_path)
+    root, path = synced(tmp_path)
     con = migrations.migrated(path)
-    sync.run(con, root, log=lambda *a: None)
     # two answers that wait for the judge become a replaced one and a set-aside one
     con.execute("UPDATE sample SET superseded_by = 11 WHERE id = 10")           # writing.essay, judge
     con.execute("UPDATE sample SET invalid_code = 'seed_reused', invalid_note = 'test' WHERE id = 13")
