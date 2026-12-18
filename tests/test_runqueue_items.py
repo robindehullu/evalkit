@@ -144,7 +144,8 @@ def test_a_study_is_queued_as_an_exploration_item(rq):
     it = rq.add_explore("grid", notes="try it")
     assert (it["kind"], it["study"], it["suite"], it["config"], it["state"], it["notes"]) == (
         "explore", "grid", "explore", "grid", "waiting", "try it")   # the shape the dashboard reads
-    assert it["estimate"]["eta_s"] == 4 * 240      # two candidates x two rounds, ~4 minutes a server start
+    # two candidates x two rounds, ~4 minutes a server start; then both scored, ~1.5 minutes each
+    assert it["estimate"]["eta_s"] == 4 * 240 + 2 * 90
 
 
 def test_a_study_is_stored_as_kind_study_without_a_suite_or_config(rq):

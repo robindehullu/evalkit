@@ -528,8 +528,9 @@ def check_study(study, *, names, catalogue=None, configs=None, where="study") ->
     planned = "consider" in study
     if planned and "axes" in study:
         errs.append(f"{where}: a study lists `axes` (a grid) or `consider` (planned), not both")
-    if not planned and "axes" not in study:
-        return errs + [f"{where}: needs `axes` (a grid) or `consider` (planned)"]
+    if not planned and "axes" not in study and not any(isinstance(g, dict) and "axes" in g
+                                                         for g in study["groups"].values()):
+        return errs + [f"{where}: needs `axes` (a grid, in the study or in its groups) or `consider` (planned)"]
     for k in (PLANNED_ONLY if not planned else GRID_ONLY):
         if k in study:
             errs.append(f"{where}: `{k}` is for {'planned' if k in PLANNED_ONLY else 'grid'} studies only")
@@ -583,7 +584,7 @@ def _check_objective_anchor(study, where) -> list[str]:
 def _check_grid(study, where) -> list[str]:
     """Axes are the study's, plus per group the group's own `axes` (merged for that group only, never under a name the
     study's axes use). `reference` and `exclude` may name any of them."""
-    errs, axes, groups = [], study["axes"], study["groups"]
+    errs, axes, groups = [], study.get("axes") or {}, study["groups"]
     own = {g: grp.get("axes") or {} for g, grp in groups.items()}
     for ax in axes:
         if ax == "group":

@@ -648,9 +648,10 @@ def add_explore(study, notes=None, front=False):
         raise ValueError(f"unknown exploration study {study!r}")
     from . import configs, explore
     s = explore.load_all(ROOT)[study]
-    n = explore.estimate_starts(s, configs.load_all(ROOT), ROOT)
+    e = explore.estimate(s, configs.load_all(ROOT), ROOT)
     it = {"kind": "study", "study": study, "notes": _notes(notes), "front": int(bool(front)),
-          "estimate": json.dumps({"eta_s": explore.eta_s(n), "basis": f"{n} server starts x ~4 min"})}
+          "estimate": json.dumps({"eta_s": e["eta_s"], "basis": f"{e['starts']} server starts x ~4 min,"
+                                  f" {e['scored']} scored setups x ~{explore.SCORE_S / 60:.1f} min"})}
     cfgs = _configs()
     with _tx() as con:
         items = _line(con)

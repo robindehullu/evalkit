@@ -45,6 +45,7 @@ class Engine:
     distributions = False        # /tokenize and /completion give next-token distributions (explore's KL)
     scores = False               # scores a text: tokenize and logprobs (evalkit/scoring.py)
     score_positions = "many"     # which positions of the text it scores (explore/text/*/text.yaml): few | many
+    scores_on_server = False     # scores on its running server (logprobs' base), not in a program of its own
     cache_control = False        # a request with `cache_prompt: false` is computed from its first token
     own_token_count = False      # counts tokens itself (count_tokens), without llama.cpp's /apply-template, /tokenize
     fit_tool = False             # llama-fit-params says how much GPU memory a setup needs (explore_plan.survey)
@@ -62,6 +63,12 @@ class Engine:
     def settings(self, cfg: dict) -> dict:
         """The settings as they count: defaults that evalkit fills in, and nothing that has no effect."""
         return dict(cfg.get("settings") or {})
+
+    def position_setup(self, cfg: dict) -> dict:
+        """What else than the settings `kv` and `context` changes how the model sees positions (rope scaling, say).
+        A study runs the long-context recall task on a candidate whose position setup differs from its reference's,
+        because a score on ordinary text misses that damage (evalkit/explore.py)."""
+        return {}
 
     def takes_images(self, cfg: dict) -> bool | None:
         """Whether its server gets a vision projector; None when evalkit cannot see that."""

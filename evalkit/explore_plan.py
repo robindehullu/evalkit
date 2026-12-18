@@ -343,7 +343,8 @@ def _cand(study, group, base, axes, changes, stage, why):
 
 def combine(study: dict, cfgs: dict, facts: dict, root: Path, stage1: list, summ: dict, max_combos=8) -> tuple[list, dict]:
     """Stage 2: per group, every combination of two or more options that helped on their own: faster than the
-    reference, or holding clearly less RAM, with its quality (explore.trusted) and without being beaten by another level
+    reference, or holding clearly less RAM, whose quality is not known to differ (a candidate whose quality is still
+    pending is combined: the scoring after the last stage judges it) and without being beaten by another level
     of the same option. Returns (candidates, notes per group)."""
     from . import explore as ex
     p = plan(study, cfgs, facts, root)
@@ -355,7 +356,7 @@ def combine(study: dict, cfgs: dict, facts: dict, root: Path, stage1: list, summ
         if ref and ref["rounds"] and ex.speed(ref):
             for c in (c for c in stage1 if c["group"] == group and len(c["axes"]) == 1):
                 r = rows.get(c["name"])
-                if not r or not r["rounds"] or not ex.speed(r) or not ex.trusted(r):
+                if not r or not r["rounds"] or not ex.speed(r) or r["quality"] == ex.DIFFERS:
                     continue
                 if (r["out_reason"] or "").startswith(("same as", "failed", "dropped")):
                     continue

@@ -16,6 +16,9 @@ DRAFTERS = {"mtp": "draft-mtp", "dflash": "draft-dflash", "dflash2": "draft-dfla
 KV = ("f32", "f16", "bf16", "f8_e4m3", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1")
 _KV = specs.Enum(*KV)
 PROBS = 1000          # tokens a scoring request lists (n_probs)
+# arguments that change how positions are encoded (Engine.position_setup)
+POSITION_FLAGS = ("--rope-scaling", "--rope-scale", "--rope-freq-base", "--rope-freq-scale", "--yarn-orig-ctx",
+                  "--yarn-ext-factor", "--yarn-attn-factor", "--yarn-beta-slow", "--yarn-beta-fast")
 SCORE_TIMEOUT = 600   # s per scoring request: the first of a long segment reads its whole prefix
 
 
@@ -34,6 +37,7 @@ class LlamaServer(Engine):
     label = "llama.cpp"
     studies = answer_grammar = distributions = cache_control = fit_tool = scores = True
     score_positions = "few"
+    scores_on_server = True
     env_prefixes = ("LLAMA_ARG_",)
     fields = {
         "build": PATH,
@@ -68,6 +72,10 @@ class LlamaServer(Engine):
         if self.takes_images(cfg):
             s["vision"] = (cfg.get("settings") or {}).get("vision", "gpu")
         return s
+
+    def position_setup(self, cfg):
+        args = [str(a) for a in cfg.get("args") or []]
+        return {f: server_args.get(args, f) for f in POSITION_FLAGS if server_args.has(args, f)}
 
     def takes_images(self, cfg):
         return bool((cfg.get("model") or {}).get("vision")) and (cfg.get("settings") or {}).get("vision") != "off"
