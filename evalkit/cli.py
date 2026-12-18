@@ -190,7 +190,7 @@ def main(argv=None):
     ex = sp.add_parser("explore", help="exploration study: the fastest way to run a model locally (explore/*.yaml)")
     ex.add_argument("study", nargs="?"); ex.add_argument("--report", action="store_true")
     ex.add_argument("--json", action="store_true", help="with --report: the summary as JSON")
-    ex.add_argument("--run", type=int, help="with --report: this exploration run instead of the newest")
+    ex.add_argument("--run", type=int, help="with --report or --adopt: this exploration run instead of the newest")
     ex.add_argument("--rounds", type=int); ex.add_argument("--only", nargs="+", help="groups or group/candidate")
     ex.add_argument("--new", action="store_true", help="start a new exploration run instead of continuing one")
     ex.add_argument("--dry-run", action="store_true", help="show the candidates; changes nothing")
@@ -200,6 +200,11 @@ def main(argv=None):
     ex.add_argument("--notes")
     ex.add_argument("--quality", action="store_true",
                     help="measure the quality check (next-token distributions) for candidates of a run that lack it")
+    ex.add_argument("--adopt", metavar="GROUP",
+                    help="show the config change of the group's pick, with its evidence; changes nothing without --write")
+    ex.add_argument("--write", action="store_true",
+                    help="with --adopt: apply the change to configs/<base>.yaml (a new config version: its earlier"
+                         " answers go out of date); refused while the file has uncommitted changes")
     bu = sp.add_parser("builds", help="another build of an engine that counts as a config version's setup"
                        " (evalkit/builds.py)")
     bs = bu.add_subparsers(dest="action", required=True)
@@ -435,6 +440,15 @@ def command(a):
         if not a.study:
             for n, s in explore.load_all(R).items():
                 print(f"{n:28} {' '.join(str(s.get('description', '')).split())[:110]}")
+            return
+        if a.write and not a.adopt:
+            sys.exit("--write goes with --adopt GROUP")
+        if a.adopt:
+            from . import adopt
+            try:   # the database is only read: --write changes the config file
+                adopt.adopt(con_(), R, a.study, a.adopt, a.run, write=a.write)
+            except adopt.Refused as e:
+                sys.exit(f"refused: {e}")
             return
         con = con_(write=not (a.report or a.dry_run or a.survey))
         if a.report:
