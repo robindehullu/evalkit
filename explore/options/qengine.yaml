@@ -3,9 +3,9 @@
 # gpu_total_mib, gpu_other_mib, ram_total_mib, ram_available_mib, context, has_drafter. A condition on any other fact
 # is unknown here, and that option is skipped with that reason.
 #
-# QEngine gives no next-token distributions, so a candidate whose option is not of kind `data` stays "quality not
-# measured" and is never picked on speed alone: run a quality suite on it first. Its author measures quality as KL
-# against BF16 on its own text, which is not evalkit's measure.
+# A candidate is judged on its score on a fixed text (evalkit/scoring.py; QEngine's own scoring program reads it),
+# and an option that changes the KV cache also on the 64k recall task. Its author measures quality as KL against BF16
+# on its own text, which is not evalkit's measure.
 
 options:
   kv_q4:

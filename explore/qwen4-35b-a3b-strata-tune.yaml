@@ -1,0 +1,16 @@
+description: >-
+  Qwen4-35B-A3B on Strata v0.2.34: the fastest setup of each pack at the full 110,592 context. Candidates are judged
+  on a score on a fixed text against their group's reference, and K/V options also on the 64k recall task. Only
+  Strata: a later study compares this pick with llama.cpp and QEngine.
+groups:
+  iq4xs: {base: qwen4-35b-a3b-iq4xs-strata}
+  q4kxl: {base: qwen4-35b-a3b-q4kxl-strata}
+# Left out, as none can make the pick faster or hold less RAM: expert_cache (fewer slots can only be slower, and VRAM
+# does not count in the pick), kv_fp16 (twice int8's K/V memory: a quality reference, not a speed step), deterministic
+# (repeatable answers, not speed), drafter_dflash2 (its pack is for Qwen3.8-Flash-Next only), and lookup drafting
+# without the MTP drafter (37% slower in study qwen4-35b-a3b-strata, run 6).
+consider: [kv_q4, kv_k8v4, resident_budget, drafter_spec]
+min_context: 110592
+objective: {decode: 1.0, prefill: {16384: 0.5}}   # long prompts count: agent work reads them on every turn
+rounds: 2
+probe: {decode_tokens: 1024, long_tokens: 4096, reps: 2, depths: [4096, 16384, 32768, 65536], cold: true}

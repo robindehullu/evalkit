@@ -325,6 +325,9 @@ On temporary databases, with made-up scores and small fake scoring programs. No 
 
 1. Merge, then `evalkit sync`. No migration.
 2. Phase A: planned studies of Strata and QEngine with `min_context: 110592`. They take the GPU, so each is queued
-   only with your OK.
+   only with your OK. Written 2026-12-18: `explore/qwen4-35b-a3b-strata-tune.yaml` (IQ4_XS and Q4_K_XL; kv_q4,
+   kv_k8v4, resident_budget, drafter_spec: 14 stage-1 candidates) and `explore/qwen4-35b-a3b-qengine-tune.yaml`
+   (A-KF; kv_q4, drafter_mtp, drafter_fixed: 4). Both use `objective: {decode: 1.0, prefill: {16384: 0.5}}`. Plans
+   checked read-only (the survey of these engines reads only the card and the RAM); not queued yet.
 3. Phase B: one study of the picks, with llama.cpp IQ4_XS as the anchor.
 4. Full suites for the winner, if you want leaderboard scores.

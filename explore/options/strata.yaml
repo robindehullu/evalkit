@@ -4,8 +4,8 @@
 # is unknown here, and that option is skipped with that reason. has_drafter always holds: a Strata setup always says
 # how it drafts (evalkit/engines/strata.py).
 #
-# Strata gives no next-token distributions, so a candidate whose option is not of kind `data` stays "quality not
-# measured" and is never picked on speed alone: run a quality suite on it first. Sources: the engine's `--help` and
+# A candidate is judged on its score on a fixed text (evalkit/scoring.py; Strata logs the probabilities while it reads
+# the text), and an option that changes the K/V or the context also on the 64k recall task. Sources: the engine's `--help` and
 # log at v0.2.34 (engine 0.1.84), and the one start on this machine (explore/LEARNINGS.md, 2026-12-18). The owner's
 # claims are marked as claims.
 
