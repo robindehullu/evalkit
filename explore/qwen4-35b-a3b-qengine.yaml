@@ -1,0 +1,27 @@
+description: >-
+  Qwen4-35B-A3B on QEngine 2.4.0 (A-KF checkpoint) against the two llama.cpp configs, with the same probes in one
+  session. On QEngine: the 4-bit KV cache, the checkpoint's MTP head instead of the DFlash2 drafter, and DFlash2 with
+  fixed 5-token drafts. The llama.cpp groups run only as they are configured. Speed and memory only: KL is not
+  compared across engines and QEngine gives no next-token distributions, so the hard-coding suites decide quality.
+groups:
+  akf: {base: qwen4-35b-a3b-qengine-akf}
+  # the 4-bit KV cache is a group, not an axis level: a study checks every level against every group, and llama.cpp
+  # has no `kv: q4`
+  akf-kv4: {base: qwen4-35b-a3b-qengine-akf, change: {settings: {kv: q4}}}
+  iq4xs: {base: qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram}
+  q4kxl: {base: qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram}
+axes:
+  drafter:
+    configured: ~                      # each base as its config says (QEngine: adaptive DFlash2)
+    mtp: {settings: {drafter: {type: mtp}}, model: {drafter: null}}
+    fixed: {env: {FLASH_DFLASH_ADAPT: "0"}}
+exclude:
+  - {group: akf-kv4, drafter: mtp}
+  - {group: akf-kv4, drafter: fixed}
+  - {group: iq4xs, drafter: mtp}
+  - {group: iq4xs, drafter: fixed}
+  - {group: q4kxl, drafter: mtp}
+  - {group: q4kxl, drafter: fixed}
+reference: {drafter: configured}
+rounds: 2
+probe: {decode_tokens: 1024, long_tokens: 4096, reps: 2, depths: [4096, 16384, 32768, 65536], cold: true}
