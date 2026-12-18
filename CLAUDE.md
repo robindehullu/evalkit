@@ -26,13 +26,14 @@ Query the database read-only: `sqlite3 -readonly data/evalkit.sqlite`, or from P
 
 - The queue may be running a model right now. Never start, stop or restart llama-server, llama-swap, a kept
   server or the queue worker without asking. That includes `evalkit explore … --survey`, which stops a kept server
-  and runs llama-fit-params.
+  and runs llama-fit-params. The worker starts itself: `evalkit queue add`, `resume`, `retry`, `release` and `start`
+  start a run on the GPU unless the queue is on hold, so ask before them as before a run.
 - Only `evalkit migrate` changes the schema; every other command refuses a database that is behind. Back up
   `data/evalkit.sqlite` before you run `evalkit migrate`, and ask first: the queue may be running. Until it has run
   on new schema code, the queue's runs and the dashboard's estimates refuse the old database, so say so when you
   land such code. After merging new evalkit code: back up the database, `evalkit migrate`, `evalkit sync` once, then
-  the user restarts the queue worker. A worker still running keeps launching runs without `--sync`, and each fails
-  with SyncDue.
+  `evalkit queue start` if `evalkit queue list` says a worker is needed, and the user restarts the dashboard. A
+  running worker moves to the new code by itself between items; on new schema code it stops until the migration.
 - Results are append-only. Never edit rows by hand or with a one-off script. Corrections go through evalkit
   commands that record what changed and why.
 - Before queueing or starting a run, run `git status`. Runs record only `git rev-parse HEAD`, so a run made with

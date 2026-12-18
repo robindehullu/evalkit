@@ -46,12 +46,11 @@ Three steps, each explicit:
   fingerprint of what it read and does nothing when nothing changed; `--force` syncs anyway. `evalkit run` refuses
   to start while a sync is due; `evalkit run --sync` syncs first, and the run queue always runs items that way, so
   a queued run uses the files as they are when it starts (its log shows the sync).
-- **After merging new evalkit code** (ask first: the queue may be running): stop the queue worker and the
-  dashboard while the queue is idle (both run the old code, which keeps writing the old places: with schema 9, what
-  an old dashboard or worker does to `data/run-queue.json` after the migration is lost), back up the database, run
-  `evalkit migrate`, run `evalkit sync` once, then start the worker (`evalkit queue start`) and the dashboard. When a grader's
-  code changed, run `evalkit grade` too (see Grading). A worker started on older code keeps launching runs with its
-  old command line, and each of them fails (a sync is due, or the schema is newer than that code).
+- **After merging new evalkit code** (ask first: the queue may be running): put the queue on hold (`evalkit queue
+  hold`) and wait until nothing runs, stop the dashboard (it runs the old code), back up the database, run `evalkit
+  migrate`, run `evalkit sync` once, then `evalkit queue release` and start the dashboard. When a grader's code
+  changed, run `evalkit grade` too (see Grading). A change without a schema step needs none of this for the queue: a
+  running worker moves to the new code by itself between items (see The run queue).
 - **Reading changes nothing.** `lint`, `list`, `report`, `show`, `structured`, `judge status`/`export`/`preview`,
   `ui`, `grade --dry-run`, `run --dry-run`, `explore --report`/`--dry-run`/`--survey` and the time estimates open the
   database read-only. A dry run while a sync is due says so and shows the numbers as the database has them.
@@ -60,11 +59,11 @@ Three steps, each explicit:
 
 Every real run goes through the queue (`evalkit/runqueue.py`; the tables in SCHEMA.md "The queue and the GPU"). One
 worker runs the items one at a time, each as `evalkit run -s SUITE -c CONFIG --keep-server --sync` (a study:
-`evalkit explore STUDY`), with its output in `data/logs/queue-item-<id>.log`.
+`evalkit explore STUDY`), with its output in `data/logs/queue-item-<id>.log`. Nobody needs to start or restart the
+worker: it starts itself and stops when it is done (see below).
 
 ```bash
-.venv/bin/evalkit queue start                       # the worker, in tmux session evalkit-queue (or: evalkit queue work)
-.venv/bin/evalkit queue add -s everything -c <config> [--reps N] [--notes ".."] [--front]
+.venv/bin/evalkit queue add -s everything -c <config> [--reps N] [--notes ".."] [--front]   # starts the worker
 .venv/bin/evalkit queue add -e <study>              # a study (explore/<study>.yaml)
 .venv/bin/evalkit queue list                        # items, worker, who holds the GPU
 .venv/bin/evalkit queue list --json                 # the same as one JSON object, for programs such as desk (reads only)
@@ -73,7 +72,16 @@ worker runs the items one at a time, each as `evalkit run -s SUITE -c CONFIG --k
 .venv/bin/evalkit queue hold                        # the running item stops at its next boundary; nothing new starts
 .venv/bin/evalkit queue stop                        # hold, and pause the running item now
 .venv/bin/evalkit queue release                     # end the hold
+.venv/bin/evalkit queue start                       # start a worker when one is needed (after a reboot or a crash)
+tail -f data/logs/queue-worker.log                  # what the worker does
 ```
+
+- **The worker starts and stops itself.** Adding an item, resuming or retrying one and releasing the hold start a
+  worker when none runs (`evalkit queue work`, a process of its own, output in `data/logs/queue-worker.log`). It
+  stops when nothing is left to start: no item waits, or the queue is on hold, after stopping a model server it kept
+  loaded. Between items it checks the checkout's code; when that changed (a merge), it runs itself again on the new
+  code. Only after a reboot or a crash can work wait without a worker: `evalkit queue list` and the dashboard then
+  say a worker is needed, and `evalkit queue start` (or the dashboard's Start worker) starts one.
 
 - **Pause, resume, cancel.** Pausing a running item stops it with Ctrl-C (or, if that signal is lost, at its next
   answer): the run is marked interrupted, its server stops, and every answer made so far is kept. Resuming puts it back at its place, and its next run reuses those
@@ -92,8 +100,8 @@ worker runs the items one at a time, each as `evalkit run -s SUITE -c CONFIG --k
 - **Killed outright.** An item whose process is killed (kill -9, the OOM killer) is interrupted, not failed: resume
   continues it from its answers. Its model server is stopped by the next run that takes the GPU, or by the worker
   when it has nothing to start.
-- **Two workers.** A second `evalkit queue work` waits while the first one runs and takes over when it stops; one
-  whose process is gone frees its place at once.
+- **Two workers.** A second `evalkit queue work` waits while the first one runs and there is work, and takes over
+  when it stops; one whose process is gone frees its place at once.
 
 ## Site config
 

@@ -100,24 +100,153 @@ def test_items_run_one_at_a_time_in_the_order_of_the_queue(worker):
     assert all(finished[k] <= started[k + 1] for k in range(2))
 
 
-def test_the_worker_reports_idle_when_nothing_waits(worker):
+# ---------- the worker starts and stops itself ----------
+
+def test_the_worker_stops_when_nothing_waits(worker):
     worker.start()
-    worker.wait_until("an idle worker", lambda: worker.rq.read()["worker"].get("status") == "idle")
-    assert worker.rq.read()["worker"]["pid"] == os.getpid()
+    worker.gone()
+    assert worker.results == [None] and worker.rq.holder("worker") is None
 
 
-# ---------- the worker waits ----------
+def test_the_worker_stops_after_the_last_item(worker):
+    rq = worker.rq
+    a, b = rq.add("ok", "a"), rq.add("ok", "o")
+    worker.start()
+    worker.wait(b["id"], "done")
+    worker.gone()
+    assert worker.item(a["id"])["state"] == "done" and rq.holder("worker") is None
 
-def test_nothing_starts_while_the_queue_is_on_hold(worker):
+
+def test_the_worker_stops_while_the_queue_is_on_hold_and_release_starts_one(worker):
     rq = worker.rq
     rq.set_paused(True)
     a = rq.add("ok", "a")
     worker.start()
-    worker.wait_until("a worker on hold", lambda: rq.read()["worker"].get("status") == "paused")
-    time.sleep(0.5)
-    assert worker.item(a["id"])["state"] == "waiting"
+    worker.gone()
+    assert worker.item(a["id"])["state"] == "waiting" and rq._spawn.calls == 0   # on hold: add started none
     rq.set_paused(False)
+    assert rq._spawn.calls == 1
     worker.wait(a["id"], "done")
+
+
+def test_adding_an_item_starts_a_worker_when_none_runs(worker):
+    rq = worker.rq
+    worker.start()
+    worker.gone()
+    a = rq.add("ok", "a")
+    assert rq._spawn.calls == 1
+    worker.wait(a["id"], "done")
+    worker.gone()
+    st = rq.add_explore("grid")
+    assert rq._spawn.calls == 2
+    worker.wait(st["id"], "done")
+
+
+def test_resume_and_retry_start_a_worker(worker):
+    rq = worker.rq
+    a, b = rq.add("ok", "a"), rq.add("bad", "a")
+    rq.pause(a["id"])
+    worker.start()
+    worker.wait(b["id"], "failed")
+    worker.gone()
+    calls = rq._spawn.calls
+    rq.resume(a["id"])
+    assert rq._spawn.calls == calls + 1
+    worker.wait(a["id"], "done")
+    worker.gone()
+    c = rq.retry(b["id"])
+    assert rq._spawn.calls == calls + 2
+    worker.wait(c["id"], "failed")
+
+
+def test_the_queue_starts_no_second_worker_while_one_runs(queue_root):
+    rq = queue_root
+    hold_lease(rq, "worker", "worker")   # a worker, its lease renewed
+    rq.add("ok", "a")
+    rq.release()
+    assert rq._spawn.calls == 0 and rq.start_worker() == "already running"
+
+
+def test_start_worker_starts_none_when_there_is_nothing_to_run(queue_root):
+    rq = queue_root
+    assert rq.start_worker() == "nothing to run"
+    rq.hold()
+    rq.add("ok", "a")
+    assert rq.start_worker() == "on hold" and rq._spawn.calls == 0
+
+
+def test_an_item_left_running_by_a_crash_needs_a_worker_even_on_hold(queue_root):
+    """The worker that ran it died with it: only a worker reaps it, so one is needed even with nothing to start."""
+    rq = queue_root
+    rq.hold()
+    a = rq.add("ok", "a")
+    assert not rq.read()["worker_needed"]
+    set_item(rq, a["id"], state="running", pid=2**22 + 1)   # no lease: nobody runs it
+    assert rq.read()["worker_needed"]
+    assert rq.start_worker() == "started" and rq._spawn.calls == 1
+
+
+def test_the_queue_needs_a_worker_when_items_wait_and_none_runs(queue_root):
+    """After a reboot or a crash: waiting items, not on hold, no worker. `evalkit queue start` starts one."""
+    rq = queue_root
+    assert not rq.read()["worker_needed"]
+    rq.add("ok", "a")                       # the worker it starts (here: none) is what makes this false again
+    assert rq.read()["worker_needed"]
+    hold_lease(rq, "worker", "worker")
+    assert not rq.read()["worker_needed"]
+    drop_lease(rq, "worker")
+    rq.hold()
+    assert not rq.read()["worker_needed"]
+
+
+def test_an_item_added_while_the_worker_decides_to_stop_is_run(worker, monkeypatch):
+    """The worker looks whether anything is left and stops in one write transaction: an item added between its first
+    look and its stop is seen, though the add found the worker still running and started none."""
+    rq = worker.rq
+    added = []
+    real = rq.needs_work
+
+    def add_then_look():
+        if not added:
+            added.append(rq.add("ok", "a"))
+            return False                    # what the worker saw just before the add
+        return real()
+    monkeypatch.setattr(rq, "needs_work", add_then_look)
+    worker.start()
+    worker.wait_until("the add", lambda: added)
+    worker.wait(added[0]["id"], "done")
+    assert rq._spawn.calls == 0
+
+
+def test_a_worker_waiting_for_another_gives_up_when_nothing_is_left_to_run(worker):
+    rq = worker.rq
+    hold_lease(rq, "worker", "worker")   # another worker, its lease renewed
+    worker.start()
+    worker.gone()
+    assert worker.results == [None]
+
+
+def test_the_worker_starts_again_when_the_code_changed_after_an_item(worker):
+    """It stops between items when the checkout's code changed, and `evalkit queue work` runs itself again on it."""
+    rq = worker.rq
+    a, b = rq.add("ok", "a"), rq.add("ok", "a")
+    worker.code = lambda: "old" if worker.item(a["id"])["state"] != "done" else "new"
+    worker.start()
+    worker.gone()
+    assert worker.results == [rq.RESTART]
+    assert worker.item(b["id"])["state"] == "waiting" and rq.holder("worker") is None
+
+
+def test_the_worker_stops_a_kept_server_before_it_stops(worker, monkeypatch):
+    rq = worker.rq
+    stopped = []
+    monkeypatch.setattr(rq, "_stop_kept", lambda: stopped.append(True))
+    worker.start()
+    worker.gone()
+    assert stopped
+
+
+# ---------- the worker waits ----------
 
 
 def test_nothing_starts_while_a_run_outside_the_queue_holds_the_gpu(worker):
@@ -302,16 +431,19 @@ def test_the_lease_of_a_worker_that_crashed_is_taken_at_once(worker):
 def test_a_worker_that_lost_its_lease_starts_nothing_more_and_stops(worker):
     """It was stopped (SIGSTOP, a hung disk) past its lease and another worker took over: two workers never run."""
     rq = worker.rq
+    hold_lease(rq, "gpu", "run")         # a run outside the queue: the worker waits with its item
+    rq.add("ok", "a")
     worker.start()
     worker.wait_until("the worker", lambda: rq.holder("worker") and rq.holder("worker")["holder_pid"] == os.getpid())
     con = queue_db(rq)
     con.execute("UPDATE lease SET expires_at = 0 WHERE resource = 'worker'")
     con.close()
     assert rq.Lease(rq.db_file(), "worker", "worker", pid=os.getppid()).take()
+    calls = rq._spawn.calls
     a = rq.add("ok", "a")
     worker.thread.join(timeout=5)
     assert not worker.thread.is_alive()
-    assert worker.item(a["id"])["state"] == "waiting"
+    assert worker.item(a["id"])["state"] == "waiting" and rq._spawn.calls == calls   # the other worker runs it
     assert rq.holder("worker")["holder_pid"] == os.getppid()
 
 
@@ -336,3 +468,63 @@ def test_an_item_whose_process_ended_after_its_worker_died_gets_the_outcome_it_r
     worker.wait_until("the worker to reap", lambda: all(worker.item(i)["state"] != "running" for i in ids))
     assert [worker.item(i)["state"] for i in ids] == ["done", "waiting", "failed", "interrupted"]
     assert "held_at" in worker.item(ids[1])
+
+
+# ---------- the real start, and `evalkit queue work` ----------
+
+SPAWNED_CLI = f"""#!{sys.executable}
+import json, os, sys
+from pathlib import Path
+Path(os.environ["EVALKIT_ROOT"], "data", "spawned.json").write_text(json.dumps(
+    {{"argv": sys.argv[1:], "cwd": os.getcwd(), "sid": os.getsid(0), "item": os.environ.get("EVALKIT_QUEUE_ITEM")}}))
+print("worker output", flush=True)
+"""
+
+
+def test_the_queue_starts_its_worker_as_evalkit_queue_work_in_a_session_of_its_own(queue_root, tmp_path, monkeypatch):
+    """It outlives whoever started it, logs to queue-worker.log, and once it ends it is no zombie of its starter (the
+    dashboard lives on), which would count as alive and keep the worker lease held."""
+    import json
+    from evalkit import paths
+    rq = queue_root
+    script = tmp_path / "data" / "fake-cli"
+    script.write_text(SPAWNED_CLI)
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    monkeypatch.setattr(rq, "EVALKIT", script)
+    monkeypatch.setenv(rq.ITEM_ENV, "7")              # a starter that is itself an item's process
+    pid = rq._spawn.real()
+    out = tmp_path / "data" / "spawned.json"
+    t = time.time()
+    while not out.exists() or rq.alive(pid):
+        assert time.time() - t < 10, "the worker did not end, or stayed a zombie"
+        time.sleep(0.02)
+    d = json.loads(out.read_text())
+    assert d == {"argv": ["queue", "work"], "cwd": str(paths.CHECKOUT), "sid": pid, "item": None}
+    assert d["sid"] != os.getsid(0)
+    assert "worker output" in (rq.LOGDIR / "queue-worker.log").read_text()
+
+
+def test_queue_work_runs_itself_again_when_the_code_changed(queue_root, monkeypatch):
+    from evalkit import cli
+    rq = queue_root
+    execs = []
+    monkeypatch.setattr(cli.os, "execv", lambda path, argv: execs.append((path, argv)))
+    monkeypatch.setattr(rq, "work", lambda: None)
+    cli.main(["queue", "work"])
+    assert execs == []
+    monkeypatch.setattr(rq, "work", lambda: rq.RESTART)
+    cli.main(["queue", "work"])
+    assert execs == [(str(rq.EVALKIT), [str(rq.EVALKIT), "queue", "work"])]
+
+
+def test_queue_list_says_whether_a_worker_is_needed(queue_root, capsys):
+    from evalkit import cli
+    rq = queue_root
+    cli.main(["queue", "list"])
+    assert "worker: none; one starts by itself" in capsys.readouterr().out
+    cli.main(["queue", "add", "-s", "ok", "-c", "a"])   # the worker it starts is a no-op here
+    cli.main(["queue", "list"])
+    assert "start it with `evalkit queue start`" in capsys.readouterr().out
+    rq.hold()
+    cli.main(["queue", "add", "-s", "ok", "-c", "o"])
+    assert "on hold: nothing starts until `evalkit queue release`" in capsys.readouterr().out
