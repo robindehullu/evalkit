@@ -97,7 +97,7 @@ def test_the_quality_check_holds_no_write_lock_while_a_server_starts(queue_root,
     con = migrations.db.connect(rq.db_file())
     rid, ids, _ = a_study_run(con, names=("ref", "c2"))
     for cid, _ in ids.values():
-        con.execute("UPDATE explore_candidate SET spec = '{}' WHERE id = ?", (cid,))
+        con.execute("UPDATE explore_candidate SET spec = '{\"engine\": \"llama-server\"}' WHERE id = ?", (cid,))
         con.execute("INSERT INTO explore_measure(candidate_id, round, probe, status) VALUES (?, 1, 'end', 'ok')", (cid,))
     con.commit()
     seen = []

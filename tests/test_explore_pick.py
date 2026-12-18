@@ -10,7 +10,7 @@ from evalkit import explore
 def cand(name="c", decode=100.0, long=None, ram=10_000, rounds=2, changes=False, out_reason=None, axes=None, ref=0):
     """A candidate's summary row (what explore.summary returns per candidate), with the keys the comparisons read."""
     return {"name": name, "decode_tps": decode, "long_tps": decode if long is None else long, "ram_held_mib": ram,
-            "rounds": rounds, "changes_answers": changes, "out_reason": out_reason, "axes": axes or {},
+            "rounds": rounds, "quality": explore.DIFFERS if changes else explore.SAME, "out_reason": out_reason, "axes": axes or {},
             "is_reference": ref}
 
 

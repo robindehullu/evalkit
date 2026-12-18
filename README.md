@@ -174,8 +174,8 @@ did; putting the file back brings it back.
 1. **Write the base config.** Add the model to `models.yaml`, with its real `context_max` and `modalities` (they decide
    which questions are n/a, see below), and write one `configs/<name>.yaml` per size or quant (the
    format: `evalkit/configs.py`; an engine's own keys: its file in `evalkit/engines/`; names: NAMING.md). Use
-   `engine: llama-server` where possible: a study cannot change the setup of an `external` or `command` config. For
-   those, set the context (step 2) and go to part 2.
+   `engine: llama-server` (or `qengine` for a QEngine checkpoint) where possible: a study cannot change the setup of an
+   `external` or `command` config. For those, set the context (step 2) and go to part 2.
 2. **Set the context window** (`settings.context`) as high as the model and the GPU allow, so it can run as many benchmark tasks
    as possible:
    - **Aim for 110,592 tokens or more.** Then every single-reply task gets its full reply budget. The largest is
@@ -203,15 +203,17 @@ did; putting the file back brings it back.
 
    `evalkit explore <model> --survey` shows what fits on the GPU, the size of the context cache (KV), and which
    options are worth trying and why. It stops a kept server and runs llama-fit-params, so use it while the GPU is
-   free. Use it to settle the context: raise it while the plan still says "everything fits".
+   free. On QEngine it measures only the card, the RAM and the settings, since nothing estimates its memory before a
+   start. Use it to settle the context: raise it while the plan still says "everything fits".
    - **Only the reference left in a group?** Then there is nothing to compare: leave that group out, and skip the
      study if no group is left.
-   - **Model-specific options** that are not in `explore/options/llama-server.yaml` (another table file, a draft
-     model) go in the study's `options:` block, or in the catalogue when other models can use them too.
+   - **Model-specific options** that are not in the engine's `explore/options/<engine>.yaml` (another table file, a
+     draft model) go in the study's `options:` block, or in the catalogue when other models can use them too.
 4. **Run it and read the report.** `evalkit queue add -e <model>`, later
    `evalkit explore <model> --report`. Each server start takes about 4 minutes. The report gives a pick per group: the
-   fastest, or within 3% the one holding the least RAM. A candidate marked `DIFFER` changes the model's predictions
-   and needs a quality suite before it can be chosen.
+   fastest, or within 3% the one holding the least RAM. A candidate marked `DIFFER` changes the model's predictions,
+   and one marked `not measured` may (its engine gives no next-token distributions and its greedy answers could not
+   tell): both need a quality suite before they can be chosen.
 5. **Write the pick into the base config by hand**, with a `preferred: "<why, and the evidence>"` note. Don't make a
    config per candidate: results stay in the `explore_*` tables. Add what the study taught to `explore/LEARNINGS.md`.
 
@@ -227,7 +229,7 @@ How studies work: DESIGN.md, "Exploration studies".
 ## Yaml files and `evalkit lint`
 
 Every task, suite, config and study file has a schema in `evalkit/specs.py`, written from what the code reads.
-`evalkit lint` checks all of them, plus the option catalogue `explore/options/llama-server.yaml`, and lists every
+`evalkit lint` checks all of them, plus the option catalogues `explore/options/<engine>.yaml`, and lists every
 problem at once:
 
 - **Unknown keys are errors**, with a "did you mean" when it looks like a typo (`rouns`, `feild`). A new key goes
@@ -349,7 +351,7 @@ format enforced at decoding time **by default**, on every config whose engine ca
 answer lines, then the end of the reply. A value must be a plain integer when the expected answer is one (so
 `617 units` or `4,001` cannot happen); otherwise it is any single line. Thinking is not constrained: llama.cpp applies
 the grammar after the reasoning block. Format tasks (`instructions.*`) and coding tasks are never constrained, because
-their format is part of what they measure. `command` configs (FLUNG) and imported answers are not enforced; a config
+their format is part of what they measure. `qengine` and `command` configs (FLUNG) and imported answers are not enforced; a config
 can opt out with `structured_output: false`.
 
 Every answer on such a task has a state in `sample.structured`: `enforced`, `conforms` (made before enforcement but

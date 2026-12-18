@@ -463,7 +463,7 @@ def levels_of(opt) -> int:
 
 
 def check_catalogue(cat, names, where="options catalogue") -> list[str]:
-    """The option catalogue (explore/options/llama-server.yaml). `names`: the facts and settings its conditions may use."""
+    """An option catalogue (explore/options/<engine>.yaml). `names`: the facts and settings its conditions may use."""
     errs = run(CATALOGUE, cat, where)
     if errs or not isinstance(cat, dict):
         return errs

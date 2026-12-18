@@ -30,6 +30,9 @@ class Engine:
     studies = False              # studies can change its settings (`evalkit explore`)
     answer_grammar = False       # takes a llama.cpp GBNF `grammar` field (evalkit/structured.py)
     distributions = False        # /tokenize and /completion give next-token distributions (explore's KL)
+    cache_control = False        # a request with `cache_prompt: false` is computed from its first token
+    own_token_count = False      # counts tokens itself (count_tokens), without llama.cpp's /apply-template, /tokenize
+    fit_tool = False             # llama-fit-params says how much GPU memory a setup needs (explore_plan.survey)
     env_prefixes: tuple = ()     # variables the server reads as settings: only the config's own reach it
     fields: dict = {}            # config keys of its own -> schema node
     required: tuple = ()
@@ -73,6 +76,14 @@ class Engine:
     def env(self, cfg: dict) -> dict:
         """The variables its server gets on top of evalkit's own."""
         return {k: str(v) for k, v in (cfg.get("env") or {}).items()}
+
+    def launch_env(self, cfg: dict) -> dict:
+        """The variables its server is started with: `env`, and what is no part of the setup (a path)."""
+        return self.env(cfg)
+
+    def count_tokens(self, base: str, messages: list) -> int:
+        """The tokens of a conversation, with the chat template applied (own_token_count engines)."""
+        raise NotImplementedError
 
     def server_key(self, cfg: dict) -> dict:
         """The keys of a config that decide which server it needs: configs that agree on them share one."""

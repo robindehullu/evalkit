@@ -21,6 +21,10 @@ def files(tmp_path):
     binary.write_text("#!/bin/sh\necho 'version: 1 (abc)'\n")
     binary.chmod(0o755)
     (tmp_path / "server.py").write_text("pass")
+    for f in ("QEngine/server/app.py", "QEngine/build/libqflash.so", "ckpt/model.safetensors", "ckpt/config.json",
+              "ckpt/notes.md", "dflash2.safetensors"):
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text(f)
     return tmp_path
 
 
@@ -31,6 +35,10 @@ def setups(d):
                          "model": {"file": f"{d}/model.gguf", "vision": f"{d}/vision.gguf", "drafter": f"{d}/drafter.gguf"},
                          "settings": {"context": 8192, "vision": "cpu", "drafter": {"type": "mtp", "max_tokens": 2}, "kv": "q8_0"},
                          "args": ["-ngl", "99", "--jinja"], "env": {"CUDA_VISIBLE_DEVICES": 0}, "port": 5999},
+        "qengine": {"name": "c", "engine": "qengine", "build": f"{d}/QEngine",
+                    "model": {"file": f"{d}/ckpt", "drafter": f"{d}/dflash2.safetensors"},
+                    "settings": {"context": 8192, "vision": "gpu", "drafter": {"type": "dflash2"}, "kv": "q4"},
+                    "args": ["--empty-retry", 0, "--loop-guard-tokens", 600, "--loop-guard-turns", 0], "port": 5999},
         "command": {"name": "c", "engine": "command", "command": ["python", f"{d}/server.py"],
                     "hash_files": [f"{d}/server.py"], "env": {"X": "1"}, "port": 5999},
         "external": {"name": "c", "engine": "external", "url": "http://127.0.0.1:1/v1", "served_model": "m"},
@@ -77,7 +85,8 @@ def test_where_a_server_listens_changes_the_launch_and_not_the_setup(files, name
 def test_a_variable_is_part_of_the_setup_and_reaches_the_server(files, name):
     cfg = setups(files)[name]
     other = {**cfg, "env": {"A_SETTING": 7}}
-    assert resolve(other)["launch"]["env"] == {"A_SETTING": "7"}
+    assert resolve(other)["launch"]["env"]["A_SETTING"] == "7"
+    assert resolve(cfg)["launch"]["env"].get("A_SETTING") is None
     assert setup(other) != setup(cfg)
 
 
@@ -157,6 +166,138 @@ def test_vision_off_leaves_the_projector_out(files):
     spec = resolve(cfg)
     assert "--mmproj" not in spec["launch"]["argv"] and "vision" not in {f["role"] for f in spec["files"]}
     assert engines.of(cfg).takes_images(cfg) is False
+
+
+# ---------- QEngine ----------
+
+def test_qengine_gets_this_command_and_these_variables(files):
+    d, spec = files, resolve(setups(files)["qengine"])
+    assert spec["launch"]["argv"] == [
+        f"{d}/QEngine/.venv/bin/python", f"{d}/QEngine/server/app.py", "--model", f"{d}/ckpt", "--vision", "1",
+        "--metrics-port", "0", "--log-file", "0", "--max-ctx", "8192", "--empty-retry", "0", "--loop-guard-tokens", "600",
+        "--loop-guard-turns", "0", "--host", "127.0.0.1", "--port", "5999"]
+    assert spec["launch"]["env"] == {"FLASH_MAX_SEQS": "1", "QE_FETCH_ASSETS": "0", "FLASH_DFLASH": "1",
+                                     "FLASH_KV_BITS": "4", "FLASH_DFLASH_MODEL": f"{d}/dflash2.safetensors"}
+    roles = {f["role"] for f in spec["files"]}
+    assert roles == {"model/model.safetensors", "model/config.json", "drafter", "library/libqflash.so"}
+
+
+def test_qengine_with_its_own_drafter_head(files):
+    cfg = {**setups(files)["qengine"], "settings": {"drafter": {"type": "mtp", "max_tokens": 3}},
+           "model": {"file": f"{files}/ckpt"}}
+    spec = resolve(cfg)
+    assert spec["launch"]["argv"][spec["launch"]["argv"].index("--mtp-k") + 1] == "3"
+    assert spec["launch"]["env"]["FLASH_DFLASH"] == "0" and "FLASH_DFLASH_MODEL" not in spec["launch"]["env"]
+    assert "--vision" in spec["launch"]["argv"] and not engines.get("qengine").takes_images(cfg)
+
+
+@pytest.mark.parametrize("edit, says", [
+    (lambda c: {**c, "args": ["--empty-retry", 0, "--loop-guard-tokens", 600]}, "--loop-guard-turns"),
+    (lambda c: {**c, "args": [*c["args"], "--max-ctx", 4096]}, "settings.context"),
+    (lambda c: {**c, "env": {"FLASH_KV_BITS": 4}}, "settings.kv"),
+    (lambda c: {**c, "model": {"file": c["model"]["file"]}}, "model.drafter"),
+    (lambda c: {**c, "settings": {**c["settings"], "drafter": {"type": "dflash2", "max_tokens": 3}}}, "0-7"),
+    (lambda c: {**c, "settings": {**c["settings"], "vision": "cpu"}}, "vision"),
+], ids=["a guard left to its default", "context as a flag", "kv as a variable", "dflash2 without its file",
+        "dflash2 with a length", "vision on the cpu"])
+def test_qengine_refuses_a_setup_it_would_decide_by_itself(files, edit, says):
+    cfg = {k: v for k, v in edit(setups(files)["qengine"]).items() if k != "name"}
+    assert any(says in e for e in specs.check_config(cfg)), specs.check_config(cfg)
+
+
+@pytest.mark.parametrize("path, value", [
+    (("model", "drafter"), None), (("settings", "kv"), "fp8"), (("args",), ["--empty-retry", 1, "--loop-guard-tokens", 600, "--loop-guard-turns", 0]),
+], ids=["no drafter", "kv", "a guard"])
+def test_any_change_of_a_qengine_setup_is_a_new_version(files, path, value):
+    cfg = setups(files)["qengine"]
+    other = change(cfg, path, value)
+    if path == ("model", "drafter"):
+        other["settings"]["drafter"] = {"type": "mtp"}
+    assert setup(other) != setup(cfg)
+
+
+def test_a_rebuilt_qengine_library_or_a_new_checkpoint_file_is_a_new_version(files):
+    cfg = setups(files)["qengine"]
+    before = setup(cfg)
+    (files / "QEngine/build/libqflash.so").write_text("rebuilt")
+    assert setup(cfg) != before
+    (files / "QEngine/build/libqflash.so").write_text("QEngine/build/libqflash.so")
+    (files / "ckpt/notes.md").write_text("a note it never reads")
+    assert setup(cfg) == before
+
+
+def test_a_degraded_qengine_has_failed_its_start():
+    q = engines.get("qengine")
+    assert q.healthy({"status": "ok", "vision": "ok"})
+    with pytest.raises(engines.EngineFailed, match="encoder"):
+        q.healthy({"status": "degraded", "vision": "broken", "error": "encoder out of memory"})
+
+
+@pytest.fixture
+def qengine_stub():
+    """QEngine's /props and /v1/messages/count_tokens: 10 tokens per message, 1 per character of the system text."""
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    seen = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def reply(self, obj):
+            b = json.dumps(obj).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):
+            self.reply({"default_generation_settings": {"n_ctx": 6144}})
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            seen.append((self.path, body))
+            self.reply({"input_tokens": 10 * len(body["messages"]) + len(body.get("system", ""))})
+
+    httpd = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_port}", seen
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_qengine_tells_its_served_context_and_counts_tokens(qengine_stub):
+    base, seen = qengine_stub
+    q = engines.get("qengine")
+    assert q.served_context(base) == 6144
+    msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "t1", "function": {"name": "f", "arguments": "{\"a\": 1}"}}]},
+            {"role": "tool", "tool_call_id": "t1", "content": "done"}]
+    assert q.count_tokens(base, msgs) == 33
+    assert seen[-1] == ("/v1/messages/count_tokens", {"system": "sys", "messages": [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "f", "input": {"a": 1}}]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "done"}]}]})
+
+
+def test_the_64k_harness_counts_its_prompt_through_qengine(qengine_stub, monkeypatch):
+    """h2h3 counts with llama.cpp's /apply-template and /tokenize, which QEngine lacks; its own estimate would be
+    something else (len of the JSON / 2.5)."""
+    from pathlib import Path
+
+    from evalkit import harness
+    base, seen = qengine_stub
+    mod = harness._module(Path(__file__).resolve().parent.parent, "h2h3")
+    monkeypatch.setattr(mod, "TOKEN_PREFIX", "")
+    monkeypatch.setattr(mod, "post", harness._counted(mod.post, engines.get("qengine"), base))
+    msgs = [{"role": "user", "content": "x" * 1000}]
+    assert mod.count_tokens("m", msgs) == 10
+    assert [p for p, _ in seen] == ["/v1/messages/count_tokens"]
+
+
+def test_qengine_declares_the_variables_it_reads():
+    assert engines.get("qengine").env_prefixes == ("QE_", "FLASH_")
 
 
 # ---------- the server evalkit starts ----------

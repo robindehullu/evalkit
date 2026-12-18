@@ -59,6 +59,9 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tup
         post = old["post"]
         if extra:   # the harness builds its own requests: add the grammar where it posts (tool-free requests only)
             post = _with_fields(post, extra)
+        eng = engines.of(spec)
+        if h["module"] != "h2h2" and eng.own_token_count:
+            post = _counted(post, eng, srv.base)
         last = []   # the error of the last request, [] once a request succeeds
 
         def watched(*args, **kw):
@@ -82,6 +85,18 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tup
     if extra:
         request["request_extra"] = extra
     return request, rec, (last[0] if last else None)
+
+
+def _counted(post, eng, base):
+    """h2h3's post, with its token counts (an /apply-template, then a /tokenize of the result) answered by the engine
+    itself: an engine without those llama.cpp routes. The harness files stay as they are."""
+    def counted(path, body, *a, **kw):
+        if path.endswith("/apply-template"):
+            return {"prompt": body["messages"]}   # the conversation, counted at /tokenize
+        if path.endswith("/tokenize") and isinstance(body.get("content"), list):
+            return {"tokens": [0] * eng.count_tokens(base, body["content"])}
+        return post(path, body, *a, **kw)
+    return counted
 
 
 def stop_end(stop) -> int | str | None:

@@ -9,7 +9,7 @@ class External(Engine):
     name = "external"
     label = "external endpoint"
     managed = False
-    answer_grammar = True        # the ones used here are llama.cpp behind llama-swap
+    answer_grammar = cache_control = True   # the ones used here are llama.cpp behind llama-swap
     fields = {"url": specs.Str(), "served_model": specs.Str(), "service": specs.Str()}
     required = ("url",)
 

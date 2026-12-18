@@ -176,8 +176,9 @@ def test_every_file_in_the_repo_validates():
     for name, s in suites.load_all(ROOT).items():
         errs += specs.check_suite(s, f"suite {name}")
     configs.load_all(ROOT)   # raises with every problem
-    cat = explore_plan.catalogue(ROOT)
-    errs += explore_plan.check_catalogue(cat)
+    cats = explore_plan.catalogues(ROOT)
+    for engine, cat in cats.items():
+        errs += explore_plan.check_catalogue(cat, engine)
     for name, s in explore.load_all(ROOT).items():
-        errs += explore_plan.check_study(s, cat, configs.load_all(ROOT))
+        errs += explore_plan.check_study(s, explore_plan.study_options(s, cats, configs.load_all(ROOT)), configs.load_all(ROOT))
     assert errs == []

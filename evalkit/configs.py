@@ -181,7 +181,7 @@ def resolve(con, cfg: dict, store=True) -> dict:
     if eng.managed:
         site = site_config.get()
         host, port = site.server_host, cfg.get("port", site.server_port)
-        spec["launch"] = {"argv": eng.argv(cfg, host, port), "env": eng.env(cfg), "host": host, "port": port,
+        spec["launch"] = {"argv": eng.argv(cfg, host, port), "env": eng.launch_env(cfg), "host": host, "port": port,
                           "files": files, **({"load_timeout": cfg["load_timeout"]} if "load_timeout" in cfg else {})}
     return spec
 

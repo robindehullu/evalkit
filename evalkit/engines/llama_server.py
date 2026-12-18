@@ -25,7 +25,7 @@ def shards(model) -> list[Path]:
 class LlamaServer(Engine):
     name = "llama-server"
     label = "llama.cpp"
-    studies = answer_grammar = distributions = True
+    studies = answer_grammar = distributions = cache_control = fit_tool = True
     env_prefixes = ("LLAMA_ARG_",)
     fields = {
         "build": PATH,

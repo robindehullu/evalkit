@@ -16,7 +16,7 @@ import time
 import traceback
 from pathlib import Path
 
-from evalkit import hw, site_config
+from evalkit import hw, runner, site_config
 
 MIB = 1024
 EXPECTED_ERRORS = (OSError, subprocess.SubprocessError, ValueError)   # a reading that fails is left empty
@@ -65,11 +65,18 @@ def meminfo():
     return hw.meminfo_mib()
 
 
-def evalkit_processes():
-    """The evalkit runs, explorations and model servers that are going, as pgrep prints them. For people to read: whether
-    a run is running is the GPU lease's to say (fact_run.live), not this list's."""
-    ps = subprocess.run(["pgrep", "-af", "evalkit run|llama-server|flung_server"], capture_output=True, text=True).stdout
-    return [l[:200] for l in ps.splitlines() if "pgrep" not in l]
+def _pgrep(*args):
+    return subprocess.run(["pgrep", *args], capture_output=True, text=True).stdout.splitlines()
+
+
+def evalkit_processes(datadir):
+    """The evalkit runs, explorations and model servers (evalkit's and llama-swap's) that are going, as pgrep prints
+    them. For people to read: whether a run is running is the GPU lease's to say (fact_run.live), not this list's."""
+    lines = _pgrep("-af", "evalkit (run|explore)")
+    for by, pids in (("-g", runner.server_groups(datadir)), ("-P", _pgrep("-x", "llama-swap"))):   # by group, by parent
+        if pids:
+            lines += _pgrep("-a", by, ",".join(map(str, pids)))
+    return [l[:200] for l in dict.fromkeys(lines) if "pgrep" not in l]
 
 
 def snapshot(root, light=False):
@@ -83,7 +90,7 @@ def snapshot(root, light=False):
         return out
     out["disks"] = [{"path": p, "used_gib": (u := shutil.disk_usage(p)).used / 2**30, "total_gib": u.total / 2**30}
                     for p in site_config.get().disks if os.path.exists(p)]
-    out["procs"] = evalkit_processes()
+    out["procs"] = evalkit_processes(Path(root) / "data")
     logs = sorted(glob.glob(str(Path(root) / "data" / "logs" / "queue-item-*.log")), key=os.path.getmtime)
     if logs:
         lines = Path(logs[-1]).read_text(errors="replace").splitlines()

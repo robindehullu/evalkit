@@ -23,7 +23,7 @@ data (where a table lives, a cache) should give the same text; a candidate that 
 speed alone cannot pick it (run a quality suite first).
 
 A study either lists `axes` (a grid: every combination, as below) or `consider` (a planned study, see
-evalkit/explore_plan.py): options from explore/options/llama-server.yaml that can matter for the model and the
+evalkit/explore_plan.py): options from explore/options/<engine>.yaml that can matter for the model and the
 machine, chosen from facts measured before any start, tried one at a time and then combined only when each helped.
 Prefer planned studies; a grid is for when the options' effects are unknown.
 
@@ -67,6 +67,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import uuid
 from pathlib import Path
 
 import yaml
@@ -92,16 +93,15 @@ def load_all(root: Path, check=True) -> dict:
 
 
 def spec_errors(root: Path, studies: dict, cfgs: dict | None) -> list[str]:
-    """The option catalogue (explore/options/llama-server.yaml) and the studies against their schemas
+    """The option catalogues (explore/options/<engine>.yaml) and the studies against their schemas
     (explore_plan.check_catalogue, check_study). cfgs: configs.load_all, or None when a config file is broken: the
     groups' base configs are not checked then."""
-    errs, cat = [], None
-    if (root / "explore" / "options" / "llama-server.yaml").exists():
-        cat = explore_plan.catalogue(root)
-        errs = explore_plan.check_catalogue(cat)
-        cat = None if errs else cat   # studies are checked against the options only when those are sound
+    errs, cats = [], explore_plan.catalogues(root)
+    for engine, cat in cats.items():
+        errs += explore_plan.check_catalogue(cat, engine)
+    sound = bool(cats) and not errs   # studies are checked against the options only when those are sound
     for study in studies.values():
-        errs += explore_plan.check_study(study, cat, cfgs)
+        errs += explore_plan.check_study(study, explore_plan.study_options(study, cats, cfgs) if sound else None, cfgs)
     return errs
 
 
@@ -122,13 +122,24 @@ def change_args(args: list, ch: dict) -> list:
 def apply_change(cfg: dict, ch: dict | None) -> dict:
     """A copy of a config after one change (see the module docstring)."""
     cfg, ch = json.loads(json.dumps(cfg)), ch or {}
-    cfg["args"] = change_args(cfg.get("args") or [], ch)
+    args = change_args(cfg.get("args") or [], ch)
+    if args or "args" in cfg:
+        cfg["args"] = args
     parts = {k: ch[k] for k in ("settings", "env", "model") if ch.get(k)}
     if isinstance(parts.get("model"), str):
         parts["model"] = {"file": parts["model"]}
     for key, new in parts.items():
-        cfg[key] = {k: v for k, v in {**(cfg.get(key) or {}), **new}.items() if v is not None}
+        merged = _merged(cfg.get(key) or {}, new)
+        if merged or key in cfg:
+            cfg[key] = merged
     return cfg
+
+
+def _merged(old: dict, new: dict) -> dict:
+    """old with new laid over it: null removes a key, and a mapping (a drafter) is changed key by key."""
+    out = {**old, **{k: _merged(old[k], v) if isinstance(v, dict) and isinstance(old.get(k), dict) else v
+                     for k, v in new.items()}}
+    return {k: v for k, v in out.items() if v is not None}
 
 
 def setup_text(cfg: dict) -> str:
@@ -449,7 +460,7 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label):
                 for name, prompt in speed_prompts(root):
                     ask(f"decode:{name}", prompt, params["decode_tokens"], rep)
             ask("long", LONG_PROMPT, params["long_tokens"])
-            if params.get("kl_positions"):
+            if params.get("kl_positions") and srv.engine.distributions:
                 measure_dist(pr, srv, root, params)
             text = long_text(root)
             ctx = _ctx(spec)
@@ -461,6 +472,8 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label):
                 while len(chunk) < depth * 3.6:
                     chunk += "\n\n" + text
                 chunk = chunk[:int(depth * 3.6)]
+                if not srv.engine.cache_control:   # a first line no prompt had: nothing of it can be in the cache
+                    chunk = f"Document {uuid.uuid4().hex}\n\n{chunk}"
                 ask(f"prefill:{depth}", chunk + "\n\nIn one sentence: what kind of document is this?", 64,
                     cache_prompt=False)
             snap = snapshot(srv, spec)
@@ -613,8 +626,9 @@ def estimate_starts(study, cfgs, root: Path | None = None) -> int:
     if explore_plan.is_planned(study):
         if root is None:
             raise ValueError("estimating a planned study needs the repo root, to read its option catalogue")
-        per_group = explore_plan.stage1_candidates(study, explore_plan.catalogue(root)) + STAGE2_ESTIMATE
-        return per_group * len(study["groups"]) * rounds
+        cats = explore_plan.catalogues(root)
+        return rounds * sum(explore_plan.stage1_candidates(study, cats.get(cfgs[g["base"]]["engine"]) or {})
+                            + STAGE2_ESTIMATE for g in study["groups"].values())
     return len(candidates(study, cfgs)) * rounds
 
 
@@ -720,6 +734,10 @@ def _quality(con, root: Path, name: str, run_id=None, lease=None):
                         (c["id"],)).fetchone()[0]
         if not con.execute("SELECT 1 FROM explore_measure WHERE candidate_id=? AND probe='end'", (c["id"],)).fetchone():
             continue   # never completed a round: nothing to judge
+        if not engines.of(json.loads(c["spec"])).distributions:
+            print(f"{c['grp']}/{c['name']}: its engine gives no next-token distributions, so only a quality suite can"
+                  " judge it", flush=True)
+            continue
         if n == 0:
             todo.append((c, 1))
         if c["is_reference"] and n < 2:
@@ -762,6 +780,28 @@ def speed(r):
     return _med([r["decode_tps"], r["long_tps"]])
 
 
+SAME, DIFFERS, NOT_MEASURED = "same", "differs", "not measured"   # a candidate's answers against the reference's
+
+
+def trusted(r) -> bool:
+    """May this candidate win, push another out or be combined? Its quality is the reference's, or nobody measured it
+    and its options only move data (kind `data` in the option catalogue)."""
+    return r["quality"] == SAME or (r["quality"] == NOT_MEASURED and bool(r.get("moves_data")))
+
+
+def _quality_of(r, ref_stable, kl_max) -> str:
+    """Next-token distributions decide when there are any. Without them: equal greedy answers are the same quality,
+    different ones are not, unless the reference's own answers vary too. Nothing to compare is not measured."""
+    if r["is_reference"]:
+        return SAME
+    if r["kl"]:
+        return DIFFERS if r["kl"]["kl"] > kl_max else SAME
+    same, total = r["same_answers"] or (0, 0)
+    if total and same == total:
+        return SAME
+    return DIFFERS if total and ref_stable else NOT_MEASURED
+
+
 def _ram_eq(a, b):
     return abs(a - b) <= max(RAM_TOL_MIB, RAM_TOL * max(a, b))
 
@@ -782,7 +822,7 @@ def dominates(a, b) -> bool:
 
 def equivalent(a, b) -> bool:
     return (_no_slower(a, b) and _no_slower(b, a) and _ram_eq(a["ram_held_mib"] or 0, b["ram_held_mib"] or 0)
-            and not a["changes_answers"] and not b["changes_answers"])
+            and trusted(a) and trusted(b))
 
 
 def versus(a, b) -> str:
@@ -826,7 +866,7 @@ def eliminate(con, run_id: int, after_round: int):
         for r in kept:
             if r["is_reference"]:
                 continue
-            by = next((k for k in kept if k is not r and not k["changes_answers"] and dominates(k, r)), None)
+            by = next((k for k in kept if k is not r and trusted(k) and dominates(k, r)), None)
             if by:
                 out[r["candidate_id"]] = f"beaten by {by['name']} ({versus(by, r)})"
         for cid, why in out.items():
@@ -848,6 +888,8 @@ def summary(con, run_id: int, max_round=None) -> dict:
     reference, whether it is still in the race, and the pick."""
     run = con.execute("SELECT * FROM explore_run WHERE id=?", (run_id,)).fetchone()
     cands = con.execute("SELECT * FROM explore_candidate WHERE explore_run_id=? ORDER BY id", (run_id,)).fetchall()
+    plan = json.loads(run["spec"] or "{}").get("plan") or {}   # of a planned study: what each option may change
+    kinds = {g: {n["option"]: n.get("kind") for n in notes} for g, notes in plan.items()}
     groups = {}
     for c in cands:
         ms = con.execute("SELECT * FROM explore_measure WHERE candidate_id=? AND round<=? ORDER BY round, id",
@@ -910,15 +952,14 @@ def summary(con, run_id: int, max_round=None) -> dict:
                         total += 1
                         same += t == rt[(p, rep)]
             r["same_answers"] = (same, total) if ref and r is not ref else None
-            r["changes_answers"] = bool(total and same < total)
         # the quality check: next-token distributions against the reference's (see distributions())
         kl_max = (json.loads(run["spec"] or "{}").get("probe") or {}).get("kl_max", PROBE["kl_max"])
         noise = kl_compare(ref["dists"][0], ref["dists"][-1]) if ref and len(ref["dists"]) > 1 else None
         for r in rows:
             r["kl"] = None if r is ref or not ref or not ref["dists"] or not r["dists"] else \
                 kl_compare(ref["dists"][0], r["dists"][0])
-            if r["kl"]:   # measured: this decides, the greedy texts only illustrate
-                r["changes_answers"] = r["kl"]["kl"] > kl_max
+            r["quality"] = _quality_of(r, ref_stable, kl_max)
+            r["moves_data"] = bool(r["axes"]) and all(kinds.get(g, {}).get(o) == "data" for o in r["axes"])
         for r in rows:
             del r["texts"], r["dists"]
         rspec = json.loads(run["spec"] or "{}")
@@ -931,7 +972,7 @@ def summary(con, run_id: int, max_round=None) -> dict:
 def pick(rows, budget_mib=None):
     """Fastest among complete candidates that give the reference's answers; within TIE, the one holding the least
     RAM. Also the trade-offs: other candidates nobody beats on both speed and RAM (the Pareto front)."""
-    ok = [r for r in rows if r["rounds"] and speed(r) and not r["changes_answers"]
+    ok = [r for r in rows if r["rounds"] and speed(r) and trusted(r)
           and not (r["out_reason"] or "").startswith(("same as", "dropped"))
           and not (budget_mib and (r["ram_held_mib"] or 0) > budget_mib)]   # duplicates add nothing; dropped
     #                                                                            setups are no longer in question
@@ -990,11 +1031,12 @@ def report(con, name: str, run_id=None, as_json=False):
         for x in rows:
             k = x["kl"]
             sa = x["same_answers"]
-            verdict = "" if x["is_reference"] else ("DIFFER " if x["changes_answers"] else
-                                                    "same " if not k or not sa or sa[0] == sa[1] else "close ")
+            verdict = "" if x["is_reference"] else {DIFFERS: "DIFFER ", NOT_MEASURED: "not measured "}.get(
+                x["quality"], "same " if not k or not sa or sa[0] == sa[1] else "close ")
             ans = "reference" if x["is_reference"] else ("-" if not x["same_answers"] else
                   f"{verdict if not k else ''}{x['same_answers'][0]}/{x['same_answers'][1]} same")
-            kl_col = "reference" if x["is_reference"] else (f"{verdict}{k['kl']:.5f}" if k else "-")
+            kl_col = "reference" if x["is_reference"] else (f"{verdict}{k['kl']:.5f}" if k else
+                                                                "not measured" if x["quality"] == NOT_MEASURED else "-")
             top1 = f"{k['top1_same']:.1%}" if k else "-"
             out.append([x["name"], str(x["rounds"]), f(x["load_s"], 0), f(x["decode_tps"]),
                         "/".join(map(str, x["decode_rounds"])) or "-", f(x["long_tps"]), f(x["first_tps"]),
@@ -1025,7 +1067,12 @@ def report(con, name: str, run_id=None, as_json=False):
             print(f"  quality: KL = mean KL divergence of the next-token distribution from the reference's on a fixed"
                   f" text; DIFFER above {gs['kl_max']}" + (f"; the reference against itself (noise floor): "
                   f"{n['kl']:.5f}, top-1 same {n['top1_same']:.1%}" if n else ""))
-        if any(x["changes_answers"] for x in rows):
+        unknown = [x["name"] for x in rows if x["quality"] == NOT_MEASURED and x["rounds"]]
+        if unknown:
+            print(f"  quality not measured: {', '.join(unknown)}. Nothing showed whether their answers stay the"
+                  " reference's, so they cannot win unless their option only moves data: run a quality suite"
+                  " (quality-all) on one before choosing it")
+        if any(x["quality"] == DIFFERS for x in rows):
             print("  candidates marked DIFFER change the model's predictions (or, without a KL measurement, its greedy"
                   " answers): check their quality with a suite before choosing them on speed")
     return s

@@ -31,7 +31,7 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
   facts measured in seconds before any start, sizes levels from them (cache sizes around the spill) and only combines
   options that helped alone. For Qwen4 it plans what took us a 32-candidate grid and two corrections to learn: IQ4_XS
   fits on the GPU, so only the table's place is a question; Q4_K_XL spills ~3.9 GiB, so cache, q8 KV and context are.
-  Put what a study teaches about an option into its `when`/`why` in explore/options/llama-server.yaml, not only here.
+  Put what a study teaches about an option into its `when`/`why` in explore/options/<engine>.yaml, not only here.
 - **The fit estimate needs calibration against a measured case.** `llama-fit-params --fit-print on` leaves out the
   CUDA context, the MTP draft and allocator slack (~1.5 GiB here) and does not count the vision projector (its file
   + ~0.4 GiB on GPU). Calibrated on two Qwen4 IQ4_XS loads (2026-12-14); a predicted spill under 0.5 GiB counts as

@@ -10,8 +10,9 @@
 #   kv_mib            KV cache at the configured context;  kv_q8_saving_mib  what q8_0 K and V would free
 #   context           settings.context, tokens;  kv_mib_per_token
 #   has_table, table_mib   an engram/PLE side table (this fork's --lazy-mode) and what sits in RAM with it
-#   mmproj_mib, mmproj_on_gpu   the vision projector
+#   mmproj_mib, mmproj_on_gpu   the vision projector;  has_drafter   settings.drafter is set
 #   ram_total_mib, ram_available_mib
+# A fact that cannot be measured for a setup is unknown, and an option whose `when` needs it is skipped.
 # Study settings usable in `when` too: min_context (default: the configured context), ram_budget_mib.
 #
 # kind says what a candidate's answers may do: `data` only moves data (next-token distributions must stay
@@ -93,3 +94,24 @@ options:
     round_down: true
     name: "c{k}k"
     change: {settings: {context: "{value}"}}
+
+  drafter_length:
+    does: "how many tokens the drafter proposes per step (settings.drafter.max_tokens)"
+    kind: numerics
+    trades: "longer drafts pay where most are accepted (code, repeated text) and cost speed where they are not (prose)"
+    when: has_drafter
+    why: "the setup decodes with a drafter"
+    why_not: "the setup has no drafter"
+    levels:
+      d1: {settings: {drafter: {max_tokens: 1}}}
+      d2: {settings: {drafter: {max_tokens: 2}}}
+      d3: {settings: {drafter: {max_tokens: 3}}}
+      d4: {settings: {drafter: {max_tokens: 4}}}
+
+  drafter_type:
+    does: "another drafter, or none; the study names the file and type of others in its `options` block"
+    kind: numerics
+    trades: "a drafter's VRAM and compute for the tokens it gets right"
+    why: "a drafter that is rarely right costs more than it gives"
+    levels:
+      none: {settings: {drafter: null}, model: {drafter: null}}

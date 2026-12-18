@@ -172,8 +172,8 @@ def test_summary_marks_a_candidate_that_gives_other_answers_than_the_reference(s
     study.add("same", text="alpha")
     study.add("different", text="beta")
     rows = {r["name"]: r for r in explore.summary(study.con, study.run_id)["groups"]["g"]["rows"]}
-    assert rows["same"]["changes_answers"] is False and rows["same"]["same_answers"] == (2, 2)
-    assert rows["different"]["changes_answers"] is True and rows["different"]["same_answers"] == (0, 2)
+    assert rows["same"]["quality"] == "same" and rows["same"]["same_answers"] == (2, 2)
+    assert rows["different"]["quality"] == "differs" and rows["different"]["same_answers"] == (0, 2)
     assert rows["base"]["same_answers"] is None
 
 

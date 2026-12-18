@@ -8,8 +8,9 @@ from .base import Engine, EngineFailed
 from .command import Command
 from .external import External
 from .llama_server import LlamaServer
+from .qengine import QEngine
 
-ENGINES: dict[str, Engine] = {e.name: e for e in (LlamaServer(), Command(), External())}
+ENGINES: dict[str, Engine] = {e.name: e for e in (LlamaServer(), QEngine(), Command(), External())}
 
 
 def get(name) -> Engine:

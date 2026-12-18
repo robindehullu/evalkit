@@ -43,6 +43,10 @@ quality-all) and vary only the tasks and reps; then every larger suite reuses ev
 ### Configs
 A config describes how answers are produced:
 - `engine: llama-server`: evalkit starts llama.cpp's server on its own port and stops it afterwards.
+- `engine: qengine`: evalkit starts QEngine's server (`server/app.py` of a built checkout) on its own port. What the
+  engine would otherwise decide for itself is fixed or must be stated: one conversation at a time, no downloads, the
+  drafter named, and the loop guards and empty-reply retries (they change answers) in `args`. It has no answer
+  grammar and gives no next-token distributions.
 - `engine: command`: evalkit starts any other OpenAI-compatible server from a command line.
 - `engine: external`: a server that already runs (llama-swap, vLLM, remote API). `service: <unit>` names the systemd
   user service behind it (`llama-swap.service`): evalkit starts it when the server does not answer and leaves it
@@ -54,13 +58,17 @@ it takes, its command line, its files and build, when its server is ready, and w
 next-token distributions, studies). The runner, the queue, the sync and the planner ask the adapter and never the
 engine's name, so a new engine is one adapter file, entered in `SETUPS` of `tests/test_engines.py`, and, for studies,
 an options catalogue. `settings` (context, vision, drafter, kv) mean the same for every engine; `args` and `env` hold
-what only that engine knows. An argument that repeats a setting is an error in lint: one fact, one place.
+what only that engine knows. An argument that repeats a setting is an error in lint: one fact, one place. A harness
+that needs something an engine lacks gets it from the adapter in `evalkit/harness.py`, never by editing the harness
+(which would make new task versions): the 64k harness counts tokens with llama.cpp's `/apply-template` and
+`/tokenize`, and on QEngine those two calls are answered through its `/v1/messages/count_tokens`.
 
 The identity is the engine, its build, the sha256 of every file by role (cached; known hashes from
 `~/llm/models*.txt` are used), settings, arguments, variables, sampling and request extras. Changing any of these makes
 a new config version. Where a server listens, where its files are and the order and spelling of its arguments change no
 answer, so they are left out; the version keeps them under `launch`, as they were when it was first stored. A server
-evalkit starts does not inherit variables its engine reads as settings (`LLAMA_ARG_*`): one left in a shell would
+evalkit starts does not inherit variables its engine reads as settings (`LLAMA_ARG_*`, QEngine's `QE_*` and
+`FLASH_*`): one left in a shell would
 change the setup without a trace.
 The config's name is part of each version's identity (one rule for everything that affects a result: identity =
 name + hash of the inputs). Without it, two yamls that resolve to the same setup shared one version, and every run
@@ -142,24 +150,33 @@ them unless asked. Configs that are neither are `active` (a model with one setup
 / `status_note` mirror this. Leaderboards show a config as its model variant (`configs.display_name`: model, quant
 and `info.mode` for real variations such as thinking on/off, e.g. "Qwen4-35B-A3B IQ4_XS"), never by its setup
 details; `evalkit lint` checks that each variant has one config that is not archived (its top config) and a note on
-every archived one. Configs with a `test:` note (the stub server) run but never show. Quality is judged on next-token distributions, not greedy answers (one
-rounding difference changes every word after it): each candidate reads the same fixed text and its top-k
-probabilities at 256 positions are compared with the reference's (mean KL divergence, share of the same top token;
-`kl_*` probe settings). A KL above `kl_max` marks the candidate DIFFER; `evalkit explore <study> --quality` measures
-runs from before the check, and the reference twice for the noise floor.
+every archived one. Configs with a `test:` note (the stub server) run but never show.
+
+Each candidate's quality against its group's reference is one of three states (`explore.SAME`, `DIFFERS`,
+`NOT_MEASURED`). Next-token distributions decide where the engine gives them: each candidate reads the same fixed
+text and its top-k probabilities at 256 positions are compared with the reference's (mean KL divergence, share of the
+same top token; `kl_*` probe settings), and a KL above `kl_max` marks it DIFFER. Greedy answers are only the fallback
+(one rounding difference changes every word after it): equal answers are the same, different ones differ unless the
+reference's own answers vary between rounds. With neither, the quality is not measured, which is not the same as
+unchanged: such a candidate cannot win, push another out or be combined, unless its options only move data (kind
+`data`), and the report says to run a quality suite on it. KL is compared only within a group, so within one engine;
+across engines only suite scores compare quality. `evalkit explore <study> --quality` measures runs from before the
+check, and the reference twice for the noise floor.
 
 Planned studies (`consider:` instead of `axes:`, evalkit/explore_plan.py) reason before they measure. A grid crawls
 every combination like a hyperparameter search, but most options can only matter in a known situation: an expert
 cache when experts sit in RAM, a q8 KV cache or a shorter context when something spills, the table on SSD when there
-is a table. So a planned study first surveys each base setup without loading it (`llama-fit-params --fit-print on`
-from the fork: GPU memory for weights, KV cache and compute with everything on the GPU; nvidia-smi; /proc/meminfo),
-then keeps only the options whose condition in the catalogue (`explore/options/llama-server.yaml`: what each option
+is a table. So a planned study first surveys each base setup without loading it (nvidia-smi, /proc/meminfo, and where
+the engine has a tool for it, `llama-fit-params --fit-print on` from the fork: GPU memory for weights, KV cache and
+compute with everything on the GPU; a fact an engine cannot give is unknown, and an option that needs it is skipped
+with that reason), then keeps only the options whose condition in its engine's catalogue
+(`explore/options/<engine>.yaml`, so one study can hold groups of several engines: what each option
 does, what it trades, when it can matter, whether it only moves data, changes rounding, changes the weights or gives
 up a capability) holds, sizes their levels from the facts, and records why for every option kept or skipped. Stage 1
 tries each kept option alone against the reference; stage 2 combines only the options that helped on their own.
-Racing prunes within each stage. `--survey` shows the plan without running it (`--dry-run` changes nothing, so it cannot make the survey); the facts and the plan are stored with the run. Greedy answers are compared with the group's reference
-candidate: options that only move data must give the same text; one that changes answers is flagged and cannot be
-picked on speed alone. `evalkit explore <name> --report` shows the table, a pick per group (fastest;
+Racing prunes within each stage. `--survey` shows the plan without running it (`--dry-run` changes nothing, so it cannot make the survey); the facts and the plan are stored with the run. A candidate whose
+quality differs, or was not measured, cannot be picked on speed alone (see above). An engine that keeps its prompt
+cache whatever a request asks (QEngine) gets prefill probes that start with a line no prompt had. `evalkit explore <name> --report` shows the table, a pick per group (fastest;
 within 3%, the one holding the least RAM) and the trade-offs against it. Results live in `explore_*` tables, never in `sample`, so
 candidates do not become configs or leaderboard rows; the pick is then written into the real config by hand (a new
 config version). A study is one queue item (`evalkit queue add -e <name>`), resumes where it stopped, and stops
