@@ -288,7 +288,11 @@ $P terminal/tools/mtp_rt.py --gguf $M/mtp-bf16-qwen4/mtp-q8_0.gguf --out $M/qwen
 cp terminal/data/draft_vocab.bin $M/qwen4-35b-a3b-mtp-rt/       # setup's default subset (cjk)
 # Flash-Next GSQ-RCO Q2_0
 $P terminal/tools/iq_pack.py --gguf ~/models/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf --out $M/qwen3.8-flash-next-gsq-rco-q2/pack
+# the Flash-Next MTP drafter (its experts packed q2_0, Strata setup's choice for this model)
 STRATA_MTP_MAX_MIN=0 $P terminal/tools/mtp_fetch.py fetch --family qwen3.8-flash-next --out $M/mtp-bf16-flash-next   # 5.21 GB
+$P terminal/tools/mtp_pack.py --src $M/mtp-bf16-flash-next --experts q2_0 --out $M/mtp-bf16-flash-next/mtp-q2_0.gguf
+$P terminal/tools/mtp_rt.py --gguf $M/mtp-bf16-flash-next/mtp-q2_0.gguf --out $M/qwen3.8-flash-next-mtp-rt
+cp terminal/data/draft_vocab.bin $M/qwen3.8-flash-next-mtp-rt/
 ```
 
 Then the config names each file the engine reads (`model.file` the pack, `native`, `dense`, `ple`, `profile`, and

@@ -117,7 +117,8 @@ One start of Qwen4 UD-IQ4_XS at 8K context, without the MTP drafter, outside eva
   the same answer; without it, sampled answers cannot be repeated.
 - **Preparing:** a pack is per model and per Strata version (README, "A model on Strata"). The MTP blocks inside the
   Unsloth Qwen4 shards have Q5_K experts, which `mtp_qwen4_rt.py` does not take; Strata's route builds the drafter
-  from Qwen's BF16 MTP tensors (a 1.72 GB download for Qwen4, 5.21 GB for Flash-Next). Flash-Next GSQ-RCO Q2_0
+  from Qwen's BF16 MTP tensors (a 1.72 GB download for Qwen4, 5.21 GB for Flash-Next; its drafter, experts packed
+  q2_0, is 787 MB). Flash-Next GSQ-RCO Q2_0
   packed in 5 s with no conversions; Qwen4's `--compat-bf16` rounds 302 tensors to BF16 (largest error 0.0156 for
   IQ4_XS, 0.0078 for Q4_K_XL). Q4_K_XL took 29 s: a 24.1 GB trunk and a 0.8 GB pack.
 - **The server refuses a relative `--ready-file`** (exit 2, "must be an absolute path"); a relative `log` in the

@@ -1,5 +1,5 @@
-description: Qwen3.8-Flash-Next (ISTA-DASLab GSQ-RCO Q2_0 GGUF) on Strata (experts in RAM, a cache of them in VRAM), lookup drafting, no vision
-info: {model: qwen3.8-flash-next, quant: GSQ-RCO Q2_0, engine: Strata, mode: Strata, variant: "lookup drafting (no drafter file), int8 K/V"}   # mode: the leaderboards show it beside its llama.cpp twin; descriptive only, not part of the identity
+description: Qwen3.8-Flash-Next (ISTA-DASLab GSQ-RCO Q2_0 GGUF) on Strata (experts in RAM, a cache of them in VRAM), MTP drafter, no vision
+info: {model: qwen3.8-flash-next, quant: GSQ-RCO Q2_0, engine: Strata, mode: Strata, variant: "MTP drafter (3 tokens), int8 K/V"}   # mode: the leaderboards show it beside its llama.cpp twin; descriptive only, not part of the identity
 engine: strata
 build: ~/src/Strata/build/strata   # the flash_next geometry (Strata's default build)
 model:
@@ -8,13 +8,14 @@ model:
   native: ~/models/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf
   ple: ~/models/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00002-of-00002.gguf
   profile: ~/src/Strata/terminal/data/expert-profile.bin
+  drafter: ~/models/strata/qwen3.8-flash-next-mtp-rt   # Qwen's BF16 MTP layer, experts packed q2_0 (Strata setup's choice)
 settings:
-  # the context of qwen3.8-flash-next-gsq-rco-q2-llama-server. The MTP drafter comes once its download is prepared
-  # (README); until then the engine drafts by lookup. Never started yet.
+  # the context of qwen3.8-flash-next-gsq-rco-q2-llama-server, which runs without a drafter; the drafter length and
+  # --spec-min-p are those of the Qwen4 Strata configs. Never started yet.
   context: 65536
   vision: "off"                 # quoted: YAML reads a bare off as false
-  drafter: {type: lookup, max_tokens: 2}
+  drafter: {type: mtp, max_tokens: 3}
   kv: int8
-args: [--expert-cache, auto, --prefill, 4096, --vram-reserve-mib, 512]
+args: [--expert-cache, auto, --prefill, 4096, --vram-reserve-mib, 512, --spec-min-p, 0.5]
 port: 5910
 sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}
