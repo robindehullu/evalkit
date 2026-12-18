@@ -175,7 +175,9 @@ greedy decode (speed prompts, a long answer), prompt processing at several depth
 process's own and mapped model files, page-cache residency of each model file, VRAM, the GPU/CPU weight split), in
 interleaved rounds so drift does not favour one candidate. Studies race: after each round, duplicates (same speed and
 RAM within noise, same answers) and candidates another beats on speed or RAM without losing on the other stop, so
-later rounds measure only the contenders. Exclusions can name a group, for an option that matters for one size
+later rounds measure only the contenders. Two candidates' RAM is compared over the rounds both ran (in the race,
+the pick and the anchor): a server's RAM can differ by GiBs between rounds (QEngine: 33 and 38 GiB), so the most
+over two rounds would lose to the most over one. Exclusions can name a group, for an option that matters for one size
 only. A run is identified by its probe settings and group bases and candidates by their setup, so editing the axes
 of a running study keeps its measurements. What studies have taught us, and the traps in the measurements:
 `explore/LEARNINGS.md`; read it before writing a study.

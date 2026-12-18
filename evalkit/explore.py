@@ -1174,6 +1174,17 @@ def _ram_eq(a, b):
     return abs(a - b) <= max(RAM_TOL_MIB, RAM_TOL * max(a, b))
 
 
+def _ram_over(rows) -> list:
+    """The RAM each row held, over the rounds all of them ran: a candidate the race stopped early ran fewer rounds,
+    and a server's RAM can differ by GiBs between rounds (QEngine), so a maximum over more rounds is not comparable.
+    Rows without rounds in common (or without `ram_rounds`) compare on `ram_held_mib`."""
+    per = [r.get("ram_rounds") or {} for r in rows]
+    shared = set.intersection(*(set(p) for p in per)) if per else set()
+    if not shared:
+        return [r["ram_held_mib"] or 0 for r in rows]
+    return [max(p[k] or 0 for k in shared) for p in per]
+
+
 def _faster(a, b):     # a clearly faster than b
     return value(a) > value(b) * (1 + TIE)
 
@@ -1190,13 +1201,13 @@ def dominates(a, b) -> bool:
     """a is at least as good as b on speed (the objective) and RAM held, and clearly better on one of them."""
     if not _valued(a, b):
         return False
-    ra, rb = a["ram_held_mib"] or 0, b["ram_held_mib"] or 0
+    ra, rb = _ram_over([a, b])
     return _no_slower(a, b) and (ra <= rb or _ram_eq(ra, rb)) and (_faster(a, b) or (ra < rb and not _ram_eq(ra, rb)))
 
 
 def equivalent(a, b) -> bool:
     return (_valued(a, b) and _no_slower(a, b) and _no_slower(b, a)
-            and _ram_eq(a["ram_held_mib"] or 0, b["ram_held_mib"] or 0) and trusted(a) and trusted(b))
+            and _ram_eq(*_ram_over([a, b])) and trusted(a) and trusted(b))
 
 
 def versus(a, b) -> str:
@@ -1204,7 +1215,7 @@ def versus(a, b) -> str:
     sa, sb = value(a), value(b)
     sp = ("speed not compared" if not _valued(a, b) else "as fast within noise" if _no_slower(a, b) and _no_slower(b, a)
           else f"{sa / sb - 1:.1%} faster" if sa > sb else f"{1 - sa / sb:.1%} slower")
-    ra, rb = a["ram_held_mib"] or 0, b["ram_held_mib"] or 0
+    ra, rb = _ram_over([a, b])
     ram = ("same RAM within noise" if _ram_eq(ra, rb) else
            f"{(rb - ra) / 1024:.1f} GiB less RAM held" if ra < rb else f"{(ra - rb) / 1024:.1f} GiB more RAM held")
     return f"{sp}, {ram}"
@@ -1362,6 +1373,8 @@ def summary(con, run_id: int, max_round=None) -> dict:
                # RAM the server holds after the probes: its own memory plus the mapped model files it keeps in
                # memory (the n-gram table in RAM shows up here; read from SSD, it does not)
                "ram_held_mib": max((m["rss_mib"] or 0 for m in ends), default=None),
+               "ram_rounds": {rd: max(m["rss_mib"] or 0 for m in ends if m["round"] == rd)
+                              for rd in sorted({m["round"] for m in ends})},
                "ram_used_peak_mib": max((m["ram_used_mib"] or 0 for m in ok), default=None),
                "vram_mib": max((m["vram_mib"] or 0 for m in loads), default=None),
                "resident_end_mib": _med([m["resident_mib"] for m in ends]),
@@ -1432,7 +1445,8 @@ def _choose(rows):
     """The best by value(); within TIE of it, the one holding the least RAM. (winner, the others within TIE)."""
     best = max(value(r) for r in rows)
     close = [r for r in rows if value(r) >= best * (1 - TIE)]
-    return min(close, key=lambda r: (r["ram_held_mib"] or 0, -value(r))), close
+    ram = dict(zip(map(id, close), _ram_over(close)))
+    return min(close, key=lambda r: (ram[id(r)], -value(r))), close
 
 
 def ranking(rows, budget_mib=None, min_context=None) -> list:
@@ -1490,7 +1504,7 @@ def anchor(groups: dict, name: str, scores: "_Scores", objective=None) -> dict:
         r = next(x for x in gs["rows"] if x["candidate_id"] == p["candidate_id"])
         comp, note = scores.compare(arow["hash"], r["hash"])
         ratio = merit(r, arow, objective) if objective else (speed(r) / speed(arow) if speed(arow) else None)
-        ra, rb = r["ram_held_mib"] or 0, arow["ram_held_mib"] or 0
+        ra, rb = _ram_over([r, arow])
         out["groups"][g] = {"pick": p["name"], "score": comp, "note": note, "speed_ratio": ratio,
                             "ram_held_mib": ra - rb, "same_weights": bool(r["weights"]) and r["weights"] == arow["weights"]}
     return out

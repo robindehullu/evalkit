@@ -292,3 +292,30 @@ def test_positions_without_a_top_list_are_skipped():
     d = dist([[], [1, 2]], [[], lp(.6, .3)])
     assert explore.kl_compare(d, d)["n"] == 1
     assert explore.kl_compare(dist([[]], [[]], tokens=(1,)), dist([[]], [[]], tokens=(1,))) is None
+
+
+# ---------- RAM over the rounds both candidates ran ----------
+
+def by_round(name, decode, rams, ref=0):
+    """A candidate with its RAM held per round (summary's `ram_rounds`); `ram_held_mib` is the most of them."""
+    return cand(name, decode=decode, ram=max(rams.values()), rounds=len(rams), ref=ref) | {"ram_rounds": rams}
+
+
+# QEngine study qwen4-35b-a3b-qengine-tune, run of 2026-12-18: the reference held 33.3 GiB after round 1 and 38.1
+# after round 2; the MTP drafter, 3% slower, stopped after round 1 holding 36.5.
+REF = by_round("reference", 312.6, {1: 33_312, 2: 38_147}, ref=1)
+MTP = by_round("drafter_mtp", 304.0, {1: 36_538})   # 0.97x: within the 3% tie
+
+
+def test_ram_is_compared_over_the_rounds_both_ran():
+    assert explore.dominates(REF, MTP)
+    assert "GiB less RAM held" in explore.versus(REF, MTP)
+
+
+def test_a_candidate_stopped_after_one_round_does_not_win_the_ram_tie_on_fewer_rounds():
+    assert explore.pick([REF, MTP])["name"] == "reference"
+    assert [r["name"] for r in explore.ranking([REF, MTP])] == ["reference", "drafter_mtp"]
+
+
+def test_rows_without_rounds_compare_on_ram_held():
+    assert explore.dominates(cand(ram=8_000), cand(ram=12_000) | {"ram_rounds": {1: 12_000}})

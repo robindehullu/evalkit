@@ -360,7 +360,7 @@ def combine(study: dict, cfgs: dict, facts: dict, root: Path, stage1: list, summ
                     continue
                 if (r["out_reason"] or "").startswith(("same as", "failed", "dropped")):
                     continue
-                ra, rr = r["ram_held_mib"] or 0, ref["ram_held_mib"] or 0
+                ra, rr = ex._ram_over([r, ref])
                 if ex._faster(r, ref) or (ra < rr and not ex._ram_eq(ra, rr)):
                     (opt, lv), = c["axes"].items()
                     helped.setdefault(opt, []).append((lv, r))
