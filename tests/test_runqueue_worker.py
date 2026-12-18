@@ -260,8 +260,9 @@ def test_an_item_left_running_by_a_crash_becomes_interrupted(worker):
     set_item(rq, b["id"], state="running", pid=2**22 + 2, stop_asked="pause")
     rq.hold()                                                                   # so the worker starts nothing else
     worker.start()
-    worker.wait_until("the worker to start", lambda: worker.rq.read()["worker"].get("pid") == os.getpid())
-    x, y = worker.item(a["id"]), worker.item(b["id"])
+    # The worker records its pid before it reaps (in _start_next), so wait for the items, not for the pid.
+    x = worker.wait(a["id"], "interrupted", "paused", "done", "failed", "cancelled")
+    y = worker.wait(b["id"], "interrupted", "paused", "done", "failed", "cancelled")
     assert x["state"] == "interrupted" and "finished" in x and "pid" not in x
     assert y["state"] == "paused" and "pause" not in y and "paused_at" in y
 
@@ -331,6 +332,7 @@ def test_an_item_whose_process_ended_after_its_worker_died_gets_the_outcome_it_r
         set_item(rq, iid, state="running", pid=2**22 + iid, started_at=time.time() - 5, outcome=outcome)
     rq.hold()
     worker.start()
-    worker.wait_until("the worker to start", lambda: rq.read()["worker"].get("pid") == os.getpid())
+    # The worker records its pid before it reaps (in _start_next), so wait for the items, not for the pid.
+    worker.wait_until("the worker to reap", lambda: all(worker.item(i)["state"] != "running" for i in ids))
     assert [worker.item(i)["state"] for i in ids] == ["done", "waiting", "failed", "interrupted"]
     assert "held_at" in worker.item(ids[1])
