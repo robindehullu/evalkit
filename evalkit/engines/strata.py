@@ -30,15 +30,27 @@ no update check (STRATA_NO_ACQUIRE, STRATA_UPDATE_CHECK), no conversation cache 
 (STRATA_NO_AUTO_CONVERSATION_CACHE), no draft-cost table learned on this machine (draft_costs: false), no image URL
 fetches or MCP children (--offline), one conversation at a time (--parallel 1), and a request whose prompt and
 max_tokens do not fit is answered 400 as llama.cpp does instead of having its max_tokens shortened
-(--no-fit-max-tokens). It answers no grammar (answer lines are `unenforced`), gives no next-token distributions and
-keeps its prompt cache whatever a request asks (studies send a prompt it never saw).
+(--no-fit-max-tokens). It answers no grammar (answer lines are `unenforced`), its server has no llama.cpp-style
+/completion distributions (Engine.distributions, explore's KL check) and keeps its prompt cache whatever a request
+asks (studies send a prompt it never saw).
+
+It scores a text (evalkit/scoring.py) in an engine of its own, `strata --serve` with the config's flags plus
+--short-read SHORT_READ, which writes the log p of every token its verify windows read, and its most likely tokens,
+to the file STRATA_LOGPOS names (STRATA_LOGPOS_TOPK of them). A prompt with more than SHORT_READ new tokens goes
+through the batched path and writes nothing, so each scored window is two requests (`GEN 1 <ids>` on stdin): its
+prefix without the prefix's last token, which leaves that much in the prompt cache, then the prefix and the window,
+whose new tokens the windows read. The batched path is therefore scored only as the context of what follows it.
 """
 import json
+import queue
+import subprocess
+import tempfile
+import threading
 import urllib.request
 from pathlib import Path
 
 from .. import server_args, specs
-from .base import ARGS, ENV, PATH, Engine, git_state, launch_name
+from .base import ARGS, ENV, PATH, Engine, Position, ScoreError, git_state, launch_name, run_json
 from .qengine import anthropic
 
 DRAFTERS = ("mtp", "lookup", "dflash2")
@@ -48,6 +60,30 @@ FIXED = {"STRATA_NO_ACQUIRE": "1", "STRATA_UPDATE_CHECK": "0", "STRATA_NO_AUTO_C
 SERVER_FLAGS = ["--offline", "--parallel", "1", "--no-fit-max-tokens"]   # no --ready-file: it must be absolute, and /health says it
 MODEL_FLAGS = {"native": "--native", "dense": "--native-dense-gguf", "ple": "--ple-gguf", "profile": "--expert-profile"}
 ENGINE_LOG = "engine.log"
+SHORT_READ = 500        # --short-read when scoring: a request reads at most this many new tokens through the windows
+WINDOW = 448            # positions per scored request: with the prefix's last token, under SHORT_READ
+REQUEST_TIMEOUT = 600   # s for one request while scoring
+# Its tokenizer, built as its server builds it (terminal/serve/server.py): argv[1] the checkout's terminal/tools,
+# argv[2] the pack's tokenizer directory; the texts as JSON on stdin, their ids as JSON on stdout
+TOKENIZE = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import strata_tokenizer as ST
+d = Path(sys.argv[2])
+vocab = json.loads((d / "vocab.json").read_text(encoding="utf-8"))
+tokens = [None] * len(vocab)
+for t, i in vocab.items():
+    tokens[i] = t
+try:
+    tcfg = json.loads((d / "tokenizer.json").read_text(encoding="utf-8"))
+except (OSError, ValueError):
+    tcfg = {}
+tok = ST.Tokenizer(tokens, (d / "merges.txt").read_text(encoding="utf-8").split("\\n"),
+                   json.loads((d / "token_type.json").read_text()), tcfg.get("pre") or "qwen35",
+                   tcfg.get("special_ids") or None, normalizer=tcfg.get("normalizer"))
+json.dump([tok.encode(text, parse_special=True) for text in json.load(sys.stdin)], sys.stdout)
+"""
 
 
 def _tree(role, path) -> list[tuple[str, str]]:
@@ -61,7 +97,7 @@ def _tree(role, path) -> list[tuple[str, str]]:
 class Strata(Engine):
     name = "strata"
     label = "Strata"
-    studies = True
+    studies = scores = True
     own_token_count = True
     env_prefixes = ("STRATA_",)
     fields = {
@@ -178,6 +214,39 @@ class Strata(Engine):
         with urllib.request.urlopen(base + "/health", timeout=10) as f:
             return int(json.loads(f.read())["max_context"])
 
+    def tokenize(self, cfg, texts, base=None):
+        tools = self._checkout(cfg) / "terminal" / "tools"
+        return run_json([self._python(cfg), "-c", TOKENIZE, str(tools), str(Path(cfg["model"]["file"]) / "tokenizer")],
+                        texts, REQUEST_TIMEOUT, "Strata's tokenizer")
+
+    def logprobs(self, cfg, seqs, top, base=None, launch=None):
+        with tempfile.TemporaryDirectory(prefix="strata-score-") as tmp:
+            logpos = Path(tmp) / "logpos.tsv"
+            env = {**self.env(cfg), "STRATA_LOGPOS": str(logpos), "STRATA_LOGPOS_TOPK": str(top)}
+            argv = [str(cfg["build"]), "--serve", *self._engine_args(cfg), "--short-read", str(SHORT_READ)]
+            with launch(argv, env, cwd=self._checkout(cfg), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                        bufsize=1) as proc:
+                engine = _Engine(proc, cfg.get("load_timeout", 1200))
+                out = []
+                for ids, first, n in seqs:
+                    rows = []
+                    for a in range(first, first + n, WINDOW):
+                        b = min(a + WINDOW, first + n)
+                        if a > 1:
+                            engine.gen(ids[: a - 1])   # the prompt cache holds this; the next request reads ids[a-1:b]
+                        start = logpos.stat().st_size if logpos.exists() else 0
+                        engine.gen(ids[:b])
+                        logged = _logged(logpos, start)
+                        for k in range(a, b):   # the row of position k - 1 scores the token at k
+                            row = logged.get(k - 1)
+                            if row is None or row[0] != ids[k]:
+                                raise ScoreError(f"Strata logged no score for position {k} (window {a}-{b});"
+                                                 f" see {proc.log}")
+                            rows.append(Position(row[1], row[2]))
+                    out.append(rows)
+                engine.quit()
+        return out
+
     def count_tokens(self, base, messages) -> int:
         """Tokens of a conversation as the model reads it: the chat template rendered and tokenized, nothing run."""
         body = json.dumps(anthropic(messages)).encode()
@@ -185,3 +254,63 @@ class Strata(Engine):
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=600) as f:
             return int(json.loads(f.read())["input_tokens"])
+
+
+class _Engine:
+    """A `strata --serve` engine started for scoring: its stdout read by a thread of its own, so every wait has a
+    timeout."""
+
+    def __init__(self, proc, load_timeout):
+        self.proc, self.lines = proc, queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+        self.until(("READY",), load_timeout)
+
+    def _read(self):
+        for line in self.proc.stdout:
+            self.lines.put(line.rstrip("\n"))
+        self.lines.put(None)
+
+    def until(self, kinds, timeout):
+        while True:
+            try:
+                line = self.lines.get(timeout=timeout)
+            except queue.Empty:
+                raise ScoreError(f"Strata's engine said nothing of {'/'.join(kinds)} in {timeout} s;"
+                                 f" see {self.proc.log}") from None
+            if line is None:
+                raise ScoreError(f"Strata's engine ended (exit {self.proc.wait()}); see {self.proc.log}")
+            if line.split(" ", 1)[0] in kinds:
+                return line
+
+    def gen(self, ids):
+        """One request: read ids, write one token."""
+        self.proc.stdin.write("GEN 1 " + ",".join(map(str, ids)) + "\n")
+        self.proc.stdin.flush()
+        line = self.until(("DONE", "ERR"), REQUEST_TIMEOUT)
+        fields = line.split()
+        if fields[0] == "ERR" or len(fields) < 6 or fields[5] == "nonfinite":
+            raise ScoreError(f"Strata's engine answered {line!r}; see {self.proc.log}")
+
+    def quit(self):
+        self.proc.stdin.write("QUIT\n")
+        self.proc.stdin.flush()
+        try:
+            self.proc.wait(30)
+        except subprocess.TimeoutExpired:   # stopped on the way out (runner.gpu_process)
+            pass
+
+
+def _logged(path: Path, start: int) -> dict:
+    """{position: (the token after it, its log p, [(id, log p)] most likely)} of the STRATA_LOGPOS rows written after
+    byte `start`: position, target, log p(target), argmax, log p(argmax), hit, log p(extra), log p(target without
+    extra), then `id:logp` fields."""
+    if not path.exists():
+        return {}
+    with open(path, "rb") as f:
+        f.seek(start)
+        text = f.read().decode()
+    out = {}
+    for line in text.splitlines():
+        c = line.split("\t")
+        out[int(c[0])] = (int(c[1]), float(c[2]), [(int(i), float(lp)) for i, lp in (x.split(":") for x in c[8:])])
+    return out

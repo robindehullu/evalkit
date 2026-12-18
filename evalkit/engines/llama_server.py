@@ -1,15 +1,22 @@
-"""`engine: llama-server`: llama.cpp's server, started by evalkit."""
+"""`engine: llama-server`: llama.cpp's server, started by evalkit.
+
+It scores a text on the study's running server: one /completion request per position with the prompt cache on, so
+each computes one new token, and the 1,000 most likely tokens of the reply. A real next token outside them gets the
+last listed log p, slightly too kind (the score's cap makes that matter little). One request per position is slow,
+so it scores the text's `few` positions."""
 import re
 import subprocess
 from pathlib import Path
 
 from .. import server_args, specs
-from .base import ARGS, ENV, PATH, VISION, Engine, git_state
+from .base import ARGS, ENV, PATH, VISION, Engine, Position, ScoreError, git_state, post_json
 
 DRAFTERS = {"mtp": "draft-mtp", "dflash": "draft-dflash", "dflash2": "draft-dflash2", "eagle3": "draft-eagle3",
             "simple": "draft-simple"}   # settings.drafter.type -> --spec-type
 KV = ("f32", "f16", "bf16", "f8_e4m3", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1")
 _KV = specs.Enum(*KV)
+PROBS = 1000          # tokens a scoring request lists (n_probs)
+SCORE_TIMEOUT = 600   # s per scoring request: the first of a long segment reads its whole prefix
 
 
 def shards(model) -> list[Path]:
@@ -25,7 +32,8 @@ def shards(model) -> list[Path]:
 class LlamaServer(Engine):
     name = "llama-server"
     label = "llama.cpp"
-    studies = answer_grammar = distributions = cache_control = fit_tool = True
+    studies = answer_grammar = distributions = cache_control = fit_tool = scores = True
+    score_positions = "few"
     env_prefixes = ("LLAMA_ARG_",)
     fields = {
         "build": PATH,
@@ -105,6 +113,32 @@ class LlamaServer(Engine):
             kv = s["kv"] if isinstance(s["kv"], dict) else {"k": s["kv"], "v": s["kv"]}
             a += ["-ctk", kv["k"], "-ctv", kv["v"]]
         return [*a, *map(str, cfg.get("args") or []), "--host", host, "--port", str(port)]
+
+    def tokenize(self, cfg, texts, base=None):
+        out = []
+        for text in texts:
+            r = post_json(base + "/tokenize", {"content": text, "add_special": False, "parse_special": True}, SCORE_TIMEOUT)
+            try:
+                out.append([t["id"] if isinstance(t, dict) else int(t) for t in r["tokens"]])
+            except (KeyError, TypeError, ValueError) as e:
+                raise ScoreError(f"/tokenize answered without tokens: {str(r)[:200]}") from e
+        return out
+
+    def logprobs(self, cfg, seqs, top, base=None, launch=None):
+        out = []
+        for ids, first, n in seqs:
+            rows = []
+            for k in range(first, first + n):
+                r = post_json(base + "/completion", {"prompt": ids[:k], "n_predict": 1, "n_probs": max(top, PROBS),
+                                                     "temperature": 0.0, "seed": 0, "cache_prompt": True}, SCORE_TIMEOUT)
+                try:
+                    listed = [(int(t["id"]), float(t["logprob"])) for t in r["completion_probabilities"][0]["top_logprobs"]]
+                    floor = min(lp for _, lp in listed)
+                except (KeyError, IndexError, TypeError, ValueError) as e:
+                    raise ScoreError(f"position {k}: the reply lists no tokens: {str(r)[:200]}") from e
+                rows.append(Position(dict(listed).get(ids[k], floor), listed))
+            out.append(rows)
+        return out
 
     def buffers(self, log):
         """Where the weights and the KV cache went: the '<device> model/KV buffer size' lines."""

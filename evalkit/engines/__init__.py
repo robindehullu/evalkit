@@ -4,7 +4,7 @@ answers). Everything that differs between engines is in its adapter; the rest of
 Adding an engine: a module here with an Engine subclass, its line in ENGINES, its options in
 explore/options/<name>.yaml when studies can try any, and a case in tests/test_engines.py (the checks every adapter
 passes)."""
-from .base import Engine, EngineFailed
+from .base import Engine, EngineFailed, Position, ScoreError
 from .command import Command
 from .external import External
 from .llama_server import LlamaServer
