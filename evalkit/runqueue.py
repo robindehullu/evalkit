@@ -30,7 +30,8 @@ The run records its item in `run.queue_item_id` (a study: `explore_run.queue_ite
 
 Pausing an item (pause ID) holds it: a waiting one is skipped, a running one gets Ctrl-C. evalkit then marks that
 database run interrupted, stops the model server and keeps the answers it already has; only the answer being
-generated at that moment is lost. Resuming (resume ID) puts the item back in line at its old place, and its next run
+generated at that moment is lost. The pause is also written into the item (`stop_asked`), which its process reads at
+each answer or candidate (StopAsked): one Ctrl-C can be lost, and the process then stops there instead. Resuming (resume ID) puts the item back in line at its old place, and its next run
 reuses those answers, so it continues where it stopped. Cancelling stops it for good the same way.
 The two queue-wide actions:
   hold     the running item stops at its next clean boundary (between the suites of a collection, between the
@@ -185,6 +186,17 @@ class LeaseLost(RuntimeError):
                          " here; the answers so far are kept, and resuming continues from them")
 
 
+class StopAsked(KeyboardInterrupt):
+    """The queue asked this item's process to stop (queue_item.stop_asked: pause or cancel), read at a boundary of its
+    run or study. It is the queue's Ctrl-C (runqueue._interrupt sends both), for when that one signal was lost:
+    CPython drops the KeyboardInterrupt its SIGINT handler raises while a finalizer runs ("Exception ignored in"), so
+    everything that handles Ctrl-C handles this too."""
+
+    def __init__(self, asked: str):
+        self.asked = asked
+        super().__init__(f"the queue asked this item to {asked}: stopped here; the answers so far are kept")
+
+
 class Lease:
     """One process's lease on a resource. take() is one conditional write: it succeeds when the resource is free, its
     lease expired or its holder process is gone, or (for an item's process, `takeover`) the worker reserved it for
@@ -250,10 +262,24 @@ class Lease:
             con.close()
 
     def check(self):
-        """Raise LeaseLost when another process has taken the lease. Called at each boundary of a run or study."""
+        """Called at each boundary of a run or study, from its main thread. Raise LeaseLost when another process has
+        taken the lease, and, in a queue item's process, StopAsked when the queue asked the item to stop. Reads
+        only."""
         if not self.ours():
             self.lost = True
             raise LeaseLost(self.resource, holder(self.resource, self.path))
+        if self.queue_item_id is None or self.purpose == "queue_item":
+            return   # a run started by hand, or the worker's reservation
+        con = connect(self.path, readonly=True)
+        try:
+            r = con.execute("SELECT stop_asked FROM queue_item WHERE id = ?", (self.queue_item_id,)).fetchone()
+        finally:
+            con.close()
+        if r and r["stop_asked"]:
+            # the queue's Ctrl-C may still be on its way (it is sent right after stop_asked is written): arriving
+            # now, it would cut the clean stop short
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            raise StopAsked(r["stop_asked"])
 
     def attach(self, run_id=None, explore_run_id=None):
         """Note the run (or study run) the lease is held for now: its row is live while the lease is."""
@@ -603,7 +629,8 @@ def move(iid, step):
 
 
 def _interrupt(iid, ask):
-    """Ask the worker to stop a running item: note what is asked (a cancel stays a cancel), send its process Ctrl-C."""
+    """Ask the worker to stop a running item: note what is asked (a cancel stays a cancel), send its process Ctrl-C.
+    The process also reads what is asked at its next boundary (Lease.check, StopAsked): one SIGINT can be lost."""
     with _tx() as con:
         x = _row(con, iid)
         con.execute("UPDATE queue_item SET stop_asked = CASE WHEN stop_asked = 'cancel' THEN 'cancel' ELSE ? END"
