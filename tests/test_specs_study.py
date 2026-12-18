@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from evalkit import explore, explore_plan, specs
+from evalkit import explore_plan, specs
 
 ROOT = Path(__file__).resolve().parent.parent
 CATALOGUE = yaml.safe_load((ROOT / "explore" / "options" / "llama-server.yaml").read_text())

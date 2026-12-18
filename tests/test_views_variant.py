@@ -7,7 +7,7 @@ import pytest
 
 from evalkit import configs, db, migrations, runner, sync
 from test_ledger_errors import stub
-from test_ledger_fixture import build
+from test_ledger_fixture import synced
 from test_ledger_rules import point_alpha_at, reply
 
 QUIET = dict(log=lambda *a: None)
@@ -15,9 +15,8 @@ QUIET = dict(log=lambda *a: None)
 
 @pytest.fixture
 def history(tmp_path):
-    root, path = build(tmp_path)
+    root, path = synced(tmp_path)
     con = migrations.migrated(path)
-    sync.run(con, root, **QUIET)
     yield root, con
     con.close()
 

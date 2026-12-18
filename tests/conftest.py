@@ -1,11 +1,11 @@
-"""Shared test setup: the checkout under test comes first on sys.path, tests never open the live database, and the
-run-path tests (marked `slow`) can be left out with `-m "not slow"`."""
+"""Shared test setup: the checkout under test comes first on sys.path, temporary files live in RAM, tests never open
+the live database, and the run-path tests (marked `slow`) can be left out with `-m "not slow"`."""
 import os
 import signal
 import socket
 import sqlite3
-import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -16,9 +16,18 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # the editable install may point at another checkout (a worktree's main repo)
 
+# Every test builds SQLite databases, and each commit waits for the disk. On tmpfs it does not: the suite runs about
+# twice as fast. Set here, before pytest makes its temporary directory, and in TMPDIR for child processes. An explicit
+# TMPDIR wins.
+if "TMPDIR" not in os.environ and os.access("/dev/shm", os.W_OK):
+    os.environ["TMPDIR"] = tempfile.tempdir = "/dev/shm"
+
 
 def pytest_configure(config):
-    config.addinivalue_line("markers", "slow: runs real `evalkit run` processes against a stub server (about a minute each)")
+    config.addinivalue_line("markers", "slow: runs real `evalkit run` processes against a stub server (seconds each)")
+
+
+TMP = None   # pytest's tmp_path_factory, for helpers that are not fixtures (set before any test runs)
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -26,6 +35,8 @@ def never_open_the_live_database(tmp_path_factory):
     """Refuse to open any data/evalkit.sqlite that is not under pytest's temporary directory: a test that reaches the
     live database by accident fails instead of migrating it. (Child processes are not covered; tests give them a
     temporary EVALKIT_ROOT.)"""
+    global TMP
+    TMP = tmp_path_factory
     real = sqlite3.connect
     tmp = Path(tmp_path_factory.getbasetemp()).resolve()
 
@@ -155,6 +166,13 @@ def queue_worker(queue_root):
     w = Worker(queue_root)
     yield w
     w.stop()
+
+
+def serve(httpd):
+    """Serve httpd from a daemon thread and return it. It checks for shutdown() every 10 ms, not the default 0.5 s,
+    which every test that stops its server would otherwise wait out."""
+    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    return httpd
 
 
 def free_port():

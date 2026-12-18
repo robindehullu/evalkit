@@ -2,13 +2,13 @@
 
 Runs a real agent task of hard-coding-32k (harnesses/h2h) against a stub server on a free port: no GPU, no database."""
 import json
-import threading
 import types
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 
+from conftest import serve
 from evalkit import harness, runner
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -42,8 +42,7 @@ def record(turns, then):
             self.end_headers()
             self.wfile.write(b)
 
-    httpd = HTTPServer(("127.0.0.1", 0), H)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    httpd = serve(HTTPServer(("127.0.0.1", 0), H))
     base = f"http://127.0.0.1:{httpd.server_port}"
     if then == "down":
         httpd.shutdown()

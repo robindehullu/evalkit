@@ -25,6 +25,7 @@ if mode == "bad":
     sys.exit(1)
 if mode == "held":
     signal.signal(signal.SIGINT, lambda *a: sys.exit(75))              # stopped by Ctrl-C: also "held"
+    (data / "held-ready").write_text("")                               # from here on Ctrl-C ends it with 75
     if (data / "held-once").exists():
         sys.exit(0)
     while not (data / "release").exists():                            # the test puts the queue on hold, then releases
@@ -244,7 +245,7 @@ def test_a_cancelled_item_is_not_held_back_in_line(worker, tmp_path):
     a = rq.add("held", "a")
     worker.start()
     worker.wait(a["id"], "running")
-    worker.wait_until("its process", lambda: worker.item(a["id"]).get("pid"))
+    worker.wait_until("its Ctrl-C handler", lambda: (tmp_path / "data" / "held-ready").exists())   # a pid alone is too early
     rq.cancel(a["id"])                       # Ctrl-C ends the stand-in with the "held" code; the cancel flag decides
     x = worker.wait(a["id"], "cancelled")
     assert x["rc"] == 75 and "held_at" not in x
