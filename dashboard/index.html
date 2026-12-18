@@ -12,6 +12,7 @@ if (localStorage.getItem("evalkit-theme") == "light") document.documentElement.d
     <button role="tab" data-k="live" data-icon="activity" aria-controls="live">Live</button>
     <button role="tab" data-k="runs" data-icon="list-ordered" aria-controls="runs">Runs</button>
     <button role="tab" data-k="board" data-icon="trophy" aria-controls="board">Leaderboards</button>
+    <button role="tab" data-k="studies" data-icon="gauge" aria-controls="studies">Studies</button>
     <button role="tab" data-k="usage" data-icon="chart-column" aria-controls="usage">Usage</button>
   </nav>
   <span id="stamp" role="status"></span>
@@ -52,6 +53,12 @@ if (localStorage.getItem("evalkit-theme") == "light") document.documentElement.d
 
   <section id="board" role="tabpanel" aria-label="Leaderboards">
     <div id="board-error"></div><div id="board-body"></div>
+  </section>
+
+  <section id="studies" role="tabpanel" aria-label="Studies">
+    <div id="studies-error"></div>
+    <div class="form" style="margin-top:12px"><label for="study-run">Study run</label><select id="study-run"></select></div>
+    <div id="study-body"></div>
   </section>
 
   <section id="usage" role="tabpanel" aria-label="Usage">
