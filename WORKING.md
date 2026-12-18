@@ -13,7 +13,7 @@ There are two roles:
 ## 1. Start from a committed base
 
 Commit everything the work builds on before the first session starts. A session branches from a commit, so
-uncommitted work is invisible to it. Wave 1 began by committing `recon-fixes` and fast-forwarding `master` to it.
+uncommitted work is invisible to it. Wave 1 began by committing `recon-fixes` and fast-forwarding `main` to it.
 
 ## 2. Plan in waves, and give every file one owner
 
@@ -73,7 +73,7 @@ A worker starts with no knowledge of this conversation. Its brief contains:
   fixes only the seams between branches (see 6).
 - **Every number that changes needs a reason.** Each one is either a bug fix or a decision you can name.
 
-## 6. Integrate on a branch, not on master
+## 6. Integrate on a branch, not on main
 
 1. Create `wave<N>-integration` from the previous integration branch.
 2. Merge the wave's branches into it. Start with the least coupled one; merge the one that changes the most shared
@@ -93,7 +93,7 @@ Running checks in a worktree:
 
 ## 7. Deploying is a separate step
 
-The queue worker runs code from the main checkout, so **merging into master deploys the code.** Since wave 2, no
+The queue worker runs code from the main checkout, so **merging into main deploys the code.** Since wave 2, no
 command migrates as a side effect: new schema code refuses the live database until `evalkit migrate` has run, and a
 run refuses while a sync is due.
 
@@ -101,7 +101,7 @@ Deploy only when the queue is idle, and only with the user's go-ahead:
 1. The user stops the queue worker and the dashboard. Both run the old code, which keeps writing where it always
    did: what an old dashboard or worker writes after the migration is lost (wave 4: the old queue file).
 2. Back up `data/evalkit.sqlite`.
-3. Merge the integration branch into `master`.
+3. Merge the integration branch into `main`.
 4. Run `evalkit migrate` once, then `evalkit sync` once.
 5. The user starts the worker (`evalkit queue start`, or `evalkit queue work` in tmux `evalkit-queue`) and the
    dashboard. A worker started on older code keeps its old command line (wave 2: without `--sync`; wave 4: the old
