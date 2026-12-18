@@ -1,4 +1,5 @@
 description: Qwen4-35B-A3B on QEngine 2.4.0, A-KF checkpoint (4-bit kf experts, INT8 dense), DFlash2 drafter
+preferred: "explore qwen4-35b-a3b-qengine run 5, 2026-12-18: as configured is fastest (long greedy prose 312 tok/s, prefill ~10k tok/s, every expert in VRAM at 110592 with FP8 KV). MTP head -4%, fixed DFlash2 drafts -6%, 4-bit KV -4% and only 2.4 GiB less RAM. Holds 40 GiB RAM (n-gram table 20.8 GB + KV archive 13.2 GB pinned)"
 info: {model: qwen4-35b-a3b, quant: "A-KF (KF4 experts, INT8 dense)", variant: QEngine 2.4.0 + DFlash2}   # descriptive only, not part of the config's identity
 engine: qengine
 build: ~/src/QEngine

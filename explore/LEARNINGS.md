@@ -85,3 +85,33 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
   10 GiB less, the same trade as IQ4_XS.
 - **Q4_K_XL vs IQ4_XS:** even with the cache, Q4_K_XL decodes at ~2/3 of IQ4_XS and prefills at ~1/3; its gain is
   quality, not speed.
+
+### Qwen4-35B-A3B on QEngine 2.4.0 against llama.cpp (study `qwen4-35b-a3b-qengine`, 2026-12-18, run 5)
+
+QEngine 2.4.0 (b6e103c, built with CUDA 13.5 and g++-13; its README asks for 13.1 but its CMake takes any toolkit),
+A-KF checkpoint (4-bit "kf" experts, INT8 dense), DFlash2 drafter, one RTX 3090, context 110,592, one conversation.
+Same probes in one session as the two llama.cpp configs (`iq4xs`, `q4kxl`, each as configured). Speed and memory
+only: QEngine gives no next-token distributions, so its quality is for the suites to show.
+
+- **Decode, a 4096-token greedy prose answer:** QEngine 312 tok/s, llama.cpp IQ4_XS 174, Q4_K_XL 121 (1.8x and
+  2.6x). The author's one-card figure for prose (298, sampled) holds; code (author: 487) was not probed.
+- **Prefill:** QEngine 10,500 tok/s at 6k tokens and 9,400 at 96k; IQ4_XS 3,800 / 3,500, Q4_K_XL 1,430 / 1,300 (2.7x
+  and 7x). Decode right after a 6-96k-token prompt: QEngine 280-315 tok/s, IQ4_XS 125-190, Q4_K_XL 93-105.
+- **Every expert on the GPU at 110,592 with FP8 KV** (40,960 of 40,960 groups, 22.7 GB VRAM). One card keeps a KV
+  pool of one whole context, so on QEngine the context decides the placement: at its default 262,144 the author
+  reports ~18% of the expert groups in host RAM. Its start-up log says how many groups sit on the device.
+- **RAM: 40 GiB held, pinned, not page cache:** the n-gram table (20.8 GB), a KV archive of earlier prompts (13.2 GB,
+  sized from the RAM free at start: 48 GB asked, 13.2 granted) and pinned system prefixes (2.2 GB). llama.cpp holds
+  16 GiB (IQ4_XS) or 29 GiB (Q4_K_XL). Plan for it when something else needs the RAM.
+- **Options:** the 4-bit KV cache is 4% slower and saves 2.4 GiB RAM, with nothing to gain once every expert fits.
+  The checkpoint's MTP head is 4% slower than DFlash2, fixed 5-token DFlash2 drafts 6% slower. As configured wins.
+- **QEngine is deterministic, but its drafter is not output-neutral bit for bit.** The reference gave the same greedy
+  answers in two fresh servers. The MTP head and fixed drafts changed the long greedy answer: other verify widths
+  round differently. Don't treat a drafter change as "data only" on QEngine.
+- **Load:** 30 s cold, with the n-gram table pinned in 3 s alongside the weights (llama.cpp: 18-22 s).
+- **What the adapter had to learn from the real server** (each with a test in tests/test_engines.py): `server/app.py`
+  started directly assumes devices 0,1,2 when CUDA_VISIBLE_DEVICES is unset (only its `run.sh` counts cards), so the
+  vision encoder went to "device 2" and every start failed; evalkit now passes `--devices 0`. A sampled request that
+  sends no presence penalty gets the model card's default for its mode (1.5 without thinking; llama.cpp 0), so a
+  config states `--presence-penalty`. The engine reads `token_rank.bin` and `expert_prior.bin` from the checkpoint,
+  so they are hashed. `/health`, `/props` (n_ctx = the served context) and `/v1/messages/count_tokens` were as assumed.
