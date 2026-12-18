@@ -86,6 +86,41 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
 - **Q4_K_XL vs IQ4_XS:** even with the cache, Q4_K_XL decodes at ~2/3 of IQ4_XS and prefills at ~1/3; its gain is
   quality, not speed.
 
+### QEngine 2.4.0 (A-KF checkpoint)
+
+**Study `qwen4-35b-a3b-qengine` (2026-12-18, run 5, two rounds, cold starts, 110,592 context), against the
+llama.cpp configs in the same session.** Speed and memory only: quality is for the suites. The A-KF checkpoint is
+a different quantisation (KF4 experts, INT8 dense), not the IQ4_XS or Q4_K_XL weights, so a speed gap is not a
+like-for-like gap. The report's `decode tok/s` column is empty; the figures below are the 4k-token answer.
+
+| group | 4k answer tok/s | first answer | prompt tok/s at 6k / 96k | RAM held | VRAM |
+|---|---|---|---|---|---|
+| QEngine A-KF, DFlash2 drafter (configured) | 312.2 | 398.2 | 10,490 / 9,443 | 40.4 GiB | 22.7 GB |
+| QEngine A-KF, 4-bit KV cache | 300.6 | 312.7 | 10,464 / 9,578 | 38.0 GiB | 22.2 GB |
+| llama.cpp IQ4_XS (n-gram table in RAM, MTP 2) | 174.2 | 129.6 | 3,835 / 3,529 | 15.9 GiB | 23.0 GB |
+| llama.cpp Q4_K_XL (table in RAM, 4 GiB expert cache) | 120.6 | 59.0 | 1,433 / 1,301 | 28.9 GiB | 23.3 GB |
+
+- **QEngine is the fastest engine measured:** +79% decode over llama.cpp IQ4_XS and 2.6x Q4_K_XL (Strata IQ4_XS
+  with its MTP drafter: +22% below it). Prompts run at ~10,000 tok/s, 2.7x llama.cpp IQ4_XS, and hold within 10%
+  out to a 96k-token prompt.
+- **Drafter:** the configured adaptive DFlash2 beats the checkpoint's MTP head by 5.0% and fixed 5-token
+  DFlash2 drafts (`FLASH_DFLASH_ADAPT=0`) by 6.5%, at the same RAM. Both ran one round only (they were out after
+  round 1), and their greedy answers differed from the reference's; without KL that says nothing about quality.
+- **4-bit KV cache (`kv: q4`):** 4% slower decode than `fp8` KV, about 2 GiB less RAM and 0.5 GB less VRAM, long
+  prompts unchanged. Worth it only if RAM or VRAM is the limit.
+- **It costs RAM:** 38-40 GiB held (36-37 GiB of it the server's own), against 15.9 GiB for llama.cpp IQ4_XS.
+  VRAM is the same ~22-23 GB for every engine, so the speed is the engine's, not more GPU memory. Loads took
+  30-39 s cold, against 18-22 s on llama.cpp.
+- **The llama.cpp reference repeats across sessions:** IQ4_XS 174.2 tok/s in this study and in the Strata one,
+  Q4_K_XL 120.6 and 121.6. Figures from the two studies are comparable.
+- **Not compared:** KL (QEngine gives no next-token distributions) and quality. No suite has run on a QEngine
+  config.
+
+**Across engines (QEngine, Strata, llama.cpp; same probes, same session day).** Ranking by 4k-answer decode:
+QEngine 312 > Strata IQ4_XS 255 > Strata Q4_K_XL 195 > llama.cpp IQ4_XS 174 > llama.cpp Q4_K_XL 122. RAM runs the
+other way: llama.cpp 15 GiB, Strata 33-37 GiB, QEngine 38-40 GiB. Before either engine becomes a top config, run the
+hard-coding suites on QEngine A-KF and Strata IQ4_XS and compare them with the llama.cpp configs.
+
 ### Strata (v0.2.34, engine 0.1.84; read from the source, and one start by hand on 2026-12-18)
 
 **Study `qwen4-35b-a3b-strata` (2026-12-18, run 6, two rounds, cold starts, 110,592 context), against the
