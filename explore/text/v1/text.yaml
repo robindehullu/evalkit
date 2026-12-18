@@ -1,0 +1,13 @@
+# The fixed text a setup is scored on (evalkit/scoring.py). Every file here is part of the text's hash: changing one
+# makes scores of the old and the new text incomparable, so change the text by adding a version next to this one.
+#
+# A segment is scored at the context lengths first, first + 1, ...: the score of a position is -log p of the text's
+# next token. `few` positions are scored by an engine that pays one request per position (llama.cpp), `many` by the
+# others; the few are the start of the many. A text that a tokenizer cuts into fewer tokens gets fewer positions.
+segments:
+  - {name: code, file: code.txt, first: 32, few: 400, many: 2000}
+  - {name: docs, file: docs.txt, first: 32, few: 400, many: 2000}
+  - {name: english, file: english.txt, first: 32, few: 400, many: 2000}
+  - {name: multilingual, file: multilingual.txt, first: 32, few: 400, many: 2000}
+  - {name: agent, file: agent.txt, first: 32, few: 400, many: 2000}
+  - {name: deep, file: deep.txt, first: 16385, few: 256, many: 2048}
