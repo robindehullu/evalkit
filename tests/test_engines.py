@@ -52,7 +52,8 @@ def setups(d):
         "qengine": {"name": "c", "engine": "qengine", "build": f"{d}/QEngine",
                     "model": {"file": f"{d}/ckpt", "drafter": f"{d}/dflash2.safetensors"},
                     "settings": {"context": 8192, "vision": "gpu", "drafter": {"type": "dflash2"}, "kv": "q4"},
-                    "args": ["--empty-retry", 0, "--loop-guard-tokens", 600, "--loop-guard-turns", 0], "port": 5999},
+                    "args": ["--empty-retry", 0, "--loop-guard-tokens", 600, "--loop-guard-turns", 0, "--presence-penalty", 0],
+                    "port": 5999},
         "strata": {"name": "c", "engine": "strata", "build": f"{d}/Strata/build-q4lite/strata", "python": sys.executable,
                    "model": {"file": f"{d}/sp/pack", "native": f"{d}/sp/trunk40.gguf", "dense": f"{d}/sp/trunk40.gguf",
                              "ple": f"{d}/ple.gguf", "profile": f"{d}/ranks.bin", "drafter": f"{d}/mtp-rt"},
@@ -193,8 +194,8 @@ def test_qengine_gets_this_command_and_these_variables(files):
     d, spec = files, resolve(setups(files)["qengine"])
     assert spec["launch"]["argv"] == [
         f"{d}/QEngine/.venv/bin/python", f"{d}/QEngine/server/app.py", "--model", f"{d}/ckpt", "--vision", "1",
-        "--metrics-port", "0", "--log-file", "0", "--max-ctx", "8192", "--empty-retry", "0", "--loop-guard-tokens", "600",
-        "--loop-guard-turns", "0", "--host", "127.0.0.1", "--port", "5999"]
+        "--metrics-port", "0", "--log-file", "0", "--devices", "0", "--max-ctx", "8192", "--empty-retry", "0", "--loop-guard-tokens", "600",
+        "--loop-guard-turns", "0", "--presence-penalty", "0", "--host", "127.0.0.1", "--port", "5999"]
     assert spec["launch"]["env"] == {"FLASH_MAX_SEQS": "1", "QE_FETCH_ASSETS": "0", "FLASH_DFLASH": "1",
                                      "FLASH_KV_BITS": "4", "FLASH_DFLASH_MODEL": f"{d}/dflash2.safetensors"}
     roles = {f["role"] for f in spec["files"]}
@@ -212,12 +213,14 @@ def test_qengine_with_its_own_drafter_head(files):
 
 @pytest.mark.parametrize("edit, says", [
     (lambda c: {**c, "args": ["--empty-retry", 0, "--loop-guard-tokens", 600]}, "--loop-guard-turns"),
+    (lambda c: {**c, "args": ["--empty-retry", 0, "--loop-guard-tokens", 600, "--loop-guard-turns", 0]}, "--presence-penalty"),
     (lambda c: {**c, "args": [*c["args"], "--max-ctx", 4096]}, "settings.context"),
+    (lambda c: {**c, "args": [*c["args"], "--devices", "0,1"]}, "one card"),
     (lambda c: {**c, "env": {"FLASH_KV_BITS": 4}}, "settings.kv"),
     (lambda c: {**c, "model": {"file": c["model"]["file"]}}, "model.drafter"),
     (lambda c: {**c, "settings": {**c["settings"], "drafter": {"type": "dflash2", "max_tokens": 3}}}, "0-7"),
     (lambda c: {**c, "settings": {**c["settings"], "vision": "cpu"}}, "vision"),
-], ids=["a guard left to its default", "context as a flag", "kv as a variable", "dflash2 without its file",
+], ids=["a guard left to its default", "the presence penalty left to the model card", "context as a flag", "more cards", "kv as a variable", "dflash2 without its file",
         "dflash2 with a length", "vision on the cpu"])
 def test_qengine_refuses_a_setup_it_would_decide_by_itself(files, edit, says):
     cfg = {k: v for k, v in edit(setups(files)["qengine"]).items() if k != "name"}
@@ -243,6 +246,16 @@ def test_a_rebuilt_qengine_library_or_a_new_checkpoint_file_is_a_new_version(fil
     (files / "QEngine/build/libqflash.so").write_text("QEngine/build/libqflash.so")
     (files / "ckpt/notes.md").write_text("a note it never reads")
     assert setup(cfg) == before
+
+
+def test_the_draft_vocabulary_and_expert_prior_of_a_qengine_checkpoint_are_part_of_its_setup(files):
+    """The engine reads token_rank.bin (the drafts' vocabulary) and expert_prior.bin (the expert cache's seed)."""
+    cfg = setups(files)["qengine"]
+    for name in ("token_rank.bin", "expert_prior.bin"):
+        (files / "ckpt" / name).write_bytes(b"one")
+        before = setup(cfg)
+        (files / "ckpt" / name).write_bytes(b"two")
+        assert setup(cfg) != before, name
 
 
 def test_a_degraded_qengine_has_failed_its_start():

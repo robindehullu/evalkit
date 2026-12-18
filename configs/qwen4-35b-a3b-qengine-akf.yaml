@@ -1,0 +1,18 @@
+description: Qwen4-35B-A3B on QEngine 2.4.0, A-KF checkpoint (4-bit kf experts, INT8 dense), DFlash2 drafter
+info: {model: qwen4-35b-a3b, quant: "A-KF (KF4 experts, INT8 dense)", variant: QEngine 2.4.0 + DFlash2}   # descriptive only, not part of the config's identity
+engine: qengine
+build: ~/src/QEngine
+model:
+  file: ~/models/Qwen4-35B-A3B-KF4-DenseINT8-QEngine
+  drafter: ~/models/Qwen4-35B-A3B-DFlash2/model.safetensors
+settings:
+  # the same context as the llama.cpp Qwen4 configs; one card keeps a KV pool of one context, so a shorter one leaves
+  # more of the experts on the GPU
+  context: 110592
+  vision: gpu                          # the vision weights wait in host RAM and go to the card only while an image is encoded
+  drafter: {type: dflash2}
+  kv: fp8
+# as llama.cpp runs: no retry of empty replies, no loop guards, no presence penalty a request does not send
+args: [--empty-retry, 0, --loop-guard-tokens, 0, --loop-guard-turns, 0, --presence-penalty, 0]
+port: 5910
+sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}

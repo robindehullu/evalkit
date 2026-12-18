@@ -44,9 +44,10 @@ quality-all) and vary only the tasks and reps; then every larger suite reuses ev
 A config describes how answers are produced:
 - `engine: llama-server`: evalkit starts llama.cpp's server on its own port and stops it afterwards.
 - `engine: qengine`: evalkit starts QEngine's server (`server/app.py` of a built checkout) on its own port. What the
-  engine would otherwise decide for itself is fixed or must be stated: one conversation at a time, no downloads, the
-  drafter named, and the loop guards and empty-reply retries (they change answers) in `args`. It has no answer
-  grammar and gives no next-token distributions.
+  engine would otherwise decide for itself is fixed or must be stated: one card, one conversation at a time, no
+  downloads, the drafter named, and the loop guards, empty-reply retries and the presence penalty of requests that
+  send none (they change answers; QEngine's own default penalty is the model card's, 1.5 without thinking) in `args`.
+  It reads no llama.cpp `grammar` field and gives no next-token distributions.
 - `engine: strata`: evalkit starts Strata's server (`terminal/serve/server.py` of a checkout), which starts the C++
   engine as a child. As for QEngine, what it would decide by itself is fixed or must be stated: no downloads or update
   check, no conversation cache sized from the free RAM at start, no draft-cost table learned on this machine, one
