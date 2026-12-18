@@ -61,6 +61,8 @@ rule in the report, the dashboard, the runner or the estimate.
 | Everything that differs between engines (keys, command line, files, build, readiness, abilities) | the engine's adapter in `evalkit/engines/`; other code asks it and never compares engine names |
 | Spellings of llama.cpp flags | `evalkit/server_args.py` |
 | Whether a process on the GPU is a model server | `runner.foreign_vram` (by process group, from table `model_server`) |
+| How a program that holds a model on the GPU without being a server (a scoring program) is run and recorded in `model_server`, so it is stopped when evalkit dies | `runner.gpu_process` |
+| The text a setup is scored on, its token ids, the score (mean -log p, capped), comparing two scores (difference, 95% margin from blocks, which scores compare: same text hash and same token ids, KL, changed predictions); what the numbers mean for a study (same, holds, differs, not measured) | `evalkit/scoring.py` (`load`, `score`, `compare`, `kl`); the verdict: `explore.judge`; how an engine reads the text: its adapter (`Engine.scores`) |
 | Names | NAMING.md, checked by `evalkit/lint.py` |
 | Where the repo root and the running checkout are | `evalkit/paths.py` (`root()`, `CHECKOUT`, `PACKAGE`) |
 | This machine's values (default port and host, llama-swap URL, dashboard port and disks, hwmon chips, model hash lists) | `site.toml`, read only by `evalkit/site_config.py` |
