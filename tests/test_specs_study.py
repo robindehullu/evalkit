@@ -55,13 +55,95 @@ def test_valid_studies_pass():
     mutate(GRID, exclude=[{"cache": "huge"}]), mutate(GRID, exclude=[{"group": "zz"}]),
     mutate(GRID, probe={"reps": 0}), mutate(GRID, probe={"depth": [1]}),
     mutate(GRID, axes=KeyError), mutate(GRID, consider="all"),                     # axes or consider, not both
-    mutate(GRID, min_context=4096),                                                # planned-only key
+    mutate(GRID, options={}),                                                      # planned-only key
     mutate(PLANNED, axes={"c": {"x": None}}), mutate(PLANNED, reference={"c": "x"}),
     mutate(PLANNED, consider=["no_such_option"]), mutate(PLANNED, consider=[]), mutate(PLANNED, consider="some"),
     mutate(PLANNED, consider=None), mutate(PLANNED, ram_budget_gib=0),
 ])
 def test_a_bad_study_fails(study):
     assert problems(study)
+
+
+GROUP_AXES = {"a": {"base": "base"},
+              "b": {"base": "base", "axes": {"kv": {"f16": None, "q8": {"add": ["-ctk", "q8_0"]}}}}}
+
+
+def with_groups(study=GRID, **changes):
+    return mutate(study, **{"groups": GROUP_AXES, "exclude": [], **changes})
+
+
+def test_the_new_keys_parse():
+    study = with_groups(objective={"decode": 1.0, "prefill": {4096: 0.5}}, anchor="a", min_context=4096,
+                        ram_budget_gib=40, reference={"cache": "none", "kv": "f16"},
+                        exclude=[{"group": "b", "kv": "q8"}, {"kv": "q8", "cache": "2g"}])
+    study["probe"] = {**study["probe"], "score_text": "v1", "score_positions": 600, "loss_max": 0.05}
+    assert problems(study) == []
+    assert problems(mutate(PLANNED, objective={"prefill": {4096: 1}}, anchor="a")) == []   # without probe.depths: any depth
+    assert problems(mutate(PLANNED, objective={"decode": 2})) == []
+
+
+def has(study, text):
+    errs = problems(study)
+    assert any(text in e for e in errs), errs
+
+
+def test_an_objective_needs_positive_weights():
+    for bad in ({}, {"decode": 0}, {"decode": -1}, {"decode": "1"}, {"prefill": {}}, {"prefill": {4096: 0}},
+                {"prefill": {"4096": 1}}, {"prefill": {0: 1}}, {"prefill": [4096]}, {"decode": True}):
+        assert problems(mutate(GRID, objective=bad)), bad
+    has(mutate(GRID, objective={}), "needs at least one weight")
+    has(mutate(GRID, objective={"decod": 1}), "did you mean `decode`")
+    has(mutate(GRID, objective={"decode": 1, "latency": 1}), "unknown key `latency`")
+
+
+def test_a_prefill_depth_must_be_one_of_the_probe_depths():
+    has(mutate(GRID, objective={"prefill": {8192: 1}}), "depth 8192 is not one of probe.depths (4096)")
+    assert problems(mutate(GRID, objective={"prefill": {4096: 1}})) == []
+
+
+def test_a_group_axis_cannot_reuse_a_study_axis_or_be_called_group():
+    has(mutate(GRID, groups={"a": {"base": "base", "axes": {"cache": {"x": None}}}}), "also one of the study's `axes`")
+    has(mutate(GRID, groups={"a": {"base": "base", "axes": {"group": {"x": None}}}}), "cannot be called `group`")
+    assert problems(mutate(GRID, groups={"a": {"base": "base", "axes": {"x": {}}}}))   # a group's axis needs levels
+
+
+def test_reference_and_exclude_know_group_axes():
+    has(with_groups(reference={"kv": "q4"}), "unknown level 'q4'")
+    has(with_groups(reference={"kvv": "f16"}), "unknown axis `kvv`")
+    has(with_groups(exclude=[{"group": "b", "kv": "q4"}]), "exclude[0].kv: unknown level 'q4'")
+    has(with_groups(exclude=[{"group": "a", "kv": "q8"}]), "exclude[0]: unknown axis `kv`")   # group a has no `kv`
+    has(with_groups(exclude=[{"group": "zz", "kv": "q8"}]), "unknown group 'zz'")
+
+
+def test_group_axes_are_for_grid_studies():
+    has(mutate(PLANNED, groups={"a": {"base": "base", "axes": {"kv": {"f16": None}}}}), "`axes` is for grid studies only")
+
+
+def test_an_anchor_names_a_group():
+    has(mutate(GRID, anchor="zz"), "anchor: unknown group 'zz'")
+    has(mutate(PLANNED, anchor="zz"), "anchor: unknown group 'zz'")
+
+
+@pytest.mark.parametrize("probe", [{"score_text": ""}, {"score_text": "a/b"}, {"score_text": "../x"}, {"score_text": 1},
+                                   {"score_positions": 0}, {"score_positions": 1.5}, {"loss_max": 0}, {"loss_max": -1},
+                                   {"loss_max": "x"}, {"score_pos": 3}])
+def test_bad_probe_keys(probe):
+    assert problems(mutate(GRID, probe={**GRID["probe"], **probe}))
+
+
+def test_the_limits_are_for_both_kinds_of_study():
+    for study in (GRID, PLANNED):
+        assert problems(mutate(study, min_context=4096, ram_budget_gib=24.5)) == []
+        assert problems(mutate(study, min_context=0))
+        assert problems(mutate(study, ram_budget_gib=0))
+
+
+def test_the_existing_studies_still_pass():
+    from evalkit import configs
+    cfgs = configs.load_all(ROOT)
+    for f in sorted((ROOT / "explore").glob("*.yaml")):
+        study = yaml.safe_load(f.read_text())
+        assert problems(study, CATALOGUE, cfgs) == [], f.name
 
 
 def test_an_unknown_key_gets_a_hint():
