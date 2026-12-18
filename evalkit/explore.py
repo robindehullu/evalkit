@@ -53,7 +53,8 @@ explore/<name>.yaml
 A change: `settings` {context, vision, drafter, kv} sets a config's settings (null removes one); for what only the
 engine knows, `set` {flag: value} replaces an argument's value or adds it (null removes it), `remove` [flags] drops
 arguments with their value, `add` [...] appends some, and `env` {name: value} sets variables (null removes one);
-`model` swaps the model file, or with a mapping its parts ({drafter: file}).
+`model` swaps the model file, or with a mapping its parts ({drafter: file}); `build` runs another build of the
+engine (a path, as in a config), to compare two builds before `evalkit builds accept` (evalkit/builds.py).
 """
 import ctypes
 import http.client
@@ -107,6 +108,10 @@ def spec_errors(root: Path, studies: dict, cfgs: dict | None) -> list[str]:
 
 PROBE = {"kl_positions": 256, "kl_top": 20, "kl_max": 0.003, "decode_tokens": 1024, "long_tokens": 4096, "reps": 2, "depths": [4096, 16384, 32768], "cold": True,
          "reasoning_effort": "low", "seed": 42}
+# Another build counts as the same setup (evalkit/builds.py) only with predictions within PROBE's kl_max **and** the
+# same most likely token at this share of the positions. Stricter than a study's SAME: there a candidate becomes a
+# config version of its own, here the new build's answers join the old build's under one version.
+BUILD_TOP1 = 0.99
 
 
 def change_args(args: list, ch: dict) -> list:
@@ -125,6 +130,8 @@ def apply_change(cfg: dict, ch: dict | None) -> dict:
     args = change_args(cfg.get("args") or [], ch)
     if args or "args" in cfg:
         cfg["args"] = args
+    if ch.get("build"):
+        cfg["build"] = ch["build"]
     parts = {k: ch[k] for k in ("settings", "env", "model") if ch.get(k)}
     if isinstance(parts.get("model"), str):
         parts["model"] = {"file": parts["model"]}

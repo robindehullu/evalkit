@@ -11,6 +11,7 @@ const IC = {
   long_context: '<path d="M2 4h12M2 7h12M2 10h7"/><path d="M2.5 14.5l11-11"/>',
   outdated: '<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/>',
   incomplete: '<circle cx="8" cy="8" r="6"/><path d="M8 5v3.5M8 11h.01"/>',
+  builds: '<rect x="2" y="2.5" width="12" height="4" rx="1"/><rect x="2" y="9.5" width="12" height="4" rx="1"/>',
 };
 const tag = (kind, text, tip) => `<span class="ic" title="${esc(tip)}"><svg viewBox="0 0 16 16" aria-hidden="true">${IC[kind]}</svg>${esc(text)}</span>`;
 
@@ -23,6 +24,8 @@ export const impTag = (imported, n) => imported ? " " + tag("imported", WORD.imp
   : n ? " " + tag("imported", `${n} ${WORD.imported}`, WORD.importedTip(n)) : "";
 /** answers made with an older task version, config version or answer format (the leaderboard view's out_of_date) */
 export const oodTag = n => n ? " " + tag("outdated", WORD.outdatedCount(n), WORD.outdatedTip) : "";
+/** answers from more than one build of the engine (a build accepted as the same: the leaderboard view's builds) */
+export const buildsTag = n => n > 1 ? " " + tag("builds", WORD.builds(n), WORD.buildsTip(n)) : "";
 export const incTag = () => " " + tag("incomplete", WORD.incomplete, WORD.incompleteTip);
 
 export const modelCell = (lead, config, name, labels) =>

@@ -70,7 +70,8 @@ def test_a_setup_that_cannot_be_converted_without_guessing_stops_the_step(setup,
 
 def at_schema_9(path, monkeypatch):
     with monkeypatch.context() as m:
-        m.delitem(migrations.STEPS, 10)
+        for v in [v for v in migrations.STEPS if v >= 10]:
+            m.delitem(migrations.STEPS, v)
         m.setattr(migrations, "LATEST", 9)
         m.setattr(views, "stored_current", lambda con: True)
         con = db.open_raw(path)
@@ -87,7 +88,7 @@ def test_step_10_rekeys_in_place_and_keeps_what_was_stored(tmp_path, monkeypatch
     con = at_schema_9(path, monkeypatch)
     before, samples = table(con, "config_version"), table(con, "sample")
     done = migrations.migrate(con, **QUIET)
-    assert done == [(10, {"tables added": 1, "columns added": 1, "config_version setups converted": 3})]
+    assert done[0] == (10, {"tables added": 1, "columns added": 1, "config_version setups converted": 3})
     after = table(con, "config_version")
     assert table(con, "sample") == samples
     keep = lambda r: {k: v for k, v in r.items() if k not in ("hash", "spec")}

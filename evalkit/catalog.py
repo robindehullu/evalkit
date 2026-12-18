@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from . import configs, db, engines, suites, support, tasks
+from . import builds, configs, db, engines, suites, support, tasks
 from .db import config_hash, jdump, sha
 
 CATEGORY_TEXT = {
@@ -132,7 +132,8 @@ def sync_configs(con, root: Path, log=print):
     stays_retired = []
     for name, c in yamls.items():
         try:
-            h = config_hash(name, configs.resolve(con, c))
+            spec = configs.resolve(con, c)
+            h = config_hash(name, spec)
         # a file is missing or unreadable, or the server binary fails or hangs on --version
         except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
             log(f"sync: config {name}: {type(e).__name__}: {e}; its versions stay as they were"
@@ -143,6 +144,9 @@ def sync_configs(con, root: Path, log=print):
             continue
         set_config_support(con, name, c, models)
         if h:
+            moved = builds.only_build_changed(con, name, spec)
+            if moved:
+                log(f"sync: {builds.new_version_hint(name, moved)}")
             db.set_current(con, name, h)
         con.execute("UPDATE config SET status=?, status_note=?, label=?, retired=0 WHERE name=?",
                     (c["status"], c.get("preferred") or c.get("archived") or c.get("test"),

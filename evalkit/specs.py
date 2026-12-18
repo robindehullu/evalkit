@@ -422,7 +422,8 @@ _FLAG = Str(pattern=r"-.*")
 CHANGE = Obj({"set": Map(Either(_SCALAR, Null(), expected="text, a number or empty (empty removes the flag)"), keys=_FLAG),
               "remove": List(_FLAG), "add": List(_SCALAR),        # the engine's own arguments
               "settings": Map(Any()), "env": Map(Either(_SCALAR, Null(), expected="text, a number or empty")),
-              "model": Either(Str(), Map(Either(Str(), Null(), expected="a path or empty")), expected="a path or a mapping")})
+              "model": Either(Str(), Map(Either(Str(), Null(), expected="a path or empty")), expected="a path or a mapping"),
+              "build": Str()})                                    # another build of the engine (evalkit/builds.py)
 _LEVELS = Map(Either(CHANGE, Null(), expected="a change"))
 OPTION_FIELDS = {
     "does": Str(), "kind": Enum("data", "numerics", "weights", "capability"), "trades": Str(), "when": Str(),

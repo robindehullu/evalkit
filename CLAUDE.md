@@ -57,6 +57,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | Why an answer failed | `runner.AnswerError` and its kinds (`db.ERROR_KINDS`), set where the request fails; an error known only as text (old rows, harness records without a watched request): `db.legacy_error_kind` |
 | Suite and collection resolution | `evalkit/suites.py` (`members`, `resolve`) |
 | What a config yaml resolves to, what is part of its identity | `evalkit/configs.py` (`resolve`), `db.setup_hash` |
+| Which other build of an engine counts as a config version's setup, and which version a setup's hash stands for | `evalkit/builds.py` (`verdicts`, `accept`), `db.version_for` |
 | Everything that differs between engines (keys, command line, files, build, readiness, abilities) | the engine's adapter in `evalkit/engines/`; other code asks it and never compares engine names |
 | Spellings of llama.cpp flags | `evalkit/server_args.py` |
 | Whether a process on the GPU is a model server | `runner.foreign_vram` (by process group, from table `model_server`) |

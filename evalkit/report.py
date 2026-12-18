@@ -61,5 +61,8 @@ def report(con, suite, config_names=None, by=None, all_versions=False, title=Non
     na = con.execute(f"SELECT config, na, COUNT(*) AS n FROM config_task_na WHERE config IN"
                      f" ({','.join('?' * len(configs))}) AND task_id IN ({','.join('?' * len(tids))})"
                      f" GROUP BY config, na ORDER BY config, na", (*configs, *tids)).fetchall()
+    for r in rows:
+        if (r["builds"] or 0) > 1 and not by:   # answers kept across a build accepted as the same (evalkit/builds.py)
+            print(f"{r['config']}: its answers come from {r['builds']} builds of its engine (speeds mix them)")
     for r in na:
         print(f"n/a, not in its score: {r['config']}: {r['n']} question{'s' if r['n'] > 1 else ''} ({r['na']})")

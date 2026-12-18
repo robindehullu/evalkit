@@ -376,8 +376,9 @@ def upsert_config_version(con, name: str, spec: dict, provenance: str = NATIVE, 
     if not label:
         raise ValueError(f"config {name}: no label (configs.display_name gives the model variant)")
     h = config_hash(name, spec)
-    row = con.execute("SELECT cv.id, c.name FROM config_version cv JOIN config c ON c.id = cv.config_id"
-                      " WHERE cv.hash=?", (h,)).fetchone()
+    vid = version_for(con, h)
+    row = vid and con.execute("SELECT cv.id, c.name FROM config_version cv JOIN config c ON c.id = cv.config_id"
+                              " WHERE cv.id=?", (vid,)).fetchone()
     if row:
         if row["name"] != name:   # the name is part of the hash: only a hash made by another rule gets here
             raise HashNotByRule(f"config version {row['id']} of {row['name']} has the hash of {name}'s setup: its"
@@ -393,14 +394,26 @@ def upsert_config_version(con, name: str, spec: dict, provenance: str = NATIVE, 
     return cur.lastrowid
 
 
+def version_for(con, version_hash: str) -> int | None:
+    """The config_version id a setup's hash (config_hash) stands for: the version stored with that hash, else the
+    version another build of whose setup was accepted as the same (table accepted_build, evalkit/builds.py); None
+    when neither has it."""
+    row = con.execute("SELECT id FROM config_version WHERE hash = ? UNION ALL"
+                      " SELECT config_version_id FROM accepted_build WHERE hash = ? LIMIT 1",
+                      (version_hash, version_hash)).fetchone()
+    return row[0] if row else None
+
+
 def set_current(con, config_name: str, version_hash: str) -> bool:
-    """Which version of a config is current: the one whose hash is what the yaml resolves to now (config_hash of its
-    name and setup), and no other. A version that has not run yet has no row, so then none is current. Answers of the versions that are
-    not current are out of date (fact_answer.outdated_config). Returns whether another version was current."""
+    """Which version of a config is current: the one the yaml resolves to now (version_for the config_hash of its
+    name and setup), and no other. A version that has not run yet has no row, so then none is current. Answers of the
+    versions that are not current are out of date (fact_answer.outdated_config). Returns whether another version was
+    current."""
+    vid = version_for(con, version_hash)
     other = con.execute("SELECT 1 FROM config_version cv JOIN config c ON c.id = cv.config_id WHERE c.name = ?"
-                        " AND cv.is_current = 1 AND cv.hash <> ?", (config_name, version_hash)).fetchone()
-    con.execute("UPDATE config_version SET is_current = (hash = ?) WHERE config_id = (SELECT id FROM config"
-                " WHERE name = ?)", (version_hash, config_name))
+                        " AND cv.is_current = 1 AND cv.id IS NOT ?", (config_name, vid)).fetchone()
+    con.execute("UPDATE config_version SET is_current = (id IS ?) WHERE config_id = (SELECT id FROM config"
+                " WHERE name = ?)", (vid, config_name))
     return bool(other)
 
 

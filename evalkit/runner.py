@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import code_state, configs, db, engines, graders, hw, paths, runqueue, site_config, structured, suites, tasks
+from . import builds, code_state, configs, db, engines, graders, hw, paths, runqueue, site_config, structured, suites, tasks
 
 
 class Sampler(threading.Thread):
@@ -576,9 +576,12 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     reps = reps or suite["reps"]
     tv_ids = [current[t] for t in suite["task_ids"]]
     if dry_run:
-        row = con.execute("SELECT id, version FROM config_version WHERE hash=?",
-                          (db.config_hash(config_name, spec),)).fetchone()
+        row = con.execute("SELECT id, version FROM config_version WHERE id=?",
+                          (db.version_for(con, db.config_hash(config_name, spec)),)).fetchone()
         config_version_id, version = (row["id"], row["version"]) if row else (None, None)
+        moved = None if row else builds.only_build_changed(con, config_name, spec)
+        if moved:
+            print(f"note: {builds.new_version_hint(config_name, moved)}", flush=True)
         suite_version_id = catalog.suite_version_preview(con, {**suite, "reps": reps}, tv_ids)
     else:
         models = configs.load_models(root)
@@ -639,11 +642,13 @@ def _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_na
               f" + changes {code['diff_sha'][:12]}", flush=True)
     run_id = con.execute(
         "INSERT INTO run(suite, suite_spec, suite_version_id, collection, config_version_id, environment_id, params_hash,"
-        " argv, evalkit_commit, evalkit_dirty, evalkit_diff_sha, started_at, notes, queue_item_id)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        " argv, evalkit_commit, evalkit_dirty, evalkit_diff_sha, started_at, notes, queue_item_id, engine_build)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (suite_name, db.jdump({**suite, "reps": reps, **({"skipped": skipped} if skipped else {})}), suite_version_id,
          collection, config_version_id, env_id, ph, db.jdump(sys.argv), code["commit"], code["dirty"],
-         code["diff_sha"], time.time(), notes, lease.queue_item_id)).lastrowid
+         code["diff_sha"], time.time(), notes, lease.queue_item_id,
+         # the build that runs, which may be one accepted for the version's own (evalkit/builds.py)
+         db.jdump(spec["build"]) if spec.get("build") else None)).lastrowid
     con.commit()
     lease.attach(run_id=run_id)
     foreign, holders = foreign_vram(root / "data")

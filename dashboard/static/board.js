@@ -8,7 +8,7 @@ import {hbars, heat, scatter} from "./charts.js";
 import {$, card, keepScroll} from "./dom.js";
 import {dt, dur, esc, fmt, pct} from "./format.js";
 import {COLUMN, XMETRIC} from "./labels.js";
-import {DAG, archTag, dagNote, impTag, modelCell, naCell, oodTag, retTag, supTags} from "./model.js";
+import {DAG, archTag, buildsTag, dagNote, impTag, modelCell, naCell, oodTag, retTag, supTags} from "./model.js";
 import {shared, suiteName, suiteOf} from "./names.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 import {ALL, state, xsel} from "./boardstate.js";
@@ -42,7 +42,7 @@ const numbers = r => `<td class="n">${pct(r.score)}</td><td class="n">${pct(r.pa
   <td class="n" ${r.answers < r.expected ? `style="color:var(--warn)" title="${r.expected - r.answers} answers still missing"` : ""}>${r.answers}/${r.expected}</td>
   <td class="muted">${dt(r.last)}</td><td class="muted">${esc(r.engine || "")}</td>`;
 
-const labelsOf = r => `${r.retired ? retTag() : ""}${r.status === "archived" ? archTag() : ""}${supTags(r.missing)}${impTag(r.imported, r.imported_answers)}${oodTag(r.out_of_date)}`;
+const labelsOf = r => `${r.retired ? retTag() : ""}${r.status === "archived" ? archTag() : ""}${supTags(r.missing)}${impTag(r.imported, r.imported_answers)}${oodTag(r.out_of_date)}${buildsTag(r.builds)}`;
 
 function tableRows(vs) {
   return vs.map((v, i) => {

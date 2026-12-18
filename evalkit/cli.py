@@ -8,6 +8,7 @@ import getpass
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 from . import catalog, configs, db, graders, migrations, paths, report, runner, runqueue, specs, suites, sync, tasks, views
@@ -103,6 +104,28 @@ def queue_command(a):
         {"pause": rq.pause, "cancel": rq.cancel, "remove": rq.remove}[act](a.id)
 
 
+def builds_command(a, R):
+    """`evalkit builds accept|list` (evalkit/builds.py)."""
+    from . import builds
+    if a.action == "list":
+        rows = builds.listing(con_())
+        for r in rows:
+            pct = lambda x: "-" if x is None else f"{x - 1:+.1%}"
+            print(f"{r['config']} v{r['version']} ({r['own']}): {r['accepted']} accepted"
+                  f" {time.strftime('%F', time.localtime(r['accepted_at']))}, study {r['study']} run"
+                  f" {r['explore_run_id']}: KL {r['kl']:.5f}, top-1 same {r['top1_same']:.1%}, decode"
+                  f" {pct(r['speed_ratio'])}, prefill {pct(r['prefill_ratio'])}")
+        if not rows:
+            print("no build accepted yet")
+        return
+    try:
+        n = builds.accept(con_(write=not a.dry_run), R, a.study, a.run, dry_run=a.dry_run)
+    except KeyError as e:
+        sys.exit(f"evalkit builds: {e.args[0]}")
+    if not a.dry_run:
+        print(f"{n} config version(s) accepted the other build")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="evalkit")
     sp = p.add_subparsers(dest="cmd", required=True)
@@ -177,6 +200,14 @@ def main(argv=None):
     ex.add_argument("--notes")
     ex.add_argument("--quality", action="store_true",
                     help="measure the quality check (next-token distributions) for candidates of a run that lack it")
+    bu = sp.add_parser("builds", help="another build of an engine that counts as a config version's setup"
+                       " (evalkit/builds.py)")
+    bs = bu.add_subparsers(dest="action", required=True)
+    ba = bs.add_parser("accept", help="accept the builds a study showed to give the same predictions: their configs"
+                       " keep their versions and answers; starts no server")
+    ba.add_argument("study"); ba.add_argument("--run", type=int, help="this exploration run instead of the newest")
+    ba.add_argument("--dry-run", action="store_true", help="show the verdicts and what would be accepted; changes nothing")
+    bs.add_parser("list", help="the builds accepted so far; read-only")
     qu = sp.add_parser("queue", help="the run queue: every real run goes through it (evalkit/runqueue.py)")
     qs = qu.add_subparsers(dest="action", required=True)
     qa = qs.add_parser("add", help="queue a suite on a config (-s, -c) or a study (-e)")
@@ -267,6 +298,8 @@ def command(a):
                 print(f"{x['id']:4} {x['t']} {x['suite'] + (' (' + x['collection'] + ')' if x['collection'] else ''):30} {x['name']:24} {x['status']:11} {x['n']} samples")
     elif a.cmd == "queue":
         queue_command(a)
+    elif a.cmd == "builds":
+        builds_command(a, R)
     elif a.cmd == "structured":
         from . import structured
         structured.status(con_(), R)

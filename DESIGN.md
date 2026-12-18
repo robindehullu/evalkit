@@ -70,6 +70,21 @@ answer, so they are left out; the version keeps them under `launch`, as they wer
 evalkit starts does not inherit variables its engine reads as settings (`LLAMA_ARG_*`, QEngine's `QE_*` and
 `FLASH_*`): one left in a shell would
 change the setup without a trace.
+A new build of an engine is a new version of every config that names it, though most commits of llama.cpp change
+nothing we run. So another build can count as a config version's setup, when there is evidence
+(`evalkit/builds.py`): a study runs the old and the new build side by side (`build` in a change), and `evalkit builds
+accept` stores, for every config version whose server setup a group shows to give the same predictions, the hash the
+same setup has on the new build (table `accepted_build`). `db.version_for` gives that version for the new build's
+hash, so it stays current and its answers count as before. The same predictions means KL within the studies' `kl_max`
+and also the same most likely token at 99% of the positions: stricter than a study's verdict, because there a
+candidate becomes a version of its own and here two builds' answers share one. Speed is recorded with the acceptance
+and not judged: a faster build is still the same answers, and a leaderboard row whose answers come from two builds
+says so. The reference has to be the build the version was stored with, so small differences cannot add up over
+several upgrades. Resolving a config stays exact (a study comparing the two must see two builds), and every run
+records the build it used (`run.engine_build`). Why a table and not a tracked file: the evidence is rows of the
+database (the study's measurements), and an acceptance is a correction recorded by an evalkit command, like
+`grade_override`.
+
 The config's name is part of each version's identity (one rule for everything that affects a result: identity =
 name + hash of the inputs). Without it, two yamls that resolve to the same setup shared one version, and every run
 moved it to the config that ran last. So a renamed yaml is a new config: the old name is retired with its answers,

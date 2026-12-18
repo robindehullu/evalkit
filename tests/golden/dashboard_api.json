@@ -197,6 +197,7 @@
    "rows": [
     {
      "answers": 11,
+     "builds": 0,
      "config": "beta",
      "developer": "lab",
      "energy_j": 100.0,
@@ -224,6 +225,7 @@
     },
     {
      "answers": 8,
+     "builds": 0,
      "config": "alpha",
      "developer": "lab",
      "energy_j": 100.0,
@@ -254,6 +256,7 @@
     },
     {
      "answers": 3,
+     "builds": 0,
      "config": "gamma",
      "developer": "lab",
      "energy_j": null,
@@ -394,6 +397,7 @@
    "rows": [
     {
      "answers": 12,
+     "builds": 0,
      "config": "beta",
      "developer": "lab",
      "energy_j": 125.0,
@@ -421,6 +425,7 @@
     },
     {
      "answers": 9,
+     "builds": 0,
      "config": "alpha",
      "developer": "lab",
      "energy_j": 133.333333333,
@@ -451,6 +456,7 @@
     },
     {
      "answers": 3,
+     "builds": 0,
      "config": "gamma",
      "developer": "lab",
      "energy_j": null,
@@ -562,6 +568,7 @@
    "rows": [
     {
      "answers": 1,
+     "builds": 0,
      "config": "alpha",
      "developer": "lab",
      "energy_j": 400.0,
@@ -592,6 +599,7 @@
     },
     {
      "answers": 1,
+     "builds": 0,
      "config": "beta",
      "developer": "lab",
      "energy_j": 400.0,

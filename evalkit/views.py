@@ -70,13 +70,19 @@ LATEST_OVERRIDE = ("(SELECT o.id FROM grade_override o WHERE o.grade_id = {grade
 CORRECTED = {c: f"CASE WHEN o.id IS NULL THEN {{g}}.{c} ELSE o.{c} END" for c in ("score", "passed", "details")}
 
 
+# The build a run used: its own record (run.engine_build), else, for runs from before that column, its config
+# version's build, which was then the only one (or for a server evalkit did not start, what its answers reported)
+RUN_BUILD = ("CASE WHEN r.engine_build IS NOT NULL THEN COALESCE(json_extract(r.engine_build, '$.commit'), r.engine_build)"
+             " ELSE ci.engine_build END")
+
 # One definition of a scope's numbers, for every grouping: the leaderboards, `evalkit report --by ...`, the heat map.
 AGGREGATES = """COUNT(*) AS answers, SUM(f.score IS NOT NULL) AS graded, AVG(f.score) AS score,
        AVG(CASE WHEN f.score IS NOT NULL THEN f.passed END) AS pass, AVG(f.gen_tps) AS tps, AVG(f.wall_s) AS wall,
        AVG(f.gen_tokens) AS tokens, NULLIF(MAX(COALESCE(f.vram_peak_mib, 0)), 0) AS vram,
        AVG(f.gpu_energy_j) AS energy_j, AVG(f.draft_accept_rate) AS draft_accept,
        SUM(f.outdated_config OR f.outdated_format) AS out_of_date, MAX(f.started_at) AS last,
-       MIN(f.imported) AS imported, SUM(f.imported) AS imported_answers"""
+       MIN(f.imported) AS imported, SUM(f.imported) AS imported_answers,
+       COUNT(DISTINCT f.engine_build) AS builds"""
 GROUPS = {None: None, "task": "f.task_id", "category": "f.category", "suite": "f.scope_suite",
           "label": "COALESCE(lab.value, '(none)')"}
 
@@ -261,7 +267,7 @@ SELECT a.sample_id, a.run_id, r.suite, r.collection, r.suite_version_id, a.confi
        CASE WHEN s.gen_tokens > 0 THEN s.gpu_energy_j / s.gen_tokens END AS gpu_joule_per_token,
        s.gpu_temp_peak_c, s.gpu_util_avg_pct, s.gpu_clock_avg_mhz,
        pg.grader, pg.score, pg.passed, pg.judge_model,
-       s.content, s.reasoning, a.provenance
+       s.content, s.reasoning, a.provenance, {RUN_BUILD} AS engine_build
 FROM (SELECT x.*, x.valid AND x.is_newest AND NOT x.outdated_task AND x.na IS NULL AS counts,
              x.valid AND x.is_newest AND x.na IS NULL AS counts_all_versions
       FROM (SELECT st.*, st.valid AND ROW_NUMBER() OVER (
@@ -304,8 +310,9 @@ SELECT r.id AS run_id, r.suite, r.collection, r.suite_version_id, cv.config_id, 
        AVG(CASE WHEN s.status = 'ok' THEN pg.score END) AS score, MAX(s.started_at) AS last_sample,
        cv.provenance,
        (r.status = 'running' AND EXISTS (SELECT 1 FROM lease l WHERE l.resource = 'gpu' AND l.run_id = r.id
-                                         AND {LIVE})) AS live
+                                         AND {LIVE})) AS live, {RUN_BUILD} AS engine_build
 FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id
+LEFT JOIN config_version_info ci ON ci.config_version_id = r.config_version_id
 LEFT JOIN sample s ON s.run_id = r.id
 LEFT JOIN v_primary_grade pg ON pg.sample_id = s.id
 GROUP BY r.id""",

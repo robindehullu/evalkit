@@ -46,6 +46,8 @@ export const WORD = {
   imported: "imported",
   importedTip: n => n ? `${n} imported answers` : "Imported from another run: no speed or energy was measured.",
   noVision: "no vision",
+  builds: n => `${n} builds`,
+  buildsTip: n => `Its answers come from ${n} builds of its engine, accepted as giving the same answers (evalkit builds list). Speed and energy are averages over them.`,
 };
 
 /** the x axes of the quality vs speed chart */

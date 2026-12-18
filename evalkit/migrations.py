@@ -850,4 +850,37 @@ def _rekey(con, table, rows, now, n):
         n[f"{table} setups converted"] = len(todo)
 
 
+# ---------- step 11: another build that counts as the same setup; the build each run used ----------
+
+ACCEPTED_BUILD = """CREATE TABLE accepted_build (   -- another build of a config version's engine that counts as its setup
+  id                INTEGER PRIMARY KEY,
+  config_version_id INTEGER NOT NULL REFERENCES config_version(id),
+  hash              TEXT NOT NULL UNIQUE,   -- db.config_hash of the config's setup on the other build
+  spec              TEXT NOT NULL,          -- JSON: that setup, as configs.resolve gave it (for a later re-key)
+  explore_run_id    INTEGER NOT NULL REFERENCES explore_run(id),         -- the study that compared the two builds
+  candidate_id      INTEGER NOT NULL REFERENCES explore_candidate(id),   -- the other build's candidate in it
+  kl                REAL NOT NULL,          -- mean KL divergence of its next-token distributions from the version's
+  top1_same         REAL NOT NULL,          -- share of positions with the same most likely token
+  speed_ratio       REAL,                   -- its decode speed / the version's build's, in the study
+  prefill_ratio     REAL,                   -- likewise for prompt processing, the median over the depths
+  accepted_at       REAL NOT NULL
+)"""
+
+
+@step(11, "builds that count as a config version's setup (accepted_build); the build each run used")
+def _accepted_build(con) -> dict:
+    """Table accepted_build (evalkit/builds.py writes it) and column run.engine_build. Runs before this step stay
+    NULL: their config version's own spec names the build exactly, as each version then had one build. Checked by
+    state: the missing table and column."""
+    n = {}
+    if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'accepted_build'").fetchone():
+        con.execute(ACCEPTED_BUILD)
+        con.execute("CREATE INDEX ix_accepted_build_version ON accepted_build(config_version_id)")
+        n["tables added"] = 1
+    if "engine_build" not in {r[1] for r in con.execute("PRAGMA table_info(run)")}:
+        con.execute("ALTER TABLE run ADD COLUMN engine_build TEXT")
+        n["columns added"] = 1
+    return n
+
+
 LATEST = max(STEPS)

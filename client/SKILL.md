@@ -126,7 +126,8 @@ edit over SSH, read these on the desktop first:
 - `NAMING.md`: the names.
 
 Editing a task or a config's setup makes a new version. Its earlier answers then count as out of date and run again,
-which can take hours of GPU time. Say so before you edit.
+which can take hours of GPU time. Say so before you edit. A new build of the engine is the exception when a study shows
+it gives the same predictions: README.md, "A new build of the engine".
 
 ## Grading
 

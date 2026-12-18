@@ -230,6 +230,33 @@ did; putting the file back brings it back.
 
 How studies work: DESIGN.md, "Exploration studies".
 
+### A new build of the engine
+
+A config's version includes its engine's build, so a new llama.cpp makes new versions and every answer of those
+configs would run again. `evalkit sync` and `run --dry-run` say when only the build changed. To keep the answers,
+show that the new build gives the same predictions:
+
+1. Build it in a checkout of its own, named after its tag (leave the serving one, and keep the old build as long as
+   any config or answer needs it: it is the reference).
+2. Write a study with one group per distinct server setup (configs that differ only in sampling or request extras
+   share one) and an axis with both builds, the old one as the reference:
+   ```yaml
+   groups: {prelude: {base: prelude-9b-sft-v0.2-q8-think}}
+   axes: {build: {old: null, new: {build: ~/src/llama-b13465/build/bin/llama-server}}}
+   reference: {build: old}
+   rounds: 2
+   race: false        # racing would drop the new build after round 1 as a duplicate
+   ```
+   Queue it (`evalkit queue add -e <study>`).
+3. `evalkit builds accept <study> --dry-run` shows per group whether the new build counts as the same: KL at most
+   0.003 and the same top token at 99% of the positions, two rounds, nothing else changed, clean checkouts. Then
+   without `--dry-run`. It starts no server. `evalkit builds list` shows what was accepted.
+4. Point the configs' `build:` at the new checkout and `evalkit sync`: the accepted ones keep their versions.
+
+Speed is recorded, not judged; a leaderboard row whose answers come from two builds is tagged. The probe reads ~290
+tokens of plain text, so it does not see images, long contexts or the drafter (the accept output shows how many
+greedy answers stayed the same, which do use the drafter). Why it works this way: DESIGN.md, "Configs".
+
 ### Part 2: benchmark
 
 1. Run `evalkit lint`, then `evalkit run -s everything -c <name> --dry-run` (text-only models: `everything-text`).

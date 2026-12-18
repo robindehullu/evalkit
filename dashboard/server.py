@@ -130,7 +130,7 @@ def leaderboard(suite):
                     "variant_rank": ranks[r["config"]]["variant_rank"], "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"),
                     "quant": ci.get("quant"), "engine": ci.get("engine"), "imported": r["imported"], "retired": r["retired"],
                     "imported_answers": r["imported_answers"], "answers": r["answers"], "expected": r["expected"],
-                    "out_of_date": r["out_of_date"], "missing": missing.get(r["config"], {}), "graded": r["graded"], "score": r["score"],
+                    "out_of_date": r["out_of_date"], "builds": r["builds"], "missing": missing.get(r["config"], {}), "graded": r["graded"], "score": r["score"],
                     "pass": r["pass"], "tps": r["tps"], "wall": r["wall"], "tokens": r["tokens"], "vram": r["vram"],
                     "vram_gib": None if r["vram"] is None else r["vram"] / host.MIB,
                     "energy_j": r["energy_j"], "last": r["last"]})
