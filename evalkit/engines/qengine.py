@@ -14,8 +14,8 @@ checkout built with cmake (`build/libq*.so`) and its own Python environment.
     kv: fp8                            # fp8 | q4
   args: [--empty-retry, 0, --loop-guard-tokens, 0, --loop-guard-turns, 0, --presence-penalty, 0]   # they change answers: say them
 
-What the engine would otherwise decide by itself is fixed here, so a run is what its config says: one conversation
-at a time (FLASH_MAX_SEQS=1), no downloads (QE_FETCH_ASSETS=0), the drafter named or switched off, no monitoring port
+What the engine would otherwise decide by itself is fixed here, so a run is what its config says: one card (the first
+visible one; `env: {CUDA_VISIBLE_DEVICES: …}` picks it), one conversation at a time (FLASH_MAX_SEQS=1), no downloads (QE_FETCH_ASSETS=0), the drafter named or switched off, no monitoring port
 and no log file of its own (evalkit keeps the log). It answers no grammar (answer lines are `unenforced`), gives no
 next-token distributions and keeps its prompt cache whatever a request asks (studies send a prompt it never saw).
 """
@@ -52,7 +52,8 @@ class QEngine(Engine):
     required = ("build", "model", "settings")
     owned_args = {"--model": "model.file", "--max-ctx": "settings.context", "--vision": "settings.vision",
                   "--mtp-k": "settings.drafter.max_tokens", "--metrics-port": "evalkit (off)",
-                  "--log-file": "evalkit (off)", "--host": "site.toml [server]", "--port": "port"}
+                  "--log-file": "evalkit (off)", "--devices": "evalkit (one card: the first visible)",
+                  "--host": "site.toml [server]", "--port": "port"}
     owned_env = {"FLASH_KV_BITS": "settings.kv", "FLASH_DFLASH": "settings.drafter", "FLASH_DFLASH_MODEL": "model.drafter",
                  **{k: f"evalkit ({v})" for k, v in FIXED.items()}}
 
@@ -124,7 +125,8 @@ class QEngine(Engine):
     def argv(self, cfg, host, port):
         s = self.settings(cfg)
         a = [self._python(cfg), str(Path(cfg["build"]) / "server" / "app.py"), "--model", str(cfg["model"]["file"]),
-             "--vision", "1" if s.get("vision") == "gpu" else "0", "--metrics-port", "0", "--log-file", "0"]
+             "--vision", "1" if s.get("vision") == "gpu" else "0", "--metrics-port", "0", "--log-file", "0",
+             "--devices", "0"]   # its own default without CUDA_VISIBLE_DEVICES is 0,1,2 (its author's 3 cards)
         if "context" in s:
             a += ["--max-ctx", str(s["context"])]
         if "max_tokens" in s["drafter"]:

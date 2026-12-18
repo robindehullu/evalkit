@@ -175,7 +175,7 @@ def test_qengine_gets_this_command_and_these_variables(files):
     d, spec = files, resolve(setups(files)["qengine"])
     assert spec["launch"]["argv"] == [
         f"{d}/QEngine/.venv/bin/python", f"{d}/QEngine/server/app.py", "--model", f"{d}/ckpt", "--vision", "1",
-        "--metrics-port", "0", "--log-file", "0", "--max-ctx", "8192", "--empty-retry", "0", "--loop-guard-tokens", "600",
+        "--metrics-port", "0", "--log-file", "0", "--devices", "0", "--max-ctx", "8192", "--empty-retry", "0", "--loop-guard-tokens", "600",
         "--loop-guard-turns", "0", "--presence-penalty", "0", "--host", "127.0.0.1", "--port", "5999"]
     assert spec["launch"]["env"] == {"FLASH_MAX_SEQS": "1", "QE_FETCH_ASSETS": "0", "FLASH_DFLASH": "1",
                                      "FLASH_KV_BITS": "4", "FLASH_DFLASH_MODEL": f"{d}/dflash2.safetensors"}
@@ -196,11 +196,12 @@ def test_qengine_with_its_own_drafter_head(files):
     (lambda c: {**c, "args": ["--empty-retry", 0, "--loop-guard-tokens", 600]}, "--loop-guard-turns"),
     (lambda c: {**c, "args": ["--empty-retry", 0, "--loop-guard-tokens", 600, "--loop-guard-turns", 0]}, "--presence-penalty"),
     (lambda c: {**c, "args": [*c["args"], "--max-ctx", 4096]}, "settings.context"),
+    (lambda c: {**c, "args": [*c["args"], "--devices", "0,1"]}, "one card"),
     (lambda c: {**c, "env": {"FLASH_KV_BITS": 4}}, "settings.kv"),
     (lambda c: {**c, "model": {"file": c["model"]["file"]}}, "model.drafter"),
     (lambda c: {**c, "settings": {**c["settings"], "drafter": {"type": "dflash2", "max_tokens": 3}}}, "0-7"),
     (lambda c: {**c, "settings": {**c["settings"], "vision": "cpu"}}, "vision"),
-], ids=["a guard left to its default", "the presence penalty left to the model card", "context as a flag", "kv as a variable", "dflash2 without its file",
+], ids=["a guard left to its default", "the presence penalty left to the model card", "context as a flag", "more cards", "kv as a variable", "dflash2 without its file",
         "dflash2 with a length", "vision on the cpu"])
 def test_qengine_refuses_a_setup_it_would_decide_by_itself(files, edit, says):
     cfg = {k: v for k, v in edit(setups(files)["qengine"]).items() if k != "name"}
