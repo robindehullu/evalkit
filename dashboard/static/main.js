@@ -6,6 +6,7 @@ import {decorate, icon} from "./icons.js";
 import {initBoard, loadBoard, refreshBoard} from "./board.js";
 import {loadLive} from "./live.js";
 import {initRuns, loadRuns} from "./runs_tab.js";
+import {initStudies, loadStudies} from "./studies.js";
 import {loadUsage} from "./usage.js";
 
 /* tab -> how to load it and how often (ms) to refresh it while it is open; the board waits while a dropdown has focus */
@@ -13,6 +14,7 @@ const TABS = {
   live: {load: loadLive, every: 5000},
   runs: {load: loadRuns, every: 5000},
   board: {load: loadBoard, refresh: refreshBoard, every: 15000},
+  studies: {load: loadStudies, every: 15000},
   usage: {load: loadUsage, every: 60000},
 };
 const ALIAS = {queue: "runs"};   // old links
@@ -74,4 +76,5 @@ decorate();
 paintTheme();
 initRuns();
 initBoard();
+initStudies();
 show();

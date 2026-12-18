@@ -1,6 +1,7 @@
 """Racing between rounds of an exploration study (`explore.eliminate`) and the per-candidate summary and pick built from
 stored measurements (`explore.summary`). A temporary database holds a study's rows; nothing is measured."""
 import json
+import zlib
 
 import pytest
 
@@ -17,6 +18,12 @@ def study(con):
     return Study(con)
 
 
+def dist(text):
+    """Next-token distributions at one position, with another most likely token for every text."""
+    return {"warmup": 0, "tokens": [1], "ids": [[1 + zlib.crc32(text.encode()) % 1000, 5000]],
+            "logprobs": [[-0.1, -3.0]]}
+
+
 class Study:
     """Rows of one exploration run, written the way explore stores them."""
 
@@ -28,7 +35,8 @@ class Study:
 
     def add(self, name, decode=100.0, long=None, ram=10_000, rounds=(1,), axes=None, ref=False, text="same", group="g",
             errors=()):
-        """A candidate with one complete round per entry of `rounds`: decode and long speeds, RAM held, an answer text."""
+        """A candidate with one complete round per entry of `rounds`: decode and long speeds, RAM held, an answer text,
+        and next-token distributions that are the same for the same text (so the same text is the same quality)."""
         cid = self.con.execute(
             "INSERT INTO explore_candidate(explore_run_id, grp, name, axes, is_reference) VALUES (?,?,?,?,?)",
             (self.run_id, group, name, json.dumps(axes or {}), int(ref))).lastrowid
@@ -37,6 +45,7 @@ class Study:
             if decode is not None:
                 self.measure(cid, r, "decode:short", gen_tps=decode, text=text)
                 self.measure(cid, r, "long", gen_tps=decode if long is None else long, text=text)
+                self.measure(cid, r, "dist", extra=json.dumps(dist(text)))
             self.measure(cid, r, "end", rss_mib=ram)
         for r, err in errors:
             self.measure(cid, r, "decode:short", status="error", error=err)
@@ -167,14 +176,14 @@ def test_summary_gives_one_row_per_candidate_with_medians_over_its_rounds(study)
     assert row["ram_held_mib"] == 12_000 and row["vram_mib"] == 1000
 
 
-def test_summary_marks_a_candidate_that_gives_other_answers_than_the_reference(study):
+def test_summary_shows_how_many_greedy_answers_are_the_references_but_does_not_judge_by_them(study):
     study.add("base", ref=True, text="alpha")
     study.add("same", text="alpha")
     study.add("different", text="beta")
     rows = {r["name"]: r for r in explore.summary(study.con, study.run_id)["groups"]["g"]["rows"]}
-    assert rows["same"]["quality"] == "same" and rows["same"]["same_answers"] == (2, 2)
-    assert rows["different"]["quality"] == "differs" and rows["different"]["same_answers"] == (0, 2)
+    assert rows["same"]["same_answers"] == (2, 2) and rows["different"]["same_answers"] == (0, 2)
     assert rows["base"]["same_answers"] is None
+    assert rows["different"]["quality"] == "not measured"   # a high KL asks for a score; answers decide nothing
 
 
 def test_summary_notes_whether_the_reference_repeats_itself(study):

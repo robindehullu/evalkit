@@ -128,14 +128,16 @@ with an edited `site.toml` is recorded as dirty.
 ```
 
 It listens on 127.0.0.1 only; reach it from another device through an SSH tunnel. It opens the database read-only
-and shows the views as they are: tabs Live, Runs, Leaderboards and Usage (the front end is ES modules under
+and shows the views as they are: tabs Live, Runs, Leaderboards, Studies and Usage (the front end is ES modules under
 `dashboard/static/`). Changes (adding, moving, pausing queue items, holding the queue) need the token in `data/dashboard-token` (mode
 0600, made on first start; the server prints its path): paste it once into the page, and the browser keeps it. The
 run preview shows what the database says is still to run as of the last sync, and says when a sync is due.
 
 The server picks rows and shapes them; the rules are in `evalkit/views.py` and `evalkit/combined.py` (the combined
 board: `/api/combined?suites=&configs=&view=&weight=&archived=`; without `suites` or `configs` it takes every graded
-suite and the widest fair comparison). Whether a run is running is the GPU lease's to say, not the server's: a run whose
+suite and the widest fair comparison). The Studies tab shows `explore.summary` of one study run (`/api/studies`,
+`/api/study?run=N`), as `evalkit explore NAME --report` prints it. Whether a run is running is the GPU lease's to
+say, not the server's: a run whose
 row says running is shown running while the lease is held for it (`fact_run.live`, `study_run.live`) and stalled
 otherwise (it crashed, or its lease has expired: a run killed outright shows stalled within a minute). `/api/queue`
 also says who holds the GPU (`gpu`: what for, which queue item, run or study run, which process, since when). The Runs
@@ -223,13 +225,74 @@ did; putting the file back brings it back.
      draft model) go in the study's `options:` block, or in the catalogue when other models can use them too.
 4. **Run it and read the report.** `evalkit queue add -e <model>`, later
    `evalkit explore <model> --report`. Each server start takes about 4 minutes. The report gives a pick per group: the
-   fastest, or within 3% the one holding the least RAM. A candidate marked `DIFFER` changes the model's predictions,
-   and one marked `not measured` may (its engine gives no next-token distributions and its greedy answers could not
-   tell): both need a quality suite before they can be chosen.
-5. **Write the pick into the base config by hand**, with a `preferred: "<why, and the evidence>"` note. Don't make a
-   config per candidate: results stay in the `explore_*` tables. Add what the study taught to `explore/LEARNINGS.md`.
+   fastest, or within 3% the one holding the least RAM. Each candidate's quality is `same`, `holds`, `differs` or
+   `not measured`, with the numbers behind it (below). Only `same` and `holds` can be picked or combined (so can a
+   `not measured` one whose options only move data). `differs` and `not measured` need a quality suite before they
+   can be chosen. A `pending` one has not been scored yet: scoring comes after the last stage.
+5. **Write the pick into the base config**, with a `preferred: "<why, and the evidence>"` note: by hand, or with
+   `--adopt` (below). Don't make a config per candidate: results stay in the `explore_*` tables. Add what the study
+   taught to `explore/LEARNINGS.md`.
 
 How studies work: DESIGN.md, "Exploration studies".
+
+#### Quality, the winner and comparing engines
+
+Every engine's candidates are checked on a fixed text (`explore/text/<version>/`): each setup reads the same tokens
+and gives the probability of the real next token at each position. The score is the mean of -log p, lower is better;
+only the difference between two setups on the same tokens means anything. A candidate is judged against its group's
+reference on that difference and its margin. On llama.cpp a KL near zero (`kl_max`) settles a candidate without a
+score. A candidate that changes the KV type, the context or the position setup also runs the 64k recall task
+(`long-context-recall-64k`) as pass or fail: a score on ordinary text does not see that damage. The score finds
+serious loss, not small differences between close setups. Why: DESIGN.md, "Exploration studies".
+
+Keys a study may add (all optional; `evalkit lint` and `--dry-run` check them):
+
+```yaml
+objective: {decode: 1.0, prefill: {16384: 0.5}}   # what "fastest" means: weights of the speeds
+anchor: llamacpp                                   # a group to compare every group's pick with
+min_context: 110592                                # a base config with less context is an error
+ram_budget_gib: 40                                 # a candidate holding more RAM cannot be the pick
+groups:
+  strata:
+    base: <config name>
+    axes: {kv: {fp8: {settings: {kv: fp8}}, q4: {settings: {kv: q4}}}}   # axes of this group only
+probe: {score_text: v1, score_positions: 2256, loss_max: 0.05}
+```
+
+- `objective`: the pick is the candidate with the best weighted geometric mean of its speeds against the
+  reference's. `decode` weighs the decode speed, `prefill` maps depths (each one of `probe.depths`) to weights.
+  Without it the pick is the fastest decode, as before. Within 3% the one holding the least RAM still wins; the
+  score never breaks a tie.
+- `min_context` and `ram_budget_gib` (planned studies, and grid studies too): a candidate with less context or more
+  RAM cannot be the pick. A group whose base config has less context than `min_context` is an error in `--dry-run`.
+- `axes` inside a group: options for that group's engine only, merged with the study's `axes` (a group's axis name
+  must not be one of the study's). An axis that `reference` does not name is at its first level.
+- `anchor`: after the groups are tuned, each group's pick is compared with the anchor group's by score (only groups
+  with the same tokenizer, so the same model family). The report says when the weights differ too (a different
+  quant), because then engine and quantisation are compared together. The anchor's and each pick's scores are
+  reused, so this phase adds speed rounds only.
+- `probe.score_text` is the text's version (a directory under `explore/text/`), `probe.score_positions` caps the
+  positions scored, spread over the text's parts (default: all the engine reads: llama.cpp 2,256, Strata and QEngine
+  10,077), and `probe.loss_max`
+  (default 0.05) is the largest loss that may remain unruled out: a candidate `holds` when its difference plus margin
+  is within it. Changing the text makes a new version, and scores of the old one do not count.
+
+`--new` starts a new run, and scores again: scores from before it do not count, also when the run is resumed. Without
+it, a setup with a stored score on this text, from any earlier study, is not scored again.
+
+`evalkit explore <study> --adopt <group> [--run N] [--write]` prints the config change for the group's pick, as the
+lines of `configs/<base>.yaml` that change, with its evidence (the numbers above), and says first that writing it
+makes a new config version, so the config's earlier answers go out of date. The change is the whole difference
+between the base config and the setup the pick ran, the group's own `change` included. It changes nothing when the
+pick is the reference or the config already is the pick's setup, and refuses a pick whose quality is not trusted, or
+whose setup, rebuilt from today's configs, is no longer the one the run measured (run the study again). `--write`
+applies it, keeping the file's comments; it refuses a run that is not done, a file that is untracked or has
+uncommitted changes, and a change the file's text can't take (then it says what to change by hand). A config's
+`preferred:` note, if it has one, is replaced by the new evidence. Then commit the config and `evalkit sync`; full
+suites for it are queued separately.
+
+`evalkit explore <study> --quality` still measures only next-token distributions (llama.cpp, KL): it gives runs from
+before the check their KL, and measures the reference twice for the noise floor. It makes no score.
 
 ### A new build of the engine
 

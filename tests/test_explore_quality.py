@@ -61,16 +61,17 @@ def test_a_candidate_that_only_moves_data_can_win_unmeasured(con):
     assert pick["name"] == "fast"
 
 
-def test_the_distributions_decide_when_they_were_measured(con):
+def test_a_low_kl_is_the_same_quality_and_a_high_one_leaves_it_to_the_score(con):
     rows, pick = study(con, {"ref": (100, "a", DIST), "close": (200, "b", DIST), "far": (300, "a", FAR)})
-    assert (rows["close"]["quality"], rows["far"]["quality"]) == ("same", "differs")
+    assert (rows["close"]["quality"], rows["far"]["quality"]) == ("same", "not measured")
     assert pick["name"] == "close"
 
 
-def test_greedy_answers_decide_without_distributions(con):
+def test_greedy_answers_decide_nothing(con):
+    """One different token changes every word after it: equal answers are no evidence, nor are different ones."""
     rows, pick = study(con, {"ref": (100, "a", None), "equal": (150, "a", None), "other": (200, "b", None)})
-    assert (rows["equal"]["quality"], rows["other"]["quality"]) == ("same", "differs")
-    assert pick["name"] == "equal"
+    assert (rows["equal"]["quality"], rows["other"]["quality"]) == ("not measured", "not measured")
+    assert pick["name"] == "ref"
 
 
 def test_different_greedy_answers_mean_nothing_when_the_reference_varies_too(con):
@@ -94,7 +95,7 @@ def test_the_report_says_what_was_not_measured_and_what_to_do(con, capsys):
     study(con, {"ref": (100, None, None), "fast": (200, None, None)})
     explore.report(con, "s")
     out = capsys.readouterr().out
-    assert "quality not measured: fast" in out and "quality-all" in out
+    assert "quality not measured: fast" in out and "only move data" in out
 
 
 # ---------- what an engine can do ----------

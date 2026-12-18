@@ -1,0 +1,989 @@
+# evalkit
+
+Benchmarks for the local LLMs on the desktop: versioned tasks, suites, configs and graders, all results in one
+SQLite database (`data/evalkit.sqlite`). Design and concepts: [DESIGN.md](DESIGN.md).
+Tables, query views and example SQL: [SCHEMA.md](SCHEMA.md). Naming rules: [NAMING.md](NAMING.md).
+
+## Quick start
+
+```bash
+cd ~/bench/evalkit
+uv sync --extra judge --extra ui        # once
+.venv/bin/evalkit migrate                              # after pulling new code: bring the database to its schema
+.venv/bin/evalkit sync                                 # after editing tasks, suites, configs or models.yaml
+.venv/bin/evalkit list suites
+.venv/bin/evalkit queue add -s quality-easy -c gemma-4-26b    # every real run goes through the queue
+.venv/bin/evalkit queue list                           # the items, the worker and who holds the GPU
+.venv/bin/evalkit run -s speed-memory -c qwen4-35b-a3b-q4kxl-ngram-iq4nl-ssd   # by hand: refuses while the GPU is in use
+.venv/bin/evalkit grade                                # grade answers that lack a grade at the grader's current version
+.venv/bin/evalkit judge status                         # answers waiting for an LLM judge
+.venv/bin/evalkit judge export [-s SUITE]              # blind batch -> data/judge/<batch>/items.md (graded in Claude Code)
+.venv/bin/evalkit judge import data/judge/<batch> --model claude-opus-5-5
+.venv/bin/evalkit override <answer id> --score 0.4 --passed no --reason "..."   # correct one grade
+.venv/bin/evalkit report -s quality-easy --by label
+.venv/bin/evalkit ui                                   # Datasette on 127.0.0.1:8001
+```
+
+Which way of running a model is fastest on this machine (table in RAM or on SSD, cache sizes, flags) is an
+exploration study, not a set of extra configs: `explore/<name>.yaml`, run with `evalkit explore <name>` or queued
+with `evalkit queue add -e <name>`, read with `evalkit explore <name> --report` (DESIGN.md).
+
+From another device, Claude Code uses evalkit over SSH with the `evalkit` skill ([client/SKILL.md](client/SKILL.md)).
+
+## The database: migrate, sync, read
+
+Three steps, each explicit:
+
+- **`evalkit migrate`** brings `data/evalkit.sqlite` to the schema the code needs: numbered steps in
+  `evalkit/migrations.py`, each run once and recorded in `meta.schema_version`. Back up the database first
+  (`sqlite3 data/evalkit.sqlite ".backup data/evalkit-before-<what>-<date>.sqlite"`). It refuses while a process
+  holds the GPU (a crashed run does not count: its process is gone). `evalkit migrate --status` shows the version and the pending steps and changes nothing. Every other
+  command refuses a database whose schema is behind the code (and says to run `evalkit migrate`); a new database is
+  made by `evalkit migrate` too. `migrate` refuses a database newer than the code (update evalkit instead).
+- **`evalkit sync`** reads the repo (tasks, suites, configs, `models.yaml`, harnesses, the model files' and server
+  binaries' dates) into the database: new task and suite versions, config info, answer-format states. It checks
+  every file against its schema first (`evalkit/specs.py`) and writes nothing when one is broken. It remembers a
+  fingerprint of what it read and does nothing when nothing changed; `--force` syncs anyway. `evalkit run` refuses
+  to start while a sync is due; `evalkit run --sync` syncs first, and the run queue always runs items that way, so
+  a queued run uses the files as they are when it starts (its log shows the sync).
+- **After merging new evalkit code** (ask first: the queue may be running): put the queue on hold (`evalkit queue
+  hold`) and wait until nothing runs, stop the dashboard (it runs the old code), back up the database, run `evalkit
+  migrate`, run `evalkit sync` once, then `evalkit queue release` and start the dashboard. When a grader's code
+  changed, run `evalkit grade` too (see Grading). A change without a schema step needs none of this for the queue: a
+  running worker moves to the new code by itself between items (see The run queue).
+- **Reading changes nothing.** `lint`, `list`, `report`, `show`, `structured`, `judge status`/`export`/`preview`,
+  `ui`, `grade --dry-run`, `run --dry-run`, `explore --report`/`--dry-run`/`--survey` and the time estimates open the
+  database read-only. A dry run while a sync is due says so and shows the numbers as the database has them.
+
+## The run queue
+
+Every real run goes through the queue (`evalkit/runqueue.py`; the tables in SCHEMA.md "The queue and the GPU"). One
+worker runs the items one at a time, each as `evalkit run -s SUITE -c CONFIG --keep-server --sync` (a study:
+`evalkit explore STUDY`), with its output in `data/logs/queue-item-<id>.log`. Nobody needs to start or restart the
+worker: it starts itself and stops when it is done (see below).
+
+```bash
+.venv/bin/evalkit queue add -s everything -c <config> [--reps N] [--notes ".."] [--front]   # starts the worker
+.venv/bin/evalkit queue add -e <study>              # a study (explore/<study>.yaml)
+.venv/bin/evalkit queue list                        # items, worker, who holds the GPU
+.venv/bin/evalkit queue list --json                 # the same as one JSON object, for programs such as desk (reads only)
+.venv/bin/evalkit queue pause ID | resume ID | cancel ID | retry ID | remove ID | move ID -1|+1
+.venv/bin/evalkit queue regroup | clear             # same-server items together | finished items off the list
+.venv/bin/evalkit queue hold                        # the running item stops at its next boundary; nothing new starts
+.venv/bin/evalkit queue stop                        # hold, and pause the running item now
+.venv/bin/evalkit queue release                     # end the hold
+.venv/bin/evalkit queue start                       # start a worker when one is needed (after a reboot or a crash)
+tail -f data/logs/queue-worker.log                  # what the worker does
+```
+
+- **The worker starts and stops itself.** Adding an item, resuming or retrying one and releasing the hold start a
+  worker when none runs (`evalkit queue work`, a process of its own, output in `data/logs/queue-worker.log`). It
+  stops when nothing is left to start: no item waits, or the queue is on hold, after stopping a model server it kept
+  loaded. Between items it checks the checkout's code; when that changed (a merge), it runs itself again on the new
+  code. Only after a reboot or a crash can work wait without a worker: `evalkit queue list` and the dashboard then
+  say a worker is needed, and `evalkit queue start` (or the dashboard's Start worker) starts one.
+
+- **Pause, resume, cancel.** Pausing a running item stops it with Ctrl-C (or, if that signal is lost, at its next
+  answer): the run is marked interrupted, its server stops, and every answer made so far is kept. Resuming puts it back at its place, and its next run reuses those
+  answers. Cancel stops it for good the same way.
+- **Hold and stop.** `hold` lets the running item finish its current suite (a collection then waits before its next
+  suite, a study before its next candidate) and goes back in line; `stop` also pauses the running item at once.
+  `release` ends either.
+- **One model load per group.** Items that need the same model server are kept next to each other, and the worker
+  keeps a model server loaded from one item to the next when the next one uses the same server command and variables.
+- **The GPU lease.** Whoever runs models holds the GPU lease: the queue's item, or an `evalkit run`, `evalkit
+  explore` or `--survey` started by hand. A run by hand refuses while someone else holds it and names the holder; the
+  worker waits while someone outside the queue holds it. A process that dies frees its lease at once, so a crashed
+  run is shown as stalled (`fact_run.live` 0), never as running, and the next run can start. One that is stopped
+  (SIGSTOP) or locked out of the database for a minute loses its lease to the next taker, and stops at its next
+  answer or candidate as interrupted; resume continues it.
+- **Killed outright.** An item whose process is killed (kill -9, the OOM killer) is interrupted, not failed: resume
+  continues it from its answers. Its model server is stopped by the next run that takes the GPU, or by the worker
+  when it has nothing to start.
+- **Two workers.** A second `evalkit queue work` waits while the first one runs and there is work, and takes over
+  when it stops; one whose process is gone frees its place at once.
+
+## Site config
+
+`site.toml` at the repo root holds this machine's values, each once: the default port and host of a server evalkit
+starts itself (`[server]`), the llama-swap URL, the dashboard's port and the disks it shows, the `/sys/class/hwmon`
+chip names for the temperatures, and the files with known model hashes (`~/llm/models*.txt`). `evalkit/site_config.py`
+is the only module that reads it; a missing, unknown or mistyped key is an error, never a default. It is tracked in git
+on purpose: a run records only the commit it ran at, so the machine values it used are in that commit, and a run made
+with an edited `site.toml` is recorded as dirty.
+
+- A root made for a test (`EVALKIT_ROOT`) uses its own `site.toml` if it has one, else the checkout's.
+- `[server] host` and `default_port` say where a server listens. That is no part of a config version, so changing
+  them leaves every answer current. A config can set its own `port`.
+- `EVALKIT_LLAMA_SWAP` replaces the llama-swap URL (the tests point it at a dead port).
+- The hardware is read in one place, `evalkit/hw.py`: `nvidia-smi`, `/proc/meminfo` and the hwmon sensors. Nothing else
+  calls them.
+- Where the repo and the code are comes from `evalkit/paths.py`: `EVALKIT_ROOT` for the data and repo files, else the
+  checkout; the checkout is where the code runs from.
+
+## The dashboard
+
+```bash
+.venv/bin/python dashboard/server.py --port 8002
+```
+
+It listens on 127.0.0.1 only; reach it from another device through an SSH tunnel. It opens the database read-only
+and shows the views as they are: tabs Live, Runs, Leaderboards and Usage (the front end is ES modules under
+`dashboard/static/`). Changes (adding, moving, pausing queue items, holding the queue) need the token in `data/dashboard-token` (mode
+0600, made on first start; the server prints its path): paste it once into the page, and the browser keeps it. The
+run preview shows what the database says is still to run as of the last sync, and says when a sync is due.
+
+The server picks rows and shapes them; the rules are in `evalkit/views.py` and `evalkit/combined.py` (the combined
+board: `/api/combined?suites=&configs=&view=&weight=&archived=`; without `suites` or `configs` it takes every graded
+suite and the widest fair comparison). Whether a run is running is the GPU lease's to say, not the server's: a run whose
+row says running is shown running while the lease is held for it (`fact_run.live`, `study_run.live`) and stalled
+otherwise (it crashed, or its lease has expired: a run killed outright shows stalled within a minute). `/api/queue`
+also says who holds the GPU (`gpu`: what for, which queue item, run or study run, which process, since when). The Runs
+tab has the two queue-wide actions, **Hold queue** (the running item stops at its next clean boundary and nothing new
+starts; **Release hold** ends it) and **Stop now** (hold, and pause the running item now); they are `evalkit queue
+hold | release | stop`. What the server still decides itself: which task of a running run is next, the order of the
+leaderboard rows (by score) and VRAM in GiB. Why the rules live there: DESIGN.md.
+
+## Adding a task
+
+A task is one question, and each question exists once. Make a folder `tasks/<category>/<subject>/` with a
+`task.yaml` (names: NAMING.md):
+
+```yaml
+id: math.coins_in_a_row      # <category>.<subject>, unique
+title: ...
+labels: [math, combinatorics] # the category plus topic words; never a suite name
+difficulty: easy             # easy | medium | hard
+answer_format: answer_line   # optional: ask for a final "ANSWER: ..." line (never write that line into the prompt)
+prompt: ...                  # or prompt_file: prompt.md
+expected: 42                 # what exact/numeric compare the answer with (a list: any of them); or
+                             # expected_script: expected.py (prints it as JSON on its last line)
+grader: {type: exact}        # exact | numeric | regex | contains | python_tests | check | judge | human | none, or a list
+```
+
+The answer key goes with the grader that reads it: `expected` (or `expected_script`) with `exact` and `numeric`,
+which need it; `reference` with `judge`: prose the judge is shown beside the rubric ("A good answer explains ...",
+optional). The other graders read neither, and `evalkit lint` rejects a key no grader of the task reads.
+
+Then list its id under `tasks:` in every suite that should ask it (a suite that needs it with other settings lists
+the same task; never copy it), run `evalkit lint` and `evalkit sync`. A new task version is made when what the
+model receives, the answer key or any other file in the folder changes; old results stay attached to the old
+version. How the prompt is written down (inline or in a file, the ANSWER line spelled out or asked for) and names,
+labels and grader settings are not part of the version. Deleting the folder retires the task.
+
+## Adding a model
+
+Two parts: first explore how to run the model best on this machine, then benchmark that one setup. Finish part 1
+before any suite runs: a later change to the setup makes a new config version, all earlier answers count as stale,
+and the next run of their suites makes them again. The config's name is part of each version, so renaming the yaml
+makes a new config that runs everything again, and the old name is retired with its answers. Deleting a config yaml
+or a suite file retires it on the next `evalkit sync`: it cannot run again, and its answers keep counting as they
+did; putting the file back brings it back.
+
+### Part 1: explore
+
+1. **Write the base config.** Add the model to `models.yaml`, with its real `context_max` and `modalities` (they decide
+   which questions are n/a, see below), and write one `configs/<name>.yaml` per size or quant (the
+   format: `evalkit/configs.py`; an engine's own keys: its file in `evalkit/engines/`; names: NAMING.md). Use
+   `engine: llama-server` (or `qengine` for a QEngine checkpoint, `strata` for a model prepared for Strata, below)
+   where possible: a study cannot change the setup of an
+   `external` or `command` config. For those, set the context (step 2) and go to part 2.
+2. **Set the context window** (`settings.context`) as high as the model and the GPU allow, so it can run as many benchmark tasks
+   as possible:
+   - **Aim for 110,592 tokens or more.** Then every single-reply task gets its full reply budget. The largest is
+     `long_context.contract_recall_harder`: a prompt of about 45k plus up to 64k of reply.
+   - **65,536 is the minimum for all suites.** The hard-coding suites ask for replies of up to 64,000 tokens. At this
+     size `contract_recall_harder` has only about 20k left for its reply.
+   - **Find the model's own limit** in its `config.json` (`max_position_embeddings`), GGUF metadata
+     (`context_length`) or code. Don't copy the context from another config. If the model was trained or fine-tuned on
+     shorter text than that limit, say so in a comment; it is no reason to set a lower context.
+   - **Stop before it costs speed.** The context cache uses VRAM, so check that no weights or experts move to system
+     RAM (for Qwen4 IQ4_XS, 110,592 fits and 131,072 did not). The survey in step 3 shows this without loading the
+     model. If even 65,536 does not fit, let the study try the vision projector on the CPU and a q8 KV cache.
+   - **If it stays below 65,536**, write the reason and the suites it cannot run in a comment in the yaml (FLUNG:
+     16,384, its training length).
+3. **Write a planned study and look at its plan.** Read `explore/LEARNINGS.md` first, then make
+   `explore/<model>.yaml`, with one group per size or quant:
+
+   ```yaml
+   description: "<model>: fastest way to run it here"
+   groups:
+     q8: {base: <config name>}
+   consider: all      # every option that does not change the weights or shorten the context, or a list of names
+   rounds: 2
+   ```
+
+   `evalkit explore <model> --survey` shows what fits on the GPU, the size of the context cache (KV), and which
+   options are worth trying and why. It stops a kept server and runs llama-fit-params, so use it while the GPU is
+   free. On QEngine and Strata it measures only the card, the RAM and the settings, since nothing estimates their
+   memory before a start. Use it to settle the context: raise it while the plan still says "everything fits".
+   - **Only the reference left in a group?** Then there is nothing to compare: leave that group out, and skip the
+     study if no group is left.
+   - **Model-specific options** that are not in the engine's `explore/options/<engine>.yaml` (another table file, a
+     draft model) go in the study's `options:` block, or in the catalogue when other models can use them too.
+4. **Run it and read the report.** `evalkit queue add -e <model>`, later
+   `evalkit explore <model> --report`. Each server start takes about 4 minutes. The report gives a pick per group: the
+   fastest, or within 3% the one holding the least RAM. A candidate marked `DIFFER` changes the model's predictions,
+   and one marked `not measured` may (its engine gives no next-token distributions and its greedy answers could not
+   tell): both need a quality suite before they can be chosen.
+5. **Write the pick into the base config by hand**, with a `preferred: "<why, and the evidence>"` note. Don't make a
+   config per candidate: results stay in the `explore_*` tables. Add what the study taught to `explore/LEARNINGS.md`.
+
+How studies work: DESIGN.md, "Exploration studies".
+
+### A new build of the engine
+
+A config's version includes its engine's build, so a new llama.cpp makes new versions and every answer of those
+configs would run again. `evalkit sync` and `run --dry-run` say when only the build changed. To keep the answers,
+show that the new build gives the same predictions:
+
+1. Build it in a checkout of its own, named after its tag (leave the serving one, and keep the old build as long as
+   any config or answer needs it: it is the reference).
+2. Write a study with one group per distinct server setup (configs that differ only in sampling or request extras
+   share one) and an axis with both builds, the old one as the reference:
+   ```yaml
+   groups: {prelude: {base: prelude-9b-sft-v0.2-q8-think}}
+   axes: {build: {old: null, new: {build: ~/src/llama-b13465/build/bin/llama-server}}}
+   reference: {build: old}
+   rounds: 2
+   race: false        # racing would drop the new build after round 1 as a duplicate
+   ```
+   Queue it (`evalkit queue add -e <study>`).
+3. `evalkit builds accept <study> --dry-run` shows per group whether the new build counts as the same: KL at most
+   0.003 and the same top token at 99% of the positions, two rounds, nothing else changed, clean checkouts. Then
+   without `--dry-run`. It starts no server. `evalkit builds list` shows what was accepted.
+4. Point the configs' `build:` at the new checkout and `evalkit sync`: the accepted ones keep their versions.
+
+Speed is recorded, not judged; a leaderboard row whose answers come from two builds is tagged. The probe reads ~290
+tokens of plain text, so it does not see images, long contexts or the drafter (the accept output shows how many
+greedy answers stayed the same, which do use the drafter). Why it works this way: DESIGN.md, "Configs".
+
+### A model on Strata
+
+Strata (github.com/Niko1221/Strata) keeps a MoE model's experts in RAM with a cache of them in VRAM. evalkit runs it
+from a source checkout at a release tag, `~/src/Strata` (v0.2.34 here), never through Strata's own setup or updater.
+The engine's geometry is fixed when it is built, so there is one build per model shape, and a config's `build:` names
+that engine program. Its keys are in `evalkit/engines/strata.py`; the configs `qwen4-35b-a3b-iq4xs-strata` and
+`qwen3.8-flash-next-gsq-rco-q2-strata` are examples.
+
+A GGUF is not a file Strata starts from: its own tools make a pack from it once, on the CPU and the disk (Qwen4
+about 30 s, a 20 GB trunk and a 0.8 GB pack). evalkit builds no packs: the step is Strata's and changes with its
+versions. As it was run here, from the checkout, with `P=.venv/bin/python` and `M=~/models/strata`:
+
+```sh
+# the engines, one per model shape
+cmake -S engine -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DCMAKE_CUDA_ARCHITECTURES=86
+cmake --build build --target strata                       # Flash-Next
+cmake -S engine -B build-q4lite -G Ninja -DCMAKE_BUILD_TYPE=Release -DSTRATA_ENABLE_CUDA=ON -DSTRATA_NATIVE_EXPERTS=ON \
+      -DSTRATA_BUILD_TESTS=OFF -DSTRATA_GEOMETRY=q4_lite -DCMAKE_CUDA_ARCHITECTURES=86
+cmake --build build-q4lite --target strata                # Qwen4
+uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r terminal/requirements.txt
+# Qwen4 UD-IQ4_XS (the same two steps for UD-Q4_K_XL)
+$P terminal/tools/qwen4_split_gguf.py --gguf ~/models/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --out $M/qwen4-35b-a3b-ud-iq4xs/trunk40.gguf
+$P terminal/tools/iq_pack.py --gguf $M/qwen4-35b-a3b-ud-iq4xs/trunk40.gguf --out $M/qwen4-35b-a3b-ud-iq4xs/pack --compat-bf16
+# the Qwen4 MTP drafter (shared by every Qwen4 quant)
+$P terminal/tools/mtp_fetch.py fetch --family qwen4-35b-a3b --out $M/mtp-bf16-qwen4      # then: verify
+$P terminal/tools/mtp_pack.py --src $M/mtp-bf16-qwen4 --experts q8_0 --out $M/mtp-bf16-qwen4/mtp-q8_0.gguf
+$P terminal/tools/mtp_rt.py --gguf $M/mtp-bf16-qwen4/mtp-q8_0.gguf --out $M/qwen4-35b-a3b-mtp-rt
+cp terminal/data/draft_vocab.bin $M/qwen4-35b-a3b-mtp-rt/       # setup's default subset (cjk)
+# Flash-Next GSQ-RCO Q2_0
+$P terminal/tools/iq_pack.py --gguf ~/models/Qwen3.8-Flash-Next-GSQ-RCO-Q2_0-00001-of-00002.gguf --out $M/qwen3.8-flash-next-gsq-rco-q2/pack
+# the Flash-Next MTP drafter (its experts packed q2_0, Strata setup's choice for this model)
+STRATA_MTP_MAX_MIN=0 $P terminal/tools/mtp_fetch.py fetch --family qwen3.8-flash-next --out $M/mtp-bf16-flash-next   # 5.21 GB
+$P terminal/tools/mtp_pack.py --src $M/mtp-bf16-flash-next --experts q2_0 --out $M/mtp-bf16-flash-next/mtp-q2_0.gguf
+$P terminal/tools/mtp_rt.py --gguf $M/mtp-bf16-flash-next/mtp-q2_0.gguf --out $M/qwen3.8-flash-next-mtp-rt
+cp terminal/data/draft_vocab.bin $M/qwen3.8-flash-next-mtp-rt/
+```
+
+Then the config names each file the engine reads (`model.file` the pack, `native`, `dense`, `ple`, `profile`, and
+`drafter` the `mtp_rt.py` folder), and evalkit hashes each one, every file of a folder. The draft vocabulary is a file
+in the drafter folder, so choosing another one (`en` saves about 110 MiB of VRAM) is another config version.
+`settings.drafter` is always stated: `mtp` with the drafter folder, or `lookup` without one, because a Qwen4 pack
+drafts from the text it has seen even without a drafter.
+
+evalkit writes Strata's run config (JSON) itself, beside the server's log in `data/logs/server-<config>-<time>/`, with
+the engine's own log (`engine.log`). Read `engine.log` when a start fails: the server's log only
+says that the engine ended. A run config of your own is never read.
+
+### Part 2: benchmark
+
+1. Run `evalkit lint`, then `evalkit run -s everything -c <name> --dry-run` (text-only models: `everything-text`).
+2. Queue it: `evalkit queue add -s everything -c <name>`. Check the first answers in
+   `data/logs/queue-item-<id>.log`, then VRAM with `nvidia-smi`.
+3. Grade the answers that wait for a judge (`evalkit judge status`).
+
+## Yaml files and `evalkit lint`
+
+Every task, suite, config and study file has a schema in `evalkit/specs.py`, written from what the code reads.
+`evalkit lint` checks all of them, plus the option catalogues `explore/options/<engine>.yaml`, and lists every
+problem at once:
+
+- **Unknown keys are errors**, with a "did you mean" when it looks like a typo (`rouns`, `feild`). A new key goes
+  into its schema in the same change that starts reading it.
+- **Types are checked.** yaml reads `off`, `on`, `yes`, `no` as true/false and `4g` next to `4` as text next to a
+  number: a flag value must be quoted (`--lazy-mode: "off"`) and an axis level named `on` too.
+- **Grader options** are checked per grader type: `contains` needs one non-empty `all` or `any` list, `regex` one
+  valid `pattern` or `patterns`, and so on.
+- **A study** lists `axes` (a grid) or `consider` (planned), never both. Its `reference`, `exclude` and groups must
+  name axes, levels, groups and base configs that exist (a base config's engine must be one studies can change:
+  `llama-server`), and every change must give a config its engine accepts. A planned
+  study may only `consider` options that are in the catalogue or in its own `options:`.
+- **An option's `when` and `sizes`** are small expressions over the facts the survey measures (listed in the
+  catalogue's header) and the study's `min_context` and `ram_budget_gib`: arithmetic, comparisons, `and`/`or`/`not`,
+  `ceil`, `floor`, `min`, `max`. A name that is not a fact is an error in lint and when the plan is made; the option
+  is never silently skipped as "its condition does not hold". When a fact is not known for a setup (no `-c` in the
+  base config, so no `context`), the plan says so for that option.
+
+`evalkit sync` loads every file through the same check, so a broken file stops it with its problems listed (a run
+that is due a sync refuses to start, so it cannot run on a broken file either).
+
+## Rules
+
+- Keep generation `params` identical across a suite family (pipeline-check < quality-easy < quality-all) so larger suites reuse samples.
+- Never edit results by hand. A grader fix = new grader version = `evalkit grade` adds new grade rows; a wrong grade
+  is corrected with `evalkit override` (see Grading).
+- One GPU job at a time: check `tmux ls` / `nvidia-smi` before a run.
+- LLM judging goes through a Claude Code session (judge export/import), not an API key. The grader writes one
+  JSON line per item to `grades.jsonl` and never opens `key.json` (it maps items to models).
+  The API judge (`evalkit grade --judge`) still exists but is not used.
+- Grades are append-only. A correction is a row in `grade_override` with its reason (see Grading).
+
+## Grading
+
+- **Versions.** Every grade records its grader's version, `<grader>@<hash8>` (NAMING.md). The hash covers the
+  grader's own code (its function and the helpers and constants it uses) and its spec in task.yaml, so a fix to one
+  grader re-versions only that grader. `evalkit grade` adds a grade for every valid answer that has none at the
+  current version (`-s`, `-c` narrow it); the runner does the same for the automatic graders after each run. Until
+  then the newest older grade counts.
+- **Judges.** A task's `type: judge` is graded by a Claude Code session (`evalkit judge export`/`import`, grader
+  `judge_cc`) or by the API (`evalkit grade --judge`, grader `judge_api`). Each judge's version covers only its own
+  prompt and settings: for `judge_cc` the rules in `judging/RULES.md`, the item format, the score formula, the
+  rubric and the judge model. Grades from before the two names, stored as `judge`, still count until the answer is
+  judged again; `evalkit judge status` lists those answers as judged only by an older version, and
+  `evalkit judge export --regrade` puts them in a batch. What waits for the judge (never judged, or judged only by an
+  older version) has one rule, `graders.judge_waiting`; in the views, `grading = 'awaiting_judge'` is only its first
+  half (no judgement at all), because the current version is a hash of code and of `judging/RULES.md`.
+- **Corrections.** A grade is never edited and never re-versioned by hand. `evalkit override <answer> --score S
+  [--passed yes|no] --reason "..."` records a correction of the grade the answer is scored by (`--grader` for another
+  of its graders; `--passed` is needed for a judge or an imported grade, which pass by their verdict). The views
+  read the latest correction instead of the grade, and `evalkit show` lists both. A judgement found wrong after
+  import: correct its line in `grades.jsonl` and run `evalkit judge import <batch> --fix --reason "..."`.
+  `evalkit regrade --grader G --reason "..."` runs an automatic grader (or `judge_api`) again at its current version
+  and records a result that differs as a correction; it never writes over a grade that already has a correction (it
+  reports those as conflicts). Grades corrected the old way, with a `+fix…` or `+r…` version suffix, stay as they
+  are.
+- **When a grader re-versions,** a correction moves to the new grade only when the new grade gives the same result as
+  the one it corrected. Otherwise it stops counting: `evalkit corrections --stranded` lists those (and
+  `evalkit judge status` counts them), for you to carry forward with `evalkit override` if it still holds.
+  `evalkit corrections` lists every correction.
+- **Not remade:** `human` grades and the `original_grade` an imported answer came with keep their versions; nothing
+  can grade them again from the stored answer.
+
+## Suites, blocks and collections
+
+A suite lists the tasks it runs and how it runs them. Keep suites small: a block is one coherent set of tasks with
+fixed reps and params (`core-math`, `core-honesty`, `hard-coding-64k`):
+
+```yaml
+# suites/core-math.yaml
+description: "core-skills block: 7 exact-answer math and counting problems"
+tasks:                 # task ids; an unknown id is an error
+- math.banana_no_adjacent_a
+- math.chinese_remainder
+reps: 2
+params: {max_tokens: 32768, seed: 1000}
+```
+
+`grade: false` makes a suite that only measures (speed-memory): its answers get no grades and wait for no judge,
+and they are kept apart from graded answers to the same questions. A collection combines suites without changing
+them:
+
+```yaml
+# suites/everything-text.yaml
+description: Every graded suite a text-only model can run
+collection: [core-skills-text, quality-all, hard-coding]   # suites or other collections
+```
+
+`evalkit run -s <collection> -c <config>` runs each member with its own settings (one run row per member, tagged
+with the collection) and reports them pooled; `evalkit report -s <collection> --by suite` shows each member.
+Because members keep their params, every answer is shared by all suites and collections that contain it, so a new
+collection costs nothing to report on and only runs what is missing. `evalkit list suites` shows both kinds.
+
+## Questions a model cannot take (n/a)
+
+Some setups have no vision or too little context. Those questions are **n/a** for them: left out of their score,
+pass rate and answer count in the dashboard and `evalkit report`, and still counted for every model that can take them
+(`evalkit/support.py`). `evalkit run` does not ask them: it lists them in its log as "not asked" and keeps them in the
+run's `suite_spec.skipped`. Worked out from the repo, nothing to set per task:
+
+- vision: the task has an `image:`; the model needs `modalities: [text, image]` in `models.yaml`, and a `llama-server`
+  config `model.vision` (and not `settings: {vision: off}`). For an `external` server without a projector while the
+  model has vision, set `info: {vision: false}`.
+- long context: the prompt alone must fit the config's context (`settings.context`, else `info.context`, at most the model's
+  `context_max`).
+  Running out of context while answering is a real result and stays scored.
+
+`evalkit report`, the time estimates and the dashboard read this from the config yamls as they are now, without a
+sync.
+
+The combined leaderboard's **Compare** menu picks the questions and models: everything each model supports (default),
+only questions every model supports, only models that support everything, vision, or long context.
+
+## Structured output (enforced answer lines)
+
+Tasks whose prompt ends with `ANSWER: <value>` lines (math, reasoning, vision, the two contract-recall tasks) have that
+format enforced at decoding time **by default**, on every config whose engine can do it (`llama-server`, and
+`external`, which here is llama.cpp behind llama-swap). evalkit sends a llama.cpp grammar: free text first, then exactly the requested
+answer lines, then the end of the reply. A value must be a plain integer when the expected answer is one (so
+`617 units` or `4,001` cannot happen); otherwise it is any single line. Thinking is not constrained: llama.cpp applies
+the grammar after the reasoning block. Format tasks (`instructions.*`) and coding tasks are never constrained, because
+their format is part of what they measure. `qengine`, `strata` and `command` configs (FLUNG) and imported answers are not enforced; a config
+can opt out with `structured_output: false`.
+
+Every answer on such a task has a state in `sample.structured`: `enforced`, `conforms` (made before enforcement but
+already in the right format, so the grammar would not have changed it), `capped` (cut off by the token limit, which
+the grammar would not have changed either), `unenforced` (config cannot enforce) or **`stale`** (made before
+enforcement and breaks the format). Stale answers still count until replaced, and `evalkit report` shows how many are
+in each row (out of date). Any run of a suite that contains a stale answer reruns it with the grammar; the old answer
+stays in the database, pointing at the answer that replaced it (`sample.superseded_by`). A run stores each new
+answer's state; `evalkit sync` marks the rest. `evalkit structured` reports the states, the stale answers and the
+rerun time, and changes nothing (it says when a sync is due, since the states may then be behind); the collection
+`exact-answers` holds every constrained task, so `evalkit run -s exact-answers -c <config>` reruns exactly a config's
+stale answers. Details: `evalkit/structured.py`.
+
+## The November head-to-head in evalkit
+
+- `core-skills` (was round 1): 34 tasks generated from `~/bench/llm-eval/h2h.py` by `tools/history/h2h_round1.py`.
+  `tests/test_core_skills_graders.py` checks the graders; `tools/agreement.py` compares evalkit's grades with the
+  original ones. Text-only models run `core-skills-text`.
+- `hard-coding-32k`, `hard-coding-oneshot-64k`, `hard-coding-64k` (were rounds 2 and 3): harness tasks that run the
+  original scripts in `harnesses/h2h/` (patches in `PATCHES.md`), ported by `tools/history/port_hard_coding.py`.
+- The original answers live under the archived llama-swap configs that reproduce their setup (`gemma-4-26b-a4b-q4km-mtp-llamaswap`,
+  `qwen3.8-27b-q4km-mtp-llamaswap`, `nemotron-3.5-bolt-74b-a9b-24gb-dflash-llamaswap`,
+  `qwen3.8-flash-next-gsq-rco-q2-llamaswap`) as separate versions with provenance `imported:h2h-round-1` or
+  `imported:h2h-rounds-2-3` (`imported = 1` in the views) and their own llama.cpp build
+  (v0.9.0; the `imported:` block of each config yaml), with their grades as grader `original_grade`. Until
+  2026-12-14 they were configs `<model>-imported-2026-11` (`tools/history/merge_imported_2026_12.py`). New runs never reuse
+  them; where both exist, reports and the dashboard count the newest answer (`fact_answer.is_newest`).
+
+
+# evalkit design
+
+A small benchmark framework for local LLMs (and anything with an OpenAI-compatible endpoint).
+Everything lands in one SQLite database, so results can be queried, compared, regraded and later shown in a frontend.
+
+## Goals
+
+1. Tests are easy to add and edit: one folder per task, plain YAML plus optional files.
+2. Each task's answer key (`expected` or `reference`) and every run are stored: raw request, raw response, timings, memory.
+3. Grading is separate from generation and can be recomputed at any time (bug in a grader -> `regrade`).
+4. A task is one question and exists once; suites list the tasks they run, each with its own reps and params, and
+   collections combine suites. Work is never repeated: a sample is keyed by task version + config + generation
+   params + repetition, not by suite.
+5. Every variable that could change a result is captured: model file hashes, server build, full command line,
+   sampling, hardware/driver state.
+6. Graders: deterministic (exact, numeric, regex, code tests), LLM judge (Claude), and human.
+7. A frontend can be added later on top of the same database (Datasette works from day 1).
+
+## Concepts
+
+| Concept | Where | Identity |
+|---|---|---|
+| Task | `tasks/<category>/<subject>/task.yaml` (+ files) | `id` in the YAML; **version = sha256 of the prompt as the model receives it and every other file in the folder** |
+| Suite | `suites/<name>.yaml` | name; a list of task ids + reps + generation params (`grade: false` for speed) |
+| Config | `configs/<name>.yaml` | name; **version = hash of the name + the resolved spec** (incl. file hashes, server version) |
+| Environment | captured at run time | hash of the hardware/software snapshot |
+| Run | one `evalkit run` invocation | id |
+| Sample | one model answer | `(task_version, config version, params_hash, rep)` - unique among valid answers |
+| Grade | one score for one sample by one grader | `(sample, grader, grader_version)`; a new grader version adds rows, a correction adds a `grade_override` row |
+
+### Task versions
+Changing what the model receives, the answer key or any other file in a task folder creates a new version on the
+next `evalkit sync`; names, labels, grader settings and how the prompt is written down do not. Old samples stay
+linked to the version they actually ran. Reports use the current version by default (`--all-versions` to include
+old ones). Deleting a task folder retires the task: none of its versions is current, and its answers stay as history.
+
+### Superset suites and reuse
+A suite has a list of tasks and generation params (`max_tokens`, `reasoning_effort`, sampling overrides).
+`reps` is NOT part of the sample key: rep 1 and 2 from a 2-rep suite are reused by a 3-rep suite.
+Rule of thumb: keep generation params identical across a family of suites (pipeline-check, quality-easy,
+quality-all) and vary only the tasks and reps; then every larger suite reuses everything the smaller one already ran.
+
+### Configs
+A config describes how answers are produced:
+- `engine: llama-server`: evalkit starts llama.cpp's server on its own port and stops it afterwards.
+- `engine: qengine`: evalkit starts QEngine's server (`server/app.py` of a built checkout) on its own port. What the
+  engine would otherwise decide for itself is fixed or must be stated: one card, one conversation at a time, no
+  downloads, the drafter named, and the loop guards, empty-reply retries and the presence penalty of requests that
+  send none (they change answers; QEngine's own default penalty is the model card's, 1.5 without thinking) in `args`.
+  It reads no llama.cpp `grammar` field and gives no next-token distributions.
+- `engine: strata`: evalkit starts Strata's server (`terminal/serve/server.py` of a checkout), which starts the C++
+  engine as a child. As for QEngine, what it would decide by itself is fixed or must be stated: no downloads or update
+  check, no conversation cache sized from the free RAM at start, no draft-cost table learned on this machine, one
+  conversation at a time, and how it drafts (a pack drafts by lookup even without a drafter file). It has no answer
+  grammar and gives no next-token distributions.
+- `engine: command`: evalkit starts any other OpenAI-compatible server from a command line.
+- `engine: external`: a server that already runs (llama-swap, vLLM, remote API). `service: <unit>` names the systemd
+  user service behind it (`llama-swap.service`): evalkit starts it when the server does not answer and leaves it
+  running. It is not part of the config's identity. evalkit cannot see the flags, files and build behind a URL, so a
+  change there goes unnoticed: prefer an engine evalkit starts.
+
+What differs between engines is in one adapter each (`evalkit/engines/`; `base.py` lists what evalkit asks): the keys
+it takes, its command line, its files and build, when its server is ready, and what it can do (answer grammars,
+next-token distributions, studies). The runner, the queue, the sync and the planner ask the adapter and never the
+engine's name, so a new engine is one adapter file, entered in `SETUPS` of `tests/test_engines.py`, and, for studies,
+an options catalogue. `settings` (context, vision, drafter, kv) mean the same for every engine; `args` and `env` hold
+what only that engine knows. An argument that repeats a setting is an error in lint: one fact, one place. A harness
+that needs something an engine lacks gets it from the adapter in `evalkit/harness.py`, never by editing the harness
+(which would make new task versions): the 64k harness counts tokens with llama.cpp's `/apply-template` and
+`/tokenize`, and on QEngine and Strata those two calls are answered through their `/v1/messages/count_tokens`.
+
+Some engines take their settings as a file rather than a command line (Strata's run config, JSON). The adapter
+derives that file from the yaml (`Engine.launch_files`), as it derives argv, so it is no part of the identity, and
+the file can carry what only this machine needs (how long the engine may load). `runner.Server` writes the files
+into a directory of their own beside the server's log and starts the server in it, so the command line names them
+by their bare name and anything the server writes by a relative path (Strata's engine log) lands there too. The name carries the start of the content's hash: a kept server is taken over only when argv and the
+variables are the same, so a run config that changed gives another argv. Why not a file in the repo or under
+`~/.config`: it would be a second place for the same facts, and an old copy could start a server the config no
+longer describes.
+
+A server evalkit starts gets a session of its own (`start_new_session`), whose id is the server's pid and its
+process group. A process belongs to a model server when its group or its session is one evalkit started (table
+`model_server`): Strata's server puts its engine (`strata-host`, the process that holds the VRAM) in a group of its
+own but leaves it in the session, so matching the group alone counted the engine as foreign VRAM. Stopping a server
+stops its group and then what is left of its session, so such a child cannot outlive it either (Strata's engine also
+ends with its server by itself, through PDEATHSIG). A study's RAM figures (RSS) are summed over the session's
+processes too (`runner.server_processes`): Strata's engine, not its server, holds the model.
+
+The identity is the engine, its build, the sha256 of every file by role (cached; known hashes from
+`~/llm/models*.txt` are used), settings, arguments, variables, sampling and request extras. Changing any of these makes
+a new config version. Where a server listens, where its files are and the order and spelling of its arguments change no
+answer, so they are left out; the version keeps them under `launch`, as they were when it was first stored. A server
+evalkit starts does not inherit variables its engine reads as settings (`LLAMA_ARG_*`, QEngine's `QE_*` and
+`FLASH_*`, Strata's `STRATA_*`): one left in a shell would
+change the setup without a trace.
+A new build of an engine is a new version of every config that names it, though most commits of llama.cpp change
+nothing we run. So another build can count as a config version's setup, when there is evidence
+(`evalkit/builds.py`): a study runs the old and the new build side by side (`build` in a change), and `evalkit builds
+accept` stores, for every config version whose server setup a group shows to give the same predictions, the hash the
+same setup has on the new build (table `accepted_build`). `db.version_for` gives that version for the new build's
+hash, so it stays current and its answers count as before. The same predictions means KL within the studies' `kl_max`
+and also the same most likely token at 99% of the positions: stricter than a study's verdict, because there a
+candidate becomes a version of its own and here two builds' answers share one. Speed is recorded with the acceptance
+and not judged: a faster build is still the same answers, and a leaderboard row whose answers come from two builds
+says so. The reference has to be the build the version was stored with, so small differences cannot add up over
+several upgrades. Resolving a config stays exact (a study comparing the two must see two builds), and every run
+records the build it used (`run.engine_build`). Why a table and not a tracked file: the evidence is rows of the
+database (the study's measurements), and an acceptance is a correction recorded by an evalkit command, like
+`grade_override`.
+
+The config's name is part of each version's identity (one rule for everything that affects a result: identity =
+name + hash of the inputs). Without it, two yamls that resolve to the same setup shared one version, and every run
+moved it to the config that ran last. So a renamed yaml is a new config: the old name is retired with its answers,
+and the new one runs them again.
+
+Deleting a config yaml or a suite file retires it: `evalkit sync` marks it `retired`. Retired means it cannot run
+again, not that its results are wrong, so nothing else changes: a retired config keeps its last current version
+(its answers keep their state and stay on the leaderboards, marked retired) and what it could take (n/a, coverage);
+a retired suite keeps its current version but is no longer a scope or run. Unlike a deleted task folder, whose
+question may have changed, nothing about the answers is in doubt. Restoring the file brings it back as it was.
+
+Answers imported from elsewhere carry one label, their config version's `provenance` (`imported:<source>`). It is
+not part of the identity, and imported versions are never out of date: they cannot be rerun.
+
+### Graders
+Graders are registered Python functions (`graders.REGISTRY`). A grade's version is `<grader>@<hash8>`, the hash of
+exactly what decides the grade, so that editing one grader leaves the others' grades current:
+- **an automatic grader**: its spec, and its own code as `graders/version.py` finds it: the grader function, then
+  every function and module-level constant of evalkit it uses by name, followed recursively. A comment, a docstring
+  or another grader elsewhere in the same module is not part of it. Following names, rather than a list written
+  next to each grader, cannot forget a helper; a grader that reached a helper through a module
+  (`deterministic.answer_of`) could not be followed, so `version.code` refuses it.
+- **`judge_api`**: the prompt it builds (`SYSTEM`, `TEMPLATE`), its request (with the output `SCHEMA`), how it reads
+  the reply, the rubric spec, and the judge model and effort.
+- **`judge_cc`**: the rules (`judging/RULES.md`), how a batch shows each answer (`cc_judge.HEADER`, `GROUP`, `HEAD`,
+  `ITEM`), the score formula (`score_of`), the rubric spec and the judge model. `judging/SKILL.md`, the skill that
+  runs a batch, only points to the rules, so editing how a batch is run re-versions nothing. The two judges share only the function that gathers the task, reference and
+  answer (`judge.inputs`), so editing the API's prompt leaves Claude Code judgements current and the other way round.
+- **`human`** and **`original_grade`**: a person's or an import's grade cannot be made again from the stored answer;
+  they keep the version they were given.
+
+A task's `type: judge` is graded under two names, `judge_api` and `judge_cc`, so the two judges' grades and versions
+never mix. Grades from before the split are stored as `judge` and count until the answer is judged under one of the
+new names (`graders.GRADES_AS`; the views read it). They were not converted: their versions hashed the API prompt
+too, so they are out of date, and the answers wait to be judged again.
+
+A grade is never changed. A correction is a row in `grade_override` with the corrected score and verdict, a reason,
+who made it and when; the views read a grade's latest correction instead of the grade. Before, a correction was a
+second grade with a `+fix…` or `+r…` suffix on the version, which made versions say two things at once (what graded
+and that someone changed it) and left the reason unrecorded. A correction belongs to one grade: when a grader
+re-versions, it moves to the new grade only if that grade gives the same result (`carried_from`), since a different
+result may already fix what the correction fixed; otherwise `evalkit corrections --stranded` lists it for a person.
+`evalkit regrade` never writes over a correction. A grade row stores score (0..1), passed (bool), details (JSON),
+and for judges the raw judge response, token usage and cost. Each grader has a kind and a pass rule
+(`graders.KIND`, `graders.PASS_RULE`): automatic graders pass at a full score, a human grade at half, a judge or an
+imported grade by its own verdict. The views apply the rule, so the stored `passed` of an automatic grader is not
+what the leaderboards read.
+
+- `exact`, `numeric`, `regex`, `contains`: deterministic, run automatically after generation.
+- `python_tests`: extracts the last ```python block, runs the task's `tests.py` against it under resource limits and an
+  import allow-list; score = fraction of tests passed.
+- `judge`: Claude with the task's rubric and its `reference` (when it has one). Blind: the judge never sees the model or
+  config name. Graded in a Claude Code session by the rules in `judging/RULES.md` (`evalkit judge export`/`import`, grader
+  `judge_cc`: the judge decides per rubric item, evalkit computes the score), or through the API (grader `judge_api`,
+  default `claude-opus-5-5`, effort `high`, structured JSON output; costs money, so not run automatically:
+  `evalkit grade --judge`, optionally `--batch`, Message Batches API, half price, results within ~1 h).
+- `human`: `evalkit human` walks through ungraded samples and stores your score.
+
+### Exploration studies (finding the best local setup)
+A config answers "how good is this model, run this way"; a study answers "which way of running it is fastest here".
+`explore/<name>.yaml` names one base config per group (a size or quant of a model) and axes of server options
+(where a table lives, a cache size, any flag); every combination is a candidate, compared only within its group.
+`evalkit explore <name>` starts each candidate from a cold page cache and measures load time, a first answer,
+greedy decode (speed prompts, a long answer), prompt processing at several depths, memory (RSS split into the
+process's own and mapped model files, page-cache residency of each model file, VRAM, the GPU/CPU weight split), in
+interleaved rounds so drift does not favour one candidate. Studies race: after each round, duplicates (same speed and
+RAM within noise, same answers) and candidates another beats on speed or RAM without losing on the other stop, so
+later rounds measure only the contenders. Exclusions can name a group, for an option that matters for one size
+only. A run is identified by its probe settings and group bases and candidates by their setup, so editing the axes
+of a running study keeps its measurements. What studies have taught us, and the traps in the measurements:
+`explore/LEARNINGS.md`; read it before writing a study.
+
+Config roles. Each model variant (model + quant, from `info`) has one preferred config: the setup to use, marked
+`preferred: "<why, and the evidence>"` in its yaml (usually the pick of an exploration study). Setups it beat move
+to `configs/archive/` with an `archived: "<why, what replaced it>"` note: they keep their name, versions and answers
+and still link to their model, for reference and traceability, but the queue refuses them and the dashboard hides
+them unless asked. Configs that are neither are `active` (a model with one setup, or not compared yet). `config.status`
+/ `status_note` mirror this. Leaderboards show a config as its model variant (`configs.display_name`: model, quant
+and `info.mode` for real variations such as thinking on/off, e.g. "Qwen4-35B-A3B IQ4_XS"), never by its setup
+details; `evalkit lint` checks that each variant has one config that is not archived (its top config) and a note on
+every archived one. Configs with a `test:` note (the stub server) run but never show.
+
+Each candidate's quality against its group's reference is one of three states (`explore.SAME`, `DIFFERS`,
+`NOT_MEASURED`). Next-token distributions decide where the engine gives them: each candidate reads the same fixed
+text and its top-k probabilities at 256 positions are compared with the reference's (mean KL divergence, share of the
+same top token; `kl_*` probe settings), and a KL above `kl_max` marks it DIFFER. Greedy answers are only the fallback
+(one rounding difference changes every word after it): equal answers are the same, different ones differ unless the
+reference's own answers vary between rounds. With neither, the quality is not measured, which is not the same as
+unchanged: such a candidate cannot win, push another out or be combined, unless its options only move data (kind
+`data`), and the report says to run a quality suite on it. KL is compared only within a group, so within one engine;
+across engines only suite scores compare quality. `evalkit explore <study> --quality` measures runs from before the
+check, and the reference twice for the noise floor.
+
+Planned studies (`consider:` instead of `axes:`, evalkit/explore_plan.py) reason before they measure. A grid crawls
+every combination like a hyperparameter search, but most options can only matter in a known situation: an expert
+cache when experts sit in RAM, a q8 KV cache or a shorter context when something spills, the table on SSD when there
+is a table. So a planned study first surveys each base setup without loading it (nvidia-smi, /proc/meminfo, and where
+the engine has a tool for it, `llama-fit-params --fit-print on` from the fork: GPU memory for weights, KV cache and
+compute with everything on the GPU; a fact an engine cannot give is unknown, and an option that needs it is skipped
+with that reason), then keeps only the options whose condition in its engine's catalogue
+(`explore/options/<engine>.yaml`, so one study can hold groups of several engines: what each option
+does, what it trades, when it can matter, whether it only moves data, changes rounding, changes the weights or gives
+up a capability) holds, sizes their levels from the facts, and records why for every option kept or skipped. Stage 1
+tries each kept option alone against the reference; stage 2 combines only the options that helped on their own.
+Racing prunes within each stage. `--survey` shows the plan without running it (`--dry-run` changes nothing, so it cannot make the survey); the facts and the plan are stored with the run. A candidate whose
+quality differs, or was not measured, cannot be picked on speed alone (see above). An engine that keeps its prompt
+cache whatever a request asks (QEngine) gets prefill probes that start with a line no prompt had. `evalkit explore <name> --report` shows the table, a pick per group (fastest;
+within 3%, the one holding the least RAM) and the trade-offs against it. Results live in `explore_*` tables, never in `sample`, so
+candidates do not become configs or leaderboard rows; the pick is then written into the real config by hand (a new
+config version). A study is one queue item (`evalkit queue add -e <name>`), resumes where it stopped, and stops
+between candidates when the queue is put on hold. Details: `evalkit/explore.py`.
+
+## Paths, the site and the hardware
+Three things about "where" and "on what" each have one owner, because every copy of such a fact is one that gets
+forgotten when it changes.
+- **Where files are** (`evalkit/paths.py`): the root of the repo files and the data is `EVALKIT_ROOT`, else the
+  checkout; the checkout is the folder of the code that runs. No module finds either from its own `__file__`. The
+  code's own folder is the checkout, not the root: a sync's code fingerprint, a run's git state and the queue's
+  `.venv` are the code that runs, whatever data it was pointed at. (The dashboard's start-up line is the one
+  exception: it has to find this checkout's evalkit before it can ask `paths`.)
+- **The machine's values** (`site.toml`, read by `evalkit/site_config.py`): ports, URLs, disks, sensor names and model
+  lists are a fact about this desktop, not about evalkit's rules. The file is tracked in git because a run records
+  only the commit it ran at; then the values a run used are recoverable from that commit, and `code_state` marks a run
+  made with an edited `site.toml` as dirty. Nothing in it is part of a config version or makes a sync due. Parsing is
+  strict: a typo must not turn into a default.
+- **The hardware** (`evalkit/hw.py`): the only caller of `nvidia-smi` and the only reader of `/proc/meminfo` and
+  `/sys/class/hwmon`. The runner, the exploration planner, the environment capture and the dashboard used to
+  each carry their own parser, with slightly different timeouts and failure behaviour; those differences are kept as
+  the functions' contracts (what each raises, what returns None), so a caller still decides what a missing
+  `nvidia-smi` means for it. A readout that changes (a driver that prints another column) is then fixed once.
+
+## Database
+See `evalkit/db.py` for the tables and SCHEMA.md for the tables and views.
+
+### What counts, and why
+Which answers count, the primary grade, pass, n/a and what is still to run are SQL views (`evalkit/views.py`);
+`evalkit report`, the dashboard, the runner and the time estimate read them and only format. One definition means
+the report, the leaderboard and the runner cannot disagree about a number. SCHEMA.md ("What counts") has the exact
+definitions; the reasons:
+
+- The dashboard's own questions have owners too: which config heads a model variant, which configs cannot take a suite,
+  the Usage sums and a running run's progress are views (`leaderboard_variant`, `scope_cannot_take`, `usage_*`,
+  `run_progress`); the combined board depends on what the person selects, so `evalkit/combined.py` computes it from
+  the `benchmark_*` views. The page sends the selection and draws the answer, so a rule never has a second copy in
+  a script that could drift from the report. A model variant's name is the config's label, which
+  `configs.display_name` decides wherever a config row is made (its first run, `db.upsert_config_version`) and sync
+  keeps current; the views take it as stored, from `config_variant`, so SQL has no copy of that rule.
+- Results are append-only, so an answer's state is a column, never an edit of the answer: a rerun that replaces an
+  answer points the old row at the new one (`superseded_by`), an answer made under a bug is set aside with a code
+  (`invalid_code`), and a failed request keeps `status = error` with its `error_kind`, which the runner sets where
+  the request failed (a named exception), not by reading the message afterwards. A harness task that ended on an
+  error (a lost server, a timeout, the harness's own error) is an error even when the model had worked: its files
+  are what was left when the request failed, not its answer.
+- A schema change that moves data is one transaction with the version written last, and waits for unfinished runs:
+  a half-done migration, or a run on older code writing into the new shape, would leave a database neither version
+  of the code can read. The codes columns hold (`error_kind`, `invalid_reason`) are tables, not CHECKs, so they can
+  grow without rebuilding `sample`.
+- Opening the database, changing its schema and reading the repo into it are three separate steps (`db.connect`,
+  `evalkit migrate`, `evalkit sync`), because each used to happen as a side effect of the others: every command that
+  opened the database migrated it and rewrote the views, and every run read every task folder and synced. A dry run
+  or a report then changed the database, and a run could start on a yaml edited a minute earlier without anyone
+  saying so. Now `db.connect` only opens (read-only for reading commands, which get the views of the code that runs
+  them as temporary views); a command that writes refuses a schema that is behind; `run` refuses while a sync is
+  due. A migration step is checked by the state it creates and stamps its number, so a database at any older
+  version reaches the newest and a second `migrate` changes nothing.
+- The run queue syncs inside each item (`evalkit run --sync`), not as a separate step of the worker: the worker
+  starts an item inside one write transaction, a sync that hashes a new model file can take minutes, and a separate
+  step would be a state pause and cancel would have to know about. The item's log shows what the sync did.
+- One process at a time runs models, and "is it running" has one rule: the GPU lease (`evalkit/runqueue.py`, table
+  `lease`). Before, the queue, the dashboard and the migrations each guessed it from `pgrep` matches, a JSON
+  heartbeat and a 4-hour freshness, and a crashed run stayed "running" until someone named it in an environment
+  variable. A lease is taken with one conditional write (two holders can't exist) and renewed every few seconds. A
+  holder whose process is gone frees it at once, so a crashed run stops being live by itself while its row keeps the
+  status it was left with (results are append-only); the expiry only catches a holder that is alive but not renewing
+  (stopped, hung, locked out of the database), and a run that finds its lease taken stops at its next answer as
+  interrupted, so two runs never share the GPU. The item's own process writes how it ended as it lets the lease go,
+  so the item's state is right even when its worker died meanwhile. Every model server evalkit starts has a row with
+  the process using it, so the next holder of the GPU can stop one whose run was killed outright. A direct `evalkit run` takes the lease or refuses, rather than queue itself, so the
+  commands keep doing what they say; queueing is `evalkit queue add`. The worker reserves the lease for the item it
+  starts and the item's process takes it over, so nothing can slip in between.
+- The queue's two queue-wide actions are named for what they do: `hold` lets the running item reach its next clean
+  boundary (between the suites of a collection, between the candidates of a study) and starts nothing new; `stop`
+  holds and pauses the running item now. Both keep every answer made, and resuming reuses them.
+- The worker runs only while there is work, and the queue starts it (`runqueue.start_worker`), as gamekit's queue
+  worker plays until its queue is empty and exits. A worker that stayed up kept running the code it started on:
+  every merge needed someone to restart it, and one that was missed launched runs with an old command line that
+  failed. Now a worker is started from the code on disk, and one that is working checks the code between items
+  and runs itself again when it changed. It stops in the same write transaction that finds nothing left to start,
+  and an add starts a worker after its own write when it finds none, so an item can't be left waiting between the
+  two. It is not a systemd service: after a reboot waiting items need `evalkit queue start`, which keeps a reboot
+  from starting a model on its own.
+- A reader that does not sync reads what each config can take from the yamls as they are now
+  (`views.with_yaml_support`), so a yaml edited since the last sync, or a database just migrated, shows the right
+  n/a and the right work left.
+- An answer to an older version of a question does not count: the question changed, so the answer may be wrong
+  for it. An answer from an older setup of the config, or made before its answer format was enforced, keeps
+  counting until a rerun replaces it: the model and the question are the same, and dropping it would leave holes
+  in the leaderboard until the rerun has run. The report shows how many such answers each row holds (out of date).
+- A question a config cannot take (no vision, a prompt larger than its context: `evalkit/support.py`) is n/a: not
+  asked, not in its score, and not counted against it.
+- A collection counts each (question version, params, rep) once, under its first member suite that asks it, so a
+  question two member suites share is not counted twice.
+
+## Commands
+```
+evalkit migrate [--status]         # bring the database to this code's schema (numbered steps)
+evalkit sync [--force]             # load tasks/suites/configs, register new task versions (when anything changed)
+evalkit list tasks|suites|configs
+evalkit run -s SUITE -c CONFIG [--reps N] [--dry-run] [--sync]
+evalkit grade [--judge] [--batch] [--suite S]     # grade samples missing a current-version grade
+evalkit regrade --grader NAME [--suite S]          # force a new grade row with the current grader
+evalkit human [--suite S]
+evalkit report -s SUITE [-c CONFIG ...] [--by label|task]
+evalkit show SAMPLE_ID
+evalkit explore [STUDY] [--report] [--rounds N] [--only GROUP[/CANDIDATE]] [--new] [--dry-run] [--survey]
+evalkit queue add|list|pause|resume|cancel|retry|remove|move|regroup|clear|hold|stop|release|work|start
+```
+
+
+# Database schema
+
+One SQLite file, `data/evalkit.sqlite`. Two layers:
+
+1. **Tables** (normalized, the source of truth). Facts are append-only: an answer or grade is never changed,
+   a correction is a new row. Dimension tables describe things and are refreshed by `evalkit sync` from the repo:
+   `tasks/`, `suites/`, `configs/`, `models.yaml` (a run that is due a sync refuses to start).
+2. **Views** for querying: a star schema with one wide fact view per grain and one flat view per dimension.
+   `evalkit migrate` and `evalkit sync` store them when the view SQL in the file differs from the code's; every
+   connection also gets the code's views as temporary views, so a reader always sees the views of the code it runs.
+
+The schema has a number, `meta.schema_version`. `evalkit migrate` applies the numbered steps in
+`evalkit/migrations.py`; `db.SCHEMA` is the tables as of schema 5 and does not change, later changes are steps.
+Other `meta` keys: `sync_inputs` (the fingerprint of the repo files the last sync read, per part), and
+`hash_rules_v2`..`v4`, `config_versions` (when the schema 4 rehash and split ran).
+
+## Star schema (query these)
+
+```mermaid
+erDiagram
+    fact_answer }o--|| dim_config : config_id
+    fact_answer }o--|| dim_config_version : config_version_id
+    dim_config_version }o--|| dim_config : config_id
+    fact_answer }o--|| dim_task_version : task_version_id
+    fact_answer }o--|| dim_suite_version : suite_version_id
+    fact_answer }o--|| dim_environment : environment_id
+    fact_answer }o--|| dim_model : model_id
+    fact_answer }o--|| dim_date : day
+    fact_answer }o--|| fact_run : run_id
+    fact_grade }o--|| fact_answer : sample_id
+    fact_grade }o--|| dim_grader : "grader, grader_version"
+    dim_task_version }o--|| dim_task : task_id
+    dim_config }o--o| dim_model : model_id
+```
+
+| View | Grain | Holds |
+|---|---|---|
+| `fact_answer` | one model answer (a sample) | ids of every dimension, `imported` and `provenance` (of its config version), the answer's state and what counts (see [What counts](#what-counts)): `state`, `valid`, `is_newest`, `counts`, `counts_all_versions`, `done`, `outdated_task`, `outdated_config`, `outdated_format`, `na` (why it is n/a) and `na_kind`, `grading`; status, `error_kind`, `error_detail`, `superseded_by`, `superseded_note`, `invalid_code`, `invalid_note`; tokens, tok/s, wall time, draft acceptance, VRAM/RSS/RAM peaks, CPU %, GPU power avg/peak, GPU energy (J) and J/token, GPU temp peak, GPU util and clock, the primary grade (score, passed, grader), answer text and reasoning, `engine_build` (its run's, as in `fact_run`) |
+| `fact_grade` | one grade | sample, grader + version, judge model, score, passed (by the grader's pass rule), details, `is_latest`; score, passed and details with the grade's latest correction applied, `override_id` and `override_reason` naming it (NULL: not corrected) |
+| `fact_run` | one run | suite version, config and config version (and how many versions the config has), `engine_build` (the build it used: `run.engine_build`'s commit, else, for runs from before schema 11, its version's build as `dim_config_version` shows it), `imported` and `provenance`, environment, duration, load time, samples (`samples_ok` still valid, `samples_replaced` superseded or invalid, `samples_failed` error), tokens, energy, VRAM peak, mean score of its answers, time of its last answer; `live`: status running and the GPU lease held for it (a crashed run keeps status running and is not live) |
+| `dim_model` | model | family, developer (+ country), architecture, total/active params, context, modalities, license |
+| `dim_config` | config (one per `configs/<name>.yaml`) | current version (else its newest), number of versions, display label (its model variant), status (preferred / archived / test / active) and its note, `retired` (its yaml is gone), the current version's model, quant, variant, engine + build, context, and what it can take (`vision`, `support_context`, from `config_support`) |
+| `dim_config_version` | one exact setup of a config (v1, v2 ...) | config, version, is_current, `config_retired`, model, quant, variant, engine + build, `engine_type` (the adapter), context, sampling, argv, `provenance` and `imported` (provenance is not `native`) |
+| `dim_task` / `dim_task_version` | question / one version of it | category, title, old name (`aka`), prompt, the answer key (`expected`, `reference`, and `golden` as stored before schema 8), grader spec, harness; what it needs (`needs_vision`, `needs_context` in tokens, `long_context`) and `gradable` (a grader that grades) |
+| `dim_suite_version` | exact question set | suite, version, description, reps, generation params, number of questions |
+| `dim_collection` | collection member | collection, position, member suite and its current version |
+| `dim_scope_member` | member of a scope | a scope is a suite (its own only member) or a collection (its member suites, in order); kind, position, suite, its current version. A retired suite is no scope |
+| `dim_environment` | machine state | host, kernel, CPU, RAM, GPU, driver, power limit, CUDA; `provenance` (imported when the runs made in it are) and `imported_from` (the import's own description, `$.legacy` in its spec) |
+| `dim_grader` | grader version | grader kind (automatic, judge, human, imported: `graders.KIND`), pass rule (`graders.PASS_RULE`) |
+| `dim_date` | day | week, month |
+
+The primary grade in `fact_answer` (view `v_primary_grade`) is the first grader in the task's spec that has a grade
+(latest version, with its latest correction from `grade_override`); none in a suite that does not grade
+(`grade: false`). A spec of type `judge` is graded under the names `judge_api` and `judge_cc` (the newest of them
+counts) and, before those names existed, `judge`, which counts only while the answer has no grade under the new
+names (`graders.GRADES_AS`). `v_grade_latest` is the latest grade per answer and grader name, corrected the same
+way. `passed` follows the grader's pass rule: `full_score` (score ≥ 1, the automatic graders), `half_score`
+(score ≥ 0.5, human) or `verdict` (the stored verdict: the judges, imported original grade).
+
+Views that the report, the dashboard, the runner and the estimate read (each rule is defined only here):
+
+| View | One row per | Holds |
+|---|---|---|
+| `answer_state` | answer | the state columns of `fact_answer` without the measurements (cheap to join), and the `provenance` of its config version |
+| `config_task_na` | config × current question it cannot take | why (`na`: "no vision", "prompt does not fit in its 8k context") and `na_kind` (vision, long_context); rule in `support.na_sql` |
+| `config_na_kind` | config × kind of question it cannot take | kind and why |
+| `suite_version_slot` | suite version × question version × rep | params hash, whether the suite grades |
+| `to_run` | suite version × config × slot still to run | the slots of the questions the config can take that have no `done` answer, for configs that are not retired; `outdated_format` when an answer counts but is rerun with the enforced answer format |
+| `scope_slot` | scope × slot | each (question version, params, rep) once per scope, under the first member suite that asks it |
+| `scope_expected` | scope × config | answers it can give in the scope (`expected`) and its questions |
+| `scope_answer` | scope × answer in one of its slots | the scope, the member suite that asks it (`scope_suite`) and every `fact_answer` column |
+| `leaderboard`, `leaderboard_task`, `leaderboard_category` | scope × config (× task / category) | over the answers that count: answers, graded, score, pass, tok/s, wall, tokens, VRAM, energy, draft acceptance, out of date, imported, `builds` (how many builds of the engine its answers come from: more than one when a build was accepted as the same, `evalkit/builds.py`); `leaderboard` also `expected` and `retired` (the config's yaml is gone) (`views.leaderboard_sql` gives other groupings: suite, label, all versions) |
+| `leaderboard_task_mean` | scope × task | the mean over configs of each config's score (how hard the question is) |
+| `benchmark_item`, `benchmark_score`, `benchmark_config`, `benchmark_coverage` | gradable question × params (× config, × suite) | the combined board's input (`evalkit/combined.py` picks the questions and scores them for the models selected): items from every graded suite, each config's mean score and graded reps, its speed, and the share of its askable answers that are graded |
+| `config_variant` | config | its model variant (`config.label` as stored: `configs.display_name` decides it when the config's row is made and sync keeps it current) and status |
+| `config_summary` | config | its description over all versions for the combined board: model, developer, quant, status, `variant`; `imported` only when every version is imported, `has_imported` when any is |
+| `scope_summary` | suite or collection, retired ones left out | description, reps, number of questions; a collection's suites in order (`collection`, a JSON array) |
+| `leaderboard_variant` | scope × config on its leaderboard | the model variant (the config's label, from `config_variant`) and `variant_rank`: 1 for the config that heads the variant (preferred, else not archived, else archived; ties by name). Test configs have no row |
+| `scope_cannot_take` | scope × config | configs that cannot take any question of the scope (not test or archived configs), with why (its first question's reason) |
+| `usage_day`, `usage_total`, `usage_grader`, `usage_config`, `usage_variant` | day / total / grader / config / model variant | the Usage page. `answers` counts the answers that still count (`fact_answer.valid`: not replaced, set aside or failed); tokens, time and energy sum every reply a server gave, replaced ones too, because the machine made them; `usage_grader` counts grades per spec type, so `judge`, `judge_api` and `judge_cc` grades are one `judge` line (`graders.GRADES_AS`); `usage_variant` adds up the configs of a label and weights their speed by replies, archived configs left out. What waits for the judge is not a view: the page reads `graders.judge_waiting` |
+| `run_answer` | run × answer it shows | what a run shows as its answers: those of its config version that count in its suite version (`kept`, made by earlier runs too) and its own, failed ones too; `run_id` made it, `for_run` shows it |
+| `run_todo` | run × slot still to run | the `to_run` view for the run's suite version and config, with `failed` (failed in this run, which does not retry it) and `answered` |
+| `run_progress` | run | `total` answers its suite version asks of its config, `to_run` (the runner's count), `done = total - to_run`, `out_of_date`, `reused`, `score` of its kept answers and `last`, when its newest answer started |
+
+## Tables (normalized)
+
+| Table | What |
+|---|---|
+| `sample` | every answer: request, raw response, answer, reasoning, timings, resource measurements, `extra` (harness records); `status` ok (the server replied) or error, `error_kind` (server_down, timeout, token_limit, harness, request: a key of table `error_kind`) and `error_detail` (the message, for people); `superseded_by` (the answer that replaced it) and `superseded_note` (why, as text: the notes of answers replaced before schema 5, such as "superseded by sample 1233: newer version of the config (config id 4 -> 21)"), `invalid_code` (why it is set aside, `invalid_reason`) and `invalid_note`; triggers `sample_status_insert` and `sample_status_update` refuse any status but ok and error; `structured` (answer-format state, `evalkit/structured.py`) |
+| `invalid_reason` | the codes an answer can be set aside with, and what each means (`db.INVALID_REASONS`) |
+| `error_kind` | the kinds an answer can fail with, and what each means. Every connect adds the kinds of `db.ERROR_KINDS`, so a new kind needs no schema change |
+| `grade` | every grade (automatic, judge, human, imported original): `grader` is the grader name (`exact`, ..., `judge_api`, `judge_cc`; `judge` for judgements from before those two), `grader_version` its version (`<grader>@<hash8>`, NAMING.md; older forms on older grades), score, passed, details, and for a judge its model, raw reply, tokens and cost. Unique per answer, grader and version. Never changed: a correction goes into `grade_override` |
+| `grade_override` | a correction of one grade (`grade_id`): the corrected `score`, `passed` and `details` (NULL when none were given), the `reason`, who made it (`made_by`: a user name, or `claude-code:<model>` for `judge import --fix`) and when (`created_at`). The views read the latest correction of a grade instead of the grade. Written by `evalkit override`, `evalkit regrade` and `evalkit judge import --fix`; `carried_from` names the correction of the replaced grade when a new grade gave the same result and took it over (`graders._insert`). Grades corrected before this table have a `+fix…` or `+r…` version suffix |
+| `run` | one `evalkit run` of one plain suite (or an import): suite, `suite_version_id`, `collection` (when started through one), config, environment, argv, git commit; `evalkit_dirty` 1 when evalkit's code had uncommitted changes (NULL: not recorded, before 2026-12-15) and `evalkit_diff_sha`, a hash of those changes (`evalkit/code_state.py`); `queue_item_id`, the queue item it ran for (NULL: started by hand, or before schema 9, when the worker wrote "queue item N" into `notes` instead); `engine_build` (JSON: the build that ran, as `configs.resolve` gave it: version lines, commit, dirty; NULL for an engine without one and for runs before schema 11, whose version names their build); `status` stays `running` in the row of a run that crashed: whether it is going is `fact_run.live` |
+| `task_version` | a question's full content at one version (all files, prompt, answer key); hash = content without names. The answer key: `expected` (JSON: what an automatic grader compares an answer against, task.yaml `expected` or what `expected_script` printed) and `reference` (JSON text: the prose the judge is shown, task.yaml `reference`); NULL when the task has none. `golden` is the one key both were before schema 8, kept as stored and no longer read; versions made since leave it NULL |
+| `task`, `category`, `task_label` | the question, its category and labels (current names) |
+| `suite`, `suite_version`, `suite_version_task` | a suite (`kind` suite or collection; `retired` 1 when its file is gone: no current version, no members), each exact set of question versions + params it has had, and the link to those questions |
+| `suite_member` | the member suites of each collection, in order |
+| `config` | one config: its name (the yaml file), its role (`status`, `status_note`), its model variant (`label`) and `retired` (1 when its yaml is gone; the last role and label stay) |
+| `config_support` | per config yaml (also configs that never ran): what it can take, from `support.config_support`: `vision`, `context` (tokens). Refreshed by every sync. A reader that does not sync (report, estimate, dashboard) calls `views.with_yaml_support`: on its connection only, a TEMP table of the same name holds what the yamls say now, and TEMP copies of the views read it. Nothing is written |
+| `config_version`, `config_version_info` | one exact setup of a config: version number, resolved spec (engine, build, settings, arguments, variables, file hashes by role, sampling; `launch`: the command, paths and port it was first started with, and the files it was started with (`write`, Engine.launch_files: Strata's run config), not part of the hash), hash = `db.config_hash(config name, spec)`, is_current, `provenance` (`native`, or `imported:<source>` for answers imported from elsewhere; not part of the hash); and what it is (model, quant, variant, engine; `imported`, a copy of provenance ≠ `native` that sync writes for readers outside evalkit) |
+| `accepted_build` | another build of a config version's engine that counts as its setup (`evalkit builds accept`, `evalkit/builds.py`): `config_version_id`, `hash` (`db.config_hash` of the setup on that build; `db.version_for` gives the version for it), `spec` (that setup, for a later re-key), the study that compared them (`explore_run_id`, `candidate_id`), `kl`, `top1_same`, `speed_ratio` and `prefill_ratio` (the other build's speed over the version's own), `accepted_at` |
+| `model`, `developer` | from `models.yaml` |
+| `setup_rekey` | a stored setup written in another format, the same setup with the same answers: `table_name` (`config_version` or `explore_candidate`) and `row_id`, `old_hash`, `old_spec`, `new_hash`, `reason`, `rekeyed_at` |
+| `environment` | hardware/OS/driver snapshot per run |
+| `file_hash` | cache of model file sha256s |
+
+Exploration studies (`evalkit/explore.py`) have tables of their own, outside the star schema and the leaderboards:
+
+| Table | One row per | Holds |
+|---|---|---|
+| `explore_run` | one run of a study (`explore/<name>.yaml`) | study, hash of its candidates, spec incl. probe settings, rounds, environment, git commit with `evalkit_dirty` and `evalkit_diff_sha` (as in `run`), status (running / done / interrupted / failed), `queue_item_id` (the queue item that started it; a resumed study keeps its row). View `study_run`: every column of `explore_run` and `live` (running, and the GPU lease is held for it, as in `fact_run`) |
+| `explore_candidate` | one combination of the study's options in one group | group (`grp`), name, axes, `is_reference`, base config, config hash (`db.setup_hash`) and resolved spec, as in `config_version` |
+| `explore_measure` | one probe of one candidate in one round | probe (`load`, `first`, `decode:<prompt>`, `long`, `prefill:<tokens>`, `end`, `abort`), status/error, load time, prompt/gen tokens and tok/s, draft counts, VRAM, RSS (`rss_anon_mib` own memory, `rss_file_mib` mapped files), system RAM in use, model files in the page cache (`resident_mib`, per file in `extra`), GPU power, the greedy answer text (`text`), and in `extra` the server's weight/KV buffer split |
+
+## The queue and the GPU
+
+The run queue and who uses the GPU (`evalkit/runqueue.py`, `evalkit queue ...`; README "The run queue"). Since
+schema 9; before it they were `data/run-queue.json` with its lock, `data/kept-server.json` and process lookups.
+
+| Table | One row per | Holds |
+|---|---|---|
+| `queue_item` | queue item | `kind` (`suite_run` with `suite` and `config`, or `study` with `study`), `reps`, `notes`, `state` (waiting, paused, running, done, failed, cancelled, interrupted), `position` (its place in line), `front` (added with `--front`), `stop_asked` (pause or cancel, asked while it ran), `pid` (the process of its running part), times (`added_at`, `started_at` of its latest part, `finished_at`, `paused_at`, `resumed_at`, `held_at`), `starts`, `ran_s` (over all its parts), `rc` (the exit code of its latest part), `outcome` (how its latest part ended, written by its own process as it let the GPU go: done, held, failed, interrupted; the worker records the item's state from it, and from `rc` when there is none: killed by a signal is interrupted), `log`, `estimate` (JSON, stored when added or resumed), `removed_at` (taken off the list by remove or clear; the row stays, runs point at it). Ids are never reused (AUTOINCREMENT): `data/logs/queue-item-<id>.log` |
+| `queue_control` | the queue (one row) | `on_hold` (1: nothing new starts, the running item stops at its next boundary), `changed_at` |
+| `lease` | resource (`gpu`, `worker`) | who holds it: `holder_pid`, `purpose` (`queue_item`: reserved by the worker for the item it starts; `run`, `study`, `survey`; `worker`), `queue_item_id`, the `run_id` or `explore_run_id` it is held for now, `acquired_at`, `renewed_at`, `expires_at`. Held while `expires_at` is ahead and the `holder_pid` process exists (`runqueue.held`): a holder that was killed or crashed frees it at once, one that is alive but stops renewing (stopped, hung) loses it 60 s after its last renewal. The views see only the expiry (`runqueue.live_sql`); the worker deletes the rows of holders that are gone each time it polls. A holder renews every 5 s; a renewal that finds the database locked waits at most 2 s and tries again. Taken with one conditional write, so a resource has one holder |
+| `model_server` | model server evalkit started that may still run (`runner.Server`) | `pid` (its process group), `argv` and `env` (JSON), `config`, `log`, `started_at`, `holder_pid` (the evalkit process using it; NULL while kept), `kept_at` (when a `--keep-server` run left it running for the next run). The next run with the same `argv` and `env` takes a kept server over; whoever takes the GPU stops the servers whose holder is gone (a run killed outright); the worker, when idle, stops the kept one |
+
+Migration step 9 (`migrations._queue_lease`) made these tables and copied the items of `data/run-queue.json` (ids,
+order, hold and next id kept; an item left running by a crash became paused or interrupted, as the old worker would
+have made it). The file stays and is no longer read; one that is not such a queue stops the step with a message
+(`QueueFileUnreadable`). It refuses while that queue has a running item or a live worker, or while the server
+`data/kept-server.json` names still runs (that file is not copied, so nothing would stop it).
+
+Migration step 10 (`migrations._engine_specs`) rewrote the spec of every native config version and study candidate in
+the format of `evalkit/engines` and re-keyed it in place: same ids, versions and current flags, so no answer changed
+state. `setup_rekey` keeps what was stored. It stops (`SetupNotConverted`) at an argument it cannot place, and
+(`HashCollision`) when two versions would become one. A study interrupted before it still resumes: its candidates match by their new hashes.
+
+## Measurement notes
+
+- GPU power, energy, utilization and clock are whole-GPU readings (nvidia-smi every 0.5 s while the request runs).
+  Anything else using the GPU at the same time is included; the queue runs one job at a time to keep them clean.
+- Energy is GPU board power only (not CPU, RAM or the rest of the PC); for very short answers it is dominated by
+  the 0.5 s sampling step.
+- Provenance: where answers come from is one field, `config_version.provenance`: `native` (made by evalkit here) or
+  `imported:<source>`. The views derive every `imported` column from it (`fact_answer`, `fact_run`,
+  `dim_config_version`, the leaderboards) and show it as `provenance` beside it. The two November imports are
+  `imported:h2h-round-1` (`tools/history/h2h_round1.py`, endpoint type `legacy` in their spec) and
+  `imported:h2h-rounds-2-3` (`tools/history/port_hard_coding.py`, endpoint type `imported`); step 6 set them from those
+  endpoint types, which stay in the hashed specs. Imported answers have no resource measurements.
+- Config versions: a config (`config`, one per yaml) has one `config_version` per exact setup it has had: v1, v2 ...
+  in the order they first ran (imported answers are versions too). A version's identity is the config's name and its
+  resolved setup (`db.config_hash`), so two yamls that resolve to the same setup are two configs with versions of
+  their own. Changing the yaml (args, files, server build) makes the next version on its first run; answers and runs
+  point at the version that made them (`config_version_id`). Every sync and run start sets
+  `config_version.is_current` = 1 on the version the yaml resolves to now. Until 2026-12-14 (schema 4) each setup
+  was its own `config` row; `migrations.split_config_versions` (step 4) converted that, keeping the ids as version
+  ids. Until schema 6 the hash left the name out; step 6 re-keyed every version in place (same id, version and
+  current flag).
+- Retired configs and suites: a sync that finds a config's yaml (in `configs/` or `configs/archive/`) gone sets
+  `config.retired` = 1. It means the config cannot run again, not that its results are wrong: its last current
+  version stays current, so every answer keeps its state, and its `config_support` row stays, so its n/a and
+  coverage stay; it has nothing in `to_run`, `evalkit run` refuses it (`catalog.Retired`), and the estimate says
+  `retired`. A suite or collection whose file is gone gets `suite.retired` = 1: it keeps its current version, is no
+  scope (`dim_scope_member`), and is not run; a collection loses its members. Rows are never deleted: restoring the
+  file and syncing clears `retired` (a config's only once its yaml resolves) and leaves everything as it was. A
+  renamed config yaml is a new config; the old name is retired with its answers.
+- Answer key: until schema 8 a task had one key, `golden`, that exact and numeric compared answers with and the judge
+  showed as its reference. `migrations._expected_reference` (step 8) added `task_version.expected` and
+  `task_version.reference` and filled them from `golden` by what the version's graders read it as (exact, numeric:
+  `expected`; judge: `reference`; both when its graders did both). Task versions keep their ids and hashes: the hash
+  reads `expected` and `reference` as `golden` (`tasks.HASHED_AS`).
+- Answer states: until schema 5 a replaced answer had status `superseded` (the replacing answer named in the text
+  of `sample.error`), a set-aside one status `invalid` (its reason in that text), and errors only text.
+  `migrations.migrate_answer_state` (step 5) moved them into `superseded_by` + `superseded_note` (the text, kept), `invalid_code` +
+  `invalid_note` and `error_kind`, in one transaction that writes `schema_version` 5 last.
+- Migrations and running work: no step runs while a process holds the GPU lease (code from before the step would keep
+  writing the old shape); a crashed run holds none once its lease has expired. On a database from before the lease
+  (schema 8 and older) the rule is a run with status running; `EVALKIT_MIGRATE_IGNORE_RUNS=<ids>` names crashed runs
+  it may leave.
+
+## What counts
+
+Defined once, in the views (`evalkit/views.py`); DESIGN.md says why.
+
+- `valid`: the server replied (status ok), no later answer replaced it (`superseded_by` NULL) and it is not set
+  aside (`invalid_code` NULL).
+- `is_newest`: the newest valid answer per config, question version, params and rep (a config holds answers of
+  several versions: imported rows, older setups).
+- Out of date: `outdated_task` (an older version of the question), `outdated_config` (an older, non-imported
+  version of the config; a retired config keeps its last current version), `outdated_format` (made before its answer

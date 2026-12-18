@@ -444,18 +444,42 @@ CATALOGUE = Obj({
 
 PROBE = Obj({"kl_positions": Int(min=0), "kl_top": Int(min=1), "kl_max": Num(min=0, min_open=True),
              "decode_tokens": Int(min=1), "long_tokens": Int(min=1), "reps": Int(min=1), "depths": List(Int(min=1)),
-             "cold": Bool(), "reasoning_effort": Either(Null(), Str(), expected="text or empty"), "seed": Int()})
+             "cold": Bool(), "reasoning_effort": Either(Null(), Str(), expected="text or empty"), "seed": Int(),
+             "score_text": Str(pattern=r"[A-Za-z0-9][A-Za-z0-9._-]*"),   # a directory name under explore/text/
+             "score_positions": Int(min=1), "loss_max": Num(min=0, min_open=True)})
+
+
+class DepthWeights(Node):
+    """A mapping from a context depth (a whole number of tokens, above 0) to a weight above 0."""
+
+    def check(self, v, where, errs):
+        if not isinstance(v, dict) or not v:
+            errs.append(f"{where}: must be a mapping from a context depth to a weight, e.g. `{{16384: 0.5}}`")
+            return
+        for depth, w in v.items():
+            if isinstance(depth, bool) or not isinstance(depth, int) or depth < 1:
+                errs.append(f"{where}: key {depth!r} must be a context depth (a whole number of tokens, above 0)")
+            Num(min=0, min_open=True).check(w, f"{where}.{depth}", errs)
+
+
+def _needs_a_weight(v, where, errs):
+    if not any(k in v for k in ("decode", "prefill")):
+        errs.append(f"{where}: needs at least one weight: `decode` and/or `prefill`")
+
+
+OBJECTIVE = Obj({"decode": Num(min=0, min_open=True), "prefill": DepthWeights()}, extra_check=_needs_a_weight)
+AXES = Map(Map(Either(CHANGE, Null(), expected="a change"), min=1), min=1)
 STUDY = Obj({
     "name": Str(), "description": Str(), "rounds": Int(min=1), "race": Bool(), "probe": PROBE,
-    "groups": Map(Obj({"base": Str(), "change": CHANGE}, required=("base",)), min=1),
+    "groups": Map(Obj({"base": Str(), "change": CHANGE, "axes": AXES}, required=("base",)), min=1),
+    "objective": OBJECTIVE, "anchor": Str(), "min_context": Int(min=1), "ram_budget_gib": Num(min=0, min_open=True),
     # a grid study
-    "axes": Map(Map(Either(CHANGE, Null(), expected="a change"), min=1), min=1), "reference": Map(Str()),
-    "exclude": List(Map(Str(), min=1)),
+    "axes": AXES, "reference": Map(Str()), "exclude": List(Map(Str(), min=1)),
     # a planned study
     "consider": Either(Enum("all"), List(Str(), min=1), expected="`all` or a list of option names"),
-    "options": Map(OPTION_PATCH), "min_context": Int(min=1), "ram_budget_gib": Num(min=0, min_open=True),
+    "options": Map(OPTION_PATCH),
 }, required=("description", "groups"))
-GRID_ONLY, PLANNED_ONLY = ("axes", "reference", "exclude"), ("options", "min_context", "ram_budget_gib")
+GRID_ONLY, PLANNED_ONLY = ("axes", "reference", "exclude"), ("options",)
 
 
 def levels_of(opt) -> int:
@@ -504,8 +528,9 @@ def check_study(study, *, names, catalogue=None, configs=None, where="study") ->
     planned = "consider" in study
     if planned and "axes" in study:
         errs.append(f"{where}: a study lists `axes` (a grid) or `consider` (planned), not both")
-    if not planned and "axes" not in study:
-        return errs + [f"{where}: needs `axes` (a grid) or `consider` (planned)"]
+    if not planned and "axes" not in study and not any(isinstance(g, dict) and "axes" in g
+                                                         for g in study["groups"].values()):
+        return errs + [f"{where}: needs `axes` (a grid, in the study or in its groups) or `consider` (planned)"]
     for k in (PLANNED_ONLY if not planned else GRID_ONLY):
         if k in study:
             errs.append(f"{where}: `{k}` is for {'planned' if k in PLANNED_ONLY else 'grid'} studies only")
@@ -513,7 +538,10 @@ def check_study(study, *, names, catalogue=None, configs=None, where="study") ->
         errs += _check_planned(study, names, catalogue, where)
     else:
         errs += _check_grid(study, where)
+    errs += _check_objective_anchor(study, where)
     for g, grp in study["groups"].items():
+        if planned and "axes" in grp:
+            errs.append(f"{where}.groups.{g}: `axes` is for grid studies only")
         if configs is not None:
             base = (configs or {}).get(grp.get("base"))
             if base is None:
@@ -541,26 +569,58 @@ def _check_changes(study, group, base, where) -> list[str]:
     return errs
 
 
+def _check_objective_anchor(study, where) -> list[str]:
+    errs = []
+    depths = (study.get("probe") or {}).get("depths")   # the default depths live in explore.PROBE, which imports this module
+    if depths:
+        for d in (study.get("objective") or {}).get("prefill") or {}:
+            if d not in depths:
+                errs.append(f"{where}.objective.prefill: depth {d} is not one of probe.depths ({', '.join(map(str, depths))})")
+    if "anchor" in study and study["anchor"] not in study["groups"]:
+        errs.append(f"{where}.anchor: unknown group {study['anchor']!r}; groups: {', '.join(study['groups'])}")
+    return errs
+
+
 def _check_grid(study, where) -> list[str]:
-    errs, axes, groups = [], study["axes"], study["groups"]
+    """Axes are the study's, plus per group the group's own `axes` (merged for that group only, never under a name the
+    study's axes use). `reference` and `exclude` may name any of them."""
+    errs, axes, groups = [], study.get("axes") or {}, study["groups"]
+    own = {g: grp.get("axes") or {} for g, grp in groups.items()}
     for ax in axes:
         if ax == "group":
             errs.append(f"{where}.axes: an axis cannot be called `group` (`exclude` uses that key for the group)")
-    levels = {a: set(lv) for a, lv in axes.items()}
+    for g, gax in own.items():
+        for ax in gax:
+            if ax == "group":
+                errs.append(f"{where}.groups.{g}.axes: an axis cannot be called `group` (`exclude` uses that key for the group)")
+            elif ax in axes:
+                errs.append(f"{where}.groups.{g}.axes: axis `{ax}` is also one of the study's `axes`; a group's axes must"
+                            " have names of their own")
+
+    def levels_in(group=None) -> dict:   # axis -> its levels, for one group, or for every group together
+        out = {a: set(lv) for a, lv in axes.items()}
+        for g in ([group] if group else own):
+            for a, lv in own[g].items():
+                out.setdefault(a, set()).update(lv)
+        return out
+
+    def check_level(a, lv, known, at):
+        if a not in known:
+            errs.append(f"{at}: unknown axis `{a}`; axes: {', '.join(known)}")
+        elif lv not in known[a]:
+            errs.append(f"{at}.{a}: unknown level {lv!r}; levels: {', '.join(known[a])}")
+
     for a, lv in (study.get("reference") or {}).items():
-        if a not in axes:
-            errs.append(f"{where}.reference: unknown axis `{a}`; axes: {', '.join(axes)}")
-        elif lv not in levels[a]:
-            errs.append(f"{where}.reference.{a}: unknown level {lv!r}; levels: {', '.join(levels[a])}")
+        check_level(a, lv, levels_in(), f"{where}.reference")
     for i, ex in enumerate(study.get("exclude") or []):
+        group = ex.get("group")
+        if group is not None and group not in groups:
+            errs.append(f"{where}.exclude[{i}]: unknown group {group!r}; groups: {', '.join(groups)}")
+            group = None
+        known = levels_in(group)
         for a, lv in ex.items():
-            if a == "group":
-                if lv not in groups:
-                    errs.append(f"{where}.exclude[{i}]: unknown group {lv!r}; groups: {', '.join(groups)}")
-            elif a not in axes:
-                errs.append(f"{where}.exclude[{i}]: unknown axis `{a}`; axes: {', '.join(axes)}")
-            elif lv not in levels[a]:
-                errs.append(f"{where}.exclude[{i}].{a}: unknown level {lv!r}; levels: {', '.join(levels[a])}")
+            if a != "group":
+                check_level(a, lv, known, f"{where}.exclude[{i}]")
     return errs
 
 

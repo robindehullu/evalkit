@@ -111,7 +111,17 @@ Exploration studies (`evalkit/explore.py`) have tables of their own, outside the
 |---|---|---|
 | `explore_run` | one run of a study (`explore/<name>.yaml`) | study, hash of its candidates, spec incl. probe settings, rounds, environment, git commit with `evalkit_dirty` and `evalkit_diff_sha` (as in `run`), status (running / done / interrupted / failed), `queue_item_id` (the queue item that started it; a resumed study keeps its row). View `study_run`: every column of `explore_run` and `live` (running, and the GPU lease is held for it, as in `fact_run`) |
 | `explore_candidate` | one combination of the study's options in one group | group (`grp`), name, axes, `is_reference`, base config, config hash (`db.setup_hash`) and resolved spec, as in `config_version` |
-| `explore_measure` | one probe of one candidate in one round | probe (`load`, `first`, `decode:<prompt>`, `long`, `prefill:<tokens>`, `end`, `abort`), status/error, load time, prompt/gen tokens and tok/s, draft counts, VRAM, RSS (`rss_anon_mib` own memory, `rss_file_mib` mapped files), system RAM in use, model files in the page cache (`resident_mib`, per file in `extra`), GPU power, the greedy answer text (`text`), and in `extra` the server's weight/KV buffer split |
+| `explore_measure` | one probe of one candidate in one round | probe (`load`, `first`, `decode:<prompt>`, `long`, `prefill:<tokens>`, `end`, `abort`, and the quality probes below), status/error, load time, prompt/gen tokens and tok/s, draft counts, VRAM, RSS (`rss_anon_mib` own memory, `rss_file_mib` mapped files), system RAM in use, model files in the page cache (`resident_mib`, per file in `extra`), GPU power, the greedy answer text (`text`), and in `extra` the server's weight/KV buffer split |
+
+The quality probes are `explore_measure` rows too (`evalkit/explore.py`, `evalkit/scoring.py`):
+
+| Probe | Round | Holds |
+|---|---|---|
+| `dist` | the round it was measured in; 0 from `evalkit explore --quality` (`rep` 2: the reference again, for the noise floor) | llama.cpp only: next-token distributions of a fixed text for the KL check. `prompt_tokens` is the positions, `wall_s` the time, `extra` the warm-up, the token ids (`tokens`) and per position the listed token ids (`ids`) and their log p (`logprobs`) |
+| `score` | 0 | a setup's score on the fixed text (`explore/text/<version>/`). `prompt_tokens` is the positions scored, `wall_s` the time. `extra` (`scoring.Score.extra`): `text` (version), `text_hash`, `ids_hash` (of the token ids: two scores compare only when it and `text_hash` are equal), and per segment of the text `name`, `first` (context length of its first scored position), `lp` (log p of the real next token per position) and `top` (per position the most likely tokens, one flat list `[id, log p, id, log p, ...]`). A score is kept per setup (`explore_candidate.hash`) and text hash, so a later study reuses it; the `score_fresh` key of the run's spec (`--new`) lets only its own count |
+| `recall` | 1 | the 64k recall task (`long-context-recall-64k`) answered once, for a setup that changes the KV type, the context or the position handling. `text` is the answer, `prompt_tokens` and `gen_tokens` as in a decode probe, `extra` holds `task`, `score`, `passed` (the verdict explore reads) and the grader's `details`. Written after the `end` snapshot, so its long prompt is not in the RAM held |
+
+A `score` or `recall` that failed is a row with status `error`: the candidate stays not measured.
 
 ## The queue and the GPU
 

@@ -2,8 +2,7 @@ description: >-
   Qwen4-35B-A3B on Strata v0.2.34 (IQ4_XS and Q4_K_XL packs) against the two llama.cpp configs, with the probes of
   study qwen4-35b-a3b-qengine in one session. On Strata: the MTP drafter as configured, and lookup drafting without a
   drafter file (a native pack drafts by lookup even then). The llama.cpp groups run only as they are configured.
-  Speed and memory only: KL is not compared across engines and Strata gives no next-token distributions, so the
-  hard-coding suites decide quality.
+  Quality: each candidate's score on a fixed text against its own group's reference (evalkit/scoring.py).
 groups:
   strata-iq4xs: {base: qwen4-35b-a3b-iq4xs-strata}
   # lookup drafting is a group, not an axis level: a study checks every level against every group, and llama.cpp

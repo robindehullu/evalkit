@@ -18,9 +18,27 @@ Rounds interleave the candidates (round 2 runs them in reverse order) so drift s
 favour one candidate. Studies race (`race: true`, the default): after each round, candidates that cannot win stop.
 A candidate that matches a simpler one (fewer options changed from the reference) on speed and RAM within noise,
 with the same answers, is a duplicate; one that another candidate beats on speed or RAM without losing on the other
-is dominated. Only the rest, the reference always among them, run the next round. Greedy answers are compared with the group's reference candidate: options that only move
-data (where a table lives, a cache) should give the same text; a candidate that changes answers is flagged, and
-speed alone cannot pick it (run a quality suite first).
+is dominated. Only the rest, the reference always among them, run the next round.
+
+Quality is judged against the group's reference, never on generated answers alone (one different token changes
+every word after it). The verdict per candidate (`judge`):
+  - same: the reference's setup, or (llama.cpp) next-token distributions within `kl_max` of the reference's;
+  - holds: its score on a fixed text (evalkit/scoring.py) is not worse beyond the margin, and the difference plus
+    the margin stays within `loss_max`;
+  - differs: worse beyond the margin; or a free check failed where the reference's did not (an answer is empty,
+    reaches its max_tokens, or repeats itself in a loop); or it changes the KV cache, the context or the position
+    setup and fails the long-context recall task the reference passes (a score on ordinary text misses that damage);
+  - not measured: no score yet ("pending" while it can still be scored), or a margin too wide to say.
+Only `same` and `holds` may win, push another out or be combined; so may `not measured` when every option of the
+candidate only moves data (kind `data`). Scoring comes after the last stage, in ranking order: the best candidate
+first, stopping at the first that holds; a combination that fails gets its single options scored, so the report names
+the one that costs quality. A score is kept per setup and text, so the reference is scored once, also for later
+studies (`--new` scores again).
+
+The pick per group: the best by the study's `objective` (the weighted geometric mean of its speeds against the
+reference's: `{decode: 1.0, prefill: {16384: 0.5}}`; without one, the decode speed), within TIE the one holding the
+least RAM, within `ram_budget_gib` and at least `min_context`. With `anchor: <group>`, every group's pick is compared
+with that group's pick on the score (the same tokenizer only).
 
 A study either lists `axes` (a grid: every combination, as below) or `consider` (a planned study, see
 evalkit/explore_plan.py): options from explore/options/<engine>.yaml that can matter for the model and the
@@ -36,7 +54,8 @@ explore/<name>.yaml
   groups:                       # compared separately; each from a config in configs/
     iq4xs: {base: qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram}
     q4kxl: {base: qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram, change: {settings: {vision: cpu}}}
-  axes:                         # every combination of one option per axis is a candidate
+  axes:                         # every combination of one option per axis is a candidate (a group's own `axes` add
+                                # axes for that group only; an axis `reference` does not name is at its first level)
     table:
       nl-ram: {set: {--lazy-mode: "off"}, remove: [--ple]}
       nl-ssd: {set: {--lazy-mode: "on"}, remove: [--ple]}
@@ -57,6 +76,7 @@ arguments with their value, `add` [...] appends some, and `env` {name: value} se
 engine (a path, as in a config), to compare two builds before `evalkit builds accept` (evalkit/builds.py).
 """
 import ctypes
+import dataclasses
 import http.client
 import itertools
 import json
@@ -73,7 +93,7 @@ from pathlib import Path
 
 import yaml
 
-from . import code_state, configs, db, engines, explore_plan, hw, runner, runqueue, server_args, specs
+from . import code_state, configs, db, engines, explore_plan, hw, runner, runqueue, scoring, server_args, specs
 
 MAX_FAILED = 3  # candidate rounds failing one after another: something is wrong beyond one candidate, stop
 
@@ -102,12 +122,37 @@ def spec_errors(root: Path, studies: dict, cfgs: dict | None) -> list[str]:
         errs += explore_plan.check_catalogue(cat, engine)
     sound = bool(cats) and not errs   # studies are checked against the options only when those are sound
     for study in studies.values():
-        errs += explore_plan.check_study(study, explore_plan.study_options(study, cats, cfgs) if sound else None, cfgs)
+        own = explore_plan.check_study(study, explore_plan.study_options(study, cats, cfgs) if sound else None, cfgs)
+        errs += own or _limit_errors(study, cfgs)
+    return errs
+
+
+def _limit_errors(study: dict, cfgs: dict | None) -> list[str]:
+    """What the study schema cannot check, as it needs PROBE and the base configs: the objective's prefill depths
+    are depths the study measures, and no group's base setup has less context than `min_context`."""
+    where, errs = f"study {study.get('name')}", []
+    depths = {**PROBE, **(study.get("probe") or {})}["depths"]
+    for d in ((study.get("objective") or {}).get("prefill") or {}):
+        if d not in depths:
+            errs.append(f"{where}.objective.prefill: depth {d} is not one the study measures ({', '.join(map(str, depths))})")
+    if study.get("min_context") and cfgs is not None:
+        for g, grp in study["groups"].items():
+            if grp["base"] not in cfgs:
+                continue
+            base = apply_change(cfgs[grp["base"]], grp.get("change"))
+            ctx = engines.of(base).settings(base).get("context")
+            if ctx is not None and ctx < study["min_context"]:
+                errs.append(f"{where}.groups.{g}: base {study['groups'][g]['base']} has {ctx} tokens of context, less"
+                            f" than min_context {study['min_context']}")
     return errs
 
 
 PROBE = {"kl_positions": 256, "kl_top": 20, "kl_max": 0.003, "decode_tokens": 1024, "long_tokens": 4096, "reps": 2, "depths": [4096, 16384, 32768], "cold": True,
-         "reasoning_effort": "low", "seed": 42}
+         "reasoning_effort": "low", "seed": 42, "score_text": scoring.VERSION, "loss_max": 0.05}
+# Probe settings that judge quality without changing what the rounds measure: left out of the study's hash, so a
+# study whose quality settings change continues its run. (score_positions: a cap on the positions scored.)
+JUDGING = ("kl_", "score_", "loss_max")
+FIRST_TOKENS = PREFILL_TOKENS = 64   # max_tokens of the first answer and of the answer at each prefill depth
 # Another build counts as the same setup (evalkit/builds.py) only with predictions within PROBE's kl_max **and** the
 # same most likely token at this share of the positions. Stricter than a study's SAME: there a candidate becomes a
 # config version of its own, here the new build's answers join the old build's under one version.
@@ -156,16 +201,19 @@ def setup_text(cfg: dict) -> str:
 
 
 def candidates(study: dict, cfgs: dict) -> list[dict]:
-    """[{group, name, axes, cfg, is_reference}] in run order: per group, every combination of the axes."""
-    axes = study.get("axes") or {}
-    names = list(axes)
-    combos = [dict(zip(names, vals)) for vals in itertools.product(*(list(axes[a]) for a in names))] or [{}]
+    """[{group, name, axes, cfg, is_reference}] in run order: per group, every combination of its axes (the study's
+    and the group's own). The reference of a group is the combination `reference` names; an axis it does not name is
+    at its first level, and an axis the group lacks is left out. A study without `reference` has none."""
     def excluded(group, c):
         return any(all(str({**c, "group": group}.get(k)) == str(v) for k, v in ex.items())
                    for ex in study.get("exclude") or [])
-    ref = {k: str(v) for k, v in (study.get("reference") or {}).items()}
+    named = {k: str(v) for k, v in (study.get("reference") or {}).items()}
     out = []
     for group in study["groups"]:
+        axes = {**(study.get("axes") or {}), **(study["groups"][group].get("axes") or {})}
+        names = list(axes)
+        combos = [dict(zip(names, vals)) for vals in itertools.product(*(list(axes[a]) for a in names))] or [{}]
+        ref = {a: named.get(a, str(next(iter(axes[a])))) for a in names} if named else {}
         base = group_base(study, cfgs, group)
         for c in (c for c in combos if not excluded(group, c)):
             cfg = base
@@ -174,7 +222,7 @@ def candidates(study: dict, cfgs: dict) -> list[dict]:
             name = "-".join(str(v) for v in c.values()) or "base"
             cfg["name"] = f"explore-{study['name']}-{group}-{name}"
             out.append({"group": group, "name": name, "axes": c, "cfg": cfg,
-                        "is_reference": int(bool(ref) and all(str(c.get(k)) == v for k, v in ref.items()))})
+                        "is_reference": int(bool(named) and all(str(c.get(k)) == v for k, v in ref.items()))})
     return out
 
 
@@ -357,13 +405,8 @@ def kl_compare(ref: dict, cand: dict) -> dict | None:
     for ri, rl, ci, cl in zip(ref["ids"], ref["logprobs"], cand["ids"], cand["logprobs"]):
         if not ri or not ci:
             continue
-        cp = {i: math.exp(l) for i, l in zip(ci, cl)}
-        floor = math.exp(min(cl))
-        p = [math.exp(l) for l in rl]
-        q = [cp.get(i, floor) for i in ri]
-        pr, qr = max(1 - sum(p), 1e-10), max(1 - sum(q), 1e-10)
-        kls.append(max(0.0, sum(a * math.log(a / max(b, 1e-10)) for a, b in zip(p, q) if a > 0)
-                       + pr * math.log(pr / qr)))   # rounded log-probs can give -1e-7 for identical lists
+        top = lambda ids, lps: sorted(zip(ids, lps), key=lambda x: -x[1])   # most likely first, as scoring.kl reads
+        kls.append(scoring.kl(top(ri, rl), top(ci, cl)))
         same += ri[0] == ci[0]
     if not kls:
         return None
@@ -383,6 +426,65 @@ def measure_dist(pr, srv, root, params):
         pr.store({"probe": "dist", "rep": 1, "status": "error", "started_at": t0, "wall_s": round(time.time() - t0, 1),
                   "error": f"{type(e).__name__}: {e}"[:2000]})
         print(f"    dist: failed: {type(e).__name__}: {e}"[:300], flush=True)
+
+
+# ---------- the long-context recall task: for options that change the KV cache, the context or positions ----------
+#
+# A score on ordinary text cannot clear such an option: most of a text can be predicted from nearby words, so damage
+# far back in the context does not show (PLAN-explore-quality.md, section 3). The candidate, and its group's
+# reference, answer the suite's recall task in round 1 of their speed rounds, after the end snapshot (its long prompt
+# must not count in the RAM held), and pass or fail it by the task's own grader.
+
+RECALL_SUITE = "long-context-recall-64k"
+RECALL_CONTEXT = 65536   # the context the task needs: a setup with less does not run it
+
+
+def changes_positions(cfg: dict, ref: dict) -> bool:
+    """Whether a candidate's KV cache type, context or position setup (Engine.position_setup) differs from its
+    reference's."""
+    eng, ref_eng = engines.of(cfg), engines.of(ref)
+    if eng is not ref_eng:
+        return True
+    a, b = eng.settings(cfg), eng.settings(ref)
+    return any(a.get(k) != b.get(k) for k in ("kv", "context")) or eng.position_setup(cfg) != eng.position_setup(ref)
+
+
+def recall_task(root: Path) -> tuple[dict, dict]:
+    """(task spec, suite params) of the recall task: the one task of RECALL_SUITE, with that suite's params."""
+    from . import suites, tasks
+    suite = suites.load_all(root, check=False)[RECALL_SUITE]
+    (task_id,) = suite["tasks"]
+    folder = next(root / t["path"] for t in tasks.index(root, check=False) if t["task_id"] == task_id)
+    return tasks.read_spec(folder, root, check=False), dict(suite.get("params") or {})
+
+
+def measure_recall(pr, srv, spec, root):
+    """Answer the recall task once and store whether it passed (probe `recall`; extra: task, score, passed and the
+    grader's details). A failed request is an error row: no verdict either way."""
+    from . import graders, harness
+    t0 = time.time()
+    ctx = _ctx(spec)
+    if ctx and ctx < RECALL_CONTEXT:
+        print(f"    recall: skipped, context is {ctx}", flush=True)
+        return
+    tspec, params = recall_task(root)
+    row = {"probe": "recall", "rep": 1, "started_at": t0}
+    try:
+        _, rec, failure = harness.run(root, srv, spec, tspec, params, 1)
+        sample = runner.harness_row(rec, failure)
+        if sample["status"] != "ok":
+            raise runner.RequestRefused(f"the recall task ended on an error: {sample['error_detail']}"[:2000])
+        gspec = tspec["grader"]
+        score, passed, details = graders.REGISTRY[gspec["type"]](sample, None, gspec)
+        row.update(status="ok", text=sample["content"], prompt_tokens=sample["prompt_tokens"],
+                   gen_tokens=sample["gen_tokens"],
+                   extra={"task": tspec["id"], "score": score, "passed": bool(passed), "details": details})
+        print(f"    recall: {'passed' if passed else 'FAILED'} ({score:.0%})", flush=True)
+    except PROBE_ERRORS as e:
+        row.update(status="error", error=f"{type(e).__name__}: {e}"[:2000])
+        print(f"    recall: failed: {type(e).__name__}: {e}"[:300], flush=True)
+    row["wall_s"] = round(time.time() - t0, 1)
+    pr.store(row)
 
 
 # ---------- one candidate round ----------
@@ -436,7 +538,8 @@ class Probe:
         self.con.commit()
 
 
-def run_candidate(con, root, spec, cand_id, rnd, params, label):
+def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False):
+    """One round of one candidate. recall: answer the long-context recall task too (round 1 only)."""
     files = model_files(spec)
     pr = None
     if params.get("cold", True):
@@ -469,7 +572,7 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label):
                     raise runner.ServerDown(f"two probes in a row failed, last: {r['error'][:300]}")
                 return r
 
-            ask("first", "Say hello in one short sentence.", 64)
+            ask("first", "Say hello in one short sentence.", FIRST_TOKENS)
             for rep in range(1, params["reps"] + 1):
                 for name, prompt in speed_prompts(root):
                     ask(f"decode:{name}", prompt, params["decode_tokens"], rep)
@@ -488,10 +591,12 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label):
                 chunk = chunk[:int(depth * 3.6)]
                 if not srv.engine.cache_control:   # a first line no prompt had: nothing of it can be in the cache
                     chunk = f"Document {uuid.uuid4().hex}\n\n{chunk}"
-                ask(f"prefill:{depth}", chunk + "\n\nIn one sentence: what kind of document is this?", 64,
+                ask(f"prefill:{depth}", chunk + "\n\nIn one sentence: what kind of document is this?", PREFILL_TOKENS,
                     cache_prompt=False)
             snap = snapshot(srv, spec)
             pr.store({"probe": "end", "rep": 1, "status": "ok", "started_at": time.time(), **snap})
+            if recall and rnd == 1:
+                measure_recall(pr, srv, spec, root)
         return "ok"
     except CANDIDATE_ERRORS as e:
         print(f"  {label} round {rnd}: failed: {type(e).__name__}: {e}", flush=True)
@@ -512,7 +617,7 @@ def study_hash(study, params):
     rounds and racing are left out, so changing them continues the same run: candidates are matched by their
     setup (config hash), so a measured setup is never run again under a new name, and setups no longer in the
     study file are reported as dropped."""
-    return db.sha({"probe": {k: v for k, v in params.items() if not k.startswith("kl_")},
+    return db.sha({"probe": {k: v for k, v in params.items() if not k.startswith(JUDGING)},
                    "groups": {g: {"base": v["base"], "change": v.get("change")} for g, v in study["groups"].items()}})
 
 
@@ -571,12 +676,22 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     if only:
         cands = [c for c in cands if c["group"] in only or f"{c['group']}/{c['name']}" in only]
     n = len(cands) * rounds
-    print(f"study {name}: {len(cands)} candidates in {len({c['group'] for c in cands})} groups x {rounds} rounds "
-          f"= {n} server starts (~{eta_s(n) // 60} min)"
-          + (", then stage 2: combinations of the options that help on their own" if planned else ""), flush=True)
+    per_group = {}
     for c in cands:
-        print(f"  {c['group']}/{c['name']}{' (reference)' if c['is_reference'] else ''}: "
-              + setup_text(c["cfg"]), flush=True)
+        if engines.of(c["cfg"]).scores:
+            per_group[c["group"]] = per_group.get(c["group"], 0) + 1
+    scored = scored_estimate(per_group, bool(study.get("anchor")))
+    print(f"study {name}: {len(cands)} candidates in {len({c['group'] for c in cands})} groups x {rounds} rounds "
+          f"= {n} server starts, then about {scored} scored setups (~{eta_s(n, scored) // 60} min)"
+          + (", with stage 2 between them: combinations of the options that help on their own" if planned else ""),
+          flush=True)
+    refs = {c["group"]: c["cfg"] for c in cands if c["is_reference"]}
+    for c in cands:
+        ref = refs.get(c["group"])
+        c["recall"] = bool(ref) and not c["is_reference"] and changes_positions(c["cfg"], ref)
+        print(f"  {c['group']}/{c['name']}{' (reference)' if c['is_reference'] else ''}"
+              f"{' (+ recall task)' if c['recall'] else ''}: " + setup_text(c["cfg"]), flush=True)
+    _recall_references(cands)
     if dry_run:
         return None
     if prev:
@@ -588,7 +703,8 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         if code["dirty"]:
             print(f"warning: evalkit's code has uncommitted changes; this study records commit {code['commit']}"
                   f" + changes {code['diff_sha'][:12]}", flush=True)
-        spec = {**study, "probe": params, **({"facts": facts, "plan": plan_notes} if planned else {})}
+        spec = {**study, "probe": params, **({"facts": facts, "plan": plan_notes} if planned else {}),
+                **({"score_fresh": True} if new else {})}   # --new: scores made before this run do not count
         run_id = con.execute(
             "INSERT INTO explore_run(study, study_hash, spec, environment_id, evalkit_commit, evalkit_dirty,"
             " evalkit_diff_sha, argv, notes, started_at, status, rounds, queue_item_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -610,8 +726,13 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
             spec = json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0])
             con.execute("UPDATE explore_run SET spec=? WHERE id=?", (db.jdump({**spec, "stage2": n2}), run_id))
             con.commit()
+            for c in c2:
+                c["recall"] = c["group"] in refs and changes_positions(c["cfg"], refs[c["group"]])
             if c2:
                 status = _run_stage(con, root, run_id, study, c2, 2, rounds, params, drop=not only, lease=lease)
+            cands = cands + c2
+        if status == "done":
+            status = _score_stage(con, root, run_id, study, cands, params, lease=lease)
     finally:
         con.execute("UPDATE explore_run SET status=?, finished_at=? WHERE id=?", (status, time.time(), run_id))
         con.commit()
@@ -630,12 +751,36 @@ def group_base(study, cfgs, group) -> dict:
 
 
 STAGE2_ESTIMATE = 2   # combinations a planned study's stage 2 is assumed to try per group (at most 8 are ever tried)
+SCORE_ESTIMATE = 2    # setups scored per group whose engine scores: the reference and the best candidate, typically
+SCORE_S = 90          # s per scored setup: a start and the text (llama.cpp ~1.5-2 min, Strata and QEngine ~1 min)
+
+
+def scored_estimate(candidates_per_group: dict, anchor=False) -> int:
+    """Setups scored after the speed rounds: per group whose engine scores, SCORE_ESTIMATE (or as many candidates as
+    it has); a group of the reference alone scores nothing, unless an anchor compares its pick."""
+    return sum(min(SCORE_ESTIMATE, n) if n > 1 else int(anchor) for n in candidates_per_group.values())
+
+
+def estimate(study, cfgs, root: Path | None = None) -> dict:
+    """{starts, scored, eta_s}: the server starts of the speed rounds (estimate_starts) and the setups scored after
+    them (scored_estimate; a planned study's groups count as having several candidates)."""
+    starts = estimate_starts(study, cfgs, root)
+    scores = lambda g: engines.of(cfgs[study["groups"][g]["base"]]).scores
+    if explore_plan.is_planned(study):
+        per_group = {g: SCORE_ESTIMATE for g in study["groups"] if scores(g)}
+    else:
+        per_group = {}
+        for c in candidates(study, cfgs):
+            if scores(c["group"]):
+                per_group[c["group"]] = per_group.get(c["group"], 0) + 1
+    scored = scored_estimate(per_group, bool(study.get("anchor")))
+    return {"starts": starts, "scored": scored, "eta_s": eta_s(starts, scored)}
 
 
 def estimate_starts(study, cfgs, root: Path | None = None) -> int:
-    """Server starts before racing: a grid study's candidates x rounds; for a planned study an upper bound, as the
-    plan needs the survey: per group the reference and every level of every option the study considers (read from
-    the option catalogue under `root`), plus a few stage-2 combinations."""
+    """Server starts of the speed rounds before racing: a grid study's candidates x rounds; for a planned study an
+    upper bound, as the plan needs the survey: per group the reference and every level of every option the study
+    considers (read from the option catalogue under `root`), plus a few stage-2 combinations."""
     rounds = study.get("rounds", 2)
     if explore_plan.is_planned(study):
         if root is None:
@@ -706,17 +851,11 @@ def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True
         out = con.execute("SELECT out_after_round FROM explore_candidate WHERE id=?", (cid,)).fetchone()[0]
         if out is not None and out < rnd:
             continue
-        if lease is not None:
-            lease.check()
-        if queued and runqueue.on_hold(db.db_path(con)):
-            print("queue on hold: stopping between candidates", flush=True)
-            con.execute("UPDATE explore_run SET status='interrupted' WHERE id=?", (run_id,))
-            con.commit()
-            sys.exit(runqueue.HELD_RC)
+        _between(con, run_id, lease, queued)
         con.execute("DELETE FROM explore_measure WHERE candidate_id=? AND round=?", (cid, rnd))  # a half round
         con.commit()   # before the server starts: an open write would lock out the lease's renewal for minutes
         print(f"[{tag}{i}/{len(units)}] {c['group']}/{c['name']} round {rnd}", flush=True)
-        res = run_candidate(con, root, spec, cid, rnd, params, f"{c['group']}/{c['name']}")
+        res = run_candidate(con, root, spec, cid, rnd, params, f"{c['group']}/{c['name']}", recall=c.get("recall", False))
         failed_in_a_row = failed_in_a_row + 1 if res != "ok" else 0
         if res == "blocked" or failed_in_a_row >= MAX_FAILED:
             print(f"stopped: {'the server port is taken' if res == 'blocked' else f'{failed_in_a_row} candidate rounds in a row failed'}"
@@ -724,6 +863,129 @@ def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True
             return "failed"
     if race:
         eliminate(con, run_id, rounds)   # the last round decides too: the next stage builds on what is left
+    return "done"
+
+
+def _recall_references(cands):
+    """A group's reference answers the recall task too when one of its candidates does: the verdict compares them."""
+    groups = {c["group"] for c in cands if c.get("recall")}
+    for c in cands:
+        if c["is_reference"] and c["group"] in groups:
+            c["recall"] = True
+
+
+def _between(con, run_id, lease, queued):
+    """Between two server starts: stop when another process took the GPU lease (runqueue.LeaseLost) or, for a queue
+    item, when the queue is on hold."""
+    if lease is not None:
+        lease.check()
+    if queued and runqueue.on_hold(db.db_path(con)):
+        print("queue on hold: stopping between candidates", flush=True)
+        con.execute("UPDATE explore_run SET status='interrupted' WHERE id=?", (run_id,))
+        con.commit()
+        sys.exit(runqueue.HELD_RC)
+
+
+def score_text(params, root: Path) -> "scoring.Text":
+    """The text a study scores on: probe `score_text` (a version), at most `score_positions` positions, spread evenly
+    over its segments. A cap keeps the text's hash: its positions are the start of the full text's."""
+    text = scoring.load(params.get("score_text") or scoring.VERSION, root)
+    cap = params.get("score_positions")
+    if not cap:
+        return text
+    k = max(1, cap // len(text.segments))
+    return dataclasses.replace(text, segments=tuple(dataclasses.replace(s, few=min(s.few, k), many=min(s.many, k))
+                                                    for s in text.segments))
+
+
+def score_one(con, root: Path, cand_id: int, spec: dict, cfg: dict, text, params) -> bool:
+    """Score one setup and store it as a `score` row of its candidate (round 0; extra: scoring.Score.extra()). An
+    engine that scores on its own server gets one, started for this alone; the others start their own program. A
+    failure is an error row: the candidate stays not measured."""
+    from .engines import ScoreError
+    eng = engines.of(cfg)
+    t0 = time.time()
+    row = {"probe": "score", "rep": 1, "started_at": t0}
+    logdir = root / "data" / "logs"
+    con.commit()   # before anything starts: an open write would lock out the lease's renewal
+    try:
+        runner.stop_kept(root / "data")   # a kept server holds VRAM the scoring program needs
+        if eng.scores_on_server:
+            with runner.Server(spec, logdir, con=con) as srv:
+                sc = scoring.score(cfg, logdir, base=srv.base, text=text)
+        else:
+            sc = scoring.score(cfg, logdir, text=text)
+        row.update(status="ok", prompt_tokens=sc.positions, extra=sc.extra())
+        print(f"    score: {sc.positions} positions in {time.time() - t0:.0f}s, mean {sc.mean():.4f}", flush=True)
+    except (ScoreError, *CANDIDATE_ERRORS) as e:
+        row.update(status="error", error=f"{type(e).__name__}: {e}"[:2000])
+        print(f"    score: failed: {type(e).__name__}: {e}"[:300], flush=True)
+    row["wall_s"] = round(time.time() - t0, 1)
+    Probe(con, None, spec, cand_id, 0, params).store(row)
+    return row["status"] == "ok"
+
+
+def _score_stage(con, root, run_id, study, cands, params, lease=None) -> str:
+    """After the last stage, per group: score the candidates in ranking order, the best first, until one holds (or
+    the reference is next: it wins). A combination that does not hold gets its single options scored, so the report
+    names the one that costs quality. The reference is scored before the first candidate. A setup with a stored
+    score on this text is not scored again, also from another run or study, unless the run was started with --new
+    (then only its own scores count). With an `anchor`, every group's pick is scored too, and the anchor group's."""
+    text = score_text(params, root)
+    own = _own_scores(json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0]), run_id)
+    cfg_of = {(c["group"], c["name"]): c["cfg"] for c in cands}
+    specs_of = {r["id"]: json.loads(r["spec"]) for r in con.execute(
+        "SELECT id, spec FROM explore_candidate WHERE explore_run_id=?", (run_id,))}
+    queued, done = runqueue.queue_item_env() is not None, set()
+
+    def ensure(group, r) -> bool:
+        """A score of this setup on this text exists, or is made now."""
+        if r["hash"] in done or any(x["text_hash"] == text.hash for x in _stored_scores(con, r["hash"], text.version, own)):
+            return True
+        cfg = cfg_of.get((group, r["name"]))
+        if cfg is None or not engines.of(cfg).scores:
+            return False   # no longer in the study file, or its engine cannot score
+        _between(con, run_id, lease, queued)
+        print(f"[score] {group}/{r['name']}", flush=True)
+        if score_one(con, root, r["candidate_id"], specs_of[r["candidate_id"]], cfg, text, params):
+            done.add(r["hash"])
+            return True
+        return False
+
+    def group(g):
+        return summary(con, run_id)["groups"][g]
+
+    tried = set()
+    for g in summary(con, run_id)["groups"]:
+        while True:
+            gs = group(g)
+            ref = next((r for r in gs["rows"] if r["is_reference"]), None)
+            budget = study["ram_budget_gib"] * 1024 if study.get("ram_budget_gib") else None
+            nxt = None
+            for r in ranking(gs["rows"], budget, study.get("min_context")):
+                if r is ref or trusted(r):
+                    break   # the pick is settled
+                if r["pending"] and r["candidate_id"] not in tried:
+                    nxt = r
+                    break
+            if nxt is None or ref is None:
+                break
+            tried.add(nxt["candidate_id"])
+            if not ensure(g, ref):
+                break   # nothing is judged without the reference's score
+            ensure(g, nxt)
+            after = next(r for r in group(g)["rows"] if r["candidate_id"] == nxt["candidate_id"])
+            parts = _changed(after, ref)
+            if not trusted(after) and len(parts) > 1:
+                for r in gs["rows"]:
+                    one = _changed(r, ref)
+                    if len(one) == 1 and one.items() <= parts.items() and r["rounds"]:
+                        ensure(g, r)
+    if study.get("anchor"):
+        for g, gs in summary(con, run_id)["groups"].items():
+            p = gs["pick"]
+            if p:
+                ensure(g, next(r for r in gs["rows"] if r["candidate_id"] == p["candidate_id"]))
     return "done"
 
 
@@ -778,8 +1040,9 @@ def _quality(con, root: Path, name: str, run_id=None, lease=None):
     return run_id
 
 
-def eta_s(units: int) -> int:
-    return units * 240   # ~4 min per server start: cold load, ~10k decoded tokens, three prefill depths
+def eta_s(units: int, scored: int = 0) -> int:
+    """~4 min per server start (cold load, ~10k decoded tokens, three prefill depths), ~1.5 min per scored setup."""
+    return units * 240 + scored * SCORE_S
 
 
 # ---------- report ----------
@@ -787,6 +1050,7 @@ def eta_s(units: int) -> int:
 TIE = 0.03          # speeds within 3% count as equal: then the candidate holding less RAM wins
 RAM_TOL = 0.05      # RAM within 5% (and at least RAM_TOL_MIB) counts as equal
 RAM_TOL_MIB = 512
+LOOP_TAIL, LOOP_REPS = 600, 4   # an answer loops when its last LOOP_TAIL characters repeat a block LOOP_REPS+ times
 
 
 def speed(r):
@@ -794,26 +1058,116 @@ def speed(r):
     return _med([r["decode_tps"], r["long_tps"]])
 
 
-SAME, DIFFERS, NOT_MEASURED = "same", "differs", "not measured"   # a candidate's answers against the reference's
+def value(r):
+    """What the pick maximises: the study's objective (summary's `merit`, against the reference), else the speed."""
+    return r["merit"] if "merit" in r else speed(r)
+
+
+def merit(r, ref, objective) -> float | None:
+    """The weighted geometric mean of a candidate's speeds against its reference's: `decode` weighs speed(), and
+    `prefill: {depth: weight}` the prompt processing at that depth. None when one of them was not measured. Without
+    an objective, the speed itself."""
+    if not objective:
+        return speed(r)
+    parts = []
+    if objective.get("decode"):
+        parts.append((objective["decode"], speed(r), ref and speed(ref)))
+    for d, w in (objective.get("prefill") or {}).items():
+        get = lambda x: x and ((x["prefill"].get(int(d)) or {}).get("prompt_tps"))
+        parts.append((w, get(r), get(ref)))
+    if not parts or any(not a or not b for _, a, b in parts):
+        return None
+    return math.exp(sum(w * math.log(a / b) for w, a, b in parts) / sum(w for w, _, _ in parts))
+
+
+SAME, HOLDS, DIFFERS, NOT_MEASURED = "same", "holds", "differs", "not measured"   # quality against the reference
 
 
 def trusted(r) -> bool:
-    """May this candidate win, push another out or be combined? Its quality is the reference's, or nobody measured it
-    and its options only move data (kind `data` in the option catalogue)."""
-    return r["quality"] == SAME or (r["quality"] == NOT_MEASURED and bool(r.get("moves_data")))
+    """May this candidate win, push another out or be combined? Its quality is the reference's (same) or no loss was
+    found (holds), or nobody measured it and its options only move data (kind `data` in the option catalogue)."""
+    return r["quality"] in (SAME, HOLDS) or (r["quality"] == NOT_MEASURED and bool(r.get("moves_data")))
 
 
-def _quality_of(r, ref_stable, kl_max) -> str:
-    """Next-token distributions decide when there are any. Without them: equal greedy answers are the same quality,
-    different ones are not, unless the reference's own answers vary too. Nothing to compare is not measured."""
-    if r["is_reference"]:
-        return SAME
-    if r["kl"]:
-        return DIFFERS if r["kl"]["kl"] > kl_max else SAME
-    same, total = r["same_answers"] or (0, 0)
-    if total and same == total:
-        return SAME
-    return DIFFERS if total and ref_stable else NOT_MEASURED
+def loops(text) -> bool:
+    """The end of an answer repeats one block of up to LOOP_TAIL / LOOP_REPS characters, LOOP_REPS times or more."""
+    t = (text or "")[-LOOP_TAIL:]
+    return len(t) == LOOP_TAIL and any(t[p:] == t[:-p] for p in range(1, LOOP_TAIL // LOOP_REPS + 1))
+
+
+def _limit(probe, params):
+    """max_tokens of a probe's answer."""
+    if probe.startswith("decode:"):
+        return params["decode_tokens"]
+    if probe.startswith("prefill:"):
+        return PREFILL_TOKENS
+    return {"long": params["long_tokens"], "first": FIRST_TOKENS}.get(probe)
+
+
+def answer_checks(ms, params) -> dict:
+    """The free checks of a candidate's answers, per (probe, rep) over its rounds: `empty` (no answer after thinking,
+    although it did not reach its max_tokens), `max_tokens` (reached it), `loop` (repeats itself), and `short` (ended
+    before half of its max_tokens, every round: what makes reaching it in another setup a sign)."""
+    out = {}
+    for m in ms:
+        lim = _limit(m["probe"], params) if m["status"] == "ok" else None
+        if lim is None:
+            continue
+        text, n = m["text"] or "", m["gen_tokens"]
+        x = out.setdefault((m["probe"], m["rep"]), {"empty": False, "max_tokens": False, "loop": False, "short": True})
+        x["max_tokens"] |= n is not None and n >= lim
+        x["empty"] |= not (n is not None and n >= lim) and not text.split("\n</think>\n")[-1].strip()   # Probe.ask
+        x["loop"] |= loops(text)
+        x["short"] &= n is not None and n < lim / 2
+    return out
+
+
+def answer_issues(checks, ref_checks) -> list[str]:
+    """What a candidate's answers do that its reference's never do: an empty answer, one that loops, or one that
+    reaches its max_tokens where the reference's ended before half of it."""
+    out = []
+    for (probe, rep), x in sorted(checks.items()):
+        r = ref_checks.get((probe, rep))
+        if r is None:
+            continue
+        what = f"{probe}" + (f" rep {rep}" if rep > 1 else "")
+        if x["empty"] and not r["empty"]:
+            out.append(f"{what} is empty")
+        if x["loop"] and not r["loop"]:
+            out.append(f"{what} repeats itself in a loop")
+        if x["max_tokens"] and r["short"]:
+            out.append(f"{what} reaches its max_tokens; the reference's ends before half of it")
+    return out
+
+
+def judge(r, ref, kl_max, loss_max) -> tuple[str, str]:
+    """A candidate's quality against its group's reference, and why (see the module docstring)."""
+    if r is ref:
+        return SAME, "the reference"
+    if ref is None:
+        return NOT_MEASURED, "the group has no reference"
+    if r["hash"] and r["hash"] == ref["hash"]:
+        return SAME, "the reference's setup"
+    if r["answer_issues"]:
+        return DIFFERS, "; ".join(r["answer_issues"])
+    if r["recall_needed"] and r["recall"] is False and ref["recall"] is not False:
+        return DIFFERS, "fails the long-context recall task" + (", which the reference passes" if ref["recall"] else "")
+    recall_open = r["recall_needed"] and r["recall"] is None
+    if r["kl"] and r["kl"]["kl"] <= kl_max:
+        if recall_open:
+            return NOT_MEASURED, "predictions as the reference's on short text, but the long-context recall task has not run"
+        return SAME, f"KL {r['kl']['kl']:.5f}, within {kl_max}"
+    c = r["score"]
+    if c is None:
+        return NOT_MEASURED, r["score_note"] or "no score yet"
+    if c["difference"] > c["margin"]:
+        return DIFFERS, f"score {c['difference']:+.3f} ± {c['margin']:.3f}: worse beyond the margin"
+    if c["difference"] + c["margin"] > loss_max:
+        return NOT_MEASURED, (f"score {c['difference']:+.3f} ± {c['margin']:.3f}: a loss up to"
+                              f" {c['difference'] + c['margin']:.3f} cannot be ruled out (loss_max {loss_max})")
+    if recall_open:
+        return NOT_MEASURED, "no loss found on the text, but the long-context recall task has not run"
+    return HOLDS, f"no loss found: score {c['difference']:+.3f} ± {c['margin']:.3f}, within loss_max {loss_max}"
 
 
 def _ram_eq(a, b):
@@ -821,37 +1175,48 @@ def _ram_eq(a, b):
 
 
 def _faster(a, b):     # a clearly faster than b
-    return speed(a) > speed(b) * (1 + TIE)
+    return value(a) > value(b) * (1 + TIE)
 
 
 def _no_slower(a, b):  # a not clearly slower than b
-    return speed(a) >= speed(b) * (1 - TIE)
+    return value(a) >= value(b) * (1 - TIE)
+
+
+def _valued(*rows):
+    return all(value(r) is not None for r in rows)
 
 
 def dominates(a, b) -> bool:
-    """a is at least as good as b on speed and RAM held, and clearly better on one of them."""
+    """a is at least as good as b on speed (the objective) and RAM held, and clearly better on one of them."""
+    if not _valued(a, b):
+        return False
     ra, rb = a["ram_held_mib"] or 0, b["ram_held_mib"] or 0
     return _no_slower(a, b) and (ra <= rb or _ram_eq(ra, rb)) and (_faster(a, b) or (ra < rb and not _ram_eq(ra, rb)))
 
 
 def equivalent(a, b) -> bool:
-    return (_no_slower(a, b) and _no_slower(b, a) and _ram_eq(a["ram_held_mib"] or 0, b["ram_held_mib"] or 0)
-            and trusted(a) and trusted(b))
+    return (_valued(a, b) and _no_slower(a, b) and _no_slower(b, a)
+            and _ram_eq(a["ram_held_mib"] or 0, b["ram_held_mib"] or 0) and trusted(a) and trusted(b))
 
 
 def versus(a, b) -> str:
     """How a compares with b, in words: '3.6% slower, 10.2 GiB less RAM held'."""
-    sa, sb = speed(a), speed(b)
-    sp = ("as fast within noise" if _no_slower(a, b) and _no_slower(b, a) else
-          f"{sa / sb - 1:.1%} faster" if sa > sb else f"{1 - sa / sb:.1%} slower")
+    sa, sb = value(a), value(b)
+    sp = ("speed not compared" if not _valued(a, b) else "as fast within noise" if _no_slower(a, b) and _no_slower(b, a)
+          else f"{sa / sb - 1:.1%} faster" if sa > sb else f"{1 - sa / sb:.1%} slower")
     ra, rb = a["ram_held_mib"] or 0, b["ram_held_mib"] or 0
     ram = ("same RAM within noise" if _ram_eq(ra, rb) else
            f"{(rb - ra) / 1024:.1f} GiB less RAM held" if ra < rb else f"{(ra - rb) / 1024:.1f} GiB more RAM held")
     return f"{sp}, {ram}"
 
 
+def _changed(r, ref) -> dict:
+    """The axes on which a candidate differs from the reference, with its levels."""
+    return {k: v for k, v in r["axes"].items() if not ref or str(ref["axes"].get(k)) != str(v)}
+
+
 def _changed_axes(r, ref):
-    return sum(1 for k, v in r["axes"].items() if ref and str(ref["axes"].get(k)) != str(v))
+    return len(_changed(r, ref))
 
 
 def eliminate(con, run_id: int, after_round: int):
@@ -897,13 +1262,68 @@ def _med(xs):
     return statistics.median(xs) if xs else None
 
 
+# ---------- scores (evalkit/scoring.py) of a setup, kept across runs and studies ----------
+
+def _stored_scores(con, setup_hash: str, version: str, run_id=None) -> list:
+    """The `score` rows of a setup on a version of the text, newest first, without their positions: (id, text_hash,
+    ids_hash, positions). From any run of any study, or only from run_id's (a run started with --new)."""
+    return con.execute(
+        "SELECT m.id, json_extract(m.extra, '$.text_hash') AS text_hash, json_extract(m.extra, '$.ids_hash') AS ids_hash,"
+        " m.prompt_tokens AS positions FROM explore_measure m JOIN explore_candidate c ON c.id = m.candidate_id"
+        " WHERE c.hash = ? AND m.probe = 'score' AND m.status = 'ok' AND json_extract(m.extra, '$.text') = ?"
+        " AND (? IS NULL OR c.explore_run_id = ?) ORDER BY m.id DESC", (setup_hash, version, run_id, run_id)).fetchall()
+
+
+def _own_scores(rspec: dict, run_id: int):
+    """The run whose scores alone count: this one when it was started with --new (`score_fresh`), else any."""
+    return run_id if rspec.get("score_fresh") else None
+
+
+class _Scores:
+    """The scores a summary compares, read once each."""
+
+    def __init__(self, con, version, run_id=None):
+        self.con, self.version, self.run_id, self.rows, self.loaded = con, version, run_id, {}, {}
+
+    def of(self, setup_hash):
+        if setup_hash not in self.rows:
+            self.rows[setup_hash] = _stored_scores(self.con, setup_hash, self.version, self.run_id)
+        return self.rows[setup_hash]
+
+    def _load(self, mid):
+        if mid not in self.loaded:
+            extra = self.con.execute("SELECT extra FROM explore_measure WHERE id = ?", (mid,)).fetchone()[0]
+            self.loaded[mid] = scoring.Score.from_extra(json.loads(extra))
+        return self.loaded[mid]
+
+    def compare(self, ref_hash, cand_hash) -> tuple[dict | None, str | None]:
+        """(the comparison as a dict, None) of the newest scores of two setups on one text and one tokenizer, or (None,
+        why there is none)."""
+        refs, cands = self.of(ref_hash), self.of(cand_hash)
+        if not refs:
+            return None, "the reference has no score"
+        if not cands:
+            return None, "no score yet"
+        for c in cands:
+            r = next((r for r in refs if (r["text_hash"], r["ids_hash"]) == (c["text_hash"], c["ids_hash"])), None)
+            if r is not None:
+                d = dataclasses.asdict(scoring.compare(self._load(r["id"]), self._load(c["id"])))
+                d["margin"] = None if math.isinf(d["margin"]) else d["margin"]
+                return d, None
+        return None, "its score is not comparable with the reference's (another text or tokenizer)"
+
+
 def summary(con, run_id: int, max_round=None) -> dict:
-    """Per group: one row per candidate with medians over rounds (up to max_round), its answers against the
-    reference, whether it is still in the race, and the pick."""
+    """Per group: one row per candidate with medians over rounds (up to max_round), its quality against the
+    reference (`judge`), whether it is still in the race, and the pick; with an `anchor`, each pick against the
+    anchor group's."""
     run = con.execute("SELECT * FROM explore_run WHERE id=?", (run_id,)).fetchone()
     cands = con.execute("SELECT * FROM explore_candidate WHERE explore_run_id=? ORDER BY id", (run_id,)).fetchall()
-    plan = json.loads(run["spec"] or "{}").get("plan") or {}   # of a planned study: what each option may change
+    rspec = json.loads(run["spec"] or "{}")
+    params = {**PROBE, **(rspec.get("probe") or {})}
+    plan = rspec.get("plan") or {}   # of a planned study: what each option may change
     kinds = {g: {n["option"]: n.get("kind") for n in notes} for g, notes in plan.items()}
+    scores = _Scores(con, params["score_text"], _own_scores(rspec, run_id))
     groups = {}
     for c in cands:
         ms = con.execute("SELECT * FROM explore_measure WHERE candidate_id=? AND round<=? ORDER BY round, id",
@@ -919,10 +1339,14 @@ def summary(con, run_id: int, max_round=None) -> dict:
                 depths.setdefault(int(m["probe"].split(":")[1]), []).append(m)
         loads = [m for m in ok if m["probe"] == "load"]
         ends = [m for m in ok if m["probe"] == "end"]
+        recalls = [json.loads(m["extra"])["passed"] for m in ok if m["probe"] == "recall"]
         rounds_done = len({m["round"] for m in ends})
+        spec = json.loads(c["spec"]) if c["spec"] else None
         row = {"candidate_id": c["id"], "name": c["name"], "axes": json.loads(c["axes"] or "{}"),
                "is_reference": c["is_reference"], "rounds": rounds_done, "stage": c["stage"] or 1,
-               "rationale": c["rationale"],
+               "rationale": c["rationale"], "hash": c["hash"],
+               "context": engines.of(spec).settings(spec).get("context") if spec else None,
+               "can_score": bool(spec) and engines.of(spec).scores, "weights": _weights(spec),
                "out_after_round": c["out_after_round"], "out_reason": c["out_reason"],
                "errors": [m["error"] for m in ms if m["status"] == "error"],
                "load_s": _med([m["load_s"] for m in loads]),
@@ -942,20 +1366,25 @@ def summary(con, run_id: int, max_round=None) -> dict:
                "vram_mib": max((m["vram_mib"] or 0 for m in loads), default=None),
                "resident_end_mib": _med([m["resident_mib"] for m in ends]),
                "buffers": (json.loads(loads[0]["extra"] or "{}").get("buffers") if loads else None),
+               "recall": all(recalls) if recalls else None,
                "texts": {(m["probe"], m["rep"], m["round"]): m["text"] for m in ok if m["probe"].startswith(("decode:", "long"))},
-               "dists": [json.loads(m["extra"]) for m in ok if m["probe"] == "dist"]}
+               "checks": answer_checks(ms, params),
+               "dists": [json.loads(m["extra"]) for m in ok if m["probe"] == "dist"],
+               "_spec": spec}
         groups.setdefault(c["grp"], []).append(row)
+    objective, min_context = rspec.get("objective"), rspec.get("min_context")
+    budget = rspec["ram_budget_gib"] * 1024 if rspec.get("ram_budget_gib") else None
     for g, rows in groups.items():
         ref = next((r for r in rows if r["is_reference"]), None)
         # the reference against itself: greedy answers should not change between its rounds; if they do, the
-        # server is not deterministic and "DIFFER" means little
+        # server is not deterministic and differing answers mean little
         ref_stable = None
         if ref:
             first = {}
             ref_stable = True
             for (p, rep, rnd), t in sorted(ref["texts"].items(), key=lambda kv: kv[0][2]):
                 ref_stable &= first.setdefault((p, rep), t) == t
-        for r in rows:
+        for r in rows:   # shown, never judged: one different token changes every word after it
             same = total = 0
             if ref and r is not ref:
                 rt = {}
@@ -966,44 +1395,105 @@ def summary(con, run_id: int, max_round=None) -> dict:
                         total += 1
                         same += t == rt[(p, rep)]
             r["same_answers"] = (same, total) if ref and r is not ref else None
-        # the quality check: next-token distributions against the reference's (see distributions())
-        kl_max = (json.loads(run["spec"] or "{}").get("probe") or {}).get("kl_max", PROBE["kl_max"])
         noise = kl_compare(ref["dists"][0], ref["dists"][-1]) if ref and len(ref["dists"]) > 1 else None
         for r in rows:
             r["kl"] = None if r is ref or not ref or not ref["dists"] or not r["dists"] else \
                 kl_compare(ref["dists"][0], r["dists"][0])
-            r["quality"] = _quality_of(r, ref_stable, kl_max)
+            r["recall_needed"] = bool(ref and r is not ref and r["_spec"] and ref["_spec"]
+                                      and changes_positions(r["_spec"], ref["_spec"]))
+            r["answer_issues"] = answer_issues(r["checks"], ref["checks"]) if ref and r is not ref else []
+            r["score"], r["score_note"] = (None, None) if r is ref or not ref else scores.compare(ref["hash"], r["hash"])
+            r["quality"], r["quality_why"] = judge(r, ref, params["kl_max"], params["loss_max"])
+            r["pending"] = r["quality"] == NOT_MEASURED and r["score"] is None and r["can_score"] and bool(ref) \
+                and ref["can_score"]
             r["moves_data"] = bool(r["axes"]) and all(kinds.get(g, {}).get(o) == "data" for o in r["axes"])
+            r["merit"] = merit(r, ref, objective)
         for r in rows:
-            del r["texts"], r["dists"]
-        rspec = json.loads(run["spec"] or "{}")
-        budget = rspec["ram_budget_gib"] * 1024 if rspec.get("ram_budget_gib") else None
-        groups[g] = {"rows": rows, "pick": pick(rows, budget), "reference_stable": ref_stable, "kl_noise": noise,
-                     "kl_max": kl_max}
-    return {"run": dict(run), "groups": groups}
+            for k in ("texts", "dists", "checks", "_spec"):
+                del r[k]
+        groups[g] = {"rows": rows, "pick": pick(rows, budget, min_context, objective), "reference_stable": ref_stable,
+                     "kl_noise": noise, "kl_max": params["kl_max"], "loss_max": params["loss_max"]}
+    out = {"run": dict(run), "groups": groups}
+    if rspec.get("anchor") in groups:
+        out["anchor"] = anchor(groups, rspec["anchor"], scores, objective)
+    return out
 
 
-def pick(rows, budget_mib=None):
-    """Fastest among complete candidates that give the reference's answers; within TIE, the one holding the least
-    RAM. Also the trade-offs: other candidates nobody beats on both speed and RAM (the Pareto front)."""
-    ok = [r for r in rows if r["rounds"] and speed(r) and trusted(r)
-          and not (r["out_reason"] or "").startswith(("same as", "dropped"))
-          and not (budget_mib and (r["ram_held_mib"] or 0) > budget_mib)]   # duplicates add nothing; dropped
-    #                                                                            setups are no longer in question
+def _eligible(rows, budget_mib=None, min_context=None):
+    """Complete candidates that may be chosen on speed, before their quality is known: duplicates add nothing, and
+    dropped setups are no longer in question; a candidate over the RAM budget or under the minimum context is out."""
+    return [r for r in rows if r["rounds"] and speed(r) and value(r) is not None
+            and not (r["out_reason"] or "").startswith(("same as", "dropped"))
+            and not (budget_mib and (r["ram_held_mib"] or 0) > budget_mib)
+            and not (min_context and r.get("context") and r["context"] < min_context)]
+
+
+def _choose(rows):
+    """The best by value(); within TIE of it, the one holding the least RAM. (winner, the others within TIE)."""
+    best = max(value(r) for r in rows)
+    close = [r for r in rows if value(r) >= best * (1 - TIE)]
+    return min(close, key=lambda r: (r["ram_held_mib"] or 0, -value(r))), close
+
+
+def ranking(rows, budget_mib=None, min_context=None) -> list:
+    """The eligible candidates in the order the pick would prefer them if all had the reference's quality."""
+    left, out = _eligible(rows, budget_mib, min_context), []
+    while left:
+        win, _ = _choose(left)
+        out.append(win)
+        left = [r for r in left if r is not win]
+    return out
+
+
+def pick(rows, budget_mib=None, min_context=None, objective=None):
+    """The best by the objective (the speed without one) among complete candidates whose quality may win (trusted);
+    within TIE, the one holding the least RAM. Also the trade-offs: other candidates nobody beats on both speed and
+    RAM (the Pareto front)."""
+    ok = [r for r in _eligible(rows, budget_mib, min_context) if trusted(r)]
     if not ok:
         return None
-    best = max(speed(r) for r in ok)
-    close = [r for r in ok if speed(r) >= best * (1 - TIE)]
-    win = min(close, key=lambda r: (r["ram_held_mib"] or 0, -speed(r)))
-    why = f"{speed(win):.1f} tok/s, holds {(win['ram_held_mib'] or 0) / 1024:.1f} GiB RAM"
+    win, close = _choose(ok)
+    best = max(value(r) for r in ok)
+    why = (f"{value(win):.2f}x the reference on the objective, " if objective else "") + \
+        f"{speed(win):.1f} tok/s, holds {(win['ram_held_mib'] or 0) / 1024:.1f} GiB RAM"
     if len(close) > 1:
-        why += f"; {len(close) - 1} other(s) within {TIE:.0%} of the fastest ({best:.1f}), this one holds the least RAM"
+        why += (f"; {len(close) - 1} other(s) within {TIE:.0%} of the "
+                + (f"best ({best:.2f}x)" if objective else f"fastest ({best:.1f})") + ", this one holds the least RAM")
     front = [r for r in ok if r is not win and not any(dominates(o, r) for o in ok if o is not r)
              and not equivalent(r, win)]
     alts = [f"{r['name']}: {versus(r, win)}" for r in front]
     if budget_mib:
         why += f"; within the RAM budget of {budget_mib / 1024:.0f} GiB"
-    return {"name": win["name"], "why": why, "alternatives": alts}
+    if min_context:
+        why += f"; at least {min_context} tokens of context"
+    return {"name": win["name"], "candidate_id": win.get("candidate_id"), "why": why, "alternatives": alts}
+
+
+def _weights(spec) -> list:
+    """The hashes of a resolved setup's model files: what says whether two setups run the same weights."""
+    return sorted(f["sha256"] for f in (spec or {}).get("files") or [] if str(f.get("role", "")).startswith("model"))
+
+
+def anchor(groups: dict, name: str, scores: "_Scores", objective=None) -> dict:
+    """Every group's pick against the anchor group's pick: the score difference (on the same tokenizer only), the
+    speed and the RAM, and whether the weights differ too (then the comparison is of engine and weights together)."""
+    a = groups[name]["pick"]
+    out = {"group": name, "pick": a and a["name"], "groups": {}}
+    if not a:
+        return out
+    arow = next(r for r in groups[name]["rows"] if r["candidate_id"] == a["candidate_id"])
+    for g, gs in groups.items():
+        p = gs["pick"]
+        if g == name or not p:
+            out["groups"][g] = {"pick": p and p["name"], "note": "the anchor" if g == name else "no pick yet"}
+            continue
+        r = next(x for x in gs["rows"] if x["candidate_id"] == p["candidate_id"])
+        comp, note = scores.compare(arow["hash"], r["hash"])
+        ratio = merit(r, arow, objective) if objective else (speed(r) / speed(arow) if speed(arow) else None)
+        ra, rb = r["ram_held_mib"] or 0, arow["ram_held_mib"] or 0
+        out["groups"][g] = {"pick": p["name"], "score": comp, "note": note, "speed_ratio": ratio,
+                            "ram_held_mib": ra - rb, "same_weights": bool(r["weights"]) and r["weights"] == arow["weights"]}
+    return out
 
 
 def _depth_label(rows, d):
@@ -1011,6 +1501,19 @@ def _depth_label(rows, d):
     the nominal depth is only approximate: 3.6 characters a token undercounts the contract text, ~1.5x)."""
     n = _med([(x["prefill"].get(d) or {}).get("prompt_tokens") for x in rows])
     return f"pp@{round((n or d) / 1024)}k"
+
+
+def _quality_cell(x) -> str:
+    """A candidate's quality in a few characters: the state and its main number."""
+    if x["is_reference"]:
+        return "reference"
+    c, q = x["score"], x["quality"]
+    num = f" {c['difference']:+.3f}±{c['margin']:.3f}" if c and c["margin"] is not None else ""
+    if q == SAME:
+        return "same" + (f" (KL {x['kl']['kl']:.4f})" if x["kl"] else "")
+    if q == NOT_MEASURED:
+        return ("pending" if x["pending"] else "not measured") + num
+    return {HOLDS: "holds", DIFFERS: "DIFFERS"}[q] + num
 
 
 def report(con, name: str, run_id=None, as_json=False):
@@ -1027,6 +1530,7 @@ def report(con, name: str, run_id=None, as_json=False):
     print(f"study {name}, exploration run {r['id']} ({r['status']}, started {time.strftime('%F %H:%M', time.localtime(r['started_at']))})")
     f = lambda x, nd=1: "-" if x is None else (f"{x:.{nd}f}" if isinstance(x, float) else str(x))
     rspec = json.loads(r["spec"] or "{}")
+    objective = rspec.get("objective")
     for g, gs in s["groups"].items():
         rows = gs["rows"]
         depths = sorted({d for x in rows for d in x["prefill"]})
@@ -1039,24 +1543,20 @@ def report(con, name: str, run_id=None, as_json=False):
                 helped = ", ".join(f"{o} ({', '.join(l)})" for o, l in st2["helped"].items()) or "none"
                 print(f"plan: stage 2 combined what helped on its own: {helped}; {st2['combinations']} combination(s)")
         hdr = ["candidate", "rounds", "load s", "decode tok/s", "per round", "long tok/s", "first tok/s",
-               *[_depth_label(rows, d) for d in depths], "RAM held MiB", "own MiB", "files in RAM MiB", "VRAM MiB",
-               "KL", "top-1 same", "greedy answers", "race"]
+               *[_depth_label(rows, d) for d in depths], *(["objective"] if objective else []), "RAM held MiB",
+               "own MiB", "files in RAM MiB", "VRAM MiB", "KL", "top-1 same", "greedy same", "quality", "race"]
         out = [hdr]
         for x in rows:
-            k = x["kl"]
-            sa = x["same_answers"]
-            verdict = "" if x["is_reference"] else {DIFFERS: "DIFFER ", NOT_MEASURED: "not measured "}.get(
-                x["quality"], "same " if not k or not sa or sa[0] == sa[1] else "close ")
-            ans = "reference" if x["is_reference"] else ("-" if not x["same_answers"] else
-                  f"{verdict if not k else ''}{x['same_answers'][0]}/{x['same_answers'][1]} same")
-            kl_col = "reference" if x["is_reference"] else (f"{verdict}{k['kl']:.5f}" if k else
-                                                                "not measured" if x["quality"] == NOT_MEASURED else "-")
-            top1 = f"{k['top1_same']:.1%}" if k else "-"
+            k, sa = x["kl"], x["same_answers"]
             out.append([x["name"], str(x["rounds"]), f(x["load_s"], 0), f(x["decode_tps"]),
                         "/".join(map(str, x["decode_rounds"])) or "-", f(x["long_tps"]), f(x["first_tps"]),
                         *[f((x["prefill"].get(d) or {}).get("prompt_tps"), 0) for d in depths],
+                        *([f(x["merit"], 3)] if objective else []),
                         f(x["ram_held_mib"]), f(x["rss_anon_mib"]), f(x["resident_end_mib"], 0), f(x["vram_mib"]),
-                        kl_col, top1, ans,
+                        "reference" if x["is_reference"] else (f"{k['kl']:.5f}" if k else "-"),
+                        f"{k['top1_same']:.1%}" if k else "-",
+                        "reference" if x["is_reference"] else (f"{sa[0]}/{sa[1]}" if sa else "-"),
+                        _quality_cell(x),
                         "dropped" if (x["out_reason"] or "").startswith("dropped") else
                         f"out after r{x['out_after_round']}" if x["out_after_round"] else "in"])
         w = [max(len(r[i]) for r in out) for i in range(len(hdr))]
@@ -1069,24 +1569,52 @@ def report(con, name: str, run_id=None, as_json=False):
                 print(f"  {x['name']}: error: {e[:200]}")
             if x["out_reason"]:
                 print(f"  {x['name']}: out after round {x['out_after_round']}: {x['out_reason']}")
+        for x in rows:
+            if x["is_reference"] or x["quality"] == NOT_MEASURED and not x["score"] and not x["recall_needed"]:
+                continue
+            c = x["score"]
+            line = f"  {x['name']}: {x['quality']}: {x['quality_why']}"
+            if c:
+                line += (f" [{c['n']} positions; changed predictions where the reference was sure: {c['changed']} of"
+                         f" {c['sure']}; KL {c['kl']:.4f}]")
+            if x["recall_needed"]:
+                line += {True: " [recall task passed]", False: " [recall task FAILED]", None: " [recall task not run]"}[x["recall"]]
+            print(line)
         p = gs["pick"]
-        print(f"pick: {p['name']} ({p['why']})" if p else "pick: none yet (no complete candidate with the reference's answers)")
+        print(f"pick: {p['name']} ({p['why']})" if p else "pick: none yet (no complete candidate whose quality may win)")
         for a in (p or {}).get("alternatives", []):
             print(f"  trade-off: {a}")
         if gs["reference_stable"] is False:
-            print("  note: the reference's own greedy answers changed between rounds, so answer differences are not"
-                  " a reliable sign of a numerical change here")
+            print("  note: the reference's own greedy answers changed between rounds: its server is not deterministic")
         n = gs.get("kl_noise")
         if any(x["kl"] for x in rows):
-            print(f"  quality: KL = mean KL divergence of the next-token distribution from the reference's on a fixed"
-                  f" text; DIFFER above {gs['kl_max']}" + (f"; the reference against itself (noise floor): "
-                  f"{n['kl']:.5f}, top-1 same {n['top1_same']:.1%}" if n else ""))
-        unknown = [x["name"] for x in rows if x["quality"] == NOT_MEASURED and x["rounds"]]
+            print(f"  KL: mean KL divergence of the next-token distribution from the reference's on short text; within"
+                  f" {gs['kl_max']} is the same quality, above it the score decides"
+                  + (f"; the reference against itself (noise floor): {n['kl']:.5f}, top-1 same {n['top1_same']:.1%}"
+                     if n else ""))
+        pending = [x["name"] for x in rows if x["pending"] and x["rounds"]]
+        if pending:
+            print(f"  quality pending: {', '.join(pending)}: scored after the last stage, the best first, until one"
+                  " holds; only the candidates ranked above the reference are scored")
+        unknown = [x["name"] for x in rows if x["quality"] == NOT_MEASURED and not x["pending"] and x["rounds"]]
         if unknown:
-            print(f"  quality not measured: {', '.join(unknown)}. Nothing showed whether their answers stay the"
-                  " reference's, so they cannot win unless their option only moves data: run a quality suite"
-                  " (quality-all) on one before choosing it")
-        if any(x["quality"] == DIFFERS for x in rows):
-            print("  candidates marked DIFFER change the model's predictions (or, without a KL measurement, its greedy"
-                  " answers): check their quality with a suite before choosing them on speed")
+            print(f"  quality not measured: {', '.join(unknown)}: they cannot win unless their options only move data")
+        if any(x["score"] for x in rows):
+            print(f"  score: mean -log p of the fixed text's next tokens against the reference's, ± its 95% margin;"
+                  f" positive is worse. holds: no loss beyond the margin, and at most {gs['loss_max']} with it")
+    a = s.get("anchor")
+    if a:
+        print(f"\n== picks against the anchor, {a['group']}'s pick {a['pick'] or '(none yet)'}")
+        for g, x in a["groups"].items():
+            if g == a["group"]:
+                continue
+            if not x.get("score") and x.get("note") == "no pick yet":
+                print(f"  {g}: no pick yet")
+                continue
+            c = x["score"]
+            sc = (f"score {c['difference']:+.3f} ± {c['margin']:.3f} on {c['n']} positions" if c and c["margin"] is not None
+                  else f"score: {x['note']}")
+            sp = f"{x['speed_ratio']:.2f}x the anchor's {'objective' if objective else 'speed'}" if x["speed_ratio"] else "speed not compared"
+            print(f"  {g} ({x['pick']}): {sc}; {sp}; {x['ram_held_mib'] / 1024:+.1f} GiB RAM held"
+                  + ("" if x["same_weights"] else "; other weights too: this compares engine and weights together"))
     return s

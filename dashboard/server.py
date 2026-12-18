@@ -15,6 +15,7 @@ import argparse
 import contextlib
 import hmac
 import json
+import math
 import os
 import secrets
 import sqlite3
@@ -40,6 +41,7 @@ import queue_api  # noqa: E402  (run management)
 from errors import BadRequest, HttpError, NotFound, is_busy  # noqa: E402
 from evalkit import combined  # noqa: E402  (the combined board, the list of suites)
 from evalkit import estimate as est  # noqa: E402  (time estimates)
+from evalkit import explore  # noqa: E402  (studies: summary)
 from evalkit import graders  # noqa: E402  (what waits for the judge)
 from evalkit import site_config  # noqa: E402  (this machine's values: the default port)
 from evalkit import views  # noqa: E402
@@ -223,6 +225,30 @@ def explorations():
     return res
 
 
+def studies():
+    """Every study run (the study_run view), newest first: what the Studies tab lets one pick."""
+    return rows("SELECT id, study, status, rounds, started_at, finished_at, live FROM study_run ORDER BY id DESC LIMIT 200")
+
+
+def study(run_id):
+    """What explore.summary says about one study run, as the Studies tab shows it."""
+    c = request_con()
+    if not c.execute("SELECT 1 FROM study_run WHERE id = ?", (run_id,)).fetchone():
+        raise NotFound(f"no study run {run_id}")
+    return finite(explore.summary(c, run_id))
+
+
+def finite(x):
+    """x with every infinite or NaN number null: JSON has no such numbers, and a browser refuses the body."""
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    if isinstance(x, dict):
+        return {k: finite(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [finite(v) for v in x]
+    return x
+
+
 def run_eta(r):
     """Time left for a running run, per question (evalkit/estimate.py): this suite, and the whole collection."""
     with reading() as c:
@@ -287,6 +313,15 @@ def number(q, name, lo, hi):
     return x
 
 
+def integer(q, name):
+    """Query parameter `name` as a whole number."""
+    raw = q.get(name, [None])[0]
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        raise BadRequest(f"{name} must be a whole number") from None
+
+
 def text(q, name):
     v = q.get(name, [""])[0]
     if not v:
@@ -296,7 +331,8 @@ def text(q, name):
 
 ROUTES = {"/api/history": lambda q: history(number(q, "minutes", 0, 7 * 24 * 60)),
           "/api/combined": combined_board, "/api/live": lambda q: live(), "/api/usage": lambda q: usage(),
-          "/api/runs": lambda q: runs(), "/api/suites": lambda q: suites_list(), "/api/labels": lambda q: labels(),
+          "/api/runs": lambda q: runs(), "/api/studies": lambda q: studies(),
+          "/api/study": lambda q: study(integer(q, "run")), "/api/suites": lambda q: suites_list(), "/api/labels": lambda q: labels(),
           "/api/queue": lambda q: queue_api.queue(request_con(), queue_api.fingerprint(ROOT, DB), ROOT),
           "/api/queue/preview": lambda q: queue_api.preview(request_con(), q.get("suite", [""])[0],
                                                              q.get("config", [""])[0], ROOT),

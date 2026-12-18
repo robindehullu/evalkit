@@ -59,7 +59,7 @@ def test_the_hold_stops_a_queued_study_between_candidates(queue_root, monkeypatc
     monkeypatch.setattr(explore, "_register", lambda *a: ids)
     ran = []
 
-    def candidate(con, root, spec, cid, rnd, params, label):
+    def candidate(con, root, spec, cid, rnd, params, label, recall=False):
         ran.append(label)
         rq.hold()                                    # put on hold while the first candidate runs
         return "ok"
@@ -144,7 +144,7 @@ def test_a_study_that_lost_the_gpu_stops_at_its_next_candidate(queue_root, monke
     monkeypatch.setattr(explore, "_register", lambda *a: ids)
     ran = []
 
-    def candidate(con, root, spec, cid, rnd, params, label):
+    def candidate(con, root, spec, cid, rnd, params, label, recall=False):
         ran.append(label)
         c = queue_db(rq)                        # this process was stopped past its lease; another took the GPU
         c.execute("UPDATE lease SET expires_at = 0 WHERE resource = 'gpu'")
