@@ -1,0 +1,11 @@
+description: >-
+  Qwen3.8-Flash-Next GSQ-RCO Q2_0: which engine runs these weights best at 65,536 context, llama.cpp or Strata? Tunes
+  Strata, which no study has run on this model, then compares its pick with the llama.cpp config as it stands (anchor;
+  its 6 GiB expert cache comes from study qwen3.8-flash-next-expert-cache-8g).
+groups:
+  llama: {base: qwen3.8-flash-next-gsq-rco-q2-llama-server}
+  strata: {base: qwen3.8-flash-next-gsq-rco-q2-strata}
+# all Strata options; the llama.cpp config has no drafter, so none of them adds a llama.cpp candidate
+consider: [kv_q4, kv_k8v4, resident_budget, drafter_spec]
+anchor: llama
+objective: {decode: 1.0, prefill: {16384: 0.5}}
