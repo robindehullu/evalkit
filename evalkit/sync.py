@@ -3,8 +3,8 @@
 What it does, in order:
 - checks every task, suite, config and study file against its schema (evalkit/specs.py): a broken file stops it;
 - registers new task versions and retires deleted tasks (tasks.sync);
-- fills the dimension tables: models, tasks, labels, suites and their versions, what each config can take and which
-  of its versions is current (catalog.sync_all);
+- fills the dimension tables: models, tasks, suites and their versions, a config row per yaml with what it can take
+  and which of its versions is current (catalog.sync_all);
 - stores the views in the file (views.create_views), for readers outside evalkit.
 
 It is cached by file hash: `fingerprint` hashes everything a sync reads (below), and the database keeps the

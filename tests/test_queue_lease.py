@@ -142,8 +142,8 @@ def a_run(rq, status="running"):
     con.execute("INSERT OR IGNORE INTO config(id, name, created_at) VALUES (1, 'a', 0)")
     con.execute("INSERT OR IGNORE INTO config_version(id, config_id, version, hash, spec, created_at)"
                 " VALUES (1, 1, 1, 'h', '{}', 0)")
-    rid = con.execute("INSERT INTO run(suite, suite_spec, config_version_id, environment_id, params_hash, started_at,"
-                      " status) VALUES ('s1', '{}', 1, 1, 'p', ?, ?)", (time.time() - 100, status)).lastrowid
+    rid = con.execute("INSERT INTO run(suite, config_version_id, environment_id, params_hash, started_at,"
+                      " status) VALUES ('s1', 1, 1, 'p', ?, ?)", (time.time() - 100, status)).lastrowid
     sid = con.execute("INSERT INTO explore_run(study, study_hash, spec, started_at, status) VALUES"
                       " ('grid', 'h', '{}', 0, ?)", (status,)).lastrowid
     con.close()

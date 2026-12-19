@@ -83,11 +83,16 @@ def test_a_dry_run_works_while_a_sync_is_due_and_changes_nothing(frozen, monkeyp
 
 
 def test_a_read_only_command_on_a_database_behind_the_code_says_to_migrate(tmp_path, monkeypatch):
-    root, path = build(tmp_path)   # schema 4, as the live database was
+    root, path = build(tmp_path)
+    raw = __import__("sqlite3").connect(path)
+    raw.execute("PRAGMA journal_mode=DELETE")
+    raw.execute("UPDATE meta SET value = '11' WHERE key = 'schema_version'")
+    raw.commit()
+    raw.close()
     monkeypatch.setenv("EVALKIT_ROOT", str(root))
     before = digest(path)
-    with pytest.raises(SystemExit, match="schema 4.*evalkit migrate"):
+    with pytest.raises(SystemExit, match="schema 11.*evalkit migrate"):
         cli.main(["report", "-s", "core"])
-    with pytest.raises(SystemExit, match="schema 4.*evalkit migrate"):
+    with pytest.raises(SystemExit, match="schema 11.*evalkit migrate"):
         cli.main(["run", "-s", "core", "-c", "alpha", "--dry-run"])
     assert digest(path) == before

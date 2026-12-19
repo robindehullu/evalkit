@@ -41,7 +41,7 @@ Three steps, each explicit:
   command refuses a database whose schema is behind the code (and says to run `evalkit migrate`); a new database is
   made by `evalkit migrate` too. `migrate` refuses a database newer than the code (update evalkit instead).
 - **`evalkit sync`** reads the repo (tasks, suites, configs, `models.yaml`, harnesses, the model files' and server
-  binaries' dates) into the database: new task and suite versions, config info, answer-format states. It checks
+  binaries' dates) into the database: new task and suite versions, a config row per yaml, config info. It checks
   every file against its schema first (`evalkit/specs.py`) and writes nothing when one is broken. It remembers a
   fingerprint of what it read and does nothing when nothing changed; `--force` syncs anyway. `evalkit run` refuses
   to start while a sync is due; `evalkit run --sync` syncs first, and the run queue always runs items that way, so
@@ -450,7 +450,7 @@ collection costs nothing to report on and only runs what is missing. `evalkit li
 Some setups have no vision or too little context. Those questions are **n/a** for them: left out of their score,
 pass rate and answer count in the dashboard and `evalkit report`, and still counted for every model that can take them
 (`evalkit/support.py`). `evalkit run` does not ask them: it lists them in its log as "not asked" and keeps them in the
-run's `suite_spec.skipped`. Worked out from the repo, nothing to set per task:
+questions the config cannot take (`config_task_na`). Worked out from the repo, nothing to set per task:
 
 - vision: the task has an `image:`; the model needs `modalities: [text, image]` in `models.yaml`, and a `llama-server`
   config `model.vision` (and not `settings: {vision: off}`). For an `external` server without a projector while the

@@ -331,7 +331,7 @@ definitions; the reasons:
   computes it from the `benchmark_*` views. The page sends the selection and draws the answer, so a rule never has a
   second copy in a script that could drift from the report. A model variant's name is the config's label, which
   `configs.display_name` decides wherever a config row is made (its first run, `db.upsert_config_version`) and sync
-  keeps current; the views take it as stored, from `config_variant`, so SQL has no copy of that rule.
+  keeps current; the views take it as stored, from `config.label`, so SQL has no copy of that rule.
 - Results are append-only, so an answer's state is a column, never an edit of the answer: a rerun that replaces an
   answer points the old row at the new one (`superseded_by`), an answer made under a bug is set aside with a code
   (`invalid_code`), and a failed request keeps `status = error` with its `error_kind`, which the runner sets where
@@ -375,9 +375,7 @@ definitions; the reasons:
   a worker after its own write when it finds none, so an item can't be left waiting between the two. It is not a
   systemd service: after a reboot waiting items need `evalkit queue start`, which keeps a reboot from starting a
   model on its own.
-- A reader that does not sync reads what each config can take from the yamls as they are now
-  (`views.with_yaml_support`), so a yaml edited since the last sync, or a database just migrated, shows the right
-  n/a and the right work left.
+- A reader that does not sync uses what each config can take as of the last sync, and says when a sync is due.
 - An answer to an older version of a question does not count: the question changed, so the answer may be wrong
   for it. An answer from an older setup of the config, or made before its answer format was enforced, keeps
   counting until a rerun replaces it: the model and the question are the same, and dropping it would leave holes

@@ -10,9 +10,9 @@ One SQLite file, `data/evalkit.sqlite`. Two layers:
    connection also gets the code's views as temporary views, so a reader always sees the views of the code it runs.
 
 The schema has a number, `meta.schema_version`. `evalkit migrate` applies the numbered steps in
-`evalkit/migrations.py`; `db.SCHEMA` is the tables as of schema 5 and does not change, later changes are steps.
-Other `meta` keys: `sync_inputs` (the fingerprint of the repo files the last sync read, per part), and
-`hash_rules_v2`..`v4`, `config_versions` (when the schema 4 rehash and split ran).
+`evalkit/migrations.py`. A new database gets `db.SCHEMA` from the baseline (schema 11) and then the cleanup
+(schema 12). A database older than schema 11 is migrated with an older checkout first (`spike/migrations-1-11`).
+Other `meta` keys: `sync_inputs` (the fingerprint of the repo files the last sync read, per part).
 
 ## Star schema (query these)
 
@@ -22,14 +22,13 @@ erDiagram
     fact_answer }o--|| dim_config_version : config_version_id
     dim_config_version }o--|| dim_config : config_id
     fact_answer }o--|| dim_task_version : task_version_id
-    fact_answer }o--|| dim_suite_version : suite_version_id
-    fact_answer }o--|| dim_environment : environment_id
+    fact_answer }o--|| suite_version : suite_version_id
+    fact_answer }o--|| environment : environment_id
     fact_answer }o--|| dim_model : model_id
-    fact_answer }o--|| dim_date : day
     fact_answer }o--|| fact_run : run_id
     fact_grade }o--|| fact_answer : sample_id
     fact_grade }o--|| dim_grader : "grader, grader_version"
-    dim_task_version }o--|| dim_task : task_id
+    dim_task_version }o--|| task : task_id
     dim_config }o--o| dim_model : model_id
 ```
 
@@ -39,15 +38,11 @@ erDiagram
 | `fact_grade` | one grade | sample, grader + version, judge model, score, passed (by the grader's pass rule), details, `is_latest`; score, passed and details with the grade's latest correction applied, `override_id` and `override_reason` naming it (NULL: not corrected) |
 | `fact_run` | one run | suite version, config and config version (and how many versions the config has), `engine_build` (the build it used: `run.engine_build`'s commit, else, for runs from before schema 11, its version's build as `dim_config_version` shows it), `imported` and `provenance`, environment, duration, load time, samples (`samples_ok` still valid, `samples_replaced` superseded or invalid, `samples_failed` error), tokens, energy, VRAM peak, mean score of its answers, time of its last answer; `live`: status running and the GPU lease held for it (a crashed run keeps status running and is not live) |
 | `dim_model` | model | family, developer (+ country), architecture, total/active params, context, modalities, license |
-| `dim_config` | config (one per `configs/<name>.yaml`) | current version (else its newest), number of versions, display label (its model variant), status (preferred / archived / test / active) and its note, `retired` (its yaml is gone), the current version's model, quant, variant, engine + build, context, and what it can take (`vision`, `support_context`, from `config_support`) |
+| `dim_config` | config (one per `configs/<name>.yaml`) | current version (else its newest), number of versions, display label (its model variant), status (preferred / archived / test / active) and its note, `retired` (its yaml is gone), the current version's model, quant, variant, engine + build, context, and what it can take (`vision`, `support_context`, from `config`) |
 | `dim_config_version` | one exact setup of a config (v1, v2 ...) | config, version, is_current, `config_retired`, model, quant, variant, engine + build, `engine_type` (the adapter), context, sampling, argv, `provenance` and `imported` (provenance is not `native`) |
-| `dim_task` / `dim_task_version` | question / one version of it | category, title, old name (`aka`), prompt, the answer key (`expected`, `reference`, and `golden` as stored before schema 8), grader spec, harness; what it needs (`needs_vision`, `needs_context` in tokens, `long_context`) and `gradable` (a grader that grades) |
-| `dim_suite_version` | exact question set | suite, version, description, reps, generation params, number of questions |
-| `dim_collection` | collection member | collection, position, member suite and its current version |
+| `dim_task_version` | one version of a question | category, title, prompt, the answer key (`expected`, `reference`, and `golden` as stored before schema 8), grader spec, harness; what it needs (`needs_vision`, `needs_context` in tokens, `long_context`) and `gradable` (a grader that grades) |
 | `dim_scope_member` | member of a scope | a scope is a suite (its own only member) or a collection (its member suites, in order); kind, position, suite, its current version. A retired suite is no scope |
-| `dim_environment` | machine state | host, kernel, CPU, RAM, GPU, driver, power limit, CUDA; `provenance` (imported when the runs made in it are) and `imported_from` (the import's own description, `$.legacy` in its spec) |
 | `dim_grader` | grader version | grader kind (automatic, judge, imported: `graders.KIND`), pass rule (`graders.PASS_RULE`) |
-| `dim_date` | day | week, month |
 
 The primary grade in `fact_answer` (view `v_primary_grade`) is the first grader in the task's spec that has a grade
 (latest version, with its latest correction from `grade_override`); none in a suite that does not grade
@@ -71,10 +66,9 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `leaderboard`, `leaderboard_task`, `leaderboard_category` | scope × config (× task / category) | over the answers that count: answers, graded, score, pass, tok/s, wall, tokens, VRAM, energy, draft acceptance, out of date, imported, `builds` (how many builds of the engine its answers come from: more than one when a build was accepted as the same, `evalkit/builds.py`); `leaderboard` also `expected` and `retired` (the config's yaml is gone) (`views.leaderboard_sql` gives other groupings: suite, label, all versions) |
 | `leaderboard_task_mean` | scope × task | the mean over configs of each config's score (how hard the question is) |
 | `benchmark_item`, `benchmark_score`, `benchmark_config`, `benchmark_coverage` | gradable question × params (× config, × suite) | the combined board's input (`evalkit/combined.py` picks the questions and scores them for the models selected): items from every graded suite, each config's mean score and graded reps, its speed, and the share of its askable answers that are graded |
-| `config_variant` | config | its model variant (`config.label` as stored: `configs.display_name` decides it when the config's row is made and sync keeps it current) and status |
-| `config_summary` | config | its description over all versions for the combined board: model, developer, quant, status, `variant`; `imported` only when every version is imported, `has_imported` when any is |
+| `config_summary` | config | its description over all versions for the combined board: model, developer, quant, status, `variant` (`config.label`); `imported` only when every version is imported, `has_imported` when any is |
 | `scope_summary` | suite or collection, retired ones left out | description, reps, number of questions; a collection's suites in order (`collection`, a JSON array) |
-| `leaderboard_variant` | scope × config on its leaderboard | the model variant (the config's label, from `config_variant`) and `variant_rank`: 1 for the config that heads the variant (preferred, else not archived, else archived; ties by name). Test configs have no row |
+| `leaderboard_variant` | scope × config on its leaderboard | the model variant (the config's label) and `variant_rank`: 1 for the config that heads the variant (preferred, else not archived, else archived; ties by name). Test configs have no row |
 | `scope_cannot_take` | scope × config | configs that cannot take any question of the scope (not test or archived configs), with why (its first question's reason) |
 | `usage_day`, `usage_total`, `usage_grader`, `usage_config`, `usage_variant` | day / total / grader / config / model variant | the Usage page. `answers` counts the answers that still count (`fact_answer.valid`: not replaced, set aside or failed); tokens, time and energy sum every reply a server gave, replaced ones too, because the machine made them; `usage_grader` counts grades per spec type, so `judge` and `judge_cc` grades are one `judge` line (`graders.GRADES_AS`); `usage_variant` adds up the configs of a label and weights their speed by replies, archived configs left out. What waits for the judge is not a view: the page reads `graders.judge_waiting` |
 | `run_answer` | run × answer it shows | what a run shows as its answers: those of its config version that count in its suite version (`kept`, made by earlier runs too) and its own, failed ones too; `run_id` made it, `for_run` shows it |
@@ -92,15 +86,12 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `grade_override` | a correction of one grade (`grade_id`): the corrected `score`, `passed` and `details` (NULL when none were given), the `reason`, who made it (`made_by`: a user name, or `claude-code:<model>` for `judge import --fix`) and when (`created_at`). The views read the latest correction of a grade instead of the grade. Written by `evalkit override` and `evalkit judge import --fix`. Grades corrected before this table have a `+fix…` or `+r…` version suffix |
 | `run` | one `evalkit run` of one plain suite (or an import): suite, `suite_version_id`, `collection` (when started through one), config, environment, argv, git commit; `evalkit_dirty` 1 when evalkit's code had uncommitted changes (NULL: not recorded, before 2026-12-15) and `evalkit_diff_sha`, a hash of those changes (`evalkit/code_state.py`); `queue_item_id`, the queue item it ran for (NULL: started by hand, or before schema 9, when the worker wrote "queue item N" into `notes` instead); `engine_build` (JSON: the build that ran, as `configs.resolve` gave it: version lines, commit, dirty; NULL for an engine without one and for runs before schema 11, whose version names their build); `status` stays `running` in the row of a run that crashed: whether it is going is `fact_run.live` |
 | `task_version` | a question's full content at one version (all files, prompt, answer key); hash = content without names. The answer key: `expected` (JSON: what an automatic grader compares an answer against, task.yaml `expected`) and `reference` (JSON text: the prose the judge is shown, task.yaml `reference`); NULL when the task has none. `golden` is the one key both were before schema 8, kept as stored and no longer read; versions made since leave it NULL |
-| `task`, `category`, `task_label` | the question, its category and labels (current names) |
+| `task`, `category` | the question and its category (current names). Labels live on `task_version.labels` |
 | `suite`, `suite_version`, `suite_version_task` | a suite (`kind` suite or collection; `retired` 1 when its file is gone: a suite keeps its current version, a collection loses its members), each exact set of question versions + params it has had, and the link to those questions |
 | `suite_member` | the member suites of each collection, in order |
-| `config` | one config: its name (the yaml file), its role (`status`, `status_note`), its model variant (`label`) and `retired` (1 when its yaml is gone; the last role and label stay) |
-| `config_support` | per config yaml (also configs that never ran): what it can take, from `support.config_support`: `vision`, `context` (tokens). Refreshed by every sync. A reader that does not sync (report, estimate, dashboard) calls `views.with_yaml_support`: on its connection only, a TEMP table of the same name holds what the yamls say now, and TEMP copies of the views read it. Nothing is written |
-| `config_version`, `config_version_info` | one exact setup of a config: version number, resolved spec (engine, build, settings, arguments, variables, file hashes by role, sampling; `launch`: the command, paths and port it was first started with, and the files it was started with (`write`, Engine.launch_files: Strata's run config), not part of the hash), hash = `db.config_hash(config name, spec)`, is_current, `provenance` (`native`, or `imported:<source>` for answers imported from elsewhere; not part of the hash); and what it is (model, quant, variant, engine; `imported`, a copy of provenance ≠ `native` that sync writes for readers outside evalkit) |
-| `accepted_build` | unused: accepted builds were deleted. The table stays until a later schema step drops it |
+| `config` | one config: its name (the yaml file), its role (`status`, `status_note`), its model variant (`label`), `retired` (1 when its yaml is gone; the last role and label stay), and what it can take (`vision`, `context` in tokens). Sync writes a row per yaml, so a config exists before its first run. Readers use the last sync and say when one is due |
+| `config_version`, `config_version_info` | one exact setup of a config: version number, resolved spec (engine, build, settings, arguments, variables, file hashes by role, sampling; `launch`: the command, paths and port it was first started with, and the files it was started with (`write`, Engine.launch_files: Strata's run config), not part of the hash), hash = `db.config_hash(config name, spec)`, is_current, `provenance` (`native`, or `imported:<source>` for answers imported from elsewhere; not part of the hash); and what it is (model, quant, variant, engine) |
 | `model`, `developer` | from `models.yaml` |
-| `setup_rekey` | a stored setup written in another format, the same setup with the same answers: `table_name` (`config_version` or `explore_candidate`) and `row_id`, `old_hash`, `old_spec`, `new_hash`, `reason`, `rekeyed_at` |
 | `environment` | hardware/OS/driver snapshot per run |
 | `file_hash` | cache of model file sha256s |
 
@@ -148,16 +139,9 @@ schema 9; before it they were `data/run-queue.json` with its lock, `data/kept-se
 | `lease` | resource (`gpu`, `worker`) | who holds it: `holder_pid`, `purpose` (`queue_item`: reserved by the worker for the item it starts; `run`, `study`, `survey`; `worker`), `queue_item_id`, the `run_id` or `explore_run_id` it is held for now, `acquired_at`, `renewed_at`, `expires_at`. Held while `expires_at` is ahead and the `holder_pid` process exists (`runqueue.held`): a holder that was killed or crashed frees it at once, one that is alive but stops renewing (stopped, hung) loses it 60 s after its last renewal. The views see only the expiry (`runqueue.live_sql`); the worker deletes the rows of holders that are gone each time it polls. A holder renews every 5 s; a renewal that finds the database locked waits at most 2 s and tries again. Taken with one conditional write, so a resource has one holder |
 | `model_server` | model server evalkit started that may still run (`runner.Server`) | `pid` (its process group), `argv` and `env` (JSON), `config`, `log`, `started_at`, `holder_pid` (the evalkit process using it; NULL while a collection keeps it for its next suite), `kept_at`. Whoever takes the GPU stops the servers whose holder is gone (a run killed outright) |
 
-Migration step 9 (`migrations._queue_lease`) made these tables and copied the items of `data/run-queue.json` (ids,
-order, hold and next id kept; an item left running by a crash became paused or interrupted, as the old worker would
-have made it). The file stays and is no longer read; one that is not such a queue stops the step with a message
-(`QueueFileUnreadable`). It refuses while that queue has a running item or a live worker, or while the server
-`data/kept-server.json` names still runs (that file is not copied, so nothing would stop it).
-
-Migration step 10 (`migrations._engine_specs`) rewrote the spec of every native config version and study candidate in
-the format of `evalkit/engines` and re-keyed it in place: same ids, versions and current flags, so no answer changed
-state. `setup_rekey` keeps what was stored. It stops (`SetupNotConverted`) at an argument it cannot place, and
-(`HashCollision`) when two versions would become one. A study interrupted before it still resumes: its candidates match by their new hashes.
+Schema 12 drops columns and tables with no reader (`task_label`, `setup_rekey`, `accepted_build`,
+`config_support`, `config_version_info.imported`, `task.current_version_id`, `run.suite_spec`,
+`run.foreign_vram_mib`) and folds what a config can take onto `config`.
 
 ## Measurement notes
 
@@ -176,31 +160,19 @@ state. `setup_rekey` keeps what was stored. It stops (`SetupNotConverted`) at an
   resolved setup (`db.config_hash`), so two yamls that resolve to the same setup are two configs with versions of
   their own. Changing the yaml (args, files, server build) makes the next version on its first run; answers and runs
   point at the version that made them (`config_version_id`). Every sync and run start sets
-  `config_version.is_current` = 1 on the version the yaml resolves to now. Until 2026-12-14 (schema 4) each setup
-  was its own `config` row; `migrations.split_config_versions` (step 4) converted that, keeping the ids as version
-  ids. Until schema 6 the hash left the name out; step 6 re-keyed every version in place (same id, version and
-  current flag).
+  `config_version.is_current` = 1 on the version the yaml resolves to now.
 - Retired configs and suites: a sync that finds a config's yaml (in `configs/` or `configs/archive/`) gone sets
   `config.retired` = 1. It means the config cannot run again, not that its results are wrong: its last current
-  version stays current, so every answer keeps its state, and its `config_support` row stays, so its n/a and
+  version stays current, so every answer keeps its state, and its vision and context stay, so its n/a and
   coverage stay; it has nothing in `to_run`, `evalkit run` refuses it (`catalog.Retired`), and the estimate says
   `retired`. A suite or collection whose file is gone gets `suite.retired` = 1: it keeps its current version, is no
   scope (`dim_scope_member`), and is not run; a collection loses its members. Rows are never deleted: restoring the
   file and syncing clears `retired` (a config's only once its yaml resolves) and leaves everything as it was. A
   renamed config yaml is a new config; the old name is retired with its answers.
-- Answer key: until schema 8 a task had one key, `golden`, that exact and numeric compared answers with and the judge
-  showed as its reference. `migrations._expected_reference` (step 8) added `task_version.expected` and
-  `task_version.reference` and filled them from `golden` by what the version's graders read it as (exact, numeric:
-  `expected`; judge: `reference`; both when its graders did both). Task versions keep their ids and hashes: the hash
-  reads `expected` and `reference` as `golden` (`tasks.HASHED_AS`).
-- Answer states: until schema 5 a replaced answer had status `superseded` (the replacing answer named in the text
-  of `sample.error`), a set-aside one status `invalid` (its reason in that text), and errors only text.
-  `migrations.migrate_answer_state` (step 5) moved them into `superseded_by` + `superseded_note` (the text, kept), `invalid_code` +
-  `invalid_note` and `error_kind`, in one transaction that writes `schema_version` 5 last.
+- Answer key: `task_version.expected` and `task_version.reference`. `golden` is kept as stored from before schema 8
+  and is no longer read; the hash reads `expected` and `reference` as `golden` (`tasks.HASHED_AS`).
 - Migrations and running work: no step runs while a process holds the GPU lease (code from before the step would keep
-  writing the old shape); a crashed run holds none once its lease has expired. On a database from before the lease
-  (schema 8 and older) the rule is a run with status running; `EVALKIT_MIGRATE_IGNORE_RUNS=<ids>` names crashed runs
-  it may leave.
+  writing the old shape); a crashed run holds none once its lease has expired.
 
 ## What counts
 

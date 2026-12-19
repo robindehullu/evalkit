@@ -20,28 +20,6 @@ def grades(con):
     return con.execute("SELECT * FROM grade ORDER BY id").fetchall()
 
 
-# ---------- migration step 7 ----------
-
-def test_step_7_adds_the_table_to_a_database_at_the_version_before(tmp_path, monkeypatch):
-    path = tmp_path / "e.sqlite"
-    con = db.open_raw(path)
-    with monkeypatch.context() as m:   # the code before step 7
-        for v in [v for v in migrations.STEPS if v >= 7]:
-            m.delitem(migrations.STEPS, v)
-        m.setattr(migrations, "LATEST", max(migrations.STEPS))
-        migrations.migrate(con, log=lambda *a: None)
-    assert not con.execute("SELECT 1 FROM sqlite_master WHERE name = 'grade_override'").fetchone()
-    done = migrations.migrate(con, log=lambda *a: None)
-    assert done[0] == (7, {"tables added": 1}) and db.schema_version(con) == migrations.LATEST
-    assert migrations.migrate(con, log=lambda *a: None) == []   # nothing left to do
-    con.close()
-
-
-def test_step_7_checks_the_state_not_the_stamp(tmp_path):
-    con = migrations.migrated(tmp_path / "e.sqlite")
-    assert migrations.STEPS[7].apply(con) == {}   # the table is there: nothing to do
-
-
 # ---------- evalkit override ----------
 
 def test_a_correction_changes_what_counts_and_keeps_the_grade(history):

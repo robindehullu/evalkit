@@ -1,13 +1,11 @@
 """`evalkit migrate` and opening the database: numbered steps, each idempotent and checked by state; db.connect only
 opens, and refuses a database that is not at this code's schema."""
-import json
 import sqlite3
 import time
 
 import pytest
 
 from evalkit import db, migrations
-from evalkit.tasks import content_hash
 from test_ledger_fixture import build
 
 QUIET = dict(log=lambda *a: None)
@@ -38,7 +36,7 @@ def test_a_new_database_reaches_the_newest_schema_and_a_second_migrate_changes_n
     assert path.read_bytes() == before and lines == []
 
 
-def test_the_live_shape_of_schema_4_reaches_the_newest_and_keeps_every_row(tmp_path):
+def test_the_fixture_reaches_the_newest_and_keeps_every_row(tmp_path):
     _, path = build(tmp_path)
     old = sqlite3.connect(path)
     counts = {t: old.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in
@@ -53,59 +51,47 @@ def test_the_live_shape_of_schema_4_reaches_the_newest_and_keeps_every_row(tmp_p
     assert shape(path) == before
 
 
-# The layout before schema 4: one `config` row per exact setup (several sharing a name), answers and runs pointing at
-# it through config_id, answer states as text in sample.status and sample.error.
-SCHEMA_3 = """
-CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
-CREATE TABLE config (id INTEGER PRIMARY KEY, name TEXT NOT NULL, hash TEXT NOT NULL UNIQUE, spec TEXT NOT NULL,
-  created_at REAL NOT NULL);
-CREATE TABLE config_info (config_id INTEGER PRIMARY KEY REFERENCES config(id), model_id INTEGER, quant TEXT,
-  variant TEXT, engine TEXT, engine_build TEXT, context INTEGER, sampling TEXT, imported INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE environment (id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, spec TEXT NOT NULL, created_at REAL NOT NULL);
-CREATE TABLE task_version (id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, version INTEGER NOT NULL,
-  hash TEXT NOT NULL UNIQUE, path TEXT NOT NULL, title TEXT, labels TEXT NOT NULL, difficulty TEXT, spec TEXT NOT NULL,
-  prompt TEXT NOT NULL, system TEXT, golden TEXT, files TEXT NOT NULL, created_at REAL NOT NULL,
-  is_current INTEGER NOT NULL DEFAULT 1, UNIQUE (task_id, version));
-CREATE TABLE run (id INTEGER PRIMARY KEY, suite TEXT NOT NULL, suite_spec TEXT NOT NULL,
-  config_id INTEGER NOT NULL REFERENCES config(id), environment_id INTEGER NOT NULL REFERENCES environment(id),
-  params_hash TEXT NOT NULL, argv TEXT, evalkit_commit TEXT, started_at REAL NOT NULL, finished_at REAL,
-  status TEXT NOT NULL DEFAULT 'running', notes TEXT, load_s REAL, server_log TEXT);
-CREATE TABLE sample (id INTEGER PRIMARY KEY, run_id INTEGER NOT NULL REFERENCES run(id),
-  task_version_id INTEGER NOT NULL REFERENCES task_version(id), config_id INTEGER NOT NULL REFERENCES config(id),
-  params_hash TEXT NOT NULL, params TEXT NOT NULL, rep INTEGER NOT NULL, status TEXT NOT NULL, error TEXT,
-  request TEXT NOT NULL, response TEXT, content TEXT, reasoning TEXT, finish_reason TEXT, started_at REAL NOT NULL,
-  wall_s REAL, prompt_tokens INTEGER, gen_tokens INTEGER, prompt_tps REAL, gen_tps REAL, draft_n INTEGER,
-  draft_accepted INTEGER, vram_peak_mib INTEGER, rss_peak_mib INTEGER, extra TEXT);
-INSERT INTO meta VALUES ('schema_version', '3');
-INSERT INTO config VALUES (1, 'alpha', 'h1', '{"name": "alpha", "endpoint": {"type": "openai", "url": "u1"}}', 10),
-                          (2, 'alpha', 'h2', '{"name": "alpha", "endpoint": {"type": "openai", "url": "u2"}}', 20),
-                          (3, 'beta', 'h3', '{"name": "beta", "endpoint": {"type": "openai", "url": "u3"}}', 15);
-INSERT INTO environment VALUES (1, 'e', '{}', 0);
-INSERT INTO task_version VALUES (1, 'math.q', 1, 'old', 'tasks/math/q', NULL, '[]', NULL, '{}', 'Q?', NULL, NULL,
-  '{"task.yaml": "id: math.q\\ngrader: {type: exact}\\nprompt: Q?\\n"}', 0, 1);
-INSERT INTO run(id, suite, suite_spec, config_id, environment_id, params_hash, started_at, status)
-  VALUES (1, 's', '{}', 1, 1, 'p', 0, 'done'), (2, 's', '{}', 2, 1, 'p', 1, 'done');
-INSERT INTO sample(id, run_id, task_version_id, config_id, params_hash, params, rep, status, error, request, started_at)
-  VALUES (1, 1, 1, 1, 'p', '{}', 1, 'superseded', 'superseded by sample 2: config v1 -> v2', '{}', 0),
-         (2, 2, 1, 2, 'p', '{}', 1, 'ok', NULL, '{}', 1),
-         (3, 2, 1, 2, 'p', '{}', 2, 'error', 'URLError: Connection refused', '{}', 2);
-"""
-
-
-def test_a_database_from_before_schema_4_reaches_the_newest(tmp_path):
+def test_an_old_schema_is_refused(tmp_path):
     path = tmp_path / "old.sqlite"
-    sqlite3.connect(path).executescript(SCHEMA_3)
     con = migrations.migrated(path)
-    assert db.schema_version(con) == migrations.LATEST
-    rows = lambda sql: [tuple(r) for r in con.execute(sql)]
-    assert rows("SELECT id, name FROM config ORDER BY id") == [(1, "alpha"), (2, "beta")]
-    assert rows("SELECT id, config_id, version FROM config_version ORDER BY id") == [(1, 1, 1), (2, 1, 2), (3, 2, 1)]
-    assert rows("SELECT id, config_version_id, status, superseded_by, error_kind FROM sample") == [
-        (1, 1, "ok", 2, None), (2, 2, "ok", None, None), (3, 2, "error", None, "server_down")]
-    files = con.execute("SELECT files FROM task_version").fetchone()[0]
-    assert con.execute("SELECT hash FROM task_version").fetchone()[0] == content_hash(json.loads(files))   # rehashed
-    assert con.execute("SELECT COUNT(*) FROM fact_answer").fetchone()[0] == 3   # the views are there
-    assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+    con.execute("UPDATE meta SET value = '4' WHERE key = 'schema_version'")
+    con.commit()
+    con.close()
+    with pytest.raises(migrations.OldSchema, match="schema 4"):
+        migrations.migrated(path)
+
+
+def test_schema_11_cleanup_drops_unread_columns_and_keeps_the_answers(tmp_path):
+    """A database at schema 11 still has the leftover columns; step 12 drops them and keeps every answer."""
+    _, path = build(tmp_path)
+    raw = sqlite3.connect(path)
+    raw.execute("ALTER TABLE run ADD COLUMN suite_spec TEXT NOT NULL DEFAULT '{}'")
+    raw.execute("ALTER TABLE run ADD COLUMN foreign_vram_mib INTEGER")
+    raw.execute("ALTER TABLE task ADD COLUMN current_version_id INTEGER")
+    raw.execute("ALTER TABLE config_version_info ADD COLUMN imported INTEGER NOT NULL DEFAULT 0")
+    raw.execute("CREATE TABLE task_label (task_version_id INTEGER, label TEXT)")
+    raw.execute("CREATE TABLE setup_rekey (id INTEGER PRIMARY KEY)")
+    raw.execute("CREATE TABLE accepted_build (id INTEGER PRIMARY KEY)")
+    raw.execute("CREATE TABLE config_support (name TEXT PRIMARY KEY, vision INTEGER NOT NULL, context INTEGER)")
+    raw.execute("INSERT INTO config_support SELECT name, vision, context FROM config")
+    raw.execute("INSERT INTO meta VALUES ('hash_rules_v2', 'x')")
+    raw.execute("UPDATE meta SET value = '11' WHERE key = 'schema_version'")
+    n = raw.execute("SELECT COUNT(*) FROM sample").fetchone()[0]
+    raw.commit()
+    raw.close()
+    con = migrations.migrated(path)
+    assert db.schema_version(con) == 12
+    tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert not ({"task_label", "setup_rekey", "accepted_build", "config_support"} & tables)
+    assert "suite_spec" not in {r[1] for r in con.execute("PRAGMA table_info(run)")}
+    assert "imported" not in {r[1] for r in con.execute("PRAGMA table_info(config_version_info)")}
+    assert "current_version_id" not in {r[1] for r in con.execute("PRAGMA table_info(task)")}
+    assert con.execute("SELECT COUNT(*) FROM sample").fetchone()[0] == n
+    assert con.execute("SELECT 1 FROM meta WHERE key = 'hash_rules_v2'").fetchone() is None
+    con.close()
+    before = shape(path)
+    migrations.migrated(path).close()
+    assert shape(path) == before
 
 
 def test_commands_refuse_a_database_that_is_not_at_this_codes_schema(tmp_path):
@@ -117,10 +103,14 @@ def test_commands_refuse_a_database_that_is_not_at_this_codes_schema(tmp_path):
     assert not path.exists()   # opening never creates it
     (tmp_path / "legacy").mkdir()
     _, legacy = build(tmp_path / "legacy")
+    raw = sqlite3.connect(legacy)
+    raw.execute("UPDATE meta SET value = '11' WHERE key = 'schema_version'")
+    raw.commit()
+    raw.close()
     for readonly in (False, True):
-        with pytest.raises(db.SchemaMismatch, match=f"schema 4, this code needs schema {migrations.LATEST}"):
+        with pytest.raises(db.SchemaMismatch, match=f"schema 11, this code needs schema {migrations.LATEST}"):
             db.connect(legacy, readonly=readonly)
-    assert sqlite3.connect(legacy).execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0] == "4"
+    assert sqlite3.connect(legacy).execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()[0] == "11"
 
 
 def test_a_database_newer_than_the_code_can_be_read_but_not_written(tmp_path):
@@ -197,8 +187,8 @@ def test_no_step_runs_while_the_gpu_lease_is_held_and_a_crashed_run_does_not_sto
     con.execute("INSERT INTO environment VALUES (1, 'e', '{}', 0)")
     con.execute("INSERT INTO config(id, name, created_at) VALUES (1, 'c', 0)")
     con.execute("INSERT INTO config_version(id, config_id, version, hash, spec, created_at) VALUES (1, 1, 1, 'h', '{}', 0)")
-    con.execute("INSERT INTO run(id, suite, suite_spec, config_version_id, environment_id, params_hash, started_at)"
-                " VALUES (7, 's', '{}', 1, 1, 'p', 0)")   # status running
+    con.execute("INSERT INTO run(id, suite, config_version_id, environment_id, params_hash, started_at)"
+                " VALUES (7, 's', 1, 1, 'p', 0)")   # status running
     now = time.time()
     con.execute("INSERT INTO lease (resource, holder_pid, purpose, run_id, acquired_at, renewed_at, expires_at)"
                 " VALUES ('gpu', 1, 'run', 7, ?, ?, ?)", (now, now, now + 60))   # run 7 is going
@@ -264,7 +254,11 @@ def test_missing_codes_say_to_migrate(tmp_path):
 
 
 def test_unfinished_runs_are_checked_inside_the_write_lock(tmp_path, monkeypatch):
-    _, path = build(tmp_path)   # schema 4: step 5 moves answer states
+    _, path = build(tmp_path)
+    raw = sqlite3.connect(path)
+    raw.execute("UPDATE meta SET value = '11' WHERE key = 'schema_version'")
+    raw.commit()
+    raw.close()
     checked = []
     real = migrations.refuse_while_running
 
@@ -273,4 +267,4 @@ def test_unfinished_runs_are_checked_inside_the_write_lock(tmp_path, monkeypatch
         real(con, version)
     monkeypatch.setattr(migrations, "refuse_while_running", refuse)
     migrations.migrated(path).close()
-    assert (5, True) in checked
+    assert (12, True) in checked

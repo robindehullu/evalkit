@@ -10,9 +10,8 @@ every config that can take it. Two things are checked, both about the input:
   model's context_max). A model that runs out of context while answering did take the question: that stays a real
   score.
 
-config_support() reads a config yaml; sync stores the result per config in table config_support, and that context
-is also dim_config_version.context. A reader that does not sync (report, estimate, dashboard) uses from_yaml()
-instead, through views.with_yaml_support, so it sees the yamls as they are now. na_sql() is the rule itself, in SQL: the views (config_task_na, and the n/a of
+config_support() reads a config yaml; sync stores the result on the config row (vision, context), and that context
+is also dim_config_version.context. Readers use the last sync and say when one is due. na_sql() is the rule itself, in SQL: the views (config_task_na, and the n/a of
 every answer in fact_answer) are the only place it is applied.
 
 Nothing here is part of a task or config version, so it never makes an answer out of date.
@@ -40,24 +39,6 @@ def context(cfg: dict, model: dict) -> int | None:
     return min((x for x in (asked, model.get("context_max")) if x), default=None)
 
 
-_yaml_cache = {}
-
-
-def from_yaml(root) -> list[tuple]:
-    """(name, vision, context) of every config yaml under root as it is now: the rows sync would store in table
-    config_support. Cached until a config yaml or models.yaml changes."""
-    from . import configs
-    files = sorted((root / "configs").rglob("*.yaml")) + [root / "models.yaml"]
-    key = (str(root), tuple((str(f), f.stat().st_mtime_ns) for f in files if f.exists()))
-    if key not in _yaml_cache:
-        models = configs.load_models(root)
-        _yaml_cache.clear()
-        _yaml_cache[key] = [(name, int(s["vision"]), s["context"])
-                            for name, c in configs.load_all(root).items()
-                            for s in [config_support(c, models)]]
-    return _yaml_cache[key]
-
-
 def needs_sql(tv="tv") -> dict:
     """SQL for what a question needs (tv = a task_version row): vision, context (tokens incl. the reply) and
     long_context (a long prompt)."""
@@ -67,7 +48,7 @@ def needs_sql(tv="tv") -> dict:
 
 
 def na_sql(cs="cs", tv="tv") -> tuple[str, str]:
-    """SQL (why, kind) for why config_support row cs cannot take question tv, NULL when it can or nothing is known
+    """SQL (why, kind) for why config row cs cannot take question tv, NULL when it can or nothing is known
     about the config. kind: vision or long_context (the kind of question it is missing)."""
     n = needs_sql(tv)
     no_vision = f"({n['vision']} AND NOT {cs}.vision)"

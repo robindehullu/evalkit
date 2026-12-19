@@ -44,6 +44,7 @@ from evalkit import estimate as est  # noqa: E402  (time estimates)
 from evalkit import explore  # noqa: E402  (studies: summary)
 from evalkit import graders  # noqa: E402  (what waits for the judge)
 from evalkit import site_config  # noqa: E402  (this machine's values: the default port)
+from evalkit import db as edb  # noqa: E402
 from evalkit import views  # noqa: E402
 
 HISTORY = None   # host.History, set when the server starts: the machine readings of the last 7 days
@@ -54,10 +55,8 @@ _local = threading.local()
 
 
 def con():
-    """The database, read-only, with config_support as the config yamls say now (views.with_yaml_support)."""
-    c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
-    c.row_factory = sqlite3.Row
-    return views.with_yaml_support(c, ROOT)
+    """The database, read-only. n/a is as of the last sync."""
+    return edb.connect(DB, readonly=True)
 
 
 @contextlib.contextmanager
@@ -294,7 +293,7 @@ def combined_board(q):
 def labels():
     """config name -> how it is shown (its model variant, configs.display_name) and its status, for every page."""
     return {r["config"]: {"label": r["variant"], "status": r["status"]}
-            for r in rows("SELECT config, variant, status FROM config_variant")}
+            for r in rows("SELECT name AS config, label AS variant, status FROM config")}
 
 
 # ---------- requests ----------

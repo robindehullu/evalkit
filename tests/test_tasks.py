@@ -2,6 +2,7 @@
 import json
 import shutil
 
+import pytest
 import yaml
 
 from evalkit import catalog, migrations, tasks
@@ -58,18 +59,11 @@ def test_sync_retires_a_deleted_task(tmp_path):
     tasks.sync(con, tmp_path); catalog.sync_tasks(con, tmp_path, tasks.discover(tmp_path))
     cur = dict(con.execute("SELECT task_id, MAX(is_current) FROM task_version GROUP BY task_id").fetchall())
     assert cur == {"math.kept": 1, "math.gone": 0}
-    task = dict(con.execute("SELECT id, current_version_id FROM task").fetchall())
-    assert task["math.gone"] is None and task["math.kept"] is not None
 
 
-def test_rehash_moves_stored_versions_to_the_current_rule(tmp_path):
+def test_an_old_schema_is_refused(tmp_path):
     con = migrations.migrated(tmp_path / "evalkit.sqlite")
-    files = {"task.yaml": yaml.safe_dump({"id": "math.q", "grader": {"type": "exact"}, "prompt": "How many?" + SUFFIX})}
-    con.execute("INSERT INTO task_version(task_id, version, hash, path, labels, spec, prompt, files, created_at)"
-                " VALUES ('math.q', 1, 'old-rule', 'tasks/math/q', '[]', '{}', '', ?, 0)", (json.dumps(files),))
-    con.execute("DELETE FROM meta WHERE key LIKE 'hash_rules_%'")
-    con.execute("UPDATE meta SET value = '4' WHERE key = 'schema_version'")   # as the database was before schema 5
+    con.execute("UPDATE meta SET value = '4' WHERE key = 'schema_version'")
     con.commit()
-    migrations.migrate(con, log=lambda *a: None)
-    (h,) = con.execute("SELECT hash FROM task_version").fetchone()
-    assert h == tasks.content_hash(files)
+    with pytest.raises(migrations.OldSchema, match="schema 4"):
+        migrations.migrate(con, log=lambda *a: None)

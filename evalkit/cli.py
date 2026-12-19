@@ -187,8 +187,8 @@ def main(argv=None):
     a = p.parse_args(argv)
     try:
         command(a)
-    except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns, migrations.QueueBusy,
-            migrations.QueueFileUnreadable, runqueue.LeaseLost, runqueue.StopAsked, catalog.Retired,
+    except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns, migrations.OldSchema,
+            runqueue.LeaseLost, runqueue.StopAsked, catalog.Retired,
             specs.SpecError, graders.OverrideError, runqueue.GpuBusy, configs.CannotRun) as e:
         sys.exit(f"evalkit {a.cmd}: {e}")
 

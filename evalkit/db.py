@@ -23,103 +23,145 @@ INVALID_REASONS = {   # sample.invalid_code -> what was wrong with the answers s
 }
 
 
-# The tables as of schema 5. A new database gets them from migration step 4 (and the index and triggers on sample
-# from step 5); an older one keeps its tables and the steps change them. A later change to the shape is a step of its
-# own in evalkit/migrations.py, never an edit here.
+# The tables of this code's schema. A new database gets them from the baseline step in evalkit/migrations.py.
+# A later change to the shape is a step of its own there, never an edit here.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
--- exploration studies (evalkit/explore.py): the fastest way to run a model locally, kept apart from answers
-CREATE TABLE IF NOT EXISTS explore_run (
-  id INTEGER PRIMARY KEY, study TEXT NOT NULL, study_hash TEXT NOT NULL, spec TEXT NOT NULL, rounds INTEGER,
-  environment_id INTEGER REFERENCES environment(id), evalkit_commit TEXT, argv TEXT, notes TEXT,
-  started_at REAL NOT NULL, finished_at REAL, status TEXT NOT NULL      -- running, done, interrupted
+
+CREATE TABLE IF NOT EXISTS environment (
+  id INTEGER PRIMARY KEY, hash TEXT NOT NULL UNIQUE, spec TEXT NOT NULL, created_at REAL NOT NULL);
+
+CREATE TABLE IF NOT EXISTS developer (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, country TEXT, url TEXT);
+CREATE TABLE IF NOT EXISTS model (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, family TEXT, developer_id INTEGER REFERENCES developer(id),
+  architecture TEXT, params_b REAL, active_params_b REAL, context_max INTEGER, modalities TEXT, license TEXT,
+  released TEXT, source TEXT, notes TEXT);
+
+CREATE TABLE IF NOT EXISTS config (        -- one per config yaml; sync writes the row before the first run
+  id          INTEGER PRIMARY KEY,
+  name        TEXT NOT NULL UNIQUE,
+  created_at  REAL NOT NULL,
+  status      TEXT,                      -- preferred / archived / test / active
+  status_note TEXT,
+  label       TEXT,                      -- the model variant (configs.display_name)
+  retired     INTEGER NOT NULL DEFAULT 0,
+  vision      INTEGER NOT NULL DEFAULT 0, -- what the yaml can take (evalkit/support.py)
+  context     INTEGER                    -- tokens, NULL = unknown
 );
-CREATE TABLE IF NOT EXISTS explore_candidate (   -- one combination of the study's options for one group
-  id INTEGER PRIMARY KEY, explore_run_id INTEGER NOT NULL REFERENCES explore_run(id), grp TEXT NOT NULL,
-  name TEXT NOT NULL, axes TEXT, is_reference INTEGER NOT NULL DEFAULT 0, base_config TEXT, hash TEXT, spec TEXT,
-  out_after_round INTEGER, out_reason TEXT,   -- racing: the round after which it stopped, and why
-  stage INTEGER, rationale TEXT,             -- planned studies: 1 = one option, 2 = a combination; why it is tried
-  UNIQUE(explore_run_id, grp, name)
+
+CREATE TABLE IF NOT EXISTS config_version (
+  id          INTEGER PRIMARY KEY,
+  config_id   INTEGER NOT NULL REFERENCES config(id),
+  version     INTEGER NOT NULL,
+  hash        TEXT NOT NULL UNIQUE,      -- config_hash(name, spec)
+  spec        TEXT NOT NULL,
+  created_at  REAL NOT NULL,
+  is_current  INTEGER NOT NULL DEFAULT 0, -- 1 = the setup the yaml resolves to now
+  provenance  TEXT NOT NULL DEFAULT 'native'
 );
-CREATE TABLE IF NOT EXISTS explore_measure (     -- one probe of one candidate in one round
-  id INTEGER PRIMARY KEY, candidate_id INTEGER NOT NULL REFERENCES explore_candidate(id), round INTEGER NOT NULL,
-  probe TEXT NOT NULL,              -- load, first, decode:<prompt>, long, prefill:<tokens>, end, abort
-  rep INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, error TEXT, started_at REAL, wall_s REAL, load_s REAL,
-  prompt_tokens INTEGER, prompt_tps REAL, gen_tokens INTEGER, gen_tps REAL, draft_n INTEGER, draft_accepted INTEGER,
-  vram_mib INTEGER, rss_mib INTEGER, rss_anon_mib INTEGER, rss_file_mib INTEGER, ram_used_mib INTEGER,
-  resident_mib INTEGER,             -- model files in the page cache, MiB
-  gpu_power_avg_w REAL, text TEXT, extra TEXT
-);
-CREATE INDEX IF NOT EXISTS ix_explore_measure ON explore_measure(candidate_id, round);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_config_version ON config_version(config_id, version);
+
+CREATE TABLE IF NOT EXISTS config_version_info (
+  config_version_id INTEGER PRIMARY KEY REFERENCES config_version(id), model_id INTEGER REFERENCES model(id),
+  quant TEXT, variant TEXT, engine TEXT, engine_build TEXT, context INTEGER, sampling TEXT);
 
 CREATE TABLE IF NOT EXISTS task_version (
   id          INTEGER PRIMARY KEY,
   task_id     TEXT NOT NULL,
-  version     INTEGER NOT NULL,          -- 1, 2, 3 ... per task_id
-  hash        TEXT NOT NULL UNIQUE,      -- sha256 of all files in the task folder
-  path        TEXT NOT NULL,             -- folder, relative to the repo
+  version     INTEGER NOT NULL,
+  hash        TEXT NOT NULL UNIQUE,
+  path        TEXT NOT NULL,
   title       TEXT,
-  labels      TEXT NOT NULL,             -- JSON list
+  labels      TEXT NOT NULL,
   difficulty  TEXT,
-  spec        TEXT NOT NULL,             -- full task.yaml as JSON
-  prompt      TEXT NOT NULL,             -- rendered user prompt (incl. answer-format suffix)
+  spec        TEXT NOT NULL,
+  prompt      TEXT NOT NULL,
   system      TEXT,
-  golden      TEXT,                      -- JSON; the answer key before schema 8 (now expected, reference), no longer read
-  files       TEXT NOT NULL,             -- JSON {relpath: content} of the folder at this version
+  golden      TEXT,                      -- the answer key before schema 8; no longer read
+  expected    TEXT,
+  reference   TEXT,
+  files       TEXT NOT NULL,
   created_at  REAL NOT NULL,
   is_current  INTEGER NOT NULL DEFAULT 1,
   UNIQUE (task_id, version)
 );
 CREATE INDEX IF NOT EXISTS ix_tv_task ON task_version(task_id, is_current);
 
-CREATE TABLE IF NOT EXISTS config (        -- one per config (configs/<name>.yaml); its setups are its versions
-  id          INTEGER PRIMARY KEY,
-  name        TEXT NOT NULL UNIQUE,
-  created_at  REAL NOT NULL,
-  status      TEXT,                      -- preferred / archived / test / active (the yaml's place and notes, catalog.sync_configs)
-  status_note TEXT,                      -- its `preferred:` or `archived:` note: why, and the evidence
-  label       TEXT                       -- how it is shown: its model variant (configs.display_name)
-);
+CREATE TABLE IF NOT EXISTS category (name TEXT PRIMARY KEY, description TEXT);
+CREATE TABLE IF NOT EXISTS task (
+  id TEXT PRIMARY KEY, category TEXT REFERENCES category(name), title TEXT, aka TEXT, path TEXT);
 
-CREATE TABLE IF NOT EXISTS config_version (   -- one exact setup of a config: what answers are made with
-  id          INTEGER PRIMARY KEY,
-  config_id   INTEGER NOT NULL REFERENCES config(id),
-  version     INTEGER NOT NULL,          -- 1, 2, 3 ... per config, in the order the setups first ran
-  hash        TEXT NOT NULL UNIQUE,      -- config_hash(name, spec)
-  spec        TEXT NOT NULL,             -- resolved spec incl. file hashes, server version, argv
-  created_at  REAL NOT NULL,
-  is_current  INTEGER                    -- 1 = the setup the yaml resolves to now (catalog.sync_configs); NULL = not synced yet
-);
-CREATE UNIQUE INDEX IF NOT EXISTS ux_config_version ON config_version(config_id, version);
+CREATE TABLE IF NOT EXISTS suite (
+  name TEXT PRIMARY KEY, description TEXT, aka TEXT,
+  current_version_id INTEGER REFERENCES suite_version(id),
+  kind TEXT NOT NULL DEFAULT 'suite', retired INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS suite_version (
+  id INTEGER PRIMARY KEY, suite TEXT NOT NULL, version INTEGER NOT NULL, hash TEXT NOT NULL UNIQUE, reps INTEGER,
+  params TEXT, params_hash TEXT, n_tasks INTEGER, created_at REAL NOT NULL, note TEXT, UNIQUE (suite, version));
+CREATE TABLE IF NOT EXISTS suite_member (
+  collection TEXT NOT NULL, position INTEGER NOT NULL, member TEXT NOT NULL,
+  PRIMARY KEY (collection, position));
+CREATE TABLE IF NOT EXISTS suite_version_task (
+  suite_version_id INTEGER NOT NULL REFERENCES suite_version(id),
+  task_version_id INTEGER NOT NULL REFERENCES task_version(id),
+  PRIMARY KEY (suite_version_id, task_version_id));
 
-CREATE TABLE IF NOT EXISTS environment (
-  id          INTEGER PRIMARY KEY,
-  hash        TEXT NOT NULL UNIQUE,
-  spec        TEXT NOT NULL,
-  created_at  REAL NOT NULL
+CREATE TABLE IF NOT EXISTS queue_item (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind        TEXT NOT NULL CHECK (kind IN ('suite_run', 'study')),
+  suite       TEXT, config TEXT, study TEXT, reps INTEGER, notes TEXT,
+  state       TEXT NOT NULL CHECK (state IN ('waiting', 'paused', 'running', 'done', 'failed', 'cancelled',
+                                             'interrupted')),
+  position    INTEGER NOT NULL,
+  front       INTEGER NOT NULL DEFAULT 0,
+  stop_asked  TEXT CHECK (stop_asked IN ('pause', 'cancel')),
+  pid         INTEGER,
+  added_at    REAL NOT NULL, started_at REAL, finished_at REAL, paused_at REAL, resumed_at REAL, held_at REAL,
+  starts      INTEGER NOT NULL DEFAULT 0, ran_s REAL, rc INTEGER,
+  outcome     TEXT CHECK (outcome IN ('done', 'held', 'failed', 'interrupted')),
+  log         TEXT, estimate TEXT, removed_at REAL
 );
+CREATE INDEX IF NOT EXISTS ix_queue_item_line ON queue_item(removed_at, position);
+CREATE TABLE IF NOT EXISTS queue_control (
+  id INTEGER PRIMARY KEY CHECK (id = 1), on_hold INTEGER NOT NULL DEFAULT 0, changed_at REAL);
+CREATE TABLE IF NOT EXISTS lease (
+  resource    TEXT PRIMARY KEY CHECK (resource IN ('gpu', 'worker')),
+  holder_pid  INTEGER NOT NULL,
+  purpose     TEXT NOT NULL CHECK (purpose IN ('queue_item', 'run', 'study', 'survey', 'worker')),
+  queue_item_id INTEGER REFERENCES queue_item(id),
+  run_id      INTEGER REFERENCES run(id),
+  explore_run_id INTEGER REFERENCES explore_run(id),
+  acquired_at REAL NOT NULL, renewed_at REAL NOT NULL, expires_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS model_server (
+  pid INTEGER PRIMARY KEY, argv TEXT NOT NULL, config TEXT, log TEXT, started_at REAL NOT NULL,
+  holder_pid INTEGER, kept_at REAL, env TEXT);
 
 CREATE TABLE IF NOT EXISTS run (
   id             INTEGER PRIMARY KEY,
   suite          TEXT NOT NULL,
-  suite_spec     TEXT NOT NULL,          -- resolved suite (task ids, params) at run time
+  suite_version_id INTEGER REFERENCES suite_version(id),
+  collection     TEXT,
   config_version_id INTEGER NOT NULL REFERENCES config_version(id),
   environment_id INTEGER NOT NULL REFERENCES environment(id),
   params_hash    TEXT NOT NULL,
   argv           TEXT,
   evalkit_commit TEXT,
+  evalkit_dirty  INTEGER,
+  evalkit_diff_sha TEXT,
   started_at     REAL NOT NULL,
   finished_at    REAL,
-  status         TEXT NOT NULL DEFAULT 'running',   -- running | done | failed | interrupted
+  status         TEXT NOT NULL DEFAULT 'running',
   notes          TEXT,
-  load_s         REAL,                   -- server start -> healthy
-  server_log     TEXT                    -- path of the server log, if evalkit started the server
+  load_s         REAL,
+  server_log     TEXT,
+  queue_item_id  INTEGER REFERENCES queue_item(id),
+  engine_build   TEXT
 );
 
-CREATE TABLE IF NOT EXISTS invalid_reason (   -- why answers were set aside (sample.invalid_code)
-  code TEXT PRIMARY KEY, meaning TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS error_kind (       -- why answers failed (sample.error_kind): db.ERROR_KINDS
-  kind TEXT PRIMARY KEY, meaning TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS invalid_reason (code TEXT PRIMARY KEY, meaning TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS error_kind (kind TEXT PRIMARY KEY, meaning TEXT NOT NULL);
 
 CREATE TABLE IF NOT EXISTS sample (
   id              INTEGER PRIMARY KEY,
@@ -127,92 +169,84 @@ CREATE TABLE IF NOT EXISTS sample (
   task_version_id INTEGER NOT NULL REFERENCES task_version(id),
   config_version_id INTEGER NOT NULL REFERENCES config_version(id),
   params_hash     TEXT NOT NULL,
-  params          TEXT NOT NULL,          -- generation params JSON
-  rep             INTEGER NOT NULL,       -- 1-based
-  status          TEXT NOT NULL,          -- ok (the model answered) | error (it did not: error_kind)
+  params          TEXT NOT NULL,
+  rep             INTEGER NOT NULL,
+  status          TEXT NOT NULL,
   error_kind      TEXT REFERENCES error_kind(kind),
-  error_detail    TEXT,                   -- what went wrong, for people
-  superseded_by   INTEGER REFERENCES sample(id),   -- the answer that replaced this one (a rerun)
-  superseded_note TEXT,                   -- why, as text: answers replaced before schema 5 (the old notes)
-  invalid_code    TEXT REFERENCES invalid_reason(code),   -- set aside: made wrongly, never counted
+  error_detail    TEXT,
+  superseded_by   INTEGER REFERENCES sample(id),
+  superseded_note TEXT,
+  invalid_code    TEXT REFERENCES invalid_reason(code),
   invalid_note    TEXT,
-  request         TEXT NOT NULL,          -- JSON body sent
-  response        TEXT,                   -- raw JSON response
-  content         TEXT,                   -- final answer text
-  reasoning       TEXT,                   -- reasoning/thinking text, if the server returns it
+  request         TEXT NOT NULL,
+  response        TEXT,
+  content         TEXT,
+  reasoning       TEXT,
   finish_reason   TEXT,
   started_at      REAL NOT NULL,
   wall_s          REAL,
-  prompt_tokens   INTEGER,
-  gen_tokens      INTEGER,
-  prompt_tps      REAL,
-  gen_tps         REAL,
-  draft_n         INTEGER,
-  draft_accepted  INTEGER,
-  vram_peak_mib   INTEGER,
-  rss_peak_mib    INTEGER,
-  extra           TEXT                    -- JSON for anything else
+  prompt_tokens   INTEGER, gen_tokens INTEGER, prompt_tps REAL, gen_tps REAL,
+  draft_n         INTEGER, draft_accepted INTEGER,
+  vram_peak_mib   INTEGER, rss_peak_mib INTEGER, extra TEXT,
+  gpu_power_avg_w REAL, gpu_power_peak_w REAL, gpu_energy_j REAL, gpu_temp_peak_c INTEGER,
+  gpu_util_avg_pct REAL, gpu_clock_avg_mhz REAL, cpu_util_avg_pct REAL, ram_used_peak_mib INTEGER,
+  structured      TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_sample_run ON sample(run_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sample_ok ON sample(task_version_id, config_version_id, params_hash, rep)
+  WHERE status = 'ok' AND superseded_by IS NULL AND invalid_code IS NULL;
+CREATE TRIGGER IF NOT EXISTS sample_status_insert BEFORE INSERT ON sample
+  WHEN NEW.status NOT IN ('ok', 'error')
+  BEGIN SELECT RAISE(ABORT, 'sample.status is ok or error (replaced: superseded_by, set aside: invalid_code)'); END;
+CREATE TRIGGER IF NOT EXISTS sample_status_update BEFORE UPDATE OF status ON sample
+  WHEN NEW.status NOT IN ('ok', 'error')
+  BEGIN SELECT RAISE(ABORT, 'sample.status is ok or error (replaced: superseded_by, set aside: invalid_code)'); END;
 
 CREATE TABLE IF NOT EXISTS grade (
   id             INTEGER PRIMARY KEY,
   sample_id      INTEGER NOT NULL REFERENCES sample(id),
-  grader         TEXT NOT NULL,           -- exact | numeric | regex | contains | python_tests | judge | human
+  grader         TEXT NOT NULL,
   grader_version TEXT NOT NULL,
-  score          REAL,                    -- 0..1, NULL = could not grade
-  passed         INTEGER,                 -- 0/1
-  details        TEXT,                    -- JSON
-  judge_model    TEXT,
-  judge_raw      TEXT,
-  input_tokens   INTEGER,
-  output_tokens  INTEGER,
-  cost_usd       REAL,
+  score          REAL, passed INTEGER, details TEXT,
+  judge_model    TEXT, judge_raw TEXT, input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL,
   created_at     REAL NOT NULL,
   UNIQUE (sample_id, grader, grader_version)
 );
+CREATE TABLE IF NOT EXISTS grade_override (
+  id INTEGER PRIMARY KEY,
+  grade_id INTEGER NOT NULL REFERENCES grade(id),
+  score REAL, passed INTEGER, details TEXT,
+  reason TEXT NOT NULL CHECK (trim(reason) <> ''),
+  made_by TEXT NOT NULL CHECK (trim(made_by) <> ''),
+  created_at REAL NOT NULL,
+  carried_from INTEGER REFERENCES grade_override(id)
+);
+CREATE INDEX IF NOT EXISTS ix_grade_override_grade ON grade_override(grade_id);
 
 CREATE TABLE IF NOT EXISTS file_hash (
-  path   TEXT NOT NULL,
-  size   INTEGER NOT NULL,
-  mtime  REAL NOT NULL,
-  sha256 TEXT NOT NULL,
-  source TEXT NOT NULL,                   -- computed | models.txt
-  PRIMARY KEY (path, size, mtime)
+  path TEXT NOT NULL, size INTEGER NOT NULL, mtime REAL NOT NULL, sha256 TEXT NOT NULL, source TEXT NOT NULL,
+  PRIMARY KEY (path, size, mtime));
+
+CREATE TABLE IF NOT EXISTS explore_run (
+  id INTEGER PRIMARY KEY, study TEXT NOT NULL, study_hash TEXT NOT NULL, spec TEXT NOT NULL, rounds INTEGER,
+  environment_id INTEGER REFERENCES environment(id), evalkit_commit TEXT, argv TEXT, notes TEXT,
+  started_at REAL NOT NULL, finished_at REAL, status TEXT NOT NULL,
+  evalkit_dirty INTEGER, evalkit_diff_sha TEXT, queue_item_id INTEGER REFERENCES queue_item(id)
 );
-
-
--- ---------- dimensions (filled by evalkit sync; see SCHEMA.md) ----------
-CREATE TABLE IF NOT EXISTS developer (
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, country TEXT, url TEXT);
-CREATE TABLE IF NOT EXISTS model (
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, family TEXT, developer_id INTEGER REFERENCES developer(id),
-  architecture TEXT, params_b REAL, active_params_b REAL, context_max INTEGER, modalities TEXT, license TEXT,
-  released TEXT, source TEXT, notes TEXT);
-CREATE TABLE IF NOT EXISTS config_version_info (  -- what a config version is, beside its exact spec
-  config_version_id INTEGER PRIMARY KEY REFERENCES config_version(id), model_id INTEGER REFERENCES model(id), quant TEXT,
-  variant TEXT, engine TEXT, engine_build TEXT, context INTEGER, sampling TEXT, imported INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE IF NOT EXISTS config_support (      -- what each config yaml can take (evalkit/support.py), by sync
-  name TEXT PRIMARY KEY, vision INTEGER NOT NULL, context INTEGER);   -- context: tokens, NULL = unknown
-CREATE TABLE IF NOT EXISTS category (name TEXT PRIMARY KEY, description TEXT);
-CREATE TABLE IF NOT EXISTS task (
-  id TEXT PRIMARY KEY, category TEXT REFERENCES category(name), title TEXT, aka TEXT, path TEXT,
-  current_version_id INTEGER REFERENCES task_version(id));
-CREATE TABLE IF NOT EXISTS task_label (
-  task_version_id INTEGER NOT NULL REFERENCES task_version(id), label TEXT NOT NULL,
-  PRIMARY KEY (task_version_id, label));
-CREATE TABLE IF NOT EXISTS suite (
-  name TEXT PRIMARY KEY, description TEXT, aka TEXT, current_version_id INTEGER REFERENCES suite_version(id));
-CREATE TABLE IF NOT EXISTS suite_version (        -- exact question versions + reps + params
-  id INTEGER PRIMARY KEY, suite TEXT NOT NULL, version INTEGER NOT NULL, hash TEXT NOT NULL UNIQUE, reps INTEGER,
-  params TEXT, params_hash TEXT, n_tasks INTEGER, created_at REAL NOT NULL, note TEXT, UNIQUE (suite, version));
-CREATE TABLE IF NOT EXISTS suite_member (        -- collections: which suites they combine, in order
-  collection TEXT NOT NULL, position INTEGER NOT NULL, member TEXT NOT NULL,
-  PRIMARY KEY (collection, position));
-CREATE TABLE IF NOT EXISTS suite_version_task (
-  suite_version_id INTEGER NOT NULL REFERENCES suite_version(id),
-  task_version_id INTEGER NOT NULL REFERENCES task_version(id), PRIMARY KEY (suite_version_id, task_version_id));
-
+CREATE TABLE IF NOT EXISTS explore_candidate (
+  id INTEGER PRIMARY KEY, explore_run_id INTEGER NOT NULL REFERENCES explore_run(id), grp TEXT NOT NULL,
+  name TEXT NOT NULL, axes TEXT, is_reference INTEGER NOT NULL DEFAULT 0, base_config TEXT, hash TEXT, spec TEXT,
+  out_after_round INTEGER, out_reason TEXT, stage INTEGER, rationale TEXT,
+  UNIQUE(explore_run_id, grp, name)
+);
+CREATE TABLE IF NOT EXISTS explore_measure (
+  id INTEGER PRIMARY KEY, candidate_id INTEGER NOT NULL REFERENCES explore_candidate(id), round INTEGER NOT NULL,
+  probe TEXT NOT NULL, rep INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, error TEXT, started_at REAL,
+  wall_s REAL, load_s REAL, prompt_tokens INTEGER, prompt_tps REAL, gen_tokens INTEGER, gen_tps REAL,
+  draft_n INTEGER, draft_accepted INTEGER, vram_mib INTEGER, rss_mib INTEGER, rss_anon_mib INTEGER,
+  rss_file_mib INTEGER, ram_used_mib INTEGER, resident_mib INTEGER, gpu_power_avg_w REAL, text TEXT, extra TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_explore_measure ON explore_measure(candidate_id, round);
 """
 
 
@@ -369,8 +403,8 @@ def legacy_error_kind(text: str, default: str = "request") -> str:
 
 def upsert_config_version(con, name: str, spec: dict, provenance: str = NATIVE, *, label: str) -> int:
     """The config_version id of this exact setup of config `name` (config_hash). A setup not seen before becomes the
-    config's next version (the config itself is created on its first version, with `label`, its model variant as
-    configs.display_name gives it; sync keeps it current). provenance: where the version's answers come from,
+    config's next version (sync writes the config row first; a first run still creates it when it is missing, with
+    `label`, its model variant as configs.display_name gives it). provenance: where the version's answers come from,
     `native` or `imported:<source>` (check_provenance); not part of the identity."""
     check_provenance(provenance)
     if not label:
@@ -409,7 +443,7 @@ def set_current(con, config_name: str, version_hash: str) -> bool:
     other = con.execute("SELECT 1 FROM config_version cv JOIN config c ON c.id = cv.config_id WHERE c.name = ?"
                         " AND cv.is_current = 1 AND cv.id IS NOT ?", (config_name, vid)).fetchone()
     con.execute("UPDATE config_version SET is_current = (id IS ?) WHERE config_id = (SELECT id FROM config"
-                " WHERE name = ?)", (vid, config_name))
+                " WHERE name = ?)", (vid or -1, config_name))
     return bool(other)
 
 

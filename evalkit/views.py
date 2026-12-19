@@ -13,10 +13,9 @@ Scopes (a suite or a collection) and their numbers:
   leaderboard_category, leaderboard_task_mean, benchmark_item, benchmark_score, benchmark_config,
   benchmark_coverage
 What a config cannot take and what is still to run: config_task_na, config_na_kind, to_run
-What the dashboard shows: config_variant, config_summary, scope_summary, leaderboard_variant, scope_cannot_take, usage_day,
+What the dashboard shows: config_summary, scope_summary, leaderboard_variant, scope_cannot_take, usage_day,
   usage_total, usage_grader, usage_config, usage_variant, run_answer, run_todo, run_progress
-Dimensions: dim_model, dim_config, dim_config_version, dim_task, dim_task_version, dim_suite_version,
-  dim_collection, dim_scope_member, dim_environment, dim_grader, dim_date.
+Dimensions: dim_model, dim_config, dim_config_version, dim_task_version, dim_scope_member, dim_grader.
 """
 import json
 
@@ -24,6 +23,7 @@ from . import graders, runqueue, support
 
 LIVE = runqueue.live_sql("l")   # the lease `l` has not expired (the worker deletes those whose holder is gone)
 NA_WHY, NA_KIND = support.na_sql("cs", "tv")
+VALID = "(s.status = 'ok' AND s.superseded_by IS NULL AND s.invalid_code IS NULL)"
 NEEDS = support.needs_sql("tv")
 # the graders of a task version, one row per grader in spec order (j.key) and its type
 SPEC_GRADERS = ("json_each(CASE json_type({tv}.spec, '$.grader') WHEN 'array' THEN json_extract({tv}.spec, '$.grader')"
@@ -114,13 +114,13 @@ SELECT c.id AS config_id, c.name AS config, cv.id AS current_version_id, cv.vers
        c.created_at AS config_created_at, cs.vision, cs.context AS support_context, c.retired
 FROM config c
 LEFT JOIN config_version cv ON cv.id = (SELECT v.id FROM config_version v WHERE v.config_id = c.id
-                                        ORDER BY COALESCE(v.is_current, 1) DESC, v.version DESC LIMIT 1)
+                                        ORDER BY v.is_current DESC, v.version DESC LIMIT 1)
 LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id LEFT JOIN dim_model m ON m.model_id = ci.model_id
-LEFT JOIN config_support cs ON cs.name = c.name""",
+LEFT JOIN config cs ON cs.id = c.id""",
     # one row per exact setup of a config: v1, v2 ... is_current = the one its yaml resolves to now
     "dim_config_version": """
 SELECT cv.id AS config_version_id, cv.config_id, c.name AS config, cv.version AS config_version,
-       COALESCE(cv.is_current, 1) AS is_current, cv.hash AS config_hash, ci.quant, ci.variant, ci.engine,
+       cv.is_current, cv.hash AS config_hash, ci.quant, ci.variant, ci.engine,
        ci.engine_build, ci.context, (cv.provenance <> 'native') AS imported, cv.provenance,
        COALESCE(json_extract(cv.spec, '$.engine'), json_extract(cv.spec, '$.endpoint.type')) AS engine_type,
        COALESCE(ci.sampling, json_extract(cv.spec, '$.sampling')) AS sampling, json_extract(cv.spec, '$.launch.argv') AS argv,
@@ -129,10 +129,6 @@ SELECT cv.id AS config_version_id, cv.config_id, c.name AS config, cv.version AS
        cv.created_at AS config_version_created_at
 FROM config_version cv JOIN config c ON c.id = cv.config_id
 LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id LEFT JOIN dim_model m ON m.model_id = ci.model_id""",
-    "dim_task": """
-SELECT t.id AS task_id, t.category, cat.description AS category_description, t.title, t.aka, t.path,
-       t.current_version_id
-FROM task t LEFT JOIN category cat ON cat.name = t.category""",
     # needs_*: what the question needs as input (evalkit/support.py); gradable: it has a grader that grades.
     # expected / reference: the answer key (what automatic graders compare against / the prose the judge is shown);
     # golden: the one answer key of versions made before schema 8, kept as stored (NULL in later versions)
@@ -145,15 +141,6 @@ SELECT tv.id AS task_version_id, tv.task_id, tv.version AS task_version, tv.is_c
        EXISTS (SELECT 1 FROM {SPEC_GRADERS.format(tv='tv')} j
                WHERE {kind_sql("json_extract(j.value, '$.type')")} IS NOT NULL) AS gradable
 FROM task_version tv LEFT JOIN task t ON t.id = tv.task_id""",
-    "dim_suite_version": """
-SELECT sv.id AS suite_version_id, sv.suite, sv.version AS suite_version, s.description AS suite_description,
-       s.aka AS suite_aka, (s.current_version_id = sv.id) AS is_current, sv.reps, sv.params, sv.params_hash,
-       sv.n_tasks, sv.note, sv.created_at AS suite_version_created_at
-FROM suite_version sv LEFT JOIN suite s ON s.name = sv.suite""",
-    "dim_collection": """
-SELECT sm.collection, c.description AS collection_description, sm.position, sm.member AS suite,
-       m.current_version_id AS suite_version_id
-FROM suite_member sm JOIN suite c ON c.name = sm.collection JOIN suite m ON m.name = sm.member""",
     # a scope is what a leaderboard or report is about: a suite (its own only member) or a collection (its suites,
     # flattened, in order)
     "dim_scope_member": """
@@ -162,25 +149,10 @@ FROM suite s WHERE s.kind = 'suite' AND NOT s.retired
 UNION ALL
 SELECT sm.collection, 'collection', c.description, sm.position, sm.member, m.current_version_id
 FROM suite_member sm JOIN suite c ON c.name = sm.collection JOIN suite m ON m.name = sm.member""",
-    "dim_environment": """
-SELECT e.id AS environment_id, json_extract(e.spec, '$.hostname') AS hostname, json_extract(e.spec, '$.kernel') AS kernel,
-       json_extract(e.spec, '$.cpu') AS cpu, json_extract(e.spec, '$.mem_gib') AS mem_gib,
-       json_extract(e.spec, '$.gpus[0].name') AS gpu, json_extract(e.spec, '$.gpus[0].driver') AS gpu_driver,
-       json_extract(e.spec, '$.gpus[0].power_limit') AS gpu_power_limit, json_extract(e.spec, '$.cuda_driver') AS cuda,
-       json_extract(e.spec, '$.legacy') AS imported_from,
-       COALESCE((SELECT MIN(cv.provenance) FROM run r JOIN config_version cv ON cv.id = r.config_version_id
-                 WHERE r.environment_id = e.id AND cv.provenance <> 'native'), 'native') AS provenance,
-       e.spec, e.created_at AS environment_created_at
-FROM environment e""",
     "dim_grader": f"""
 SELECT DISTINCT grader, grader_version, judge_model, {kind_sql('grader')} AS grader_kind,
        CASE grader {' '.join(f"WHEN '{g}' THEN '{r}'" for g, r in graders.PASS_RULE.items())} END AS pass_rule
 FROM grade""",
-    "dim_date": """
-SELECT DISTINCT date(started_at, 'unixepoch', 'localtime') AS day,
-       strftime('%Y-W%W', started_at, 'unixepoch', 'localtime') AS week,
-       strftime('%Y-%m', started_at, 'unixepoch', 'localtime') AS month
-FROM sample""",
     # the latest grade per answer and grader name, with its latest correction (grade_override) applied: score, passed
     # and details are the corrected ones; override_id and override_reason name the correction
     "v_grade_latest": f"""
@@ -221,19 +193,19 @@ SELECT s.id AS sample_id, s.run_id, cv.config_id, c.name AS config, s.config_ver
        s.invalid_code, s.structured, (cv.provenance <> 'native') AS imported, cv.provenance,
        CASE WHEN s.status = 'error' THEN 'error' WHEN s.superseded_by IS NOT NULL THEN 'superseded'
             WHEN s.invalid_code IS NOT NULL THEN 'invalid' ELSE 'ok' END AS state,
-       (s.status = 'ok' AND s.superseded_by IS NULL AND s.invalid_code IS NULL) AS valid,
+       {VALID} AS valid,
        (tv.is_current = 0) AS outdated_task,
-       (COALESCE(cv.is_current, 1) = 0 AND cv.provenance = 'native') AS outdated_config,
+       (cv.is_current = 0 AND cv.provenance = 'native') AS outdated_config,
        0 AS outdated_format,
        {NA_WHY} AS na, {NA_KIND} AS na_kind,
-       (s.status = 'ok' AND s.superseded_by IS NULL AND s.invalid_code IS NULL AND tv.is_current = 1
-        AND COALESCE(cv.is_current, 1) = 1
+       ({VALID} AND tv.is_current = 1
+        AND cv.is_current = 1
         AND cv.provenance = 'native') AS done
 FROM sample s
 JOIN config_version cv ON cv.id = s.config_version_id
 JOIN config c ON c.id = cv.config_id
 JOIN task_version tv ON tv.id = s.task_version_id
-LEFT JOIN config_support cs ON cs.name = c.name""",
+LEFT JOIN config cs ON cs.id = c.id""",
     # is_newest: the newest valid answer per config, question version, params and rep (a config holds answers of
     # several versions: imported rows, older setups). counts: newest, the current question, not n/a; leaderboards
     # and reports count only these. An answer out of date by its config or format still counts until a rerun
@@ -298,7 +270,7 @@ SELECT r.id AS run_id, r.suite, r.collection, r.suite_version_id, cv.config_id, 
        r.status, r.evalkit_commit, r.evalkit_dirty, r.notes, date(r.started_at, 'unixepoch', 'localtime') AS day, r.started_at,
        r.finished_at, r.finished_at - r.started_at AS duration_s, r.load_s,
        COUNT(s.id) AS samples,
-       COALESCE(SUM(s.status = 'ok' AND s.superseded_by IS NULL AND s.invalid_code IS NULL), 0) AS samples_ok,
+       COALESCE(SUM({VALID}), 0) AS samples_ok,
        COALESCE(SUM(s.superseded_by IS NOT NULL OR s.invalid_code IS NOT NULL), 0) AS samples_replaced,
        COALESCE(SUM(s.status = 'error'), 0) AS samples_failed, SUM(s.gen_tokens) AS gen_tokens,
        SUM(s.gpu_energy_j) AS gpu_energy_j, MAX(s.vram_peak_mib) AS vram_peak_mib,
@@ -319,7 +291,7 @@ FROM explore_run e""",
     # questions a config cannot take (evalkit/support.py), for every config yaml and every current question
     "config_task_na": f"""
 SELECT cs.name AS config, tv.task_id, tv.id AS task_version_id, {NA_WHY} AS na, {NA_KIND} AS na_kind
-FROM config_support cs JOIN task_version tv ON tv.is_current = 1
+FROM config cs JOIN task_version tv ON tv.is_current = 1
 WHERE {NA_WHY} IS NOT NULL""",
     # per config: the kinds of question (vision, long_context) it cannot take one or more of, and why
     "config_na_kind": """
@@ -337,8 +309,8 @@ JOIN task_version tv ON tv.id = x.task_version_id JOIN reps r ON r.rep <= sv.rep
     "to_run": f"""
 SELECT sl.suite_version_id, sl.suite, cs.name AS config, sl.task_version_id, sl.task_id, sl.params_hash, sl.rep,
        0 AS outdated_format
-FROM suite_version_slot sl JOIN task_version tv ON tv.id = sl.task_version_id CROSS JOIN config_support cs
-WHERE {NA_WHY} IS NULL AND NOT EXISTS (SELECT 1 FROM config c WHERE c.name = cs.name AND c.retired)
+FROM suite_version_slot sl JOIN task_version tv ON tv.id = sl.task_version_id CROSS JOIN config cs
+WHERE {NA_WHY} IS NULL AND NOT cs.retired
   AND NOT EXISTS (SELECT 1 FROM answer_state a WHERE a.config = cs.name AND a.task_version_id = sl.task_version_id
                   AND a.params_hash = sl.params_hash AND a.rep = sl.rep AND a.done)""",
     # the slots of a scope (suite or collection): its suites' current versions, each (question version, params,
@@ -354,7 +326,7 @@ WHERE n = 1""",
     # how many answers a config can give in a scope: the slots of the questions it can take
     "scope_expected": """
 SELECT sl.scope, cs.name AS config, COUNT(*) AS expected, COUNT(DISTINCT sl.task_id) AS tasks
-FROM scope_slot sl CROSS JOIN config_support cs
+FROM scope_slot sl CROSS JOIN config cs
 WHERE NOT EXISTS (SELECT 1 FROM config_task_na n WHERE n.config = cs.name AND n.task_id = sl.task_id)
 GROUP BY sl.scope, cs.name""",
     # every answer in a scope's slots (any version of the question), once per scope, with the suite that asks it
@@ -396,23 +368,18 @@ SELECT bi.suite, cs.name AS config, SUM(n.task_id IS NULL) AS askable,
        SUM(n.task_id IS NULL AND g.config IS NOT NULL) AS graded
 FROM benchmark_item bi
 JOIN scope_slot sl ON sl.scope = bi.suite AND sl.task_id = bi.task_id AND sl.params_hash = bi.params_hash
-CROSS JOIN config_support cs
+CROSS JOIN config cs
 LEFT JOIN config_task_na n ON n.config = cs.name AND n.task_id = sl.task_id
 LEFT JOIN (SELECT DISTINCT config, task_id, params_hash, rep FROM fact_answer WHERE counts AND score IS NOT NULL) g
   ON g.config = cs.name AND g.task_id = sl.task_id AND g.params_hash = sl.params_hash AND g.rep = sl.rep
 GROUP BY bi.suite, cs.name""",
-    # the model variant of every config and its status: the one place views take them from. The variant is
-    # config.label, which configs.display_name decides wherever a config row is made (db.upsert_config_version)
-    # and sync keeps current
-    "config_variant": """
-SELECT c.name AS config, c.label AS variant, c.status FROM config c""",
     # a config's description for the combined board: one row per config over all its versions. imported only when
     # every version is (imported = 1), has_imported when any is; the other columns are those of its newest version
     "config_summary": """
 SELECT d.config, MAX(d.model) AS model, MAX(d.developer) AS developer, MAX(d.quant) AS quant,
        MIN(COALESCE(d.imported, 0)) AS imported, MAX(COALESCE(d.imported, 0)) AS has_imported,
-       MAX(d.config_status) AS status, MAX(v.variant) AS variant
-FROM dim_config_version d JOIN config_variant v ON v.config = d.config GROUP BY d.config""",
+       MAX(d.config_status) AS status, MAX(c.label) AS variant
+FROM dim_config_version d JOIN config c ON c.name = d.config GROUP BY d.config""",
     # a scope as the pages list it: its description, reps (suites), number of questions and, for a collection, its
     # suites in order (a JSON array)
     "scope_summary": """
@@ -423,20 +390,20 @@ SELECT s.name AS scope, s.kind, s.description, sv.reps,
                                                   WHERE m.scope = s.name ORDER BY m.position)) END AS collection
 FROM suite s LEFT JOIN suite_version sv ON sv.id = s.current_version_id
 WHERE NOT s.retired""",
-    # the model variants of a scope's leaderboard: a variant is a config's label (config_variant). The
+    # the model variants of a scope's leaderboard: a variant is a config's label. The
     # config that heads a variant (variant_rank 1) is the preferred one, else any other not archived, else an
     # archived one; ties by config name. Test configs are not on the leaderboards.
     "leaderboard_variant": """
 SELECT scope, config, variant AS label, ROW_NUMBER() OVER (
          PARTITION BY scope, variant
          ORDER BY CASE status WHEN 'preferred' THEN 0 WHEN 'archived' THEN 2 ELSE 1 END, config) AS variant_rank
-FROM (SELECT DISTINCT b.scope, b.config, v.variant, v.status
-      FROM leaderboard b JOIN config_variant v ON v.config = b.config
-      WHERE COALESCE(v.status, '') <> 'test')""",
+FROM (SELECT DISTINCT b.scope, b.config, c.label AS variant, c.status
+      FROM leaderboard b JOIN config c ON c.name = b.config
+      WHERE COALESCE(c.status, '') <> 'test')""",
     # the configs that cannot take any question of a scope (so they are not on its leaderboard), with why: the
     # reason of its first question, and their variant. Test and archived configs are left out.
     "scope_cannot_take": """
-SELECT f.scope, f.config, v.variant AS label, f.why
+SELECT f.scope, f.config, v.label AS label, f.why
 FROM (SELECT q.scope, n.config, n.na AS why,
              ROW_NUMBER() OVER (PARTITION BY q.scope, n.config ORDER BY n.task_id) AS first
       FROM (SELECT DISTINCT scope, task_id FROM scope_slot) q JOIN config_task_na n ON n.task_id = q.task_id) f
@@ -444,7 +411,7 @@ JOIN (SELECT q.scope, n.config, COUNT(DISTINCT n.task_id) AS n_na
       FROM (SELECT DISTINCT scope, task_id FROM scope_slot) q JOIN config_task_na n ON n.task_id = q.task_id
       GROUP BY q.scope, n.config) k ON k.scope = f.scope AND k.config = f.config
 JOIN (SELECT scope, COUNT(DISTINCT task_id) AS n_tasks FROM scope_slot GROUP BY scope) t ON t.scope = f.scope
-JOIN config_variant v ON v.config = f.config
+JOIN config v ON v.name = f.config
 WHERE f.first = 1 AND k.n_na = t.n_tasks AND COALESCE(v.status, 'test') NOT IN ('test', 'archived')""",
     # Usage. answers: the answers that still count (fact_answer.valid: not failed, replaced or set aside); errors:
     # requests that failed; imported: of the answers. The sums of tokens, time and energy cover every reply a server
@@ -474,12 +441,12 @@ FROM fact_answer WHERE status = 'ok' GROUP BY config""",
     # per model variant (a config's label): the sums of its configs; its speed is their mean speeds weighted by
     # replies, archived configs not counted
     "usage_variant": """
-SELECT c.variant, COALESCE(SUM(u.answers), 0) AS answers,
+SELECT c.label AS variant, COALESCE(SUM(u.answers), 0) AS answers,
        COALESCE(SUM(u.gen_tokens), 0) AS gen_tokens, COALESCE(SUM(u.hours), 0) AS hours,
        CASE WHEN SUM(CASE WHEN u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived' THEN u.replies END) > 0
             THEN SUM(CASE WHEN u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived' THEN u.tps * u.replies END)
                / SUM(CASE WHEN u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived' THEN u.replies END) END AS tps
-FROM usage_config u JOIN config_variant c ON c.config = u.config GROUP BY c.variant""",
+FROM usage_config u JOIN config c ON c.name = u.config GROUP BY c.label""",
     # A running run shows its answers as one continuous run: run_answer lists, per run, the answers of this exact
     # config version that count in the run's suite version (kept: made by earlier runs too; an out-of-date answer
     # format still counts until this run replaces it) and the run's own answers, failed ones too. for_run: the run
@@ -531,7 +498,8 @@ SELECT r.id AS run_id,
 FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id""",
 }
 
-RETIRED = ("v_sample",)   # views older versions created; create_views drops them
+RETIRED = ("v_sample", "dim_task", "dim_suite_version", "dim_collection", "dim_environment", "dim_date",
+           "config_variant")   # views older versions created; create_views drops them
 
 
 def valid_answers(con, sample_ids=None) -> list[int]:
@@ -543,24 +511,6 @@ def valid_answers(con, sample_ids=None) -> list[int]:
     ok = {r[0] for r in con.execute("SELECT sample_id FROM answer_state WHERE valid AND sample_id IN"
                                     " (SELECT value FROM json_each(?))", (json.dumps(list(sample_ids)),))}
     return [i for i in sample_ids if i in ok]
-
-
-def with_yaml_support(con, root):
-    """For a reader that does not sync (report, estimate, dashboard): on this connection only, config_support holds
-    what the config yamls say now (support.from_yaml), not what the last sync stored, so a yaml added or edited since
-    then counts too. It writes nothing to the database: a TEMP table and TEMP copies of the views (names in a temp
-    view resolve to temp objects first; a view in main would keep reading main.config_support). Works on a
-    read-only connection."""
-    con.execute("CREATE TEMP TABLE IF NOT EXISTS config_support"
-                " (name TEXT PRIMARY KEY, vision INTEGER NOT NULL, context INTEGER)")
-    con.execute("DELETE FROM temp.config_support")
-    con.executemany("INSERT INTO temp.config_support VALUES (?, ?, ?)", support.from_yaml(root))
-    # a retired config has no yaml: what it could take is what the last sync stored before its yaml went
-    con.execute("INSERT OR IGNORE INTO temp.config_support SELECT s.name, s.vision, s.context FROM main.config_support s"
-                " JOIN main.config c ON c.name = s.name WHERE c.retired = 1")
-    temp_views(con)
-    con.commit()
-    return con
 
 
 def temp_views(con):

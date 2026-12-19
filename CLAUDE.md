@@ -50,7 +50,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | Rule | Owner |
 |---|---|
 | Which answers count (valid, newest, out of date), the primary grade, pass and score, n/a answers, what is still to run, leaderboard numbers | SQL views in `evalkit/views.py` (`fact_answer`, `fact_grade`, `config_task_na`, `to_run`, `leaderboard`); which answers may be graded: `views.valid_answers` |
-| Which questions a config can't take (n/a), a config's context | `evalkit/support.py` (`config_support` for the config, `na_sql` for the rule the views use, `from_yaml` for readers that do not sync, through `views.with_yaml_support`) |
+| Which questions a config can't take (n/a), a config's context | `evalkit/support.py` (`config_support` for the config, `na_sql` for the rule the views use); sync stores vision and context on `config` |
 | A grader's kind and pass rule, which grader names a spec type's grades use | `evalkit/graders/__init__.py` (`KIND`, `PASS_RULE`, `GRADES_AS`) |
 | A grader's version, what waits for a grade or the judge | `evalkit/graders/version.py`; `graders.pending`, `graders.judge_waiting` |
 | Which tasks count on the combined board for a set of model variants | `evalkit/combined.py` |
