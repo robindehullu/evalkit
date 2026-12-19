@@ -1,9 +1,11 @@
 # Plan: shorter studies
 
 Written 2026-12-19, rewritten the same day after replaying study run 10 (`qwen4-35b-a3b-llamacpp-tune`) against
-it. Status: **steps 1 and 2 built** (section 3: `explore.cut`, checks in `tests/test_explore_cut.py`; section 4:
-`explore.near_boundary`, `explore_plan.engine_noise`, checks in `tests/test_explore_rounds.py`); the rest is direction.
-Section 8 lists the decisions still open; step 2 took the proposals of 8.2 (the largest change, 10 candidates).
+it. Status: **steps 1 to 3 built** (section 3: `explore.cut`, checks in `tests/test_explore_cut.py`; section 4:
+`explore.near_boundary`, `explore_plan.engine_noise`, checks in `tests/test_explore_rounds.py`; section 5:
+`explore.deep_depths`, checks in `tests/test_explore_depths.py`); the rest is direction. Section 8 lists the
+decisions still open; step 2 took the proposals of 8.2 (the largest change, 10 candidates), step 3 the proposal of
+8.1 (the reference and the pick).
 Section 9 proposes seconds per agent turn in place of the weighted objective.
 
 ## 1. Goal
@@ -219,7 +221,17 @@ Steps 1-3 are independent of priors and give most of the saving. Do them first.
      another one, which then reports one round.
    - The decision to skip a round is not stored: it is recomputed from the stored noise and measurements, which give
      the same answer on resume.
-3. **Deep depths** (section 5), as decision 8.1 settles.
+3. **Deep depths** (section 5), built with the proposal of 8.1. As built:
+   - "Deep" is every depth of `probe.depths` deeper than every depth the objective reads (`explore.deep_depths`;
+     every depth when it reads none). Run 10: 32768 and 65536. Shallower depths it does not read (4096) cost a few
+     seconds and stay in every round.
+   - In a study that races, a candidate's first round leaves them out (`explore._Rounds.skip`). The reference measures
+     them in every round, a candidate in its rounds after the first: the pick's second round, and that of a candidate
+     near a decision. An engine without enough history gives every survivor round 2, so every survivor measures them.
+   - A study of one round measures them for the reference only; the pick has no second round to measure them in.
+   - A study that does not race (`race: false`) measures every depth of every candidate, as before.
+   - The probe settings are unchanged, so a resumed study keeps its run (`study_hash`). The report notes under the
+     table where the deep depths were measured.
 4. Add `noise`, `facts` and `priors` to `explore_run.spec` in SCHEMA.md. Update DESIGN.md: the racing paragraph
    ("Studies race") and "Planned studies". Update README.md where it describes rounds.
 5. **Record the architecture as a survey fact.** It is read from the model's files through the engine's adapter
@@ -238,7 +250,8 @@ decisions. Scoring time is not counted.
 
 ## 8. Open decisions
 
-1. Deep prefill (32768, 65536): measured for the reference and the pick only (proposed), or part of the objective.
+1. ~~Deep prefill (32768, 65536): measured for the reference and the pick only (proposed), or part of the
+   objective.~~ Settled: the reference and the pick (step 3).
 2. Engine noise: the largest change seen (proposed) or a multiple of the average. How many earlier candidates
    with two rounds an engine needs before its noise is trusted (proposed: 10; llama.cpp has 22, Strata 5, QEngine 4).
 3. The size band for a history match: a factor of two, or a band from the option's `sizes:` levels.

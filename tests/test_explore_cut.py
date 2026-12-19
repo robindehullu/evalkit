@@ -1,6 +1,7 @@
 """The check within a round (`explore.cut`): once a candidate's probes the study's objective reads are measured, a
 candidate that cannot win stops there. Its end snapshot is stored, so its round counts, and it skips `dist`, the other
-prefill depths and the recall task. Each candidate's round runs through `explore._run_stage` against a stub server
+prefill depths and the recall task. (A candidate's first round leaves out the depths deeper than the objective's:
+test_explore_depths.) Each candidate's round runs through `explore._run_stage` against a stub server
 whose speeds come from the candidate's setup; a temporary database holds the rows."""
 import json
 import types
@@ -99,7 +100,7 @@ def probes(con, cid, rnd=1):
 def not_cut(con, cid):
     """The candidate ran its whole round, and the check did not stop it (the race after the round still may)."""
     why = out(con, cid)[1] or ""
-    return probes(con, cid) == FULL and not why.startswith("cut after")
+    return probes(con, cid) == FIRST and not why.startswith("cut after")
 
 
 def out(con, cid):
@@ -109,11 +110,12 @@ def out(con, cid):
 PLANNED = {"consider": ["a", "b"], "ignore_ram": True, "objective": OBJECTIVE}
 GRID = {"ignore_ram": True, "objective": OBJECTIVE}
 FULL = ["load", "first", "decode:short", "long", "prefill:16384", "dist", "prefill:4096", "prefill:32768", "end"]
+FIRST = [p for p in FULL if p != "prefill:32768"]   # a candidate's first round in a racing study: no deep depth
 
 
 def test_the_probes_the_objective_reads_come_first_then_dist_and_the_other_depths(con, stage):
     _, ids = stage({"reference": (100, 1000), "a": (110, 1000)}, PLANNED)
-    assert probes(con, ids["reference"]) == FULL and probes(con, ids["a"]) == FULL
+    assert probes(con, ids["reference"]) == FULL and probes(con, ids["a"]) == FIRST
     assert out(con, ids["a"]) == (None, None)
 
 
@@ -141,7 +143,7 @@ def test_an_option_within_the_tie_margin_of_the_reference_stops_too(con, stage):
 
 def test_slower_decode_but_faster_prefill_is_not_cut(con, stage):
     _, ids = stage({"reference": (100, 1000), "a": (94, 1400)}, PLANNED)
-    assert probes(con, ids["a"]) == FULL and out(con, ids["a"]) == (None, None)
+    assert probes(con, ids["a"]) == FIRST and out(con, ids["a"]) == (None, None)
 
 
 def test_without_an_objective_the_check_reads_decode_and_long_before_any_depth(con, stage):
@@ -185,7 +187,7 @@ def test_a_resumed_study_keeps_the_cut(con, stage):
 def test_outside_stage_one_of_a_planned_study_only_a_trusted_candidate_that_beats_it_cuts_it(con, stage):
     _, ids = stage({"reference": (100, 1000), "fast": (130, 1000), "slower": (115, 1000), "close": (128, 1000),
                     "par": (101, 1000)}, GRID)
-    assert out(con, ids["fast"]) == (None, None) and probes(con, ids["close"]) == FULL
+    assert out(con, ids["fast"]) == (None, None) and probes(con, ids["close"]) == FIRST
     assert out(con, ids["slower"])[1].startswith("cut after decode, long, prefill:16384 in round 1: beaten by fast")
     assert out(con, ids["par"])[1].startswith("cut after") and "beaten by fast" in out(con, ids["par"])[1]
 

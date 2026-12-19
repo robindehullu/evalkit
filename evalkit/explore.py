@@ -563,12 +563,13 @@ class Probe:
         self.con.commit()
 
 
-def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False, lead=(), check=None):
+def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False, lead=(), check=None, skip=()):
     """One round of one candidate. recall: answer the long-context recall task too (round 1 only). lead: the prefill
     depths the study's objective reads (objective_depths); they run right after the decode probes, before the other
     probes. check: called once those probes are stored (`cut`); a reason it returns ends the round there: the end
     snapshot is stored, so the round counts, and the candidate leaves the race with that reason (out_after_round,
-    out_reason), without `dist`, the other depths or the recall task."""
+    out_reason), without `dist`, the other depths or the recall task. skip: prefill depths this round leaves out
+    (`_Rounds.skip`)."""
     files = model_files(spec)
     pr = None
     if params.get("cold", True):
@@ -630,8 +631,12 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False, le
                 if params.get("kl_positions") and srv.engine.distributions:
                     measure_dist(pr, srv, root, params)
                 for depth in params["depths"]:
-                    if depth not in first:
+                    if depth not in first and depth not in skip:
                         prefill(depth)
+                left = [d for d in params["depths"] if d in skip and d not in first]
+                if left:
+                    print(f"    prefill {', '.join(map(str, left))}: left out, as no decision reads them: measured for"
+                          " the reference and in a candidate's rounds after its first", flush=True)
             snap = snapshot(srv, spec)
             if why is not None:   # stored with the end snapshot in one transaction: a resumed study sees both or neither
                 con.execute("UPDATE explore_candidate SET out_after_round=?, out_reason=? WHERE id=?"
@@ -919,7 +924,7 @@ def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True
     engine = {c["group"]: ids[(c["group"], c["name"])][1].get("engine") for c in cands}
     noise = {g: group_noise(rspec, e) for g, e in engine.items()}
     keys = explore_plan.objective_speeds(rspec.get("objective"))
-    runs = _Rounds(con, root, run_id, params, lease, f"{tag}", len(cands) * rounds)
+    runs = _Rounds(con, root, run_id, params, lease, f"{tag}", len(cands) * rounds, study, race)
     for rnd in range(1, rounds + 1):
         order = cands if rnd % 2 else cands[::-1]
         chosen = None   # candidate ids that run this round; None: every candidate not out of the race
@@ -969,13 +974,21 @@ def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True
 
 
 class _Rounds:
-    """Runs candidate rounds one at a time and counts the ones that fail in a row (MAX_FAILED)."""
+    """Runs candidate rounds one at a time and counts the ones that fail in a row (MAX_FAILED). In a study that races,
+    a candidate's first round leaves out the deep prefill depths (`deep_depths`): no decision reads them, and most
+    candidates run one round only. The reference measures them in every round, and a candidate in its rounds after the
+    first, which adaptive rounds give to the pick and to a candidate near a decision."""
 
-    def __init__(self, con, root, run_id, params, lease, tag, total):
+    def __init__(self, con, root, run_id, params, lease, tag, total, study=None, race=True):
         self.con, self.root, self.run_id, self.params, self.lease, self.tag, self.total = \
             con, root, run_id, params, lease, tag, total
+        self.deep = deep_depths(params["depths"], (study or {}).get("objective")) if race else []
         self.queued = runqueue.queue_item_env() is not None   # a queue item's process stops between candidates on a hold
         self.i = self.failed_in_a_row = 0
+
+    def skip(self, rnd, c) -> list[int]:
+        """The prefill depths round rnd of candidate c leaves out."""
+        return self.deep if rnd == 1 and not c.get("is_reference") else []
 
     def one(self, rnd, c, ids, check=None, lead=()) -> str | None:
         """Round rnd of candidate c (`ids` from _register), unless it was done in an earlier, interrupted invocation
@@ -994,7 +1007,7 @@ class _Rounds:
         self.i += 1
         print(f"[{self.tag}{self.i}/{self.total}] {c['group']}/{c['name']} round {rnd}", flush=True)
         res = run_candidate(con, self.root, spec, cid, rnd, self.params, f"{c['group']}/{c['name']}",
-                            recall=c.get("recall", False), lead=lead, check=check)
+                            recall=c.get("recall", False), lead=lead, check=check, skip=self.skip(rnd, c))
         self.failed_in_a_row = self.failed_in_a_row + 1 if res != "ok" else 0
         if res == "blocked" or self.failed_in_a_row >= MAX_FAILED:
             print(f"stopped: {'the server port is taken' if res == 'blocked' else f'{self.failed_in_a_row} candidate rounds in a row failed'}"
@@ -1010,7 +1023,7 @@ def _pick_rounds(con, root, run_id, study, groups, rounds, params, lease=None) -
     lacks a round; then the race runs once more on what was measured."""
     rspec = {**json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0] or "{}"),
              "race": study.get("race", True)}
-    runs, tried = _Rounds(con, root, run_id, params, lease, "pick ", 0), set()
+    runs, tried = _Rounds(con, root, run_id, params, lease, "pick ", 0, study, rspec["race"]), set()
     lead = objective_depths(study.get("objective"))
     while True:
         s, todo = summary(con, run_id), []
@@ -1441,6 +1454,12 @@ def beaten_by(r, rows, ram=True):
 def objective_depths(objective) -> list[int]:
     """The prefill depths a study's objective reads: a round measures them right after the decode probes."""
     return sorted(int(d) for d in ((objective or {}).get("prefill") or {}))
+
+
+def deep_depths(depths, objective) -> list[int]:
+    """Of a study's prefill depths, those deeper than every depth its objective reads (every depth when it reads
+    none). They show how a setup holds up at long context; no decision reads them (`_Rounds.skip`)."""
+    return [d for d in depths if d > max(objective_depths(objective), default=0)]
 
 
 def _objective_probes(objective) -> str:
@@ -1930,6 +1949,10 @@ def report(con, name: str, run_id=None, as_json=False):
             print("  ".join(c.ljust(w[j]) if j == 0 else c.rjust(w[j]) for j, c in enumerate(r)))
             if i == 0:
                 print("  ".join("-" * x for x in w))
+        deep = deep_depths(depths, objective) if rspec.get("race", True) else []
+        if any(d not in x["prefill"] for x in rows if x["rounds"] for d in deep):   # older runs measured them all
+            print(f"  prefill at {', '.join(map(str, deep))}: measured for the reference and in a candidate's rounds"
+                  " after its first (the pick's second round): no decision reads it")
         for x in rows:
             for e in dict.fromkeys(x["errors"]):
                 print(f"  {x['name']}: error: {e[:200]}")

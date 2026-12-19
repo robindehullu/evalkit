@@ -252,6 +252,14 @@ numbers come from two rounds. A group whose only candidate left is its reference
 fewer than ten such candidates for a speed the objective reads (Strata, QEngine today) runs every round, as before;
 so does every study with RAM counted, whose decisions read RAM, which moves between rounds by GiBs on some engines.
 
+In a study that races, prefill deeper than every depth the objective reads (`explore.deep_depths`; every depth when
+it reads none) is measured only where someone reads it: in every round of the reference, and in a candidate's rounds
+after its first. Those depths show how a setup holds up at long context, decide nothing, and took nearly half of a
+study's probe time. Adaptive rounds give a second round to the pick and to a candidate near a decision, so the pick
+reports them beside the reference; an engine without enough history gives one to every candidate still in the race.
+A study of one round measures them for the reference only, and a pick the scoring changes after the pick's rounds
+reports none. A study that does not race measures every depth of every candidate.
+
 #### Quality: scoring a fixed text
 Quality is judged against the group's reference, on the same tokens for every setup, never on generated answers.
 Generated answers drift: one different token changes every word after it, a short task set is noisy, and easy tasks
@@ -335,8 +343,8 @@ the best first, stopping at the first that holds, and a combination that fails g
 report names the one that costs quality.
 
 Shorter studies are a direction, partly built: `PLAN-explore-shorter.md`. A losing candidate is cut within its round,
-and a second round runs only where it can change a decision (above); still to come are deep prefill only where it is
-used, and using what earlier studies and upstream sources say about an option (priors) to shape a plan.
+a second round runs only where it can change a decision, and deep prefill is measured only where it is read (above);
+still to come is using what earlier studies and upstream sources say about an option (priors) to shape a plan.
 
 ## Paths, the site and the hardware
 Three things about "where" and "on what" each have one owner, because every copy of such a fact is one that gets

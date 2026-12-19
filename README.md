@@ -264,7 +264,10 @@ probe: {score_text: v1, score_positions: 2256, loss_max: 0.05}
 - `objective`: the pick is the candidate with the best weighted geometric mean of its speeds against the
   reference's. `decode` weighs the decode speed, `prefill` maps depths (each one of `probe.depths`) to weights.
   Without it the pick is the fastest decode, as before. Within 3% the one holding the least RAM still wins; the
-  score never breaks a tie.
+  score never breaks a tie. Depths deeper than every depth the objective reads (all of them without `prefill`)
+  decide nothing: in a study that races, the reference measures them in every round and a candidate only in its
+  rounds after the first, which is the pick's second round. The report notes it under the table, where the other
+  candidates show `-` in those columns.
 - `ignore_ram: true`: only speed and quality count. In the race a candidate stops only when another is clearly
   faster, or as a duplicate on speed alone; a loser stops within its round, right after the probes the objective
   reads (its reason starts with "cut after"); within 3% the pick is the candidate changing the fewest options from the
