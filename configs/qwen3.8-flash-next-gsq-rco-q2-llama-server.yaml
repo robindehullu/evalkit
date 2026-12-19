@@ -1,4 +1,5 @@
 description: Qwen3.8-Flash-Next (ISTA-DASLab GSQ-RCO Q2_0 GGUF, 66 GB, experts split GPU/RAM), no draft, no vision
+preferred: "heads the variant until a study compares the engines on these weights: it replaced the llamaswap config that holds the answers so far and is the base of the expert-cache studies; the Strata config (qwen3.8-flash-next-gsq-rco-q2-strata) has not been compared with it yet"
 info: {model: qwen3.8-flash-next, quant: GSQ-RCO Q2_0, variant: "no draft, experts split GPU/RAM (-ngl auto), KV cache q8_0"}   # descriptive only, not part of the config identity
 engine: llama-server
 build: ~/src/llama-serve/build/bin/llama-server

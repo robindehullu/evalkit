@@ -29,6 +29,10 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
 
 ## How to run a study
 
+- **One study per model variant (quant).** A smaller quant is faster and less accurate, and a pick by speed and RAM
+  would always take it: the trade-off is yours, from the leaderboards. The speed comparisons across quants below
+  (IQ4_XS against Q4_K_XL, QEngine's KF4 against both) come from studies that mixed them (`explore/history/`) and
+  pick nothing.
 - **Plan, don't crawl: write planned studies (`consider:`), not grids.** The planner skips what cannot matter from
   facts measured in seconds before any start, sizes levels from them (cache sizes around the spill) and only combines
   options that helped alone. For Qwen4 it plans what took us a 32-candidate grid and two corrections to learn: IQ4_XS

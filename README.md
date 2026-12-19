@@ -185,7 +185,7 @@ did; putting the file back brings it back.
 ### Part 1: explore
 
 1. **Write the base config.** Add the model to `models.yaml`, with its real `context_max` and `modalities` (they decide
-   which questions are n/a, see below), and write one `configs/<name>.yaml` per size or quant (the
+   which questions are n/a, see below), and write one `configs/<name>.yaml` per quant and engine (the
    format: `evalkit/configs.py`; an engine's own keys: its file in `evalkit/engines/`; names: NAMING.md). Use
    `engine: llama-server` (or `qengine` for a QEngine checkpoint, `strata` for a model prepared for Strata, below)
    where possible: a study cannot change the setup of an
@@ -205,7 +205,8 @@ did; putting the file back brings it back.
    - **If it stays below 65,536**, write the reason and the suites it cannot run in a comment in the yaml (FLUNG:
      16,384, its training length).
 3. **Write a planned study and look at its plan.** Read `explore/LEARNINGS.md` first, then make
-   `explore/<model>.yaml`, with one group per size or quant:
+   `explore/<model>-<quant>[-<question>].yaml` for the quant you want to tune, with one group per engine (a study
+   covers one model variant: other quants are other studies, so you pick the size and its accuracy yourself):
 
    ```yaml
    description: "<model>: fastest way to run it here"
@@ -267,10 +268,9 @@ probe: {score_text: v1, score_positions: 2256, loss_max: 0.05}
   RAM cannot be the pick. A group whose base config has less context than `min_context` is an error in `--dry-run`.
 - `axes` inside a group: options for that group's engine only, merged with the study's `axes` (a group's axis name
   must not be one of the study's). An axis that `reference` does not name is at its first level.
-- `anchor`: after the groups are tuned, each group's pick is compared with the anchor group's by score (only groups
-  with the same tokenizer, so the same model family). The report says when the weights differ too (a different
-  quant), because then engine and quantisation are compared together. The anchor's and each pick's scores are
-  reused, so this phase adds speed rounds only.
+- `anchor`: after each engine is tuned, each group's pick is compared with the anchor group's by score, speed and RAM:
+  the engines of one variant (`explore/qwen4-35b-a3b-iq4xs-engines.yaml`). The report says when the weight files
+  differ (a Strata pack against a GGUF). The anchor's and each pick's scores are reused, so this adds speed rounds only.
 - `probe.score_text` is the text's version (a directory under `explore/text/`), `probe.score_positions` caps the
   positions scored, spread over the text's parts (default: all the engine reads: llama.cpp 2,256, Strata and QEngine
   10,077), and `probe.loss_max`

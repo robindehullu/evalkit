@@ -1,0 +1,18 @@
+description: Qwen4-35B-A3B UD-Q4_K_M, IQ4_NL n-gram table in RAM
+preferred: "heads the variant until qwen4-35b-a3b-q4km-tune compares the engines: the setup of the preferred IQ4_XS config on these weights, not measured on Q4_K_M yet"
+info: {model: qwen4-35b-a3b, quant: UD-Q4_K_M, variant: n-gram table IQ4_NL in RAM}   # descriptive only, not part of the config's identity
+engine: llama-server
+build: ~/src/llama-serve/build/bin/llama-server
+model:
+  file: ~/models/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf
+  vision: ~/models/mmproj-Qwen4-35B-A3B-F16.gguf
+settings:
+  # the context and vision projector placement of the IQ4_XS and Q4_K_XL configs. Its experts are 23.7 GB (IQ4_XS
+  # 20.5, Q4_K_XL 24.7), so some may sit in RAM here too: whether an expert cache helps is for
+  # qwen4-35b-a3b-q4km-tune to measure
+  context: 110592
+  vision: cpu
+  drafter: {type: mtp, max_tokens: 2}
+args: ["-ngl", "auto", "--parallel", "1", "--flash-attn", "auto", "--jinja", "--load-mode", "mmap", "--lazy-mode", "off"]
+port: 5910
+sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}

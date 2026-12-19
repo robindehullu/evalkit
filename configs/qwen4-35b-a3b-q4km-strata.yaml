@@ -1,0 +1,22 @@
+description: Qwen4-35B-A3B UD-Q4_K_M on Strata (experts in RAM, a cache of them in VRAM), MTP drafter, no vision
+info: {model: qwen4-35b-a3b, quant: UD-Q4_K_M, engine: Strata, variant: "MTP drafter (3 tokens), int8 K/V"}   # descriptive only, not part of the identity
+engine: strata
+build: ~/src/Strata/build-q4lite/strata   # the q4_lite geometry with native experts: the engine for Qwen4
+model:
+  # prepared from the llama.cpp twin's GGUFs (README: preparing a model for Strata)
+  file: ~/models/strata/qwen4-35b-a3b-ud-q4km/pack
+  native: ~/models/strata/qwen4-35b-a3b-ud-q4km/trunk40.gguf
+  dense: ~/models/strata/qwen4-35b-a3b-ud-q4km/trunk40.gguf
+  ple: ~/models/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf
+  profile: ~/src/Strata/terminal/data/qwen4_strp_ranks.bin
+  drafter: ~/models/strata/qwen4-35b-a3b-mtp-rt
+settings:
+  # the context of qwen4-35b-a3b-q4km-ngram-iq4nl-ram, so only the engine differs. Never started yet: how many
+  # experts Strata's cache holds (expert-cache auto) is not measured
+  context: 110592
+  vision: "off"                 # quoted: YAML reads a bare off as false
+  drafter: {type: mtp, max_tokens: 3}
+  kv: int8
+args: [--expert-cache, auto, --prefill, 4096, --vram-reserve-mib, 512, --spec-min-p, 0.5]
+port: 5910
+sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}

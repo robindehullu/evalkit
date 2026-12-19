@@ -86,14 +86,18 @@ def _config_and_study_errors(root: Path) -> list[str]:
     for name, c in (cfgs or {}).items():
         if c["status"] == "archived" and not isinstance(c.get("archived"), str):
             errs.append(f"config {name}: archived, needs an `archived:` note (why, and which config replaced it)")
-        if c["status"] in ("preferred", "active"):   # one config per model variant on the leaderboards
-            v = configs.display_name(c, models)
-            if v in shown:
-                errs.append(f"config {name}: {shown[v]} already shows as {v!r}: archive the one that is not the top"
-                            " setup (configs/archive/, with a note), or set info.mode if they are different variations")
-            shown[v] = name
+        if c["status"] in ("preferred", "active"):
+            shown.setdefault(configs.display_name(c, models), []).append(name)
         if not NAME.match(name) or HISTORY.search(name):
             errs.append(f"config {name}: lowercase words joined by '-', naming model, size, quant, variant")
+    # one config heads each model variant on the leaderboards: the only one in use, or the one preferred among the
+    # setups of those weights still being compared (other engines, other options)
+    for v, names in shown.items():
+        top = [n for n in names if cfgs[n]["status"] == "preferred"]
+        if len(names) > 1 and len(top) != 1:
+            errs.append(f"configs {', '.join(names)} all show as {v!r}: mark exactly one `preferred:` (with the"
+                        " evidence), archive the setups it beat (configs/archive/, with a note), or set info.mode if"
+                        " they are different variations (thinking on/off), never for an engine")
     return errs
 
 

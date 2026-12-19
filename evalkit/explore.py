@@ -1,8 +1,10 @@
 """Exploration studies: find the fastest way to run one model locally, without adding configs to the leaderboards.
 
-A study (explore/<name>.yaml) takes one base config per group, usually one per size or quant of a model, and tries
-every combination of the options on its axes: where a table lives, a cache size, a server flag. Candidates are
-compared only within their group. For each candidate, in every round:
+A study (explore/<name>.yaml) tunes one model variant (configs.display_name: model, quant, mode): one base config per
+group, an engine or base setup of those weights, and every combination of the options on its axes: where a table
+lives, a cache size, a server flag. Candidates are compared only within their group. Other quants are other studies:
+a smaller quant trades accuracy for speed, which a pick by speed and RAM cannot weigh. For each candidate, in every
+round:
 
   1. the page cache of its model files is emptied (cold start, no root needed: posix_fadvise DONTNEED), then its
      server is started: load time, idle memory, how much of each model file sits in RAM, the GPU/CPU split
@@ -38,7 +40,7 @@ studies (`--new` scores again).
 The pick per group: the best by the study's `objective` (the weighted geometric mean of its speeds against the
 reference's: `{decode: 1.0, prefill: {16384: 0.5}}`; without one, the decode speed), within TIE the one holding the
 least RAM, within `ram_budget_gib` and at least `min_context`. With `anchor: <group>`, every group's pick is compared
-with that group's pick on the score (the same tokenizer only).
+with that group's pick on the score: the engines of one variant, after each is tuned.
 
 A study either lists `axes` (a grid: every combination, as below) or `consider` (a planned study, see
 evalkit/explore_plan.py): options from explore/options/<engine>.yaml that can matter for the model and the
@@ -703,7 +705,8 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         if code["dirty"]:
             print(f"warning: evalkit's code has uncommitted changes; this study records commit {code['commit']}"
                   f" + changes {code['diff_sha'][:12]}", flush=True)
-        spec = {**study, "probe": params, **({"facts": facts, "plan": plan_notes} if planned else {}),
+        spec = {**study, "probe": params, "variant": next(iter(variants(study, cfgs)), None),
+                **({"facts": facts, "plan": plan_notes} if planned else {}),
                 **({"score_fresh": True} if new else {})}   # --new: scores made before this run do not count
         run_id = con.execute(
             "INSERT INTO explore_run(study, study_hash, spec, environment_id, evalkit_commit, evalkit_dirty,"
@@ -737,6 +740,18 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         con.execute("UPDATE explore_run SET status=?, finished_at=? WHERE id=?", (status, time.time(), run_id))
         con.commit()
     return run_id
+
+
+def variants(study, cfgs) -> dict:
+    """{model variant: [groups]}: the variant (configs.display_name: model, quant, mode) of each group's base config
+    after its change. A study covers one (specs checks it). Groups whose base is unknown or names no model
+    (`info.model`, so no variant is known) are left out."""
+    out = {}
+    for g, grp in study["groups"].items():
+        base = cfgs.get(grp.get("base"))
+        if base is not None and (base.get("info") or {}).get("model"):
+            out.setdefault(configs.display_name(apply_change(base, grp.get("change"))), []).append(g)
+    return out
 
 
 def group_base(study, cfgs, group) -> dict:
@@ -1325,7 +1340,8 @@ class _Scores:
 
 
 def summary(con, run_id: int, max_round=None) -> dict:
-    """Per group: one row per candidate with medians over rounds (up to max_round), its quality against the
+    """The study's model variant (None for runs made before a study covered one), and per group: one row per
+    candidate with medians over rounds (up to max_round), its quality against the
     reference (`judge`), whether it is still in the race, and the pick; with an `anchor`, each pick against the
     anchor group's."""
     run = con.execute("SELECT * FROM explore_run WHERE id=?", (run_id,)).fetchone()
@@ -1426,7 +1442,7 @@ def summary(con, run_id: int, max_round=None) -> dict:
                 del r[k]
         groups[g] = {"rows": rows, "pick": pick(rows, budget, min_context, objective), "reference_stable": ref_stable,
                      "kl_noise": noise, "kl_max": params["kl_max"], "loss_max": params["loss_max"]}
-    out = {"run": dict(run), "groups": groups}
+    out = {"run": dict(run), "variant": rspec.get("variant"), "groups": groups}
     if rspec.get("anchor") in groups:
         out["anchor"] = anchor(groups, rspec["anchor"], scores, objective)
     return out
@@ -1541,7 +1557,8 @@ def report(con, name: str, run_id=None, as_json=False):
         print(json.dumps(s, indent=1, default=str))
         return s
     r = s["run"]
-    print(f"study {name}, exploration run {r['id']} ({r['status']}, started {time.strftime('%F %H:%M', time.localtime(r['started_at']))})")
+    print(f"study {name}" + (f" of {s['variant']}" if s.get("variant") else "")
+          + f", exploration run {r['id']} ({r['status']}, started {time.strftime('%F %H:%M', time.localtime(r['started_at']))})")
     f = lambda x, nd=1: "-" if x is None else (f"{x:.{nd}f}" if isinstance(x, float) else str(x))
     rspec = json.loads(r["spec"] or "{}")
     objective = rspec.get("objective")

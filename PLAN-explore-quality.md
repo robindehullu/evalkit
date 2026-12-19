@@ -168,9 +168,11 @@ Expected cost on Strata or QEngine: about 1–1.5 min per scored setup, 1–3 se
 
 ### 4.8 Comparing engines, and adopting the pick
 
-- `anchor: <group>` compares each group's pick with that group by score (same model family only). Phase A tunes each
-  engine, phase B compares the picks. Phase B reuses phase A's scores and adds only speed rounds, about 20 min.
-- The report says when weights differ too: QEngine's A-KF against IQ4_XS compares engine and quantisation together.
+- `anchor: <group>` compares each group's pick with that group by score. Phase A tunes each engine, phase B compares
+  the picks, once per model variant (a study covers one, see DESIGN). Phase B reuses phase A's scores and adds only
+  speed rounds, about 20 min per variant.
+- QEngine's A-KF has weights of its own (KF4 experts): it is its own variant, compared with IQ4_XS only on the
+  leaderboards, never by a study's anchor.
 - `evalkit explore <name> --adopt <group>` prints the config change for the pick, with its evidence. `--write`
   applies it, and refuses a file with uncommitted changes. It makes a new config version, so the command first says
   that earlier answers go out of date.
@@ -329,5 +331,7 @@ On temporary databases, with made-up scores and small fake scoring programs. No 
    kv_k8v4, resident_budget, drafter_spec: 14 stage-1 candidates) and `explore/qwen4-35b-a3b-qengine-tune.yaml`
    (A-KF; kv_q4, drafter_mtp, drafter_fixed: 4). Both use `objective: {decode: 1.0, prefill: {16384: 0.5}}`. Plans
    checked read-only (the survey of these engines reads only the card and the RAM); not queued yet.
-3. Phase B: one study of the picks, with llama.cpp IQ4_XS as the anchor.
+3. Phase B, per variant (2026-12-19, studies cover one variant each): adopt the Strata pick of each quant, then
+   `explore/qwen4-35b-a3b-iq4xs-engines.yaml` and `-q4kxl-engines.yaml` (llama.cpp as the anchor). The phase A study
+   files that held both quants are in `explore/history/`.
 4. Full suites for the winner, if you want leaderboard scores.

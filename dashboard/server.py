@@ -226,8 +226,10 @@ def explorations():
 
 
 def studies():
-    """Every study run (the study_run view), newest first: what the Studies tab lets one pick."""
-    return rows("SELECT id, study, status, rounds, started_at, finished_at, live FROM study_run ORDER BY id DESC LIMIT 200")
+    """Every study run (the study_run view), newest first, with the model variant it covers (explore.summary's
+    `variant`, as stored): what the Studies tab lets one pick."""
+    return rows("SELECT id, study, json_extract(spec, '$.variant') AS variant, status, rounds, started_at, finished_at,"
+                " live FROM study_run ORDER BY id DESC LIMIT 200")
 
 
 def study(run_id):

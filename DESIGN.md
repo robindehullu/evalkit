@@ -168,8 +168,11 @@ what the leaderboards read.
 
 ### Exploration studies (finding the best local setup)
 A config answers "how good is this model, run this way"; a study answers "which way of running it is fastest here".
-`explore/<name>.yaml` names one base config per group (a size or quant of a model) and axes of server options
-(where a table lives, a cache size, any flag); every combination is a candidate, compared only within its group.
+`explore/<name>.yaml` tunes one model variant (model, quant, mode): it names one base config per group (an engine or
+base setup of those weights) and axes of server options (where a table lives, a cache size, any flag); every
+combination is a candidate, compared only within its group. Quants are never in one study: a smaller quant is
+faster and less accurate, and a pick by speed and RAM would always take it. Choosing the size is yours, from the
+leaderboards.
 `evalkit explore <name>` starts each candidate from a cold page cache and measures load time, a first answer,
 greedy decode (speed prompts, a long answer), prompt processing at several depths, memory (RSS split into the
 process's own and mapped model files, page-cache residency of each model file, VRAM, the GPU/CPU weight split), in
@@ -182,7 +185,8 @@ only. A run is identified by its probe settings and group bases and candidates b
 of a running study keeps its measurements. What studies have taught us, and the traps in the measurements:
 `explore/LEARNINGS.md`; read it before writing a study.
 
-Config roles. Each model variant (model + quant, from `info`) has one preferred config: the setup to use, marked
+Config roles. Each model variant (model + quant, from `info`; the engine is a setup, not a variant) has one preferred
+config: the setup to use, marked
 `preferred: "<why, and the evidence>"` in its yaml (usually the pick of an exploration study). Setups it beat move
 to `configs/archive/` with an `archived: "<why, what replaced it>"` note: they keep their name, versions and answers
 and still link to their model, for reference and traceability, but the queue refuses them and the dashboard hides
@@ -236,8 +240,8 @@ report names the one that costs quality.
 
 The winner is the best by the study's `objective` (a weighted geometric mean of speeds against the reference), within
 3% the one holding the least RAM, within `ram_budget_gib` and `min_context`. The score never breaks a tie: it is not
-precise enough. `anchor` compares each group's pick with one group's by score, so engines are tuned first and then
-compared, reusing the scores; the report says when the weights differ too. Full suites remain the judgement of the
+precise enough. `anchor` compares each group's pick with one group's by score, so the engines of a variant are tuned
+first and then compared, reusing the scores; the report says when the weight files differ too. Full suites remain the judgement of the
 chosen config, queued separately and never used to choose between setups. Scoring covers a model's predictions on
 text, not the server's chat template, sampling or the drafters' own code; the free checks are for what shows in the
 answers. `evalkit explore <study> --quality` measures only distributions (llama.cpp, KL), for runs from before the

@@ -551,7 +551,22 @@ def check_study(study, *, names, catalogue=None, configs=None, where="study") ->
                             f" (engine {base['engine']})")
             else:
                 errs += _check_changes(study, grp, base, f"{where}.groups.{g}")
+    if configs is not None:
+        errs += _check_one_variant(study, configs, where)
     return errs
+
+
+def _check_one_variant(study, cfgs, where) -> list[str]:
+    """A study covers one model variant (configs.display_name: model, quant, mode): its groups are engines or base
+    setups of the same weights. Sizes are never raced: a smaller quant trades accuracy for speed, which a pick by
+    speed and RAM cannot weigh."""
+    from . import explore
+    variants = explore.variants(study, cfgs)
+    if len(variants) < 2:
+        return []
+    return [f"{where}: a study covers one model variant, these groups are of "
+            + "; ".join(f"{v} ({', '.join(gs)})" for v, gs in variants.items())
+            + ": write one study per variant"]
 
 
 def _check_changes(study, group, base, where) -> list[str]:

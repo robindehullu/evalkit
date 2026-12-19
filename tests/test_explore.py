@@ -156,3 +156,23 @@ def test_a_study_that_lost_the_gpu_stops_at_its_next_candidate(queue_root, monke
         with pytest.raises(rq.LeaseLost):
             explore._run_stage(con, rq.ROOT, rid, {"race": False}, cands, 1, 1, {}, lease=lease)
     assert ran == ["g/c1"]
+
+
+def test_a_study_run_records_the_model_variant_it_covers(queue_root, monkeypatch):
+    """The Studies tab and the report name the variant (model, quant, mode) a study tunes, as it was when it ran."""
+    rq = queue_root
+    base = yaml.safe_load((rq.ROOT / "configs" / "base.yaml").read_text())
+    (rq.ROOT / "configs" / "base.yaml").write_text(yaml.safe_dump({**base, "info": {"model": "m-8b", "quant": "UD-Q4_K_M"}}))
+
+    class Started(Exception):
+        pass
+
+    def stage(*a, **k):
+        raise Started
+    monkeypatch.setattr(explore, "_run_stage", stage)
+    monkeypatch.setattr(explore, "_register", lambda *a, **k: [])
+    con = migrations.db.connect(rq.db_file())
+    with pytest.raises(Started):
+        explore.run(con, rq.ROOT, "grid", rounds=1)
+    rid = con.execute("SELECT id FROM explore_run WHERE study = 'grid'").fetchone()["id"]
+    assert explore.summary(con, rid)["variant"] == "M-8B Q4_K_M"

@@ -44,3 +44,38 @@ def test_a_label_naming_a_suite_is_an_error(tmp_path):
 def test_an_answer_line_written_into_the_prompt_is_an_error(tmp_path):
     root = repo(tmp_path, [{"id": "math.a", "prompt": "A?" + tasks.ANSWER_SUFFIX}], ["math.a"])
     assert any("answer_format: answer_line" in e for e in lint.check(root))
+
+
+def _config(root, name, quant, archived=False, **extra):
+    d = root / "configs" / ("archive" if archived else "")
+    d.mkdir(parents=True, exist_ok=True)
+    cfg = {"description": "d", "info": {"model": "m-8b", "quant": quant}, "engine": "llama-server",
+           "build": "/x/llama-server", "model": {"file": f"/x/{name}.gguf"}, **extra}
+    if archived:
+        cfg["archived"] = "replaced"
+    (d / f"{name}.yaml").write_text(yaml.safe_dump(cfg))
+
+
+def _variant_errors(root):
+    return [e for e in lint.check(root) if "show as" in e]
+
+
+def test_two_configs_of_one_variant_need_one_preferred(tmp_path):
+    """A model variant is model, quant and mode, never the engine: two setups of the same weights may both be in use
+    while they are compared, but one heads the variant on the leaderboards (preferred)."""
+    root = repo(tmp_path, [{"id": "math.a", "prompt": "A?"}], ["math.a"])
+    _config(root, "m-8b-q4-llama", "Q4")
+    _config(root, "m-8b-q4-strata", "Q4", info={"model": "m-8b", "quant": "Q4", "engine": "Strata"})
+    assert _variant_errors(root), "two active configs of one variant: none heads it"
+    _config(root, "m-8b-q4-llama", "Q4", preferred="fastest in study x")
+    assert _variant_errors(root) == []
+    _config(root, "m-8b-q4-strata", "Q4", preferred="also fastest")
+    assert _variant_errors(root), "two preferred configs of one variant"
+
+
+def test_one_config_per_variant_needs_no_preferred_and_archived_ones_do_not_count(tmp_path):
+    root = repo(tmp_path, [{"id": "math.a", "prompt": "A?"}], ["math.a"])
+    _config(root, "m-8b-q4-llama", "Q4")
+    _config(root, "m-8b-q8-llama", "Q8")
+    _config(root, "m-8b-q4-old", "Q4", archived=True)
+    assert _variant_errors(root) == []

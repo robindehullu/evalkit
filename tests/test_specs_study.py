@@ -250,3 +250,23 @@ def test_a_survey_returns_exactly_the_facts_the_conditions_may_use(tmp_path, mon
     facts = explore_plan.survey({"name": "s", "groups": {"a": {"base": "base"}}}, CFGS, tmp_path)
     assert set(facts["a"]) == explore_plan.FACTS
     assert set(explore_plan._vars({"name": "s"}, facts["a"])) == explore_plan.VARS
+
+
+def test_a_study_covers_one_model_variant():
+    """Groups are engines or setups of one model variant (model, quant, mode): sizes are never raced against each
+    other, as a smaller quant trades accuracy for speed and a study's pick cannot weigh that."""
+    cfgs = {**CFGS,
+            "q4": {**CFGS["base"], "name": "q4", "info": {"model": "m-8b", "quant": "UD-Q4_K_M"}},
+            "q4-other": {**CFGS["base"], "name": "q4-other", "info": {"model": "m-8b", "quant": "UD-Q4_K_M"},
+                         "args": ["--x"]},
+            "q8": {**CFGS["base"], "name": "q8", "info": {"model": "m-8b", "quant": "Q8_0"}}}
+    same = mutate(GRID, groups={"a": {"base": "q4"}, "b": {"base": "q4-other"}}, exclude=KeyError)
+    assert problems(same, cfgs=cfgs) == []
+    mixed = mutate(GRID, groups={"a": {"base": "q4"}, "b": {"base": "q8"}}, exclude=KeyError)
+    errs = problems(mixed, cfgs=cfgs)
+    assert any("one model variant" in e and "Q8_0" in e for e in errs), errs
+
+
+def test_groups_whose_config_names_no_model_have_no_variant_to_compare():
+    cfgs = {**CFGS, "q8": {**CFGS["base"], "name": "q8", "info": {"model": "m-8b", "quant": "Q8_0"}}}
+    assert problems(mutate(GRID, groups={"a": {"base": "base"}, "b": {"base": "q8"}}, exclude=KeyError), cfgs=cfgs) == []

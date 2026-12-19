@@ -66,13 +66,13 @@ export async function loadStudies() {
   const key = JSON.stringify(list.map(r => [r.id, r.status]));
   if (key !== listKey) {
     listKey = key;
-    pick.innerHTML = list.map(r => `<option value="${r.id}">${esc(r.study)} · run ${r.id} · ${esc(r.status)}${r.live ? " (live)" : ""} · ${dt(r.started_at)}</option>`).join("");
+    pick.innerHTML = list.map(r => `<option value="${r.id}">${r.variant ? esc(r.variant) + " · " : ""}${esc(r.study)} · run ${r.id} · ${esc(r.status)}${r.live ? " (live)" : ""} · ${dt(r.started_at)}</option>`).join("");
     if (chosen == null || !list.some(r => r.id === chosen)) chosen = list.length ? list[0].id : null;
   }
   pick.value = chosen ?? "";
   if (chosen == null) { $("#study-body").innerHTML = `<div class="empty">No study has run yet.</div>`; return; }
   const s = await get(`/api/study?run=${chosen}`), spec = JSON.parse(s.run.spec || "{}"), objective = spec.objective;
-  $("#study-body").innerHTML = `<div class="tag" style="margin:12px 0">study ${esc(s.run.study)}, run ${s.run.id} (${esc(s.run.status)}, started ${dt(s.run.started_at)}, ${s.run.rounds} rounds)
+  $("#study-body").innerHTML = `<div class="tag" style="margin:12px 0">study ${esc(s.run.study)}${s.variant ? ` of ${esc(s.variant)}` : ""}, run ${s.run.id} (${esc(s.run.status)}, started ${dt(s.run.started_at)}, ${s.run.rounds} rounds)
       ${objective ? ` · objective ${esc(JSON.stringify(objective))}` : ""}</div>` +
     Object.entries(s.groups).map(([name, g]) => group(name, g, depths(g.rows), objective)).join("") + (s.anchor ? anchorCard(s.anchor) : "");
 }

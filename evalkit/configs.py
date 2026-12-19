@@ -82,8 +82,9 @@ def model_display(key: str, models: dict | None = None) -> str:
 
 def display_name(cfg: dict, models: dict | None = None) -> str:
     """A config as people read it: its model variant, i.e. model, quant and mode (Qwen4-35B-A3B IQ4_XS,
-    Prelude-9B-SFT-v0.2 Q8_0 · thinking off). How it is run (where a table lives, a cache, the server) is left out:
-    a variant shows its top config. `info.label` overrides it."""
+    Prelude-9B-SFT-v0.2 Q8_0 · thinking off). How it is run (the engine, where a table lives, a cache) is left out:
+    a variant shows its top config, and a study tunes one variant (explore.variants). `info.mode` is for real
+    variations of the model's behaviour, never an engine. `info.label` overrides it."""
     info = cfg.get("info") or {}
     if info.get("label"):
         return str(info["label"])
@@ -102,7 +103,8 @@ def load_all(root: Path, archived: bool = True) -> dict:
       queued or shown by default; its `archived:` note says why and what replaced it;
     - test: evalkit's own test setups (`test:` note): runnable, never on the leaderboards;
     - active: everything else (models that have only one setup, or have not been compared yet).
-    A model variant (display_name) has one config that is not archived or test: its top config.
+    A model variant (display_name) has one config that heads it: its only config that is not archived or test, or
+    else the preferred one among setups still being compared (lint checks it).
     Every file is checked against its schema (evalkit/specs.py); specs.SpecError lists all the problems."""
     out, errs = {}, []
     for d, arch in ((root / "configs", False), (root / "configs" / "archive", True)):

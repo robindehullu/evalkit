@@ -38,13 +38,13 @@ def test_studies_lists_runs_newest_first(client, dash):
     first = make_study(dash.DB)
     con = migrations.migrated(dash.DB)
     second = con.execute("INSERT INTO explore_run(study, study_hash, spec, rounds, started_at, status)"
-                         " VALUES ('other', 'h', '{}', 2, 5, 'done')").lastrowid
+                         " VALUES ('other', 'h', '{\"variant\": \"M-8B Q4_K_M\"}', 2, 5, 'done')").lastrowid
     con.commit()
     con.close()
     status, body = client.get("/api/studies")
     assert status == 200
     assert [r["id"] for r in body] == [second, first]
-    assert body[0] == {"id": second, "study": "other", "status": "done", "rounds": 2, "started_at": 5.0,
+    assert body[0] == {"id": second, "study": "other", "variant": "M-8B Q4_K_M", "status": "done", "rounds": 2, "started_at": 5.0,
                        "finished_at": None, "live": 0}
 
 

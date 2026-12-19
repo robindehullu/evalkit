@@ -1,0 +1,17 @@
+description: >-
+  Qwen4-35B-A3B UD-Q4_K_XL: which engine runs these weights best at the full 110,592 context, llama.cpp or Strata, each
+  as its config stands after its own tuning study (adopt the pick of qwen4-35b-a3b-strata-tune first). Phase B of
+  PLAN-explore-quality.md for this quant: the scores of phase A are reused, so only the speed rounds run. Other
+  quants are other studies: a study never weighs a smaller quant's speed against a bigger one's accuracy.
+groups:
+  llama: {base: qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram}
+  strata: {base: qwen4-35b-a3b-q4kxl-strata}
+axes:
+  setup:
+    configured: ~                      # each group as its config says
+reference: {setup: configured}
+anchor: llama                          # the Strata pick against the llama.cpp one, on the same weights
+min_context: 110592
+objective: {decode: 1.0, prefill: {16384: 0.5}}   # long prompts count: agent work reads them on every turn
+rounds: 2
+probe: {decode_tokens: 1024, long_tokens: 4096, reps: 2, depths: [4096, 16384, 32768, 65536], cold: true}
