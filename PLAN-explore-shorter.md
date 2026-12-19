@@ -4,6 +4,7 @@ Written 2026-12-19, rewritten the same day after replaying study run 10 (`qwen4-
 it. Status: **steps 1 and 2 built** (section 3: `explore.cut`, checks in `tests/test_explore_cut.py`; section 4:
 `explore.near_boundary`, `explore_plan.engine_noise`, checks in `tests/test_explore_rounds.py`); the rest is direction.
 Section 8 lists the decisions still open; step 2 took the proposals of 8.2 (the largest change, 10 candidates).
+Section 9 proposes seconds per agent turn in place of the weighted objective.
 
 ## 1. Goal
 
@@ -227,6 +228,10 @@ Steps 1-3 are independent of priors and give most of the saving. Do them first.
    matching rule, ordering and sizing, shown in `--survey`, `--dry-run` and `--report`.
 7. **Online priors** (section 6.3): the `prior:` format, its lint check, shown beside the history priors. README.md
    says how to add a `prior:` entry.
+8. **Seconds per agent turn** (section 9), after the decode prompts run again: the turn mix from real sessions, a
+   prefill probe on a cached prefix at agent depth, code-like decode prompts at depth, the objective in
+   `explore.merit`. Checks: a candidate faster on prefill wins an input-heavy mix and loses an output-heavy one; a
+   resumed run keeps its mix.
 
 **Run 10 with steps 1-3:** about 20 of its ~49 minutes of speed rounds saved (9.6 + 7.6 + ~3), with the same
 decisions. Scoring time is not counted.
@@ -237,3 +242,49 @@ decisions. Scoring time is not counted.
 2. Engine noise: the largest change seen (proposed) or a multiple of the average. How many earlier candidates
    with two rounds an engine needs before its noise is trusted (proposed: 10; llama.cpp has 22, Strata 5, QEngine 4).
 3. The size band for a history match: a factor of two, or a band from the option's `sizes:` levels.
+4. The turn mix of section 9: where it comes from (server logs of real agent sessions, proposed), and whether one
+   mix serves every study or each study names its own.
+5. Whether section 9 replaces the weighted objective, or is one more objective a study may name.
+
+## 9. Objective: seconds per agent turn
+
+The goal is the fastest setup for agentic coding. Every study today ranks on `{decode: 1.0, prefill: {16384: 0.5}}`,
+a weighted geometric mean of speed ratios. It values a 1% prefill gain at half a 1% decode gain whatever a turn looks
+like. What a gain is worth depends on the share of a turn's time it takes.
+
+**The objective.** The modelled time of a turn, lower is better, against the reference as `merit` is today:
+
+    turn time = Σ over turn kinds: share × (new input ÷ prefill speed + output ÷ decode speed)
+
+Prefill and decode then weigh what they cost, with no hand-set weights. An equal relative gain in decode beats one
+in prefill unless a turn reads more new tokens per token it writes than the ratio of the two speeds (run 10: 12× on
+Q4_K_XL, 22× on IQ4_XS).
+
+**Run 10 shows why one weight cannot do.** On Q4_K_XL, `drafter_type=none` (decode 6% slower, prefill 33% faster)
+pays only when a turn reads more than ~3.3 new tokens per token it writes. Computed from run 10's speeds, not
+measured:
+
+| Turn | Reference | `drafter_type=none` |
+|---|---|---|
+| 1k in, 400 out (tool call) | 4.0 s | 4.05 s |
+| 5k in, 300 out (reads a file) | 6.0 s | 5.3 s |
+| 1k in, 2000 out (thinks, writes code) | 17.2 s | 18.1 s |
+| prompt cache miss: 24k in, 300 out | 19.5 s | 15.5 s |
+
+**What it needs.**
+- **The turn mix**: new input and output tokens per turn (thinking included), and how often the prompt cache
+  misses, from real agent sessions (decision 8.4). Stored in the run's spec, as `noise` is, so a resumed run keeps
+  its decisions.
+- **Prefill as an agent sees it**: a few thousand new tokens on top of a cached 30-60k prefix. Today's
+  `prefill:<depth>` probes are cold, with the cache off: that is the cache-miss turn only.
+- **Decode at agent depth, on code-like text.** The `long` probe decodes a prose essay at ~34 tokens of context;
+  without a drafter, decode falls ~12% by 98k. A drafter's gain depends on the text, so prose may undervalue it for
+  code.
+- **The decode prompts must run.** Since commit `638942f` removed `tasks/speed/`, `explore.speed_prompts` returns
+  nothing and studies 5 on measured no `decode:*` probe. That fix comes first.
+
+**Effect on sections 3 to 5.** The cut reads whatever probes this objective uses. Decision 8.1 becomes: measure
+prefill at agent depth, and keep the cold deep depths for the reference and the pick. Run 10's savings and pick in
+sections 3 and 4 were computed under the weighted objective and change with it.
+
+Quality scoring is unchanged: it decides only which candidates may win.
