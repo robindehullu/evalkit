@@ -1,7 +1,7 @@
 # Plan: exploration on every engine, with a quality check on fixed text
 
-Written 2026-12-18, rewritten the same day after a trial on all three engines. Status: **waves 1, 2 and 3 built (section 7), merged into main (68cd814) and synced on 2026-12-18.** Next: section
-10, phase A.
+Written 2026-12-18, rewritten the same day after a trial on all three engines. Status: **waves 1, 2 and 3 built (section 7), merged into main (68cd814) and synced on 2026-12-18.** Phase A ran on Strata
+and QEngine (2026-12-18/19). Next: section 10, step 3 (phase A on llama.cpp), then phase B per model variant.
 Step 0 is done (2026-12-18, section 7): the recall check failed, so KV and context options use the 64k recall task
 as pass or fail (decided). Section 9 lists the other open decisions.
 
@@ -325,13 +325,69 @@ On temporary databases, with made-up scores and small fake scoring programs. No 
 
 ## 10. First use
 
-1. Merge, then `evalkit sync`. No migration.
-2. Phase A: planned studies of Strata and QEngine with `min_context: 110592`. They take the GPU, so each is queued
-   only with your OK. Written 2026-12-18: `explore/qwen4-35b-a3b-strata-tune.yaml` (IQ4_XS and Q4_K_XL; kv_q4,
-   kv_k8v4, resident_budget, drafter_spec: 14 stage-1 candidates) and `explore/qwen4-35b-a3b-qengine-tune.yaml`
-   (A-KF; kv_q4, drafter_mtp, drafter_fixed: 4). Both use `objective: {decode: 1.0, prefill: {16384: 0.5}}`. Plans
-   checked read-only (the survey of these engines reads only the card and the RAM); not queued yet.
-3. Phase B, per variant (2026-12-19, studies cover one variant each): adopt the Strata pick of each quant, then
-   `explore/qwen4-35b-a3b-iq4xs-engines.yaml` and `-q4kxl-engines.yaml` (llama.cpp as the anchor). The phase A study
-   files that held both quants are in `explore/history/`.
-4. Full suites for the winner, if you want leaderboard scores.
+Rewritten 2026-12-19. Studies are split by **model variant** (the weights: IQ4_XS, Q4_K_M, Q4_K_XL, A-KF), and each
+variant is measured on every engine that runs it: the engine is a hyperparameter of the variant, like a cache size.
+A study covers one variant (`evalkit lint` checks it), so a quant's speed is never weighed against another's
+accuracy: choosing the size is yours, from the leaderboards. Phase A tunes each engine on each variant. Phase B
+compares engines on the same weights, with llama.cpp as the anchor. The top pick of each variant becomes its
+preferred config, and only that one runs the full suites. Every study uses `min_context: 110592` and
+`objective: {decode: 1.0, prefill: {16384: 0.5}}`. Each one takes the GPU, so it is queued only with your OK.
+
+**Only speed and quality count (decided 2026-12-19).** RAM and VRAM use don't matter: more RAM for more speed is
+fine. Studies from step 3 on set `ignore_ram: true`. RAM then counts in neither the race nor the pick, and within 3%
+the candidate changing the fewest options wins, so a config changes only for a clear speed gain. This replaces 4.7's
+"least RAM wins" for these studies. The Strata and QEngine picks of phase A stay the same under it: Strata Q4_K_XL
+`resident_budget=g16` was clearly faster (1.032x), and the others were within 3% of their reference.
+
+| Variant | llama.cpp | Strata | QEngine |
+|---|---|---|---|
+| IQ4_XS | `qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram` | `qwen4-35b-a3b-iq4xs-strata` | none |
+| Q4_K_M | `qwen4-35b-a3b-q4km-ngram-iq4nl-ram` | `qwen4-35b-a3b-q4km-strata` | none |
+| Q4_K_XL | `qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram` | `qwen4-35b-a3b-q4kxl-strata` | none |
+| A-KF | none | none | `qwen4-35b-a3b-qengine-akf` |
+
+**1. Merge and sync.** Done 2026-12-18 (68cd814).
+
+**2. Phase A: tune each engine on each variant.**
+
+| Engine | Study | State | Pick |
+|---|---|---|---|
+| Strata | `qwen4-35b-a3b-strata-tune` (now in `explore/history/`, it held both quants), run 9 (2026-12-19) | done; Q4_K_XL's pick adopted 2026-12-19 | IQ4_XS: the config as it is (262.7 tok/s on the 4k answer). Q4_K_XL: `resident_budget=g16`, 3% faster (5.3 GiB more RAM held, which does not matter); a data option, so trusted without a score |
+| QEngine | `qwen4-35b-a3b-qengine-tune`, run 7 (2026-12-18) | done (run 8 interrupted, not needed) | A-KF: the config as it is (312.6 tok/s, 40.3 GiB) |
+| llama.cpp | `qwen4-35b-a3b`, run 1 (2026-12-14) | **partly done** | only the n-gram table and the expert cache were tuned. The drafter length (MTP 2, where Strata's pick drafts 3) and the drafter type were never measured |
+
+What phase A showed:
+- On Strata and QEngine nothing beat the config. The KV options (`kv_q4`, `kv_k8v4`, QEngine `kv: q4`) were 2–9%
+  slower and saved no RAM worth having. Each one passed the 64k recall task. None was scored, because the order of
+  scoring (4.6) scores only candidates ranked above the reference.
+- QEngine's MTP drafter `holds` with +0.000 ± 0.000 and KL 0. That is expected: a drafter does not change what the
+  text score reads (4.1, "Not covered").
+- **Bug:** Strata's `drafter_spec=s1` did not start, on both packs. A native pack needs `--spec` of at least 2. Fix
+  `explore/options/strata.yaml` (drop `s1`, or limit it to packs that are not native) before Strata is tuned again.
+- No reference score exists yet for any engine, so phase B scores every pick for the first time: about 1.5 min on
+  llama.cpp and about 1 min on Strata and QEngine.
+
+**3. Next: finish phase A on llama.cpp** with two planned studies, one per variant:
+`explore/qwen4-35b-a3b-iq4xs-llamacpp-tune.yaml` and `-q4kxl-llamacpp-tune.yaml` (group `llama` on today's configs;
+written as one study with both groups, split when studies came to cover one variant, with the same candidates). Options: `drafter_length` (d1, d3, d4), `drafter_type` (none), and `kv_q8`
+where the planner finds a spill (Q4_K_XL). `context` is left out: `min_context` is the configs' context. It is
+needed first, because llama.cpp is the anchor of phase B: an untuned anchor makes the other engines look better than
+they are. Written 2026-12-19; `--dry-run` and lint pass. `--survey` (2026-12-19, GPU idle): IQ4_XS fits the GPU
+whole (21.4 of 21.5 GiB), so no `kv_q8`; Q4_K_XL runs ~3.9 GiB from RAM, so `kv_q8` (frees 1,261 MiB, with the recall
+task). 11 candidates: d1, d3, d4 and no drafter in each group, plus `kv_q8` on Q4_K_XL. The estimate is ~94 min if
+every candidate runs both rounds; the race drops most after round 1 (Strata's 14 took 20 min). Not queued.
+
+**4. Phase B: one study per variant, across engines.**
+- `explore/qwen4-35b-a3b-iq4xs-engines.yaml` and `-q4kxl-engines.yaml`: groups `llama` and `strata` as their configs
+  stand after phase A (adopt each phase A pick first), `anchor: llama`.
+- QEngine A-KF is a variant of its own (KF4 experts, INT8 dense): QEngine is its only engine, so its phase A pick is
+  its top pick. It is compared with IQ4_XS on the leaderboards, not in a study.
+- Q4_K_M (downloaded 2026-12-19): `explore/qwen4-35b-a3b-q4km-tune.yaml` does phases A and B in one planned study
+  (groups `llama` and `strata`, `anchor: llama`).
+- Each study adds only speed rounds and the first scores of its picks, about 20 min.
+- The engine that wins a variant gets `preferred:` (with the evidence); the other engine's config stays `active` or
+  moves to `configs/archive/`. Adopting a pick makes a new config version, so earlier answers go out of date (any
+  llama.cpp drafter change).
+
+**5. Full suites** (`hard-coding`) on the preferred config of each variant only, queued separately. They judge the chosen
+configs and feed the leaderboard. They are never used to choose between setups.

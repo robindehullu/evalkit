@@ -20,7 +20,8 @@ Rounds interleave the candidates (round 2 runs them in reverse order) so drift s
 favour one candidate. Studies race (`race: true`, the default): after each round, candidates that cannot win stop.
 A candidate that matches a simpler one (fewer options changed from the reference) on speed and RAM within noise,
 with the same answers, is a duplicate; one that another candidate beats on speed or RAM without losing on the other
-is dominated. Only the rest, the reference always among them, run the next round.
+is dominated. With `ignore_ram: true` RAM counts in neither: a duplicate matches on speed, and only a clearly faster
+candidate dominates. Only the rest, the reference always among them, run the next round.
 
 Quality is judged against the group's reference, never on generated answers alone (one different token changes
 every word after it). The verdict per candidate (`judge`):
@@ -39,8 +40,9 @@ studies (`--new` scores again).
 
 The pick per group: the best by the study's `objective` (the weighted geometric mean of its speeds against the
 reference's: `{decode: 1.0, prefill: {16384: 0.5}}`; without one, the decode speed), within TIE the one holding the
-least RAM, within `ram_budget_gib` and at least `min_context`. With `anchor: <group>`, every group's pick is compared
-with that group's pick on the score: the engines of one variant, after each is tuned.
+least RAM (with `ignore_ram`, the one changing the fewest options), within `ram_budget_gib` and at least
+`min_context`. With `anchor: <group>`, every group's pick is compared with that group's pick on the score: the
+engines of one variant, after each is tuned.
 
 A study either lists `axes` (a grid: every combination, as below) or `consider` (a planned study, see
 evalkit/explore_plan.py): options from explore/options/<engine>.yaml that can matter for the model and the
@@ -977,7 +979,7 @@ def _score_stage(con, root, run_id, study, cands, params, lease=None) -> str:
             ref = next((r for r in gs["rows"] if r["is_reference"]), None)
             budget = study["ram_budget_gib"] * 1024 if study.get("ram_budget_gib") else None
             nxt = None
-            for r in ranking(gs["rows"], budget, study.get("min_context")):
+            for r in ranking(gs["rows"], budget, study.get("min_context"), ram_counts(study)):
                 if r is ref or trusted(r):
                     break   # the pick is settled
                 if r["pending"] and r["candidate_id"] not in tried:
@@ -1062,7 +1064,8 @@ def eta_s(units: int, scored: int = 0) -> int:
 
 # ---------- report ----------
 
-TIE = 0.03          # speeds within 3% count as equal: then the candidate holding less RAM wins
+TIE = 0.03          # speeds within 3% count as equal: then the candidate holding less RAM wins (with `ignore_ram`:
+                    # the one changing the fewest options)
 RAM_TOL = 0.05      # RAM within 5% (and at least RAM_TOL_MIB) counts as equal
 RAM_TOL_MIB = 512
 LOOP_TAIL, LOOP_REPS = 600, 4   # an answer loops when its last LOOP_TAIL characters repeat a block LOOP_REPS+ times
@@ -1212,17 +1215,34 @@ def _valued(*rows):
     return all(value(r) is not None for r in rows)
 
 
-def dominates(a, b) -> bool:
-    """a is at least as good as b on speed (the objective) and RAM held, and clearly better on one of them."""
+def dominates(a, b, ram=True) -> bool:
+    """a is at least as good as b on speed (the objective) and RAM held, and clearly better on one of them. Without
+    `ram` (a study's `ignore_ram`), a is clearly faster."""
     if not _valued(a, b):
         return False
+    if not ram:
+        return _faster(a, b)
     ra, rb = _ram_over([a, b])
     return _no_slower(a, b) and (ra <= rb or _ram_eq(ra, rb)) and (_faster(a, b) or (ra < rb and not _ram_eq(ra, rb)))
 
 
-def equivalent(a, b) -> bool:
+def equivalent(a, b, ram=True) -> bool:
+    """Speed (and with `ram`, RAM held) within noise, and both trusted."""
     return (_valued(a, b) and _no_slower(a, b) and _no_slower(b, a)
-            and _ram_eq(*_ram_over([a, b])) and trusted(a) and trusted(b))
+            and (not ram or _ram_eq(*_ram_over([a, b]))) and trusted(a) and trusted(b))
+
+
+def improves(a, b, ram=True) -> bool:
+    """a is clearly faster than b, or (with `ram`) holds clearly less RAM: an option that helped on its own."""
+    if not _valued(a, b):
+        return False
+    ra, rb = _ram_over([a, b])
+    return _faster(a, b) or (ram and ra < rb and not _ram_eq(ra, rb))
+
+
+def ram_counts(spec: dict) -> bool:
+    """Whether RAM held counts in a study's race and pick: not when its spec says `ignore_ram: true`."""
+    return not (spec or {}).get("ignore_ram")
 
 
 def versus(a, b) -> str:
@@ -1249,6 +1269,7 @@ def eliminate(con, run_id: int, after_round: int):
     """Racing, after a round: duplicates and dominated candidates stop; failed ones stop. Stored in
     explore_candidate.out_after_round / out_reason, so a resumed study keeps the same decisions."""
     s = summary(con, run_id, max_round=after_round)
+    ram = ram_counts(json.loads(s["run"]["spec"] or "{}"))
     for g, gs in s["groups"].items():
         rows = [r for r in gs["rows"] if r["out_after_round"] is None]
         ref = next((r for r in gs["rows"] if r["is_reference"]), None)
@@ -1262,16 +1283,17 @@ def eliminate(con, run_id: int, after_round: int):
         alive.sort(key=lambda r: (not r["is_reference"], _changed_axes(r, ref), r["candidate_id"]))
         kept = []
         for r in alive:
-            twin = next((k for k in kept if equivalent(k, r)), None)
+            twin = next((k for k in kept if equivalent(k, r, ram)), None)
             if twin and not r["is_reference"]:
-                out[r["candidate_id"]] = f"same as {twin['name']} (speed and RAM within noise, same quality)"
+                out[r["candidate_id"]] = (f"same as {twin['name']} (speed and RAM within noise, same quality)" if ram
+                                          else f"same as {twin['name']} (speed within noise, same quality)")
             else:
                 kept.append(r)
         # dominated: only candidates with the reference's answers can push others out
         for r in kept:
             if r["is_reference"]:
                 continue
-            by = next((k for k in kept if k is not r and trusted(k) and dominates(k, r)), None)
+            by = next((k for k in kept if k is not r and trusted(k) and dominates(k, r, ram)), None)
             if by:
                 out[r["candidate_id"]] = f"beaten by {by['name']} ({versus(by, r)})"
         for cid, why in out.items():
@@ -1440,7 +1462,8 @@ def summary(con, run_id: int, max_round=None) -> dict:
         for r in rows:
             for k in ("texts", "dists", "checks", "_spec"):
                 del r[k]
-        groups[g] = {"rows": rows, "pick": pick(rows, budget, min_context, objective), "reference_stable": ref_stable,
+        groups[g] = {"rows": rows, "pick": pick(rows, budget, min_context, objective, ram_counts(rspec)),
+                     "reference_stable": ref_stable,
                      "kl_noise": noise, "kl_max": params["kl_max"], "loss_max": params["loss_max"]}
     out = {"run": dict(run), "variant": rspec.get("variant"), "groups": groups}
     if rspec.get("anchor") in groups:
@@ -1457,40 +1480,48 @@ def _eligible(rows, budget_mib=None, min_context=None):
             and not (min_context and r.get("context") and r["context"] < min_context)]
 
 
-def _choose(rows):
-    """The best by value(); within TIE of it, the one holding the least RAM. (winner, the others within TIE)."""
+def _choose(rows, ref=None, ram=True):
+    """The best by value(); within TIE of it, the one holding the least RAM, or without `ram` the one changing the
+    fewest options from the reference `ref`. (winner, the others within TIE)."""
     best = max(value(r) for r in rows)
     close = [r for r in rows if value(r) >= best * (1 - TIE)]
-    ram = dict(zip(map(id, close), _ram_over(close)))
-    return min(close, key=lambda r: (ram[id(r)], -value(r))), close
+    if not ram:
+        return min(close, key=lambda r: (_changed_axes(r, ref), -value(r))), close
+    held = dict(zip(map(id, close), _ram_over(close)))
+    return min(close, key=lambda r: (held[id(r)], -value(r))), close
 
 
-def ranking(rows, budget_mib=None, min_context=None) -> list:
+def _reference(rows):
+    return next((r for r in rows if r["is_reference"]), None)
+
+
+def ranking(rows, budget_mib=None, min_context=None, ram=True) -> list:
     """The eligible candidates in the order the pick would prefer them if all had the reference's quality."""
-    left, out = _eligible(rows, budget_mib, min_context), []
+    left, out, ref = _eligible(rows, budget_mib, min_context), [], _reference(rows)
     while left:
-        win, _ = _choose(left)
+        win, _ = _choose(left, ref, ram)
         out.append(win)
         left = [r for r in left if r is not win]
     return out
 
 
-def pick(rows, budget_mib=None, min_context=None, objective=None):
+def pick(rows, budget_mib=None, min_context=None, objective=None, ram=True):
     """The best by the objective (the speed without one) among complete candidates whose quality may win (trusted);
-    within TIE, the one holding the least RAM. Also the trade-offs: other candidates nobody beats on both speed and
-    RAM (the Pareto front)."""
+    within TIE, the one holding the least RAM (without `ram`: the one changing the fewest options). Also the
+    trade-offs: other candidates nobody beats on both speed and RAM (the Pareto front; on speed alone without `ram`)."""
     ok = [r for r in _eligible(rows, budget_mib, min_context) if trusted(r)]
     if not ok:
         return None
-    win, close = _choose(ok)
+    win, close = _choose(ok, _reference(rows), ram)
     best = max(value(r) for r in ok)
     why = (f"{value(win):.2f}x the reference on the objective, " if objective else "") + \
         f"{speed(win):.1f} tok/s, holds {(win['ram_held_mib'] or 0) / 1024:.1f} GiB RAM"
     if len(close) > 1:
         why += (f"; {len(close) - 1} other(s) within {TIE:.0%} of the "
-                + (f"best ({best:.2f}x)" if objective else f"fastest ({best:.1f})") + ", this one holds the least RAM")
-    front = [r for r in ok if r is not win and not any(dominates(o, r) for o in ok if o is not r)
-             and not equivalent(r, win)]
+                + (f"best ({best:.2f}x)" if objective else f"fastest ({best:.1f})")
+                + (", this one holds the least RAM" if ram else ", this one changes the fewest options"))
+    front = [r for r in ok if r is not win and not any(dominates(o, r, ram) for o in ok if o is not r)
+             and not equivalent(r, win, ram)]
     alts = [f"{r['name']}: {versus(r, win)}" for r in front]
     if budget_mib:
         why += f"; within the RAM budget of {budget_mib / 1024:.0f} GiB"

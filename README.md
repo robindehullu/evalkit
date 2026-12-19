@@ -226,7 +226,7 @@ did; putting the file back brings it back.
      draft model) go in the study's `options:` block, or in the catalogue when other models can use them too.
 4. **Run it and read the report.** `evalkit queue add -e <model>`, later
    `evalkit explore <model> --report`. Each server start takes about 4 minutes. The report gives a pick per group: the
-   fastest, or within 3% the one holding the least RAM. Each candidate's quality is `same`, `holds`, `differs` or
+   fastest, or within 3% the one holding the least RAM (with `ignore_ram`, the one changing the fewest options). Each candidate's quality is `same`, `holds`, `differs` or
    `not measured`, with the numbers behind it (below). Only `same` and `holds` can be picked or combined (so can a
    `not measured` one whose options only move data). `differs` and `not measured` need a quality suite before they
    can be chosen. A `pending` one has not been scored yet: scoring comes after the last stage.
@@ -253,6 +253,7 @@ objective: {decode: 1.0, prefill: {16384: 0.5}}   # what "fastest" means: weight
 anchor: llamacpp                                   # a group to compare every group's pick with
 min_context: 110592                                # a base config with less context is an error
 ram_budget_gib: 40                                 # a candidate holding more RAM cannot be the pick
+ignore_ram: true                                   # RAM held counts in neither the race nor the pick
 groups:
   strata:
     base: <config name>
@@ -264,6 +265,10 @@ probe: {score_text: v1, score_positions: 2256, loss_max: 0.05}
   reference's. `decode` weighs the decode speed, `prefill` maps depths (each one of `probe.depths`) to weights.
   Without it the pick is the fastest decode, as before. Within 3% the one holding the least RAM still wins; the
   score never breaks a tie.
+- `ignore_ram: true`: only speed and quality count. In the race a candidate stops only when another is clearly
+  faster, or as a duplicate on speed alone; within 3% the pick is the candidate changing the fewest options from the
+  reference, so a config changes only for a clear speed gain, whatever RAM it costs. Stage 2 combines only options
+  that made the setup faster. Without it RAM counts as above (a shared machine).
 - `min_context` and `ram_budget_gib` (planned studies, and grid studies too): a candidate with less context or more
   RAM cannot be the pick. A group whose base config has less context than `min_context` is an error in `--dry-run`.
 - `axes` inside a group: options for that group's engine only, merged with the study's `axes` (a group's axis name

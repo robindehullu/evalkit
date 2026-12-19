@@ -1,0 +1,16 @@
+description: >-
+  Qwen4-35B-A3B UD-IQ4_XS on llama.cpp: its fastest setup at the full 110,592 context, finishing phase A.
+  Study qwen4-35b-a3b tuned the n-gram table and the expert cache; this one tunes the drafter, and the KV cache where
+  the model spills to RAM. Candidates are judged on a score on a fixed text against their group's
+  reference, and the K/V option also on the 64k recall task. Only llama.cpp: the phase B study compares
+  this pick with Strata (qwen4-35b-a3b-iq4xs-engines).
+groups:
+  llama: {base: qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram}
+# Left out, as study qwen4-35b-a3b settled them: table_place, table_quant and moe_cache (the configs carry its picks),
+# mmproj_cpu (the config keeps the vision projector on the CPU), and context (min_context is the configs' context).
+consider: [drafter_length, drafter_type, kv_q8]
+min_context: 110592
+ignore_ram: true          # only speed and quality count: more RAM for more speed is fine
+objective: {decode: 1.0, prefill: {16384: 0.5}}   # long prompts count: agent work reads them on every turn
+rounds: 2
+probe: {decode_tokens: 1024, long_tokens: 4096, reps: 2, depths: [4096, 16384, 32768, 65536], cold: true}

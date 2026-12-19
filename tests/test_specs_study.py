@@ -39,6 +39,7 @@ def test_valid_studies_pass():
     assert problems(GRID) == []
     assert problems(PLANNED) == []
     assert problems(mutate(PLANNED, consider="all")) == []
+    assert problems(mutate(PLANNED, ignore_ram=True)) == [] and problems(mutate(GRID, ignore_ram=False)) == []
 
 
 @pytest.mark.parametrize("study", [
@@ -59,6 +60,7 @@ def test_valid_studies_pass():
     mutate(PLANNED, axes={"c": {"x": None}}), mutate(PLANNED, reference={"c": "x"}),
     mutate(PLANNED, consider=["no_such_option"]), mutate(PLANNED, consider=[]), mutate(PLANNED, consider="some"),
     mutate(PLANNED, consider=None), mutate(PLANNED, ram_budget_gib=0),
+    mutate(PLANNED, ignore_ram="yes"),
 ])
 def test_a_bad_study_fails(study):
     assert problems(study)

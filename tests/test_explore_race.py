@@ -219,3 +219,28 @@ def test_summary_of_up_to_a_round_ignores_later_rounds(study):
     s = explore.summary(study.con, study.run_id, max_round=1)["groups"]["g"]["rows"][0]
     assert s["rounds"] == 1
     assert explore.summary(study.con, study.run_id)["groups"]["g"]["rows"][0]["rounds"] == 2
+
+
+# ---------- ignore_ram ----------
+
+def test_with_ignore_ram_a_candidate_as_fast_with_less_ram_is_a_duplicate(con):
+    s = Study(con, {"ignore_ram": True})
+    s.add("base", 100, ram=10_000, ref=True)
+    s.add("lean", 101, ram=4_000, axes={"kv": "q8"})
+    out = s.race()
+    assert out["lean"][1].startswith("same as base")
+
+
+def test_with_ignore_ram_a_faster_candidate_holding_more_ram_beats_a_lean_one(con):
+    s = Study(con, {"ignore_ram": True})
+    s.add("base", 60, ram=11_000, ref=True)
+    s.add("fast", 140, ram=20_000, axes={"budget": "g16"})
+    s.add("lean", 80, ram=4_000, axes={"kv": "q8"})
+    assert s.race()["lean"][1].startswith("beaten by fast (")
+
+
+def test_summary_with_ignore_ram_keeps_the_reference_within_the_tie_margin(con):
+    s = Study(con, {"ignore_ram": True})
+    s.add("base", 100, ram=20_000, ref=True)
+    s.add("lean", 101, ram=5_000, axes={"kv": "q8"})
+    assert explore.summary(con, s.run_id)["groups"]["g"]["pick"]["name"] == "base"

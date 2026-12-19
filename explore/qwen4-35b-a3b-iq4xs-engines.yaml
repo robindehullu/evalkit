@@ -12,6 +12,7 @@ axes:
 reference: {setup: configured}
 anchor: llama                          # the Strata pick against the llama.cpp one, on the same weights
 min_context: 110592
+ignore_ram: true          # only speed and quality count: more RAM for more speed is fine
 objective: {decode: 1.0, prefill: {16384: 0.5}}   # long prompts count: agent work reads them on every turn
 rounds: 2
 probe: {decode_tokens: 1024, long_tokens: 4096, reps: 2, depths: [4096, 16384, 32768, 65536], cold: true}
