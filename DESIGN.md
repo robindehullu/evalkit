@@ -235,7 +235,9 @@ best first, stopping at the first that holds, and a combination that fails gets 
 report names the one that costs quality.
 
 The winner is the best by the study's `objective` (a weighted geometric mean of speeds against the reference), within
-3% the one holding the least RAM, within `ram_budget_gib` and `min_context`. The score never breaks a tie: it is not
+3% the one holding the least RAM, within `ram_budget_gib` and `min_context`. With `ignore_ram` RAM does not count:
+within 3% the candidate changing the fewest options wins, since a smaller change is less to trust and RAM is not
+scarce for that study. The score never breaks a tie: it is not
 precise enough. `anchor` compares each group's pick with one group's by score, so engines are tuned first and then
 compared, reusing the scores; the report says when the weights differ too. Full suites remain the judgement of the
 chosen config, queued separately and never used to choose between setups. Scoring covers a model's predictions on
@@ -257,7 +259,7 @@ tries each kept option alone against the reference; stage 2 combines only the op
 Racing prunes within each stage. `--survey` shows the plan without running it (`--dry-run` changes nothing, so it cannot make the survey); the facts and the plan are stored with the run. A candidate whose
 quality differs, or was not measured, cannot be picked on speed alone (see above). An engine that keeps its prompt
 cache whatever a request asks (QEngine) gets prefill probes that start with a line no prompt had. `evalkit explore <name> --report` shows the table, a pick per group (by the study's objective, by default the fastest decode;
-within 3%, the one holding the least RAM) and the trade-offs against it. Results live in `explore_*` tables, never in `sample`, so
+within 3%, the one holding the least RAM, or with `ignore_ram` the one changing the fewest options) and the trade-offs against it. Results live in `explore_*` tables, never in `sample`, so
 candidates do not become configs or leaderboard rows; the pick is then written into the real config, by hand or
 with `evalkit explore <name> --adopt <group> --write` (a new config version). A study is one queue item (`evalkit queue add -e <name>`), resumes where it stopped, and stops
 between candidates when the queue is put on hold. Details: `evalkit/explore.py`.

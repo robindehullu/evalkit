@@ -473,6 +473,7 @@ STUDY = Obj({
     "name": Str(), "description": Str(), "rounds": Int(min=1), "race": Bool(), "probe": PROBE,
     "groups": Map(Obj({"base": Str(), "change": CHANGE, "axes": AXES}, required=("base",)), min=1),
     "objective": OBJECTIVE, "anchor": Str(), "min_context": Int(min=1), "ram_budget_gib": Num(min=0, min_open=True),
+    "ignore_ram": Bool(),
     # a grid study
     "axes": AXES, "reference": Map(Str()), "exclude": List(Map(Str(), min=1)),
     # a planned study

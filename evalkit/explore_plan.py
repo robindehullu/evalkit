@@ -360,13 +360,13 @@ def combine(study: dict, cfgs: dict, facts: dict, root: Path, stage1: list, summ
                     continue
                 if (r["out_reason"] or "").startswith(("same as", "failed", "dropped")):
                     continue
-                ra, rr = ex._ram_over([r, ref])
-                if ex._faster(r, ref) or (ra < rr and not ex._ram_eq(ra, rr)):
+                if ex.improves(r, ref, ex.ram_counts(study)):
                     (opt, lv), = c["axes"].items()
                     helped.setdefault(opt, []).append((lv, r))
         # within one option, keep the levels no other level of it beats
         for opt, lvs in helped.items():
-            helped[opt] = [(lv, r) for lv, r in lvs if not any(o is not r and ex.dominates(o, r) for _, o in lvs)]
+            helped[opt] = [(lv, r) for lv, r in lvs
+                           if not any(o is not r and ex.dominates(o, r, ex.ram_counts(study)) for _, o in lvs)]
         opts = sorted(helped)
         base = ex.group_base(study, cfgs, group)
         levels = {o: option_levels(o, p["options"][group][o], _vars(study, facts[group])) for o in opts}
