@@ -221,9 +221,8 @@ def test_the_recall_task_runs_after_the_end_snapshot_in_round_1_only(con, tmp_pa
     monkeypatch.setattr(runner, "Server", lambda *a, **k: Srv())
     nothing = dict.fromkeys(("rss_mib", "rss_anon_mib", "rss_file_mib", "vram_mib", "ram_used_mib", "resident_mib"), 0)
     monkeypatch.setattr(explore, "snapshot", lambda srv, spec: order.append("snapshot") or {**nothing, "extra": {}})
-    monkeypatch.setattr(explore, "speed_prompts", lambda root: [])
     monkeypatch.setattr(explore, "measure_recall", lambda pr, srv, spec, root: order.append("recall"))
-    params = {**explore.PROBE, "cold": False, "reps": 1, "depths": []}
+    params = {**explore.PROBE, "cold": False, "reps": 1, "depths": [], "speed_prompts": []}
     for rnd in (1, 2):
         assert explore.run_candidate(con, tmp_path, {"launch": {}}, 1, rnd, params, "c", recall=True) == "ok"
     assert order == ["snapshot", "snapshot", "recall", "snapshot", "snapshot"]

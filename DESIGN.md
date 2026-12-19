@@ -218,11 +218,12 @@ us, and the traps in the measurements: `explore/LEARNINGS.md`; read it before wr
 
 #### What a study measures
 `evalkit explore <name>` starts each candidate from a cold page cache and measures load time, a first answer,
-greedy decode (speed prompts, a long answer), prompt processing at several depths, memory (RSS split into the
-process's own and mapped model files, page-cache residency of each model file, VRAM, the GPU/CPU weight split), in
-interleaved rounds so drift does not favour one candidate (with adaptive rounds, below, the reference runs first
-instead and checks for drift). An engine that keeps its prompt cache whatever a request
-asks (QEngine) gets prefill probes that start with a line no prompt had.
+greedy decode (the questions of the `speed-memory` suite, a long answer), prompt processing at several depths,
+memory (RSS split into the process's own and mapped model files, page-cache residency of each model file, VRAM, the
+GPU/CPU weight split), in interleaved rounds so drift does not favour one candidate (with adaptive rounds, below, the
+reference runs first instead and checks for drift). The decode questions are part of a run's probe settings, and so
+of its hash: a run continues only with the questions it started with. An engine that keeps its prompt cache
+whatever a request asks (QEngine) gets prefill probes that start with a line no prompt had.
 
 Studies race: after each round, duplicates (same speed and RAM within noise, same answers) and candidates another
 beats on speed or RAM without losing on the other stop, so later rounds measure only the contenders. Two

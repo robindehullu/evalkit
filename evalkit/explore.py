@@ -9,7 +9,8 @@ round:
   1. the page cache of its model files is emptied (cold start, no root needed: posix_fadvise DONTNEED), then its
      server is started: load time, idle memory, how much of each model file sits in RAM, the GPU/CPU split
   2. one short first answer (the cost of a cold start on the first request)
-  3. decode probes: the speed prompts, greedy (temperature 0), `decode_tokens` each, `reps` times
+  3. decode probes: the questions of suite SPEED_SUITE (speed-memory), greedy (temperature 0), `decode_tokens`
+     each, `reps` times. They are part of the run's probe settings (`speed_prompts`), so of the study's hash
   4. one long answer of `long_tokens`
   5. prompt processing at the depths the objective reads (`depths`, in tokens; natural text from the long-context
      tasks, prompt cache off), with a short answer at that depth
@@ -338,12 +339,22 @@ def snapshot(srv, spec) -> dict:
 
 # ---------- prompts ----------
 
-def speed_prompts(root: Path) -> list[tuple[str, str]]:
-    out = []
-    for f in sorted((root / "tasks" / "speed").glob("*/task.yaml")):
-        t = yaml.safe_load(f.read_text())
-        out.append((t["id"].split(".")[-1], t["prompt"]))
-    return out
+SPEED_SUITE = "speed-memory"   # the decode probes ask this suite's questions
+
+
+def speed_prompts(root: Path) -> list[list[str]]:
+    """[name, prompt] of each decode probe: the questions of SPEED_SUITE as the model receives them, named by the last
+    part of their task id. A root without that suite is a KeyError and a suite without questions a ValueError: a
+    study without decode probes would rank on the long answer alone. `run` records them in the run's probe settings,
+    so a run continues only with the prompts it started with."""
+    from . import suites, tasks
+    index = tasks.index(root, check=False)
+    ids = suites.resolve(SPEED_SUITE, suites.load_all(root, check=False), index)["task_ids"]
+    if not ids:
+        raise ValueError(f"suite {SPEED_SUITE} has no questions for the decode probes")
+    path = {t["task_id"]: root / t["path"] for t in index}
+    return [[i.split(".")[-1], tasks.render_prompt(tasks.read_spec(path[i], root, check=False),
+                                                   lambda name, f=path[i]: (f / name).read_text())] for i in ids]
 
 
 LONG_PROMPT = ("Write a detailed history of computing, from mechanical calculators to today's GPUs, in clear "
@@ -592,7 +603,7 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False, le
 
             ask("first", "Say hello in one short sentence.", FIRST_TOKENS)
             for rep in range(1, params["reps"] + 1):
-                for name, prompt in speed_prompts(root):
+                for name, prompt in params["speed_prompts"]:
                     ask(f"decode:{name}", prompt, params["decode_tokens"], rep)
             ask("long", LONG_PROMPT, params["long_tokens"])
             text = long_text(root)
@@ -670,7 +681,7 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     if name not in studies:
         raise KeyError(f"unknown study {name}; known: {', '.join(studies) or 'none (explore/*.yaml)'}")
     study = studies[name]
-    params = {**PROBE, **(study.get("probe") or {})}
+    params = {**PROBE, **(study.get("probe") or {}), "speed_prompts": speed_prompts(root)}
     rounds = rounds or study.get("rounds", 2)
     cfgs = configs.load_all(root)
     planned = explore_plan.is_planned(study)

@@ -11,7 +11,8 @@ from evalkit import explore, migrations, runner
 
 DIST = {"warmup": 0, "tokens": [1, 2], "ids": [[1, 2], [1, 2]], "logprobs": [[-0.1, -3.0], [-0.1, -3.0]]}
 OBJECTIVE = {"decode": 1.0, "prefill": {16384: 0.5}}
-PARAMS = {**explore.PROBE, "cold": False, "reps": 1, "depths": [4096, 16384, 32768], "seed": 1}
+PARAMS = {**explore.PROBE, "cold": False, "reps": 1, "depths": [4096, 16384, 32768], "seed": 1,
+          "speed_prompts": [["short", "p"]]}
 
 
 class Srv:
@@ -58,7 +59,6 @@ def stage(con, tmp_path, monkeypatch):
     the reference. Returns the run id and the candidate ids by name."""
     nothing = dict.fromkeys(("rss_mib", "rss_anon_mib", "rss_file_mib", "vram_mib", "ram_used_mib", "resident_mib"), 0)
     monkeypatch.setattr(explore, "snapshot", lambda srv, spec: {**nothing, "rss_mib": 10_000, "extra": {}})
-    monkeypatch.setattr(explore, "speed_prompts", lambda root: [("short", "p")])
     monkeypatch.setattr(explore, "long_text", lambda root: "text " * 2000)
     monkeypatch.setattr(explore, "measure_dist", lambda pr, srv, root, params: pr.store(
         {"probe": "dist", "rep": 1, "status": "ok", "extra": DIST}))

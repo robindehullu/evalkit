@@ -126,7 +126,6 @@ def probe(con, tmp_path, monkeypatch):
     con.commit()
     nothing = dict.fromkeys(("rss_mib", "rss_anon_mib", "rss_file_mib", "vram_mib", "ram_used_mib", "resident_mib"), 0)
     monkeypatch.setattr(explore, "snapshot", lambda srv, spec: {**nothing, "extra": {}})
-    monkeypatch.setattr(explore, "speed_prompts", lambda root: [])
     monkeypatch.setattr(explore, "long_text", lambda root: "text " * 2000)
     measured = []
     monkeypatch.setattr(explore, "measure_dist", lambda *a: measured.append(1))
@@ -134,7 +133,7 @@ def probe(con, tmp_path, monkeypatch):
     def run(**can):
         srv = Srv(**can)
         monkeypatch.setattr(runner, "Server", lambda *a, **k: srv)
-        params = {**explore.PROBE, "cold": False, "reps": 1, "depths": [1000], "seed": 1}
+        params = {**explore.PROBE, "cold": False, "reps": 1, "depths": [1000], "seed": 1, "speed_prompts": []}
         for rnd in (1, 2):
             assert explore.run_candidate(con, tmp_path, {"launch": {}}, 1, rnd, params, "c") == "ok"
         return srv.prompts, measured

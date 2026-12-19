@@ -468,7 +468,8 @@ params: {max_tokens: 32768, seed: 1000}
 ```
 
 `grade: false` makes a suite that only measures (speed-memory): its answers get no grades and wait for no judge,
-and they are kept apart from graded answers to the same questions. A collection combines suites without changing
+and they are kept apart from graded answers to the same questions. Studies ask speed-memory's questions as their
+decode probes, so changing its list starts a new run of a study that was not finished. A collection combines suites without changing
 them:
 
 ```yaml

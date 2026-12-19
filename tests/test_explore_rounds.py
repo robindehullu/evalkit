@@ -34,7 +34,6 @@ def stage(con, tmp_path, monkeypatch):
     the first is the reference. Returns the run id and the candidate ids by name."""
     nothing = dict.fromkeys(("rss_mib", "rss_anon_mib", "rss_file_mib", "vram_mib", "ram_used_mib", "resident_mib"), 0)
     monkeypatch.setattr(explore, "snapshot", lambda srv, spec: {**nothing, "rss_mib": 10_000, "extra": {}})
-    monkeypatch.setattr(explore, "speed_prompts", lambda root: [("short", "p")])
     monkeypatch.setattr(explore, "long_text", lambda root: "text " * 2000)
     monkeypatch.setattr(explore, "measure_dist", lambda pr, srv, root, params: pr.store(
         {"probe": "dist", "rep": 1, "status": "ok", "extra": DIST}))

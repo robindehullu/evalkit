@@ -91,6 +91,14 @@ def queue_root(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_decode_prompts(monkeypatch):
+    """A test root has no suites, so studies in tests ask no decode prompts unless a test sets
+    `explore.speed_prompts` (test_explore_decode tests the real one)."""
+    from evalkit import explore
+    monkeypatch.setattr(explore, "speed_prompts", lambda root: [])
+
+
+@pytest.fixture(autouse=True)
 def no_worker_processes(monkeypatch):
     """No test starts a real queue worker: the queue's own starts (add, resume, release ...) go to a Spawned."""
     from evalkit import runqueue
