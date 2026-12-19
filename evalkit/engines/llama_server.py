@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 from .. import server_args, specs
+from . import gguf
 from .base import ARGS, ENV, PATH, VISION, Engine, Position, ScoreError, git_state, post_json
 
 DRAFTERS = {"mtp": "draft-mtp", "dflash": "draft-dflash", "dflash2": "draft-dflash2", "eagle3": "draft-eagle3",
@@ -79,6 +80,10 @@ class LlamaServer(Engine):
 
     def takes_images(self, cfg):
         return bool((cfg.get("model") or {}).get("vision")) and (cfg.get("settings") or {}).get("vision") != "off"
+
+    def architecture(self, cfg):
+        """`general.architecture` of the model's GGUF (its first shard)."""
+        return gguf.value(Path(cfg["model"]["file"]).expanduser(), "general.architecture")
 
     def files(self, cfg):
         """The model (every shard), the projector and the drafter when they are used, and every .gguf in `args`."""

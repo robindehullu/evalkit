@@ -117,8 +117,9 @@ An `explore_run`'s spec is the study's yaml as it stood when the run started, pl
 once when it starts, so a resumed run decides as it did even after later studies add history:
 - `probe`: the probe settings (depths, decode questions, score text), part of the run's hash (`study_hash`);
 - `variant`: the model variant the study covers (`explore.variants`); absent in runs from before a study covered one;
-- `facts` and `plan` (a planned study): the survey's facts per group (`explore_plan.survey`) and per group every
-  option kept or skipped and why (`explore_plan.plan`);
+- `facts` and `plan` (a planned study): the survey's facts per group (`explore_plan.survey`; `architecture`, the
+  model's as its engine names it, is absent in runs surveyed before it was a fact) and per group every option kept
+  or skipped and why (`explore_plan.plan`);
 - `noise`: the history adaptive rounds read (`explore_plan.engine_noise`): `gpus` (the GPUs it was taken on),
   `min_candidates` (how many candidates with two complete rounds an engine needs before its noise is used) and
   `engines`, per engine and speed (`decode`, `long`, `prefill:<depth>`) `max`, the largest relative change between

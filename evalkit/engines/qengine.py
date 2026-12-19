@@ -98,6 +98,10 @@ class QEngine(Engine):
     def takes_images(self, cfg):
         return (cfg.get("settings") or {}).get("vision") == "gpu"
 
+    def architecture(self, cfg):
+        """`model_type` of the checkpoint's config.json."""
+        return json.loads((Path(cfg["model"]["file"]).expanduser() / "config.json").read_text()).get("model_type")
+
     def _python(self, cfg):
         return str(cfg.get("python") or Path(cfg["build"]) / ".venv" / "bin" / "python")
 

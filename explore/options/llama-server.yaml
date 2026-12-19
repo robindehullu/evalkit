@@ -12,6 +12,7 @@
 #   has_table, table_mib   an engram/PLE side table (this fork's --lazy-mode) and what sits in RAM with it
 #   mmproj_mib, mmproj_on_gpu   the vision projector;  has_drafter   settings.drafter is set
 #   ram_total_mib, ram_available_mib
+#   architecture      the GGUF's general.architecture (qwen4exp, gemma4): each engine names it its own way
 # A fact that cannot be measured for a setup is unknown, and an option whose `when` needs it is skipped.
 # Study settings usable in `when` too: min_context (default: the configured context), ram_budget_mib.
 #

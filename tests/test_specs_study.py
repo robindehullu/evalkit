@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from evalkit import explore_plan, specs
+from test_explore_architecture import gguf_file
 
 ROOT = Path(__file__).resolve().parent.parent
 CATALOGUE = yaml.safe_load((ROOT / "explore" / "options" / "llama-server.yaml").read_text())
@@ -249,7 +250,9 @@ def test_a_survey_returns_exactly_the_facts_the_conditions_may_use(tmp_path, mon
     monkeypatch.setattr(explore_plan, "fit_estimate", lambda *a, **k: est)
     (tmp_path / "explore" / "options").mkdir(parents=True)
     (tmp_path / "explore" / "options" / "llama-server.yaml").write_text(yaml.safe_dump({"options": {}}))
-    facts = explore_plan.survey({"name": "s", "groups": {"a": {"base": "base"}}}, CFGS, tmp_path)
+    model = gguf_file(tmp_path / "m.gguf", {"general.architecture": "qwen4exp"})
+    cfgs = {**CFGS, "base": {**CFGS["base"], "model": {"file": str(model)}}}
+    facts = explore_plan.survey({"name": "s", "groups": {"a": {"base": "base"}}}, cfgs, tmp_path)
     assert set(facts["a"]) == explore_plan.FACTS
     assert set(explore_plan._vars({"name": "s"}, facts["a"])) == explore_plan.VARS
 

@@ -74,6 +74,12 @@ class Engine:
         """Whether its server gets a vision projector; None when evalkit cannot see that."""
         return None
 
+    def architecture(self, cfg: dict) -> str | None:
+        """The model's architecture as its files name it, read without loading the model (a planned study's survey
+        records it, explore_plan.survey); None when the files do not say or the engine cannot read them. Each engine
+        has its own names (llama.cpp `qwen4exp`, a checkpoint's `qwen4_moe`): compare them within one engine."""
+        return None
+
     # ---------- identity ----------
 
     def files(self, cfg: dict) -> list[tuple[str, str]]:

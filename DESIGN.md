@@ -324,8 +324,10 @@ when there is a table.
 
 So a planned study first surveys each base setup without loading it: nvidia-smi, /proc/meminfo, and, where the
 engine has a tool for it, `llama-fit-params --fit-print on` from the fork (GPU memory for weights, KV cache and
-compute with everything on the GPU). A fact an engine cannot give is unknown, and an option that needs it is skipped
-with that reason. The study then keeps only the options whose condition in its engine's catalogue holds, sizes
+compute with everything on the GPU). The engine's adapter also reads the model's architecture from its files (a GGUF's
+`general.architecture`, a checkpoint's `model_type`; each engine has its own names), so that a study can be compared
+with earlier ones of the same architecture. A fact an engine cannot give is unknown, and an option that needs it is
+skipped with that reason. The study then keeps only the options whose condition in its engine's catalogue holds, sizes
 their levels from the facts, and records why for every option kept or skipped. The catalogue
 (`explore/options/<engine>.yaml`, one per engine, so one study can hold groups of several engines) says what each
 option does, what it trades, when it can matter, and whether it only moves data, changes rounding, changes the

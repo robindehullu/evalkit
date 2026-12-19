@@ -51,6 +51,7 @@ import urllib.request
 from pathlib import Path
 
 from .. import server_args, specs
+from . import gguf
 from .base import ARGS, ENV, PATH, Engine, Position, ScoreError, git_state, launch_name, run_json
 from .qengine import anthropic
 
@@ -136,6 +137,10 @@ class Strata(Engine):
 
     def takes_images(self, cfg):
         return False
+
+    def architecture(self, cfg):
+        """`general.architecture` of the GGUF the pack was made from (`model.native`)."""
+        return gguf.value(Path(cfg["model"]["native"]).expanduser(), "general.architecture")
 
     def _checkout(self, cfg) -> Path:
         return Path(cfg["build"]).parent.parent

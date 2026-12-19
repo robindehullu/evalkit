@@ -6,7 +6,8 @@ start the planner:
 
   1. surveys each group's base setup without loading it: evalkit/hw.py gives the card and the RAM and, where the
      engine has the tool (Engine.fit_tool), `llama-fit-params --fit-print on` estimates the GPU memory for weights,
-     KV cache and compute with every layer on the GPU; what an engine cannot tell stays unknown.
+     KV cache and compute with every layer on the GPU, and the engine's adapter reads the model's architecture from
+     its files (Engine.architecture); what an engine cannot tell stays unknown.
      From that: how much of the model will run from RAM (spill), how big the experts, KV cache and side table are;
   2. keeps the options whose `when` holds for those facts, sizes their levels from the facts (a cache as big as the
      spill, a context that removes it), and records why for every option it keeps or skips;
@@ -75,7 +76,8 @@ def study_options(study: dict, cats: dict, cfgs: dict | None) -> dict:
 FACTS = frozenset({
     "gpu_total_mib", "gpu_other_mib", "gpu_servers_ignored_mib", "gpu_usable_mib", "gpu_need_mib", "spill_mib",
     "spill_raw_mib", "experts_mib", "kv_mib", "kv_q8_saving_mib", "context", "kv_mib_per_token", "has_table",
-    "table_mib", "mmproj_mib", "mmproj_on_gpu", "has_drafter", "ram_total_mib", "ram_available_mib", "estimate"})
+    "table_mib", "mmproj_mib", "mmproj_on_gpu", "has_drafter", "ram_total_mib", "ram_available_mib", "estimate",
+    "architecture"})
 DERIVED = frozenset({"min_context", "ram_budget_mib", "spill_gib", "table_mib_gib", "kv_mib_per_4k"})
 VARS = FACTS | DERIVED
 
@@ -173,7 +175,8 @@ def survey(study: dict, cfgs: dict, root: Path) -> dict:
         eng = engines.of(cfg)
         f = {**dict.fromkeys(FACTS), "gpu_total_mib": total, "gpu_other_mib": other, "gpu_servers_ignored_mib": servers,
              "context": eng.settings(cfg).get("context"), "has_drafter": bool(eng.settings(cfg).get("drafter")),
-             "ram_total_mib": mem.get("MemTotal"), "ram_available_mib": mem.get("MemAvailable")}
+             "ram_total_mib": mem.get("MemTotal"), "ram_available_mib": mem.get("MemAvailable"),
+             "architecture": eng.architecture(cfg)}
         if eng.fit_tool:
             f.update(_fit_facts(cfg, (cats.get(eng.name) or {}).get("survey") or {}, total, other))
         if set(f) != FACTS:
@@ -243,7 +246,7 @@ def _gib(mib):
 
 
 def _vars(study, facts):
-    v = dict(facts)
+    v = {**dict.fromkeys(FACTS), **facts}   # facts a run stored before a fact was added are unknown
     v.update(min_context=study.get("min_context") or facts.get("context") or 0,
              ram_budget_mib=(study["ram_budget_gib"] * 1024) if study.get("ram_budget_gib") else None,
              spill_gib=_gib(facts["spill_mib"]), table_mib_gib=_gib(facts["table_mib"]),
@@ -490,11 +493,12 @@ def describe(facts: dict, notes: dict) -> list[str]:
     """The plan in words, per group: the facts that decided it and every option kept or skipped."""
     lines = []
     for group, f in facts.items():
+        head = f"{group} ({f['architecture']})" if f.get("architecture") else group
         if f["gpu_need_mib"] is None:
-            lines.append(f"{group}: GPU memory not estimated (its engine has no tool for it)"
+            lines.append(f"{head}: GPU memory not estimated (its engine has no tool for it)"
                          + (f"; {f['context']} tokens of context" if f.get("context") else ""))
         else:
-            lines.append(f"{group}: GPU needs ~{f['gpu_need_mib'] / 1024:.1f} GiB with everything on it, "
+            lines.append(f"{head}: GPU needs ~{f['gpu_need_mib'] / 1024:.1f} GiB with everything on it, "
                          f"{f['gpu_usable_mib'] / 1024:.1f} GiB usable -> "
                          + (f"~{f['spill_mib'] / 1024:.1f} GiB runs from RAM" if f["spill_mib"] else
                             "everything fits" + (f" (within {f['spill_raw_mib']} MiB: estimate noise)" if f.get("spill_raw_mib", 0) > 0 else ""))

@@ -1,9 +1,10 @@
 # Plan: shorter studies
 
 Written 2026-12-19, rewritten the same day after replaying study run 10 (`qwen4-35b-a3b-llamacpp-tune`) against
-it. Status: **steps 1 to 4 built** (section 3: `explore.cut`, checks in `tests/test_explore_cut.py`; section 4:
+it. Status: **steps 1 to 5 built** (section 3: `explore.cut`, checks in `tests/test_explore_cut.py`; section 4:
 `explore.near_boundary`, `explore_plan.engine_noise`, checks in `tests/test_explore_rounds.py`; section 5:
-`explore.deep_depths`, checks in `tests/test_explore_depths.py`; step 4: the docs); the rest is direction. Section 8 lists the
+`explore.deep_depths`, checks in `tests/test_explore_depths.py`; step 4: the docs; step 5: `Engine.architecture`,
+checks in `tests/test_explore_architecture.py`); the rest is direction. Section 8 lists the
 decisions still open; step 2 took the proposals of 8.2 (the largest change, 10 candidates), step 3 the proposal of
 8.1 (the reference and the pick).
 Section 9 proposes seconds per agent turn in place of the weighted objective.
@@ -143,7 +144,7 @@ Earlier `explore_*` rows measured an option on this machine:
 | The engine and its build | the candidate's resolved spec (`explore_candidate`) |
 | The option and its level | the candidate's axes, and `stage` and `rationale` for planned studies |
 | The effect and the quality | `explore_measure` rows, and the verdict `explore.judge` gives |
-| The model's architecture | **not stored**: step 5 adds it |
+| The model's architecture | `explore_run.spec`, `facts`, key `architecture` (step 5); absent in earlier runs |
 
 Per option and level, a history prior gives:
 - the measured effect on the objective;
@@ -239,8 +240,14 @@ Steps 1-3 are independent of priors and give most of the saving. Do them first.
    - DESIGN.md, "Planned studies", points to that list.
    - README.md: `rounds` is the most a candidate runs; the reference runs later rounds only while another candidate
      of its group is left.
-5. **Record the architecture as a survey fact.** It is read from the model's files through the engine's adapter
-   (for llama.cpp, the GGUF's `general.architecture`).
+5. **Record the architecture as a survey fact**, built. It is read from the model's files through the engine's
+   adapter, `Engine.architecture`. As built:
+   - llama.cpp: the GGUF's `general.architecture` (`evalkit/engines/gguf.py` reads the header only); Strata: the
+     same key in `model.native`; QEngine: `model_type` in the checkpoint's `config.json`. Other engines: unknown.
+   - Each engine has its own names: on this machine `qwen4exp` (llama.cpp, Strata) and `qwen4_moe` (QEngine) are the
+     same model. History priors match within one engine (6.2), so they never compare across engines.
+   - It is one of `explore_plan.FACTS`, so a `when` may read it. Facts stored before it existed read it as unknown.
+   - `--survey` and the start of a planned run show it beside the group's name.
 6. **History priors** (section 6.2): the query over `explore_run`, `explore_candidate` and `explore_measure`, the
    matching rule, ordering and sizing, shown in `--survey`, `--dry-run` and `--report`. The run's spec stores them
    under `priors`, listed in SCHEMA.md.
