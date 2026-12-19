@@ -310,8 +310,9 @@ helped even when their quality is still pending. After the last stage the candid
 the best first, stopping at the first that holds, and a combination that fails gets its single options scored so the
 report names the one that costs quality.
 
-Using what earlier studies and upstream sources say about an option to shape a plan (priors) is a direction, not
-built yet: `PLAN-explore-priors.md`.
+Shorter studies are a direction, not built yet: `PLAN-explore-shorter.md`. They would cut a losing candidate within
+its round, run a second round only where it can change a decision, and use what earlier studies and upstream sources
+say about an option (priors) to shape a plan.
 
 ## Paths, the site and the hardware
 Three things about "where" and "on what" each have one owner, because every copy of such a fact is one that gets

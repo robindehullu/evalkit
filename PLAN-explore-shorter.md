@@ -1,0 +1,222 @@
+# Plan: shorter studies
+
+Written 2026-12-19, rewritten the same day after replaying study run 10 (`qwen4-35b-a3b-llamacpp-tune`) against
+it. Status: **direction, nothing built.** Section 8 lists the decisions still open.
+
+## 1. Goal
+
+A study should reach its pick with as few server starts and probe seconds as it can, without changing how the pick
+is made. The rules in DESIGN.md ("Picking a winner") stay as they are:
+- only a measurement under the study's own probes counts for a pick;
+- a candidate whose quality differs or was not measured cannot win on speed alone.
+
+Three changes do most of the work: stop a losing candidate within its round (section 3), run a second round only
+where it can change a decision (section 4), and measure deep prefill only where it is used (section 5). Priors from
+earlier studies (section 6) order and explain a plan; on today's data they save little time and must not skip
+options.
+
+## 2. Where a study's time goes
+
+Run 10, 17 rounds of a candidate (45.4 min) measured by 11:07. One round, from load to the next load:
+
+| Part | IQ4_XS | Q4_K_XL (spills 3.9 GiB) | Used by the pick |
+|---|---|---|---|
+| cold load | 18 s | 22 s | no |
+| `long` (4096 tokens) | 24-33 s | 34-40 s | yes: decode |
+| `dist` (KL for quality) | 7 s | 8 s | quality only |
+| `prefill:4096`, `prefill:16384` | 9 s | 22 s | yes: 16384 |
+| `prefill:32768`, `prefill:65536` | 41 s | 112 s | no |
+| `recall` (KV options, round 1) | | 31-45 s | quality only |
+| one round in all | ~105 s | ~205 s | |
+
+What the race did:
+- Every losing candidate ran exactly one round, in run 10 and in runs 5, 7 and 9. Racing already gives a loser no
+  second round.
+- A loser still ran its whole first round. Seven of run 10's nine stage-1 options lost.
+- Rounds 1 and 2 of one candidate barely differ on llama.cpp (22 candidates): `long` by 0.25% on average, 0.65% at
+  most; `prefill:16384` by 0.35% on average, 1.46% at most. The tie margin, `explore.TIE`, is 3%. QEngine is as steady
+  (1.84% at most, 4 candidates). Strata is not: its `long` decode moved 30.8% between rounds once (run 6).
+- Prefill at 32768 and 65536 took 21.0 of the 45.4 minutes and is not part of the objective.
+
+## 3. Cut a candidate within its round
+
+**Probe order.** First the probes the objective reads, then the rest:
+`first`, `decode:*`, `long`, `prefill:<each depth in the objective>`, **the check**, `dist`, the other depths, `end`,
+`recall`.
+
+**The check.** With the objective's probes measured, the candidate's value is already the one the race will see
+after the round. It is compared with the reference's same probes in this study (its latest round), using the race's
+own functions:
+- With `ignore_ram: true`, in stage 1: the candidate stops when it is not clearly faster than the reference
+  (`value <= reference × (1 + TIE)`). It cannot win, since a tie goes to the setup that changes fewer options, and it
+  cannot be combined, since stage 2 takes only options that helped (`explore.improves`).
+- With `ignore_ram: true`, in stage 2: it stops when a trusted candidate that ran the same probes is clearly faster
+  (`explore.dominates`, as the race does).
+- With RAM counted, nothing is cut before the `end` snapshot: a slower candidate that holds less RAM can still stay
+  in the race.
+- A candidate is never cut on decode speed alone. In run 10, `drafter_type=none` on Q4_K_XL decoded 6% slower than
+  the reference, prefilled 32% faster, and won.
+- No cut is made when the reference has no measurement of these probes, or one of them failed.
+
+**Recording.** The candidate stores its `end` snapshot before it stops, so the round counts in `explore.summary`.
+It leaves with `out_after_round` set to this round and a reason that names the probes it was cut after. A resumed
+study keeps the decision, as it keeps the race's.
+
+**What it costs.** A losing candidate skips `dist`, its deep prefill and `recall`: its quality was never going to
+count.
+
+**Run 10:** the seven losers would have taken ~55 s each on IQ4_XS and ~80 s on Q4_K_XL instead of ~105 s and
+~205 s. That saves **9.6 min**, and every decision stays the same.
+
+## 4. A second round only where it can change a decision
+
+**Engine noise.** For each engine and objective probe, the largest round-to-round change seen in this machine's
+earlier studies (`explore_measure`, candidates with two complete rounds, the same GPU). It is a history fact
+(section 6), stored in the run's spec under `noise`, so a resumed run keeps its decisions.
+
+**The rule.** After round 1 a candidate runs again only when its value is within the noise of a boundary:
+- the reference's `× (1 + TIE)`, which decides whether an option helped;
+- the group's best, which decides the pick.
+
+Also:
+- The pick of the last stage always gets a second round. Its reported numbers then come from two rounds.
+- In round 2 the reference runs first. When it moved more than the noise since round 1, every surviving candidate
+  runs round 2, as today. This replaces the protection that interleaving gives against drift.
+- A group whose only candidate left is its reference runs no more rounds.
+- An engine without enough history (decision 8.2) runs every round, as today. Strata keeps its second rounds.
+
+**Run 10:** `drafter_type=none` (1.051) and `kv_q8=q8` (1.052) are 2.0-2.1% above the 1.03 boundary. That is
+outside llama.cpp's noise, so neither needs round 2 (5.9 min). The IQ4_XS reference ran its round 2 alone (1.7 min).
+That saves **7.6 min**.
+
+## 5. Deep prefill only where it is used
+
+`prefill:32768` and `prefill:65536` show how a setup holds up at long context. The objective does not read them. Two
+ways (decision 8.1):
+- **Measure them for the reference and the pick only.** They run in the reference's rounds and the pick's second
+  round. In run 10, beyond the cut, this saves ~3 min (the two stage-1 survivors). Across a study it saves most of the
+  21 min these depths took.
+- **Add them to the objective.** Then they belong to the probes the cut reads first, and they save nothing.
+
+## 6. Priors: what earlier studies and upstream sources say
+
+A **prior** is what is known about an option before the study measures it. It shapes the plan and never picks the
+winner.
+
+### 6.1 What priors may and may not do
+
+**May:**
+- order the options and size their levels, as `sizes:` does today;
+- give the engine noise of section 4;
+- show, in `evalkit explore <name> --survey`, `--dry-run` and `--report`, what each option did in matching studies,
+  including options that were clearly worse ("5.0% slower in run 5, same build").
+
+**May not:**
+- skip an option whose `when` holds, or cut it before its objective probes;
+- stand in for a measurement;
+- move a candidate into or out of the trusted states.
+
+Dropping an option a prior calls useless is a person's edit to the study's `consider:`, kept in git. It is never the
+planner's call. Two reasons:
+- **Results flip on facts.** In run 10, `drafter_type=none` lost 18% on IQ4_XS, where nothing spills, and won 5% on
+  Q4_K_XL, which spills 3.9 GiB. A 4-bit KV cache lost on Strata and QEngine, and `kv_q8` won on llama.cpp.
+- **A known loser is now cheap.** With the cut, re-measuring one costs one partial round (~55-80 s here). The plan's
+  earlier lever, "one round instead of all for an option near zero", saved nothing: racing already gave every loser
+  only one round.
+
+### 6.2 History priors (evidence)
+
+Earlier `explore_*` rows measured an option on this machine:
+
+| What | Where it is stored |
+|---|---|
+| The survey's facts | `explore_run.spec`, key `facts` (one dict per group) |
+| The GPU | `explore_run.environment` |
+| The engine and its build | the candidate's resolved spec (`explore_candidate`) |
+| The option and its level | the candidate's axes, and `stage` and `rationale` for planned studies |
+| The effect and the quality | `explore_measure` rows, and the verdict `explore.judge` gives |
+| The model's architecture | **not stored**: step 5 adds it |
+
+Per option and level, a history prior gives:
+- the measured effect on the objective;
+- the quality state and the score difference with its margin. Not KL: KL says that predictions changed, not that
+  they got worse;
+- the engine build, the GPU, and how many studies stand behind it.
+
+**What matches.** An earlier group matches when all of these hold:
+- It ran on the same engine and the same GPU.
+- **Whether the model spills (`spill_mib > 0`) is the same, for every option.** `drafter_type` reads no fact, so
+  the earlier rule would have counted IQ4_XS's loss as evidence for Q4_K_XL.
+- The option's `when` gives the same answer on the earlier facts as on today's.
+- Each size fact the option's `when` and `sizes:` read is within a factor of two (decision 8.3).
+
+A study of the same architecture ranks above one of another architecture. Facts that describe the moment rather
+than the model and the machine never take part in matching: `ram_available_mib`, `gpu_other_mib`,
+`gpu_servers_ignored_mib` and `estimate`.
+
+**Run 10 had none.** It was the first llama.cpp study of `drafter_length`, `drafter_type` and `kv_q8` on this
+machine. Run 7 had one match: run 5 had measured QEngine's MTP and fixed drafters 5.0% and 6.5% slower, and run 7
+measured both again.
+
+### 6.3 Online priors (hypotheses)
+
+Release notes, upstream issues and discussions say which options exist and when they matter. The effect sizes they
+quote are anecdotal, unversioned and measured on other hardware.
+
+- **A person collects them, never the planner while it makes a plan.** The person starts the step (for example, by
+  asking Claude to search) and reviews what it finds.
+- **Queries may name public things only:** the engine, the option, the model family. Never this project, this
+  machine or anything else private.
+- **What survives review goes into the engine's catalogue** (`explore/options/<engine>.yaml`) as a `prior:` entry on
+  the option: source URL and date, the claimed effect, the conditions it was seen under (hardware, engine version,
+  the facts it depends on), and a confidence (`low`, `medium`, `high`). `evalkit lint` checks the format, and git
+  keeps the history.
+
+Online priors only order options and explain them. They are shown apart from history priors.
+
+### 6.4 Reproducible plans, no automatic weighting
+
+The priors and the noise a plan used are stored in `explore_run.spec` beside `facts`, under `priors` and `noise`. A
+resumed run keeps its plan, and the report shows what the planner saw, even after later studies change the history.
+The report shows each prior beside the effect measured. A person corrects a `prior:` entry or the matching rule. The
+planner does not tune itself.
+
+## 7. Owners and steps
+
+The race's rules have one owner, `evalkit/explore.py` (`eliminate`, `dominates`, `improves`). The check in section 3
+and the round rule in section 4 call one function there that `eliminate` also uses. There is no second copy of the
+rule. History queries, priors and noise belong to `evalkit/explore_plan.py`. The report and the dashboard show what
+these return and compute nothing.
+
+Steps 1-3 are independent of priors and give most of the saving. Do them first.
+
+1. **The cut within a round** (section 3): the probe order in `explore.run_candidate`, the check, the recording.
+   Checks, with `tests/fake_server.py`:
+   - a candidate slower than the reference stops after the objective's probes, its round counts, and its reason is
+     stored;
+   - a candidate slower on decode but faster on prefill is not cut;
+   - with RAM counted, nothing is cut;
+   - a resumed study keeps the cut.
+2. **Adaptive rounds** (section 4): engine noise from history, the round rule in `explore._run_stage`, the reference
+   first in round 2, no rounds for a reference left alone. Checks: a candidate near a boundary gets round 2 and one
+   far from it does not; a reference that moved sends every survivor to round 2; an engine without history runs
+   every round.
+3. **Deep depths** (section 5), as decision 8.1 settles.
+4. Add `noise`, `facts` and `priors` to `explore_run.spec` in SCHEMA.md. Update DESIGN.md: the racing paragraph
+   ("Studies race") and "Planned studies". Update README.md where it describes rounds.
+5. **Record the architecture as a survey fact.** It is read from the model's files through the engine's adapter
+   (for llama.cpp, the GGUF's `general.architecture`).
+6. **History priors** (section 6.2): the query over `explore_run`, `explore_candidate` and `explore_measure`, the
+   matching rule, ordering and sizing, shown in `--survey`, `--dry-run` and `--report`.
+7. **Online priors** (section 6.3): the `prior:` format, its lint check, shown beside the history priors. README.md
+   says how to add a `prior:` entry.
+
+**Run 10 with steps 1-3:** about 20 of its ~49 minutes of speed rounds saved (9.6 + 7.6 + ~3), with the same
+decisions. Scoring time is not counted.
+
+## 8. Open decisions
+
+1. Deep prefill (32768, 65536): measured for the reference and the pick only (proposed), or part of the objective.
+2. Engine noise: the largest change seen (proposed) or a multiple of the average. How many earlier candidates
+   with two rounds an engine needs before its noise is trusted (proposed: 10; llama.cpp has 22, Strata 5, QEngine 4).
+3. The size band for a history match: a factor of two, or a band from the option's `sizes:` levels.
