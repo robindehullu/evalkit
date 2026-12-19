@@ -50,7 +50,7 @@ def a_study_run(con, names=("c1", "c2", "c3")):
     ids = {("g", n): (con.execute("INSERT INTO explore_candidate(explore_run_id, grp, name) VALUES (?, 'g', ?)",
                                   (rid, n)).lastrowid, {}) for n in names}
     con.commit()
-    return rid, ids, [{"group": "g", "name": n} for n in names]
+    return rid, ids, [{"group": "g", "name": n, "cfg": {"engine": "llama-server"}} for n in names]
 
 
 def test_the_hold_does_not_stop_a_queued_study_between_candidates(queue_root, monkeypatch):
@@ -60,7 +60,7 @@ def test_the_hold_does_not_stop_a_queued_study_between_candidates(queue_root, mo
     monkeypatch.setattr(explore, "_register", lambda *a: ids)
     ran = []
 
-    def candidate(con, root, spec, cid, rnd, params, label, recall=False, **k):
+    def candidate(con, root, spec, cfg, cid, rnd, params, label, recall=False, **k):
         ran.append(label)
         rq.hold()                                    # put on hold while the first candidate runs
         return "ok"
@@ -144,7 +144,7 @@ def test_a_study_that_lost_the_gpu_stops_at_its_next_candidate(queue_root, monke
     monkeypatch.setattr(explore, "_register", lambda *a: ids)
     ran = []
 
-    def candidate(con, root, spec, cid, rnd, params, label, recall=False, **k):
+    def candidate(con, root, spec, cfg, cid, rnd, params, label, recall=False, **k):
         ran.append(label)
         c = queue_db(rq)                        # this process was stopped past its lease; another took the GPU
         c.execute("UPDATE lease SET expires_at = 0 WHERE resource = 'gpu'")

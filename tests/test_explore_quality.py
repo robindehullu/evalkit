@@ -138,7 +138,7 @@ def probe(con, tmp_path, monkeypatch):
         monkeypatch.setattr(runner, "Server", lambda *a, **k: srv)
         params = {**explore.PROBE, "cold": False, "reps": 1, "depths": [1000], "seed": 1, "speed_prompts": []}
         for rnd in (1, 2):
-            assert explore.run_candidate(con, tmp_path, {"launch": {}, "engine": "llama-server"}, 1, rnd, params, "c",
+            assert explore.run_candidate(con, tmp_path, {"launch": {}, "engine": "llama-server"}, {}, 1, rnd, params, "c",
                                          lead=(1000,)) == "ok"
         con.execute("UPDATE explore_candidate SET spec=? WHERE id=1",
                     (json.dumps({"engine": "llama-server", "launch": {}}),))

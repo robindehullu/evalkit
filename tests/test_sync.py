@@ -197,12 +197,12 @@ def test_a_busy_port_blocks_the_candidate_without_matching_text(candidate, tmp_p
             raise fail
         return start
     monkeypatch.setattr(runner, "Server", server(runner.PortBusy("something else serves the port")))
-    assert explore.run_candidate(con, tmp_path, SPEC, 1, 1, {"cold": False}, "c") == "blocked"
+    assert explore.run_candidate(con, tmp_path, SPEC, {}, 1, 1, {"cold": False}, "c") == "blocked"
     monkeypatch.setattr(runner, "Server", server(runner.ServerStartError("already listens")))   # the old text
-    assert explore.run_candidate(con, tmp_path, SPEC, 1, 1, {"cold": False}, "c") == "error"
+    assert explore.run_candidate(con, tmp_path, SPEC, {}, 1, 1, {"cold": False}, "c") == "error"
     monkeypatch.setattr(runner, "Server", server(TypeError("a bug")))
     with pytest.raises(TypeError):
-        explore.run_candidate(con, tmp_path, SPEC, 1, 1, {"cold": False}, "c")
+        explore.run_candidate(con, tmp_path, SPEC, {}, 1, 1, {"cold": False}, "c")
 
 
 def test_a_dry_run_of_a_config_that_resolves_to_a_new_version_runs_everything_again(synced):

@@ -228,7 +228,7 @@ def test_the_recall_task_runs_in_pass_2_not_in_pass_1(con, tmp_path, monkeypatch
         {"probe": "recall", "rep": 1, "status": "ok", "extra": {"passed": True}}))
     params = {**explore.PROBE, "cold": False, "reps": 1, "depths": [], "speed_prompts": []}
     for rnd in (1, 2):
-        assert explore.run_candidate(con, tmp_path, {"launch": {}}, 1, rnd, params, "c") == "ok"
+        assert explore.run_candidate(con, tmp_path, {"launch": {}}, {}, 1, rnd, params, "c") == "ok"
     assert "recall" not in order
     cands = [{"group": "g", "name": "c", "cfg": {"engine": "llama-server"}, "recall": True}]
     assert explore._pass2(con, tmp_path, 1, {}, cands, params) == "done"

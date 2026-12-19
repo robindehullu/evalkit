@@ -539,10 +539,23 @@ class Probe:
         self.con.commit()
 
 
-def run_candidate(con, root, spec, cand_id, rnd, params, label, lead=()):
-    """Pass 1 of one candidate: the probes the objective reads. lead: the prefill depths the study's objective
-    reads (objective_depths); they run right after the decode probes. Dist, the other depths and the recall task
-    are pass 2 (`_pass2`)."""
+def prefill_prompt(eng, cfg: dict, text: str, depth: int, base: str) -> str:
+    """A prefill probe's prompt: `depth` tokens of `text` (repeated when it is shorter) and a question. cfg: the
+    candidate's config, not its resolved setup, which has no paths: an engine's tokenizer may be a program of its own."""
+    cfg = configs.expand(cfg)
+    chunk = text
+    while len(eng.tokenize(cfg, [chunk], base)[0]) < depth:
+        chunk += "\n\n" + text
+    chunk = eng.prefix_by_tokens(cfg, chunk, depth, base)
+    if not eng.cache_control:   # a first line no prompt had: nothing of it can be in the cache
+        chunk = f"Document {uuid.uuid4().hex}\n\n{chunk}"
+    return chunk + "\n\nIn one sentence: what kind of document is this?"
+
+
+def run_candidate(con, root, spec, cfg, cand_id, rnd, params, label, lead=()):
+    """Pass 1 of one candidate (spec: its resolved setup, cfg: its config): the probes the objective reads. lead: the
+    prefill depths the study's objective reads (objective_depths); they run right after the decode probes. Dist, the
+    other depths and the recall task are pass 2 (`_pass2`)."""
     files = model_files(spec)
     pr = None
     if params.get("cold", True):
@@ -590,13 +603,7 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label, lead=()):
                 if ctx and depth + 512 > ctx:
                     print(f"    prefill {depth}: skipped, context is {ctx}", flush=True)
                     return
-                chunk = text
-                while len(srv.engine.tokenize(spec, [chunk], srv.base)[0]) < depth:
-                    chunk += "\n\n" + text
-                chunk = srv.engine.prefix_by_tokens(spec, chunk, depth, srv.base)
-                if not srv.engine.cache_control:   # a first line no prompt had: nothing of it can be in the cache
-                    chunk = f"Document {uuid.uuid4().hex}\n\n{chunk}"
-                ask(f"prefill:{depth}", chunk + "\n\nIn one sentence: what kind of document is this?", PREFILL_TOKENS,
+                ask(f"prefill:{depth}", prefill_prompt(srv.engine, cfg, text, depth, srv.base), PREFILL_TOKENS,
                     cache_prompt=False)
 
             first = [d for d in params["depths"] if d in lead]
@@ -957,7 +964,8 @@ class _Rounds:
         con.commit()   # before the server starts: an open write would lock out the lease's renewal for minutes
         self.i += 1
         print(f"[{self.tag}{self.i}/{self.total}] {c['group']}/{c['name']} round {rnd}", flush=True)
-        res = run_candidate(con, self.root, spec, cid, rnd, self.params, f"{c['group']}/{c['name']}", lead=lead)
+        res = run_candidate(con, self.root, spec, c["cfg"], cid, rnd, self.params, f"{c['group']}/{c['name']}",
+                            lead=lead)
         self.failed_in_a_row = self.failed_in_a_row + 1 if res != "ok" else 0
         if res == "blocked" or self.failed_in_a_row >= MAX_FAILED:
             print(f"stopped: {'the server port is taken' if res == 'blocked' else f'{self.failed_in_a_row} candidate rounds in a row failed'}"
@@ -994,7 +1002,6 @@ def _pass2(con, root, run_id, study, cands, params, lease=None) -> str:
             continue
         cid = row["candidate_id"]
         spec = json.loads(con.execute("SELECT spec FROM explore_candidate WHERE id=?", (cid,)).fetchone()[0] or "{}")
-        cfg = c.get("cfg") or spec
         have = {r[0] for r in con.execute("SELECT probe FROM explore_measure WHERE candidate_id=? AND status='ok'",
                                           (cid,))}
         need_dist = bool(params.get("kl_positions") and "dist" not in have)
@@ -1023,13 +1030,7 @@ def _pass2(con, root, run_id, study, cands, params, lease=None) -> str:
                         if ctx and depth + 512 > ctx:
                             print(f"    prefill {depth}: skipped, context is {ctx}", flush=True)
                             continue
-                        chunk = text
-                        while len(srv.engine.tokenize(spec, [chunk], srv.base)[0]) < depth:
-                            chunk += "\n\n" + text
-                        chunk = srv.engine.prefix_by_tokens(spec, chunk, depth, srv.base)
-                        if not srv.engine.cache_control:
-                            chunk = f"Document {uuid.uuid4().hex}\n\n{chunk}"
-                        pr.ask(f"prefill:{depth}", chunk + "\n\nIn one sentence: what kind of document is this?",
+                        pr.ask(f"prefill:{depth}", prefill_prompt(srv.engine, c["cfg"], text, depth, srv.base),
                                PREFILL_TOKENS, cache_prompt=False)
                 if need_recall:
                     measure_recall(pr, srv, spec, root)

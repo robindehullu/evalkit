@@ -99,7 +99,7 @@ def test_a_prefill_probe_asks_a_prompt_of_the_named_depth(tmp_path, monkeypatch)
         "__init__": lambda self, pid=None: None, "start": lambda self: None, "stop": lambda self: None,
         "columns": lambda self: dict.fromkeys(("vram_peak_mib", "rss_peak_mib", "ram_used_peak_mib", "gpu_power_avg_w"))}))
     params = {**explore.PROBE, "cold": False, "reps": 1, "depths": [100], "seed": 1, "speed_prompts": []}
-    assert explore.run_candidate(con, tmp_path, {"launch": {}, "engine": "chars"}, 1, 1, params, "c",
+    assert explore.run_candidate(con, tmp_path, {"launch": {}, "engine": "chars"}, {}, 1, 1, params, "c",
                                  lead=(100,)) == "ok"
     deep = [p for p in asked if "what kind of document" in p]
     assert deep, asked
