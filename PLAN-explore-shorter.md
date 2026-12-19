@@ -1,7 +1,8 @@
 # Plan: shorter studies
 
 Written 2026-12-19, rewritten the same day after replaying study run 10 (`qwen4-35b-a3b-llamacpp-tune`) against
-it. Status: **direction, nothing built.** Section 8 lists the decisions still open.
+it. Status: **step 1 built** (section 3: `explore.cut`, checks in `tests/test_explore_cut.py`); the rest is direction.
+Section 8 lists the decisions still open.
 
 ## 1. Goal
 
@@ -52,6 +53,9 @@ own functions:
   cannot be combined, since stage 2 takes only options that helped (`explore.improves`).
 - With `ignore_ram: true`, in stage 2: it stops when a trusted candidate that ran the same probes is clearly faster
   (`explore.dominates`, as the race does).
+- A grid study (`axes:`) has one stage but takes the stage-2 rule. Its candidates change different numbers of
+  options, so one within TIE of the reference can still win a tie against a faster candidate that changes more
+  (reference 1.00, one option 1.03, two options 1.06: the one-option candidate is picked).
 - With RAM counted, nothing is cut before the `end` snapshot: a slower candidate that holds less RAM can still stay
   in the race.
 - A candidate is never cut on decode speed alone. In run 10, `drafter_type=none` on Q4_K_XL decoded 6% slower than

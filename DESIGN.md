@@ -228,6 +228,15 @@ beats on speed or RAM without losing on the other stop, so later rounds measure 
 candidates' RAM is compared over the rounds both ran (in the race, the pick and the anchor): a server's RAM can
 differ by GiBs between rounds (`explore/LEARNINGS.md`), so the most over two rounds would lose to the most over one.
 
+With `ignore_ram: true` a losing candidate also stops within its round. A round measures first what the objective
+reads (decode, the long answer, the objective's prefill depths) and then checks the candidate, with the race's own
+rules (`explore.cut`): in stage 1 of a planned study it stops when it is not clearly faster than the reference, as it
+can then neither win (within the tie margin the reference changes fewer options) nor be combined; otherwise it stops
+when a trusted candidate beats it. It keeps its end snapshot, so the round counts, and skips what only matters for a
+candidate that may win: the next-token distributions, the other depths and the recall task. A candidate is never cut
+on decode alone when the objective weighs prefill too. With RAM counted nothing is cut within a round: a slower
+candidate that holds less RAM may stay.
+
 #### Quality: scoring a fixed text
 Quality is judged against the group's reference, on the same tokens for every setup, never on generated answers.
 Generated answers drift: one different token changes every word after it, a short task set is noisy, and easy tasks
@@ -310,9 +319,9 @@ helped even when their quality is still pending. After the last stage the candid
 the best first, stopping at the first that holds, and a combination that fails gets its single options scored so the
 report names the one that costs quality.
 
-Shorter studies are a direction, not built yet: `PLAN-explore-shorter.md`. They would cut a losing candidate within
-its round, run a second round only where it can change a decision, and use what earlier studies and upstream sources
-say about an option (priors) to shape a plan.
+Shorter studies are a direction, partly built: `PLAN-explore-shorter.md`. A losing candidate is cut within its round
+(above); still to come are a second round only where it can change a decision, and using what earlier studies and
+upstream sources say about an option (priors) to shape a plan.
 
 ## Paths, the site and the hardware
 Three things about "where" and "on what" each have one owner, because every copy of such a fact is one that gets

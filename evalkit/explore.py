@@ -11,17 +11,23 @@ round:
   2. one short first answer (the cost of a cold start on the first request)
   3. decode probes: the speed prompts, greedy (temperature 0), `decode_tokens` each, `reps` times
   4. one long answer of `long_tokens`
-  5. prompt processing at growing depths (`depths`, in tokens; natural text from the long-context tasks, prompt
-     cache off), with a short answer at that depth
-  6. memory again at the end: peak RSS split into anonymous (the process's own) and file-backed (mapped model
+  5. prompt processing at the depths the objective reads (`depths`, in tokens; natural text from the long-context
+     tasks, prompt cache off), with a short answer at that depth
+  6. the check within the round (`cut`, racing with `ignore_ram` only): a candidate that cannot win stops here
+  7. next-token distributions (`dist`), then prompt processing at the other depths
+  8. memory again at the end: peak RSS split into anonymous (the process's own) and file-backed (mapped model
      files, reclaimable), system RAM in use, model-file residency
+  9. the long-context recall task, in round 1, for a candidate that changes the positions (and its reference)
 
 Rounds interleave the candidates (round 2 runs them in reverse order) so drift such as heat or other load does not
 favour one candidate. Studies race (`race: true`, the default): after each round, candidates that cannot win stop.
 A candidate that matches a simpler one (fewer options changed from the reference) on speed and RAM within noise,
 with the same answers, is a duplicate; one that another candidate beats on speed or RAM without losing on the other
 is dominated. With `ignore_ram: true` RAM counts in neither: a duplicate matches on speed, and only a clearly faster
-candidate dominates. Only the rest, the reference always among them, run the next round.
+candidate dominates. Only the rest, the reference always among them, run the next round. With `ignore_ram: true` a
+loser also stops within its round, at step 6: in stage 1 of a planned study when it is not clearly faster than the
+reference (it can neither win nor be combined), otherwise when a trusted candidate beats it (`beaten_by`, the race's
+rule). Its round counts; what it skips (steps 7 and 9) only matters for a candidate that may win.
 
 Quality is judged against the group's reference, never on generated answers alone (one different token changes
 every word after it). The verdict per candidate (`judge`):
@@ -542,8 +548,12 @@ class Probe:
         self.con.commit()
 
 
-def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False):
-    """One round of one candidate. recall: answer the long-context recall task too (round 1 only)."""
+def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False, lead=(), check=None):
+    """One round of one candidate. recall: answer the long-context recall task too (round 1 only). lead: the prefill
+    depths the study's objective reads (objective_depths); they run right after the decode probes, before the other
+    probes. check: called once those probes are stored (`cut`); a reason it returns ends the round there: the end
+    snapshot is stored, so the round counts, and the candidate leaves the race with that reason (out_after_round,
+    out_reason), without `dist`, the other depths or the recall task."""
     files = model_files(spec)
     pr = None
     if params.get("cold", True):
@@ -581,14 +591,13 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False):
                 for name, prompt in speed_prompts(root):
                     ask(f"decode:{name}", prompt, params["decode_tokens"], rep)
             ask("long", LONG_PROMPT, params["long_tokens"])
-            if params.get("kl_positions") and srv.engine.distributions:
-                measure_dist(pr, srv, root, params)
             text = long_text(root)
             ctx = _ctx(spec)
-            for depth in params["depths"]:
+
+            def prefill(depth):
                 if ctx and depth + 512 > ctx:
                     print(f"    prefill {depth}: skipped, context is {ctx}", flush=True)
-                    continue
+                    return
                 chunk = text[:int(depth * 3.6)]
                 while len(chunk) < depth * 3.6:
                     chunk += "\n\n" + text
@@ -597,9 +606,25 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False):
                     chunk = f"Document {uuid.uuid4().hex}\n\n{chunk}"
                 ask(f"prefill:{depth}", chunk + "\n\nIn one sentence: what kind of document is this?", PREFILL_TOKENS,
                     cache_prompt=False)
+
+            first = [d for d in params["depths"] if d in lead]
+            for depth in first:
+                prefill(depth)
+            why = check() if check else None
+            if why is None:
+                if params.get("kl_positions") and srv.engine.distributions:
+                    measure_dist(pr, srv, root, params)
+                for depth in params["depths"]:
+                    if depth not in first:
+                        prefill(depth)
             snap = snapshot(srv, spec)
+            if why is not None:   # stored with the end snapshot in one transaction: a resumed study sees both or neither
+                con.execute("UPDATE explore_candidate SET out_after_round=?, out_reason=? WHERE id=?"
+                            " AND out_after_round IS NULL", (rnd, why, cand_id))
             pr.store({"probe": "end", "rep": 1, "status": "ok", "started_at": time.time(), **snap})
-            if recall and rnd == 1:
+            if why is not None:
+                print(f"    out: {why}", flush=True)
+            elif recall and rnd == 1:
                 measure_recall(pr, srv, spec, root)
         return "ok"
     except CANDIDATE_ERRORS as e:
@@ -857,6 +882,9 @@ def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True
     queued = runqueue.queue_item_env() is not None   # a queue item's process stops between candidates on a hold
     race, raced, failed_in_a_row = study.get("race", True), set(), 0
     tag = f"stage {stage} " if stage > 1 else ""
+    lead = objective_depths(study.get("objective"))
+    # stage 1 of a planned study tries one option at a time: one that does not help on its own is out (`cut`)
+    one_at_a_time = explore_plan.is_planned(study) and stage == 1
     for i, (rnd, c) in enumerate(units, 1):
         cid, spec = ids[(c["group"], c["name"])]
         if race and rnd > 1 and rnd not in raced:
@@ -872,7 +900,10 @@ def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True
         con.execute("DELETE FROM explore_measure WHERE candidate_id=? AND round=?", (cid, rnd))  # a half round
         con.commit()   # before the server starts: an open write would lock out the lease's renewal for minutes
         print(f"[{tag}{i}/{len(units)}] {c['group']}/{c['name']} round {rnd}", flush=True)
-        res = run_candidate(con, root, spec, cid, rnd, params, f"{c['group']}/{c['name']}", recall=c.get("recall", False))
+        check = (lambda cid=cid, rnd=rnd: cut(con, run_id, cid, rnd, one_at_a_time)) \
+            if race and not c.get("is_reference") else None
+        res = run_candidate(con, root, spec, cid, rnd, params, f"{c['group']}/{c['name']}",
+                            recall=c.get("recall", False), lead=lead, check=check)
         failed_in_a_row = failed_in_a_row + 1 if res != "ok" else 0
         if res == "blocked" or failed_in_a_row >= MAX_FAILED:
             print(f"stopped: {'the server port is taken' if res == 'blocked' else f'{failed_in_a_row} candidate rounds in a row failed'}"
@@ -1245,11 +1276,16 @@ def ram_counts(spec: dict) -> bool:
     return not (spec or {}).get("ignore_ram")
 
 
+def _speed_versus(a, b) -> str:
+    """How a's speed (the objective) compares with b's, in words: '3.6% slower'."""
+    sa, sb = value(a), value(b)
+    return ("speed not compared" if not _valued(a, b) else "as fast within noise" if _no_slower(a, b) and _no_slower(b, a)
+            else f"{sa / sb - 1:.1%} faster" if sa > sb else f"{1 - sa / sb:.1%} slower")
+
+
 def versus(a, b) -> str:
     """How a compares with b, in words: '3.6% slower, 10.2 GiB less RAM held'."""
-    sa, sb = value(a), value(b)
-    sp = ("speed not compared" if not _valued(a, b) else "as fast within noise" if _no_slower(a, b) and _no_slower(b, a)
-          else f"{sa / sb - 1:.1%} faster" if sa > sb else f"{1 - sa / sb:.1%} slower")
+    sp = _speed_versus(a, b)
     ra, rb = _ram_over([a, b])
     ram = ("same RAM within noise" if _ram_eq(ra, rb) else
            f"{(rb - ra) / 1024:.1f} GiB less RAM held" if ra < rb else f"{(ra - rb) / 1024:.1f} GiB more RAM held")
@@ -1263,6 +1299,61 @@ def _changed(r, ref) -> dict:
 
 def _changed_axes(r, ref):
     return len(_changed(r, ref))
+
+
+def beaten_by(r, rows, ram=True):
+    """The first of rows that pushes r out of the race: one that dominates it, and only a trusted one (the
+    reference's quality) can. None when none does."""
+    return next((k for k in rows if k is not r and trusted(k) and dominates(k, r, ram)), None)
+
+
+def objective_depths(objective) -> list[int]:
+    """The prefill depths a study's objective reads: a round measures them right after the decode probes."""
+    return sorted(int(d) for d in ((objective or {}).get("prefill") or {}))
+
+
+def _objective_probes(objective) -> str:
+    """The probes a candidate is cut after (`cut`), in words."""
+    return ", ".join(["decode", "long", *(f"prefill:{d}" for d in objective_depths(objective))])
+
+
+def _objective_failed(con, cand_ids, rnd, objective) -> bool:
+    """Whether a probe the objective reads failed for one of these candidates, in a round up to rnd."""
+    probes = ["long", *(f"prefill:{d}" for d in objective_depths(objective))]
+    return bool(con.execute(
+        f"SELECT 1 FROM explore_measure WHERE candidate_id IN ({','.join('?' * len(cand_ids))}) AND round<=?"
+        f" AND status='error' AND (probe LIKE 'decode:%' OR probe IN ({','.join('?' * len(probes))})) LIMIT 1",
+        (*cand_ids, rnd, *probes)).fetchone())
+
+
+def cut(con, run_id: int, cand_id: int, rnd: int, one_at_a_time: bool) -> str | None:
+    """The check within a round: once a candidate's probes the objective reads are stored (run_candidate), the reason
+    it stops now, or None. Its value is then the one the race will see after the round (`summary` up to this round).
+    It never applies with RAM counted (a slower candidate that holds less RAM can stay), to the reference, or when a
+    probe the objective reads failed or is missing, for it or for the reference.
+      - one_at_a_time (stage 1 of a planned study, every candidate changes one option): it stops when it is not
+        clearly faster than the reference (`improves`). It cannot win, as within TIE the reference changes fewer
+        options, and stage 2 combines only options that helped.
+      - else: it stops when a trusted candidate still in the race beats it (`beaten_by`, as `eliminate`)."""
+    s = summary(con, run_id, max_round=rnd)
+    rspec = json.loads(s["run"]["spec"] or "{}")
+    if ram_counts(rspec):
+        return None
+    rows = next(gs["rows"] for gs in s["groups"].values() if any(r["candidate_id"] == cand_id for r in gs["rows"]))
+    r, ref = next(r for r in rows if r["candidate_id"] == cand_id), _reference(rows)
+    objective = rspec.get("objective")
+    if r is ref or ref is None or not ref["rounds"] or not _valued(r, ref) \
+            or _objective_failed(con, [cand_id, ref["candidate_id"]], rnd, objective):
+        return None
+    after = f"cut after {_objective_probes(objective)} in round {rnd}"
+    if one_at_a_time:
+        if improves(r, ref, ram=False):
+            return None
+        return (f"{after}: not clearly faster than the reference ({_speed_versus(r, ref)}; an option helps when"
+                f" it is more than {TIE:.0%} faster)")
+    alive = [k for k in rows if k is not r and k["out_after_round"] is None and k["rounds"]]
+    by = beaten_by(r, alive, ram=False)
+    return f"{after}: beaten by {by['name']} ({_speed_versus(by, r)})" if by else None
 
 
 def eliminate(con, run_id: int, after_round: int):
@@ -1289,11 +1380,10 @@ def eliminate(con, run_id: int, after_round: int):
                                           else f"same as {twin['name']} (speed within noise, same quality)")
             else:
                 kept.append(r)
-        # dominated: only candidates with the reference's answers can push others out
         for r in kept:
             if r["is_reference"]:
                 continue
-            by = next((k for k in kept if k is not r and trusted(k) and dominates(k, r, ram)), None)
+            by = beaten_by(r, kept, ram)
             if by:
                 out[r["candidate_id"]] = f"beaten by {by['name']} ({versus(by, r)})"
         for cid, why in out.items():

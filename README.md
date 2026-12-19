@@ -266,7 +266,8 @@ probe: {score_text: v1, score_positions: 2256, loss_max: 0.05}
   Without it the pick is the fastest decode, as before. Within 3% the one holding the least RAM still wins; the
   score never breaks a tie.
 - `ignore_ram: true`: only speed and quality count. In the race a candidate stops only when another is clearly
-  faster, or as a duplicate on speed alone; within 3% the pick is the candidate changing the fewest options from the
+  faster, or as a duplicate on speed alone; a loser stops within its round, right after the probes the objective
+  reads (its reason starts with "cut after"); within 3% the pick is the candidate changing the fewest options from the
   reference, so a config changes only for a clear speed gain, whatever RAM it costs. Stage 2 combines only options
   that made the setup faster. Without it RAM counts as above (a shared machine).
 - `min_context` and `ram_budget_gib` (planned studies, and grid studies too): a candidate with less context or more
