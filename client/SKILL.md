@@ -29,7 +29,7 @@ The examples below leave out `ssh desktop 'cd ~/bench/evalkit && …'` and write
 
 | | Commands |
 |---|---|
-| **Freely**: these change nothing | `list`, `report`, `show`, `corrections`, `structured`, `lint`, `judge status`, `migrate --status`, `run … --dry-run`, `explore <study> --report`, `explore <study> --adopt <group>` (without `--write`), the queue's `list`, `sqlite3 -readonly` |
+| **Freely**: these change nothing | `list`, `report`, `show`, `corrections`, `lint`, `judge status`, `migrate --status`, `run … --dry-run`, `explore <study> --report`, `explore <study> --adopt <group>` (without `--write`), the queue's `list`, `sqlite3 -readonly` |
 | **When Robin asked for it** | adding, pausing, resuming or cancelling a queue item; grading; editing tasks, suites or configs (`explore <study> --adopt <group> --write` too) |
 | **Ask first, every time** | `queue start`, or releasing a paused queue (the waiting items then take the GPU); starting or stopping a model server; `explore --survey`; `migrate` |
 | **Never** | `evalkit run` by hand for a real run (use the queue); changing the database with SQL; copying the live database file; making the dashboard reachable on the network |
@@ -78,11 +78,11 @@ Every real run goes through the queue, which runs one item at a time. Its comman
 
 | To | `queue` is listed | `queue` is not listed |
 |---|---|---|
-| see the items and the worker | `evalkit queue list` | `.venv/bin/python -m evalkit.runqueue list` |
-| add a run | `evalkit queue add -s <suite> -c <config>` | `.venv/bin/python -m evalkit.runqueue add -s <suite> -c <config>` |
-| pause, resume or cancel one item | `evalkit queue pause <id>` | `.venv/bin/python -m evalkit.runqueue pause <id>` |
-| let the running suite finish and start nothing new | `evalkit queue hold` | `.venv/bin/python -m evalkit.runqueue pause` (no id) |
-| let the queue go on (ask first) | `evalkit queue release` | `.venv/bin/python -m evalkit.runqueue resume` (no id) |
+| see the items and the worker | `evalkit queue list` | update evalkit: the queue is only under `evalkit queue` |
+| add a run | `evalkit queue add -s <suite> -c <config>` | update evalkit |
+| pause, resume or cancel one item | `evalkit queue pause <id>` | update evalkit |
+| let the running suite finish and start nothing new | `evalkit queue hold` | update evalkit |
+| let the queue go on (ask first) | `evalkit queue release` | update evalkit |
 
 To add a run:
 

@@ -57,7 +57,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | Why an answer failed | `runner.AnswerError` and its kinds (`db.ERROR_KINDS`), set where the request fails; an error known only as text (old rows, harness records without a watched request): `db.legacy_error_kind` |
 | Suite and collection resolution | `evalkit/suites.py` (`members`, `resolve`) |
 | What a config yaml resolves to, what is part of its identity | `evalkit/configs.py` (`resolve`), `db.setup_hash` |
-| Which other build of an engine counts as a config version's setup, and which version a setup's hash stands for | `evalkit/builds.py` (`verdicts`, `accept`), `db.version_for` |
+| Which version a setup's hash stands for | `db.version_for` |
 | Everything that differs between engines (keys, command line, files, build, readiness, abilities) | the engine's adapter in `evalkit/engines/`; other code asks it and never compares engine names |
 | Spellings of llama.cpp flags | `evalkit/server_args.py` |
 | Whether a process on the GPU is a model server | `runner.foreign_vram` (by process group, from table `model_server`) |
@@ -65,10 +65,10 @@ rule in the report, the dashboard, the runner or the estimate.
 | The text a setup is scored on, its token ids, the score (mean -log p, capped), comparing two scores (difference, 95% margin from blocks, which scores compare: same text hash and same token ids, KL, changed predictions); what the numbers mean for a study (same, holds, differs, not measured) | `evalkit/scoring.py` (`load`, `score`, `compare`, `kl`); the verdict: `explore.judge`; how an engine reads the text: its adapter (`Engine.scores`) |
 | Names | NAMING.md, checked by `evalkit/lint.py` |
 | Where the repo root and the running checkout are | `evalkit/paths.py` (`root()`, `CHECKOUT`, `PACKAGE`) |
-| This machine's values (default port and host, llama-swap URL, dashboard port and disks, hwmon chips, model hash lists) | `site.toml`, read only by `evalkit/site_config.py` |
+| This machine's values (default port and host, dashboard port and disks, hwmon chips, model hash lists) | `site.toml`, read only by `evalkit/site_config.py` |
 | Hardware readings (`nvidia-smi`, `/proc/meminfo`, `/sys/class/hwmon`) | `evalkit/hw.py` |
-| What earlier studies say about a study's options and engines: history priors (which earlier candidates match), engine noise between rounds; what upstream sources say (online priors: whether the facts they were seen under hold here); the turn mix of the agent tasks' answers | `evalkit/explore_plan.py` (`history_priors`, `matches`, `engine_noise`, `online_priors`, `turn_mix`) |
-| A study's value for a candidate: the weighted speeds or the seconds per agent turn against the reference | `explore.merit` (`turn_seconds`) |
+| How far an engine's speeds moved between two rounds of one candidate in earlier studies on this GPU | `evalkit/explore_plan.py` (`engine_noise`) |
+| A study's value for a candidate: the weighted speeds against the reference | `explore.merit` |
 | Which task.yaml answer key a grader reads (`expected`, `reference`) | `graders.TASK_KEYS` |
 
 No known duplicates exist today. Don't add one. When you find a second copy of an owner's rule, move it onto the
@@ -90,7 +90,7 @@ owner and delete the copy.
   processes.
 - **Catch narrowly.** Don't turn `except Exception` into data ("failed candidate", "condition does not hold"). A
   bug should crash with a traceback.
-- **Machine-specific values** (paths like `/mnt/nvme`, ports, the llama-swap URL, hwmon names, model list files)
+- **Machine-specific values** (paths like `/mnt/nvme`, ports, hwmon names, model list files)
   belong in `site.toml` (read through `evalkit/site_config.py`). Don't add another copy of port 5910, `HELD_RC`
   (`runqueue.HELD_RC`) or the repo root; take the root from `evalkit/paths.py`.
 - **One way in.** New commands go under `evalkit` (`evalkit/cli.py`), not into a new `python -m` entry point.

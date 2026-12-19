@@ -1,2 +1,0 @@
-description: "Every task graded on fixed ANSWER lines (math, reasoning, vision, contract recall): the tasks whose answer format is enforced (structured output); running it for a config reruns exactly that config's stale answers"
-collection: [core-math, core-reasoning, core-vision, quality-math, long-context-recall-32k, long-context-recall-64k]

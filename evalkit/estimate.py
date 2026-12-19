@@ -231,16 +231,3 @@ def backtest(con=None):
     print(f"\nfactor off (1.00 = exact): per-question {g(errs_new)} over {len(errs_new)} runs;"
           f" mean per answer {g(errs_old)} over {len(errs_old)} runs")
 
-
-if __name__ == "__main__":
-    import argparse
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--backtest", action="store_true", help="estimate finished runs and compare with their real time")
-    ap.add_argument("suite", nargs="?")
-    ap.add_argument("config", nargs="?")
-    a = ap.parse_args()
-    if a.backtest:
-        backtest()
-    else:
-        import json
-        print(json.dumps(plan(a.suite, a.config), indent=1))

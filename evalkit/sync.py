@@ -5,7 +5,6 @@ What it does, in order:
 - registers new task versions and retires deleted tasks (tasks.sync);
 - fills the dimension tables: models, tasks, labels, suites and their versions, what each config can take and which
   of its versions is current (catalog.sync_all);
-- marks the answer-format state of the answers (structured.mark);
 - stores the views in the file (views.create_views), for readers outside evalkit.
 
 It is cached by file hash: `fingerprint` hashes everything a sync reads (below), and the database keeps the
@@ -111,7 +110,7 @@ def require(con, root: Path):
 
 def run(con, root: Path, force=False, log=print) -> list[str]:
     """Sync when due (always with force). Returns the parts that had changed ([] when nothing was due)."""
-    from . import catalog, explore, structured, suites, tasks, views
+    from . import catalog, explore, suites, tasks, views
     now = fingerprint(root)
     last = stored(con)
     changed = [p for p in PARTS if last.get(p) != now[p]]
@@ -127,9 +126,8 @@ def run(con, root: Path, force=False, log=print) -> list[str]:
     explore.load_all(root)                  # every study and the option catalogue
     current = tasks.sync(con, root, all_tasks)
     catalog.sync_all(con, root, current, all_tasks, log=log)
-    structured.mark(con, root, quiet=True)
     views.create_views(con)
     con.execute("INSERT OR REPLACE INTO main.meta VALUES ('sync_inputs', ?)", (db.jdump(now),))
     con.commit()
-    log(f"sync: {len(current)} tasks current; models, suites, categories, config info and answer formats synced")
+    log(f"sync: {len(current)} tasks current; models, suites, categories and config info synced")
     return changed

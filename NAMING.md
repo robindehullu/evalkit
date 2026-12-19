@@ -56,15 +56,15 @@ option and a level are named for what they change (`table`, `moe_cache`, `2g`). 
 
 ## Graders
 
-Grader type names say where the grade comes from: `exact`, `python_tests`, `judge`, `human`,
+Grader type names say where the grade comes from: `exact`, `python_tests`, `judge`,
 `original_grade` (copied from the harness that first produced the answer), `harness_cases`.
 Each type's options (`field`, `all`, `pattern`, `rubric`, ...) are listed in `GRADERS` in `evalkit/specs.py` and checked
 by `evalkit lint`.
 
 A grade is stored under a grader name: the type itself, except `judge`, whose grades are stored as `judge_cc`
-(a Claude Code session) or `judge_api` (the API). Grades stored as `judge` are from before that split.
+(a Claude Code session). Grades stored as `judge` are from before that name.
 
 A grader version is `<grader name>@<hash8>`: `exact@1a2b3c4d`, `judge_cc@5e6f7a8b`. It says nothing else (no
-dates, rounds or suffixes): a correction is a `grade_override` row, not a new version. `human` grades are `human`,
-and an imported `original_grade` keeps the name of the file it came from. Versions from before this rule
+dates, rounds or suffixes): a correction is a `grade_override` row, not a new version. An imported
+`original_grade` keeps the name of the file it came from. Versions from before this rule
 (`<hash12>-<hash8>`, `j-…`, `cc-…`, `+fix…`, `+r…`) stay on the grades that have them.

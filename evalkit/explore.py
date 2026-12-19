@@ -3,38 +3,34 @@
 A study (explore/<name>.yaml) tunes one model variant (configs.display_name: model, quant, mode): one base config per
 group, an engine or base setup of those weights, and every combination of the options on its axes: where a table
 lives, a cache size, a server flag. Candidates are compared only within their group. Other quants are other studies:
-a smaller quant trades accuracy for speed, which a pick by speed and RAM cannot weigh. For each candidate, in every
-round:
+a smaller quant trades accuracy for speed, which a pick by speed cannot weigh. Measurement is in two passes.
+
+Pass 1, for each candidate in every round, measures what the objective reads:
 
   1. the page cache of its model files is emptied (cold start, no root needed: posix_fadvise DONTNEED), then its
      server is started: load time, idle memory, how much of each model file sits in RAM, the GPU/CPU split
-  2. one short first answer (the cost of a cold start on the first request); in a study whose objective is `turn`,
-     then the turn probe (`turn_probe`: new code on a cached code prefix at agent depth, and code back), and steps
-     3 and 4 come after step 6
+  2. one short first answer (the cost of a cold start on the first request)
   3. decode probes: the questions of suite SPEED_SUITE (speed-memory), greedy (temperature 0), `decode_tokens`
      each, `reps` times. They are part of the run's probe settings (`speed_prompts`), so of the study's hash
   4. one long answer of `long_tokens`
   5. prompt processing at the depths the objective reads (`depths`, in tokens; natural text from the long-context
      tasks, prompt cache off), with a short answer at that depth
-  6. the check within the round (`cut`, racing with `ignore_ram` only): a candidate that cannot win stops here
-  7. next-token distributions (`dist`), then prompt processing at the other depths
-  8. memory again at the end: peak RSS split into anonymous (the process's own) and file-backed (mapped model
+  6. memory again at the end: peak RSS split into anonymous (the process's own) and file-backed (mapped model
      files, reclaimable), system RAM in use, model-file residency
-  9. the long-context recall task, in round 1, for a candidate that changes the positions (and its reference)
 
 Rounds interleave the candidates (round 2 runs them in reverse order) so drift such as heat or other load does not
-favour one candidate. Studies race (`race: true`, the default): after each round, candidates that cannot win stop.
-A candidate that matches a simpler one (fewer options changed from the reference) on speed and RAM within noise,
-with the same answers, is a duplicate; one that another candidate beats on speed or RAM without losing on the other
-is dominated. With `ignore_ram: true` RAM counts in neither: a duplicate matches on speed, and only a clearly faster
-candidate dominates. Only the rest, the reference always among them, run the next round. With `ignore_ram: true` a
-loser also stops within its round, at step 6: in stage 1 of a planned study when it is not clearly faster than the
-reference (it can neither win nor be combined), otherwise when a trusted candidate beats it (`beaten_by`, the race's
-rule). Its round counts; what it skips (steps 7 and 9) only matters for a candidate that may win. With `ignore_ram:
-true` and enough history of the engine (`group_noise`), a later round runs only for the candidates it can move across
-a decision (`near_boundary`), with the reference first to check for drift (`reference_moved`); after the last stage the
-candidate the pick prefers gets its rounds (`_pick_rounds`). A group whose only candidate left is its reference runs
-no more rounds.
+favour one candidate. Studies race (`race: true`, the default): after each pass-1 round, candidates that cannot win
+stop. A candidate that matches a simpler one (fewer options changed from the reference) on speed within noise, with
+the same answers, is a duplicate; one that another candidate clearly beats on speed is dominated. In stage 1 of a
+planned study, an option that is not clearly faster than the reference also stops: it can neither win nor be
+combined. Only the rest, the reference always among them, run the next pass-1 round. When the engine has enough
+history of round-to-round noise (`group_noise`), a later pass-1 round runs only for the candidates it can move
+across a decision (`near_boundary`), with the reference first to check for drift (`reference_moved`). A group whose
+only candidate left is its reference runs no more pass-1 rounds. RAM is reported and never decides.
+
+Pass 2, after a stage's pass-1 rounds, measures the rest, and only for the reference and the candidates still in
+the race: next-token distributions (`dist`), prompt processing at the other depths, and the long-context recall
+task for a candidate that changes the positions (and its reference). A loser never pays for those.
 
 Quality is judged against the group's reference, never on generated answers alone (one different token changes
 every word after it). The verdict per candidate (`judge`):
@@ -53,11 +49,9 @@ studies (`--new` scores again).
 
 The pick per group: among the candidates still in the race, comparing speeds over the rounds they both ran, the
 best by the study's `objective` (the weighted geometric mean of its speeds against the
-reference's: `{decode: 1.0, prefill: {16384: 0.5}}`; or `{turn: ...}`, the time of an agent turn, `merit`; without
-one, the decode speed), within TIE the one holding the
-least RAM (with `ignore_ram`, the one changing the fewest options), within `ram_budget_gib` and at least
-`min_context`. With `anchor: <group>`, every group's pick is compared with that group's pick on the score: the
-engines of one variant, after each is tuned.
+reference's: `{decode: 1.0, prefill: {16384: 0.5}}`; without one, the decode speed), within TIE the one changing
+the fewest options, at least `min_context`. With `anchor: <group>`, every group's pick is compared with that
+group's pick on the score: the engines of one variant, after each is tuned.
 
 A study either lists `axes` (a grid: every combination, as below) or `consider` (a planned study, see
 evalkit/explore_plan.py): options from explore/options/<engine>.yaml that can matter for the model and the
@@ -92,7 +86,7 @@ A change: `settings` {context, vision, drafter, kv} sets a config's settings (nu
 engine knows, `set` {flag: value} replaces an argument's value or adds it (null removes it), `remove` [flags] drops
 arguments with their value, `add` [...] appends some, and `env` {name: value} sets variables (null removes one);
 `model` swaps the model file, or with a mapping its parts ({drafter: file}); `build` runs another build of the
-engine (a path, as in a config), to compare two builds before `evalkit builds accept` (evalkit/builds.py).
+engine (a path, as in a config), to compare two builds.
 """
 import ctypes
 import dataclasses
@@ -106,7 +100,6 @@ import statistics
 import subprocess
 import sys
 import time
-import urllib.request
 import uuid
 from pathlib import Path
 
@@ -148,26 +141,19 @@ def spec_errors(root: Path, studies: dict, cfgs: dict | None) -> list[str]:
 
 def _limit_errors(study: dict, cfgs: dict | None) -> list[str]:
     """What the study schema cannot check, as it needs PROBE and the base configs: the objective's prefill depths
-    are depths the study measures, probe settings `turn` go with a `turn` objective, and no group's base setup has
-    less context than `min_context` or than the turn probe needs."""
+    are depths the study measures, and no group's base setup has less context than `min_context`."""
     where, errs = f"study {study.get('name')}", []
     params = probe_params(study)
     depths = params["depths"]
-    if (study.get("probe") or {}).get("turn") and "turn" not in params:
-        errs.append(f"{where}.probe.turn: only a study whose objective is `turn` runs the turn probe")
     for d in ((study.get("objective") or {}).get("prefill") or {}):
         if d not in depths:
             errs.append(f"{where}.objective.prefill: depth {d} is not one the study measures ({', '.join(map(str, depths))})")
-    t = params.get("turn")
-    if (study.get("min_context") or t) and cfgs is not None:
+    if study.get("min_context") and cfgs is not None:
         for g, grp in study["groups"].items():
             if grp["base"] not in cfgs:
                 continue
             base = apply_change(cfgs[grp["base"]], grp.get("change"))
             ctx = engines.of(base).settings(base).get("context")
-            if t and ctx and t["depth"] + t["new_tokens"] + t["out_tokens"] + 512 > ctx:
-                errs.append(f"{where}.groups.{g}: base {grp['base']} has {ctx} tokens of context, too few for the"
-                            f" turn probe ({t['depth']} + {t['new_tokens']} + {t['out_tokens']} tokens and 512 spare)")
             if study.get("min_context") and ctx is not None and ctx < study["min_context"]:
                 errs.append(f"{where}.groups.{g}: base {study['groups'][g]['base']} has {ctx} tokens of context, less"
                             f" than min_context {study['min_context']}")
@@ -180,21 +166,11 @@ PROBE = {"kl_positions": 256, "kl_top": 20, "kl_max": 0.003, "decode_tokens": 10
 # study whose quality settings change continues its run. (score_positions: a cap on the positions scored.)
 JUDGING = ("kl_", "score_", "loss_max")
 FIRST_TOKENS = PREFILL_TOKENS = 64   # max_tokens of the first answer and of the answer at each prefill depth
-# The turn probe of a study whose objective is `turn` (probe settings `turn`): a code prefix of about `depth` tokens
-# read once and kept in the prompt cache, then `new_tokens` of new code on top of it and an answer of up to
-# `out_tokens`. Part of the probe settings, and so of the study's hash, only in such a study.
-TURN = {"depth": 32768, "new_tokens": 2048, "out_tokens": 512}
-CODE_CHARS_PER_TOKEN = 3.0   # how much code text one token is, roughly: what sizes the turn probe's prefix
 
 
 def probe_params(study: dict) -> dict:
-    """A study's probe settings: PROBE with the study's `probe` over it, and `turn` (TURN with the study's over it)
-    when its objective is `turn`, else none."""
-    params = {**PROBE, **(study.get("probe") or {})}
-    params.pop("turn", None)
-    if ((study.get("objective") or {}).get("turn")):
-        params["turn"] = {**TURN, **((study.get("probe") or {}).get("turn") or {})}
-    return params
+    """A study's probe settings: PROBE with the study's `probe` over it."""
+    return {**PROBE, **(study.get("probe") or {})}
 # Another build counts as the same setup (evalkit/builds.py) only with predictions within PROBE's kl_max **and** the
 # same most likely token at this share of the positions. Stricter than a study's SAME: there a candidate becomes a
 # config version of its own, here the new build's answers join the old build's under one version.
@@ -314,8 +290,8 @@ def resident_mib(path) -> int | None:
 
 
 def server_pid(srv):
-    """The model server's process id (runner.Server keeps it as .pid, older versions only as .proc)."""
-    return getattr(srv, "pid", None) or (srv.proc.pid if getattr(srv, "proc", None) else None)
+    """The model server's process id."""
+    return srv.pid
 
 
 def model_files(spec: dict) -> list[str]:
@@ -386,13 +362,6 @@ def speed_prompts(root: Path) -> list[list[str]]:
 
 LONG_PROMPT = ("Write a detailed history of computing, from mechanical calculators to today's GPUs, in clear "
                "sections with headings. Be thorough.")
-
-
-def code_text(root: Path) -> str:
-    """Code for the turn probe: the agent harness's files (harnesses/h2h), one after another with their names, as an
-    agent reads a project. They change only with a new version of the agent tasks."""
-    parts = [f"### {f.name}\n{f.read_text()}" for f in sorted((root / "harnesses" / "h2h").glob("*.py"))]
-    return "\n\n".join(parts) or "\n\n".join(f"def f{i}(x):\n    return x * {i} + {i % 7}\n" for i in range(4000))
 
 
 def long_text(root: Path) -> str:
@@ -486,8 +455,7 @@ def measure_dist(pr, srv, root, params):
 #
 # A score on ordinary text cannot clear such an option: most of a text can be predicted from nearby words, so damage
 # far back in the context does not show (PLAN-explore-quality.md, section 3). The candidate, and its group's
-# reference, answer the suite's recall task in round 1 of their speed rounds, after the end snapshot (its long prompt
-# must not count in the RAM held), and pass or fail it by the task's own grader.
+# reference, answer the suite's recall task in pass 2, and pass or fail it by the task's own grader.
 
 RECALL_SUITE = "long-context-recall-64k"
 RECALL_CONTEXT = 65536   # the context the task needs: a setup with less does not run it
@@ -592,18 +560,14 @@ class Probe:
         self.con.commit()
 
 
-def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False, lead=(), check=None, skip=()):
-    """One round of one candidate. recall: answer the long-context recall task too (round 1 only). lead: the prefill
-    depths the study's objective reads (objective_depths); they run right after the decode probes, before the other
-    probes. check: called once those probes are stored (`cut`); a reason it returns ends the round there: the end
-    snapshot is stored, so the round counts, and the candidate leaves the race with that reason (out_after_round,
-    out_reason), without `dist`, the other depths or the recall task. skip: prefill depths this round leaves out
-    (`_Rounds.skip`)."""
+def run_candidate(con, root, spec, cand_id, rnd, params, label, lead=()):
+    """Pass 1 of one candidate: the probes the objective reads. lead: the prefill depths the study's objective
+    reads (objective_depths); they run right after the decode probes. Dist, the other depths and the recall task
+    are pass 2 (`_pass2`)."""
     files = model_files(spec)
     pr = None
     if params.get("cold", True):
-        if hasattr(runner, "stop_kept"):
-            runner.stop_kept(root / "data")   # a kept server maps the files: it would keep them cached
+        runner.stop_kept(root / "data")   # a kept server maps the files: it would keep them cached
         for f in files:
             evict(f)
     cold = {Path(f).name: resident_mib(f) for f in files}
@@ -640,10 +604,7 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False, le
                 ask("long", LONG_PROMPT, params["long_tokens"])
 
             ask("first", "Say hello in one short sentence.", FIRST_TOKENS)
-            if params.get("turn"):   # the objective reads only the turn: the decode probes come after the check
-                turn_probe(pr, ask, params["turn"], code_text(root), ctx)
-            else:
-                decode()
+            decode()
             text = long_text(root)
 
             def prefill(depth):
@@ -662,28 +623,8 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False, le
             first = [d for d in params["depths"] if d in lead]
             for depth in first:
                 prefill(depth)
-            why = check() if check else None
-            if why is None:
-                if params.get("turn"):
-                    decode()
-                if params.get("kl_positions") and srv.engine.distributions:
-                    measure_dist(pr, srv, root, params)
-                for depth in params["depths"]:
-                    if depth not in first and depth not in skip:
-                        prefill(depth)
-                left = [d for d in params["depths"] if d in skip and d not in first]
-                if left:
-                    print(f"    prefill {', '.join(map(str, left))}: left out, as no decision reads them: measured for"
-                          " the reference and in a candidate's rounds after its first", flush=True)
             snap = snapshot(srv, spec)
-            if why is not None:   # stored with the end snapshot in one transaction: a resumed study sees both or neither
-                con.execute("UPDATE explore_candidate SET out_after_round=?, out_reason=? WHERE id=?"
-                            " AND out_after_round IS NULL", (rnd, why, cand_id))
             pr.store({"probe": "end", "rep": 1, "status": "ok", "started_at": time.time(), **snap})
-            if why is not None:
-                print(f"    out: {why}", flush=True)
-            elif recall and rnd == 1:
-                measure_recall(pr, srv, spec, root)
         return "ok"
     except CANDIDATE_ERRORS as e:
         print(f"  {label} round {rnd}: failed: {type(e).__name__}: {e}", flush=True)
@@ -691,40 +632,6 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False, le
             {"probe": "load" if pr is None else "abort", "rep": 1, "status": "error", "started_at": t0,
              "error": f"{type(e).__name__}: {e}"[:2000], "wall_s": round(time.time() - t0, 1)})
         return "blocked" if isinstance(e, runner.PortBusy) else "error"
-
-
-TURN_ASK = ("\n\nAbove are the files of a project and, last, a new file. Rewrite the new file's longest function"
-            " with type hints and a docstring, and show the full new function.")
-
-
-def turn_probe(pr, ask, turn, code, ctx):
-    """An agent turn: `turn:prefix` reads a code prefix of about turn["depth"] tokens with the prompt cache on (its
-    first line is new, so nothing of it is cached before), then `turn` sends that prefix again with about
-    turn["new_tokens"] of new code and asks for code back, up to turn["out_tokens"]. Its prompt speed is the new
-    input's on top of the cached prefix, its decode speed the answer's at that depth (explore.merit). Skipped when
-    the context cannot hold it; an error when the server did not reuse the prefix (it computed more than twice the
-    new tokens), since that measures a cold prompt instead."""
-    if ctx and turn["depth"] + turn["new_tokens"] + turn["out_tokens"] + 512 > ctx:
-        print(f"    turn: skipped, context is {ctx}", flush=True)
-        return
-    size = lambda tokens: int(tokens * CODE_CHARS_PER_TOKEN)
-    need = size(turn["depth"]) + size(turn["new_tokens"])
-    text = code
-    while len(text) < need:
-        text += "\n\n" + code
-    prefix = f"Session {uuid.uuid4().hex}: the project's files.\n\n" + text[:size(turn["depth"])]
-    new = text[size(turn["depth"]):need]
-    r = ask("turn:prefix", prefix, 1)
-    if r["status"] != "ok":
-        return
-    r = ask("turn", prefix + "\n\n### new_file.py\n" + new + TURN_ASK, turn["out_tokens"])
-    if r["status"] == "ok" and r["prompt_tokens"] and r["prompt_tokens"] > 2 * turn["new_tokens"]:
-        pr.con.execute("UPDATE explore_measure SET status='error', error=? WHERE candidate_id=? AND round=?"
-                       " AND probe='turn' AND rep=1",
-                       (f"the server computed {r['prompt_tokens']} prompt tokens for {turn['new_tokens']} new ones:"
-                        " it did not reuse the cached prefix", pr.cand_id, pr.rnd))
-        pr.con.commit()
-        print("    turn: the cached prefix was not reused, so this is no agent turn", flush=True)
 
 
 def _ctx(spec):
@@ -766,22 +673,10 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     prev = None if new else con.execute(
         "SELECT id, spec FROM explore_run WHERE study=? AND study_hash=? AND status!='done' ORDER BY id DESC LIMIT 1",
         (name, h)).fetchone()
-    if not prev and not new and not dry_run:   # a run started before this hash rule (2026-12-14): same probe and groups
-        for r in con.execute("SELECT id, spec FROM explore_run WHERE study=? AND status!='done' ORDER BY id DESC",
-                             (name,)).fetchall():
-            old = json.loads(r["spec"])
-            if study_hash(old, old.get("probe") or {}) == h:
-                con.execute("UPDATE explore_run SET study_hash=? WHERE id=?", (h, r["id"]))
-                prev = r
-                break
-    # the objective as this run uses it: a turn objective's mix is read once and kept (explore_plan.run_objective)
-    study = {**study, "objective": json.loads(prev["spec"]).get("objective") if prev else
-             explore_plan.run_objective(con, study)}
     if prev:
-        study = with_stored_limits(study, json.loads(prev["spec"]))
-    if (study["objective"] or {}).get("turn"):
-        print(f"study {name}: objective: {explore_plan.turn_text(study['objective']['turn'])}", flush=True)
-    facts = plan_notes = priors = None
+        stored = json.loads(prev["spec"])
+        study = with_stored_limits({**study, "objective": stored.get("objective", study.get("objective"))}, stored)
+    facts = plan_notes = None
     if planned:   # decide what to try from the facts, measured once per run (a resumed run keeps its plan)
         prev_spec = json.loads(prev["spec"]) if prev else {}
         facts = prev_spec.get("facts")
@@ -796,15 +691,9 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
             runner.stop_kept(root / "data")   # a kept server holds VRAM the survey would count
             facts = explore_plan.survey(study, cfgs, root)
             lease.check()   # the survey has no boundary inside: another process took the GPU meanwhile, stop here
-        if prev_spec.get("facts") is not None:   # a resumed run: the priors it started with (none in older runs)
-            priors = prev_spec.get("priors") or {}
-        else:   # what the matching earlier studies on this GPU did with each option (read only)
-            priors = explore_plan.history_priors(con, study, cfgs, facts, root,
-                                                 explore_plan.gpu_names(configs.environment()))
-        p = explore_plan.plan(study, cfgs, facts, root, priors)
+        p = explore_plan.plan(study, cfgs, facts, root)
         cands, plan_notes = p["candidates"], p["notes"]
-        online = {g: explore_plan.online_priors(p["options"][g], study, facts[g]) for g in facts}
-        for line in explore_plan.describe(facts, plan_notes, priors, online):
+        for line in explore_plan.describe(facts, plan_notes):
             print(line, flush=True)
     else:
         cands = candidates(study, cfgs)
@@ -842,8 +731,8 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         gpus = explore_plan.gpu_names(json.loads(con.execute("SELECT spec FROM environment WHERE id=?",
                                                              (env_id,)).fetchone()[0]))
         spec = {**study, "probe": params, "variant": next(iter(variants(study, cfgs)), None),
-                **({"facts": facts, "plan": plan_notes, "priors": priors} if planned else {}),
-                # the history adaptive rounds read, as it stood when the run started (explore_plan.engine_noise)
+                **({"facts": facts, "plan": plan_notes} if planned else {}),
+                # the history later pass-1 rounds read, as it stood when the run started (explore_plan.engine_noise)
                 "noise": {"gpus": gpus, "min_candidates": explore_plan.NOISE_MIN,
                           "engines": explore_plan.engine_noise(con, gpus)},
                 **({"score_fresh": True} if new else {})}   # --new: scores made before this run do not count
@@ -862,6 +751,10 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     status = "interrupted"
     try:
         status = _run_stage(con, root, run_id, study, cands, 1, rounds, params, drop=not only, lease=lease)
+        if status == "done":
+            status = _pass2(con, root, run_id, study, cands, params, lease=lease)
+            if status == "done" and study.get("race", True):
+                eliminate(con, run_id, rounds)
         if planned and status == "done":
             stored = json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0])
             c2, n2 = explore_plan.combine(stored, cfgs, facts, root, cands, summary(con, run_id))
@@ -876,12 +769,14 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
             con.commit()
             for c in c2:
                 c["recall"] = c["group"] in refs and changes_positions(c["cfg"], refs[c["group"]])
+            _recall_references(cands + c2)
             if c2:
                 status = _run_stage(con, root, run_id, study, c2, 2, rounds, params, drop=not only, lease=lease)
+                if status == "done":
+                    status = _pass2(con, root, run_id, study, cands + c2, params, lease=lease)
+                    if status == "done" and study.get("race", True):
+                        eliminate(con, run_id, rounds)
             cands = cands + c2
-        if status == "done" and rounds > 1:
-            status = _pick_rounds(con, root, run_id, study, list(dict.fromkeys(c["group"] for c in cands)), rounds,
-                                  params, lease=lease)
         if status == "done":
             status = _score_stage(con, root, run_id, study, cands, params, lease=lease)
     finally:
@@ -995,7 +890,7 @@ def _register(con, run_id, study, cands, stage, drop=True):
 
 
 def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True, lease=None) -> str:
-    """The rounds of one stage, raced at every round boundary and after the last round. Round 1 runs every candidate;
+    """Pass 1 of one stage, raced at every round boundary and after the last round. Round 1 runs every candidate;
     a later round, in reverse order, runs those still in the race (a group whose only candidate left is its reference
     runs no more rounds). For a group whose engine has enough history (`group_noise`), its reference runs first, then
     only the candidates one more round could move across a decision (`near_boundary`), or all of them when the
@@ -1006,17 +901,19 @@ def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True
              "race": study.get("race", True)}
     race, tag = rspec["race"], f"stage {stage} " if stage > 1 else ""
     lead = objective_depths(study.get("objective"))
-    # stage 1 of a planned study tries one option at a time: one that does not help on its own is out (`cut`)
+    # stage 1 of a planned study tries one option at a time: one that does not help on its own is out
     one_at_a_time = explore_plan.is_planned(study) and stage == 1
     engine = {c["group"]: ids[(c["group"], c["name"])][1].get("engine") for c in cands}
     noise = {g: group_noise(rspec, e) for g, e in engine.items()}
     keys = explore_plan.objective_speeds(rspec.get("objective"))
-    runs = _Rounds(con, root, run_id, params, lease, f"{tag}", len(cands) * rounds, study, race)
+    runs = _Rounds(con, root, run_id, params, lease, f"{tag}", len(cands) * rounds)
     for rnd in range(1, rounds + 1):
         order = cands if rnd % 2 else cands[::-1]
         chosen = None   # candidate ids that run this round; None: every candidate not out of the race
         if race and rnd > 1:
             eliminate(con, run_id, rnd - 1)   # once per round boundary; decisions are stored
+            if one_at_a_time:
+                prune_unhelpful(con, run_id, rnd - 1)
             s, chosen = summary(con, run_id, max_round=rnd - 1), set()
             for g in dict.fromkeys(c["group"] for c in cands):
                 mine = {ids[(c["group"], c["name"])][0] for c in cands if c["group"] == g}
@@ -1033,13 +930,14 @@ def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True
                 ref = _reference(left)
                 if ref is not None:   # first: whether the machine drifted since round 1
                     c = next(c for c in cands if ids[(c["group"], c["name"])][0] == ref["candidate_id"])
-                    if runs.one(rnd, c, ids, None, lead) == "failed":
+                    if runs.one(rnd, c, ids, lead) == "failed":
                         return "failed"
                     chosen.add(ref["candidate_id"])
                 moved = ref and reference_moved(con, ref["candidate_id"], rnd, rspec["noise"]["engines"][engine[g]],
                                                 keys)
                 again = [r for r in others if moved or (
-                    r["rounds"] == rnd - 1 and near_boundary(r, rows, noise[g], ram=False, one_at_a_time=one_at_a_time))]
+                    r["rounds"] == rnd - 1 and near_boundary(
+                        r, rows, noise[g], one_at_a_time=one_at_a_time, pick_of=rspec))]
                 chosen |= {r["candidate_id"] for r in again}
                 rest = [r["name"] for r in others if r not in again]
                 print(f"round {rnd}, {g}: " + (f"the reference's {moved}: every candidate runs again" if moved else
@@ -1051,35 +949,27 @@ def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True
             cid = ids[(c["group"], c["name"])][0]
             if chosen is not None and cid not in chosen:
                 continue
-            check = (lambda cid=cid, rnd=rnd: cut(con, run_id, cid, rnd, one_at_a_time)) \
-                if race and not c.get("is_reference") else None
-            if runs.one(rnd, c, ids, check, lead) == "failed":
+            if runs.one(rnd, c, ids, lead) == "failed":
                 return "failed"
-    if race:
-        eliminate(con, run_id, rounds)   # the last round decides too: the next stage builds on what is left
+        if race:
+            eliminate(con, run_id, rnd)
+            if one_at_a_time:
+                prune_unhelpful(con, run_id, rnd)
     return "done"
 
 
 class _Rounds:
-    """Runs candidate rounds one at a time and counts the ones that fail in a row (MAX_FAILED). In a study that races,
-    a candidate's first round leaves out the deep prefill depths (`deep_depths`): no decision reads them, and most
-    candidates run one round only. The reference measures them in every round, and a candidate in its rounds after the
-    first, which adaptive rounds give to the pick and to a candidate near a decision."""
+    """Runs pass-1 candidate rounds one at a time and counts the ones that fail in a row (MAX_FAILED)."""
 
-    def __init__(self, con, root, run_id, params, lease, tag, total, study=None, race=True):
+    def __init__(self, con, root, run_id, params, lease, tag, total):
         self.con, self.root, self.run_id, self.params, self.lease, self.tag, self.total = \
             con, root, run_id, params, lease, tag, total
-        self.deep = deep_depths(params["depths"], (study or {}).get("objective")) if race else []
         self.queued = runqueue.queue_item_env() is not None   # a queue item's process stops between candidates on a hold
         self.i = self.failed_in_a_row = 0
 
-    def skip(self, rnd, c) -> list[int]:
-        """The prefill depths round rnd of candidate c leaves out."""
-        return self.deep if rnd == 1 and not c.get("is_reference") else []
-
-    def one(self, rnd, c, ids, check=None, lead=()) -> str | None:
-        """Round rnd of candidate c (`ids` from _register), unless it was done in an earlier, interrupted invocation
-        or the candidate is out of the race. "failed" when the stage must stop."""
+    def one(self, rnd, c, ids, lead=()) -> str | None:
+        """Pass 1 of round rnd of candidate c (`ids` from _register), unless it was done in an earlier, interrupted
+        invocation or the candidate is out of the race. "failed" when the stage must stop."""
         con = self.con
         cid, spec = ids[(c["group"], c["name"])]
         if con.execute("SELECT 1 FROM explore_measure WHERE candidate_id=? AND round=? AND probe='end'",
@@ -1093,56 +983,13 @@ class _Rounds:
         con.commit()   # before the server starts: an open write would lock out the lease's renewal for minutes
         self.i += 1
         print(f"[{self.tag}{self.i}/{self.total}] {c['group']}/{c['name']} round {rnd}", flush=True)
-        res = run_candidate(con, self.root, spec, cid, rnd, self.params, f"{c['group']}/{c['name']}",
-                            recall=c.get("recall", False), lead=lead, check=check, skip=self.skip(rnd, c))
+        res = run_candidate(con, self.root, spec, cid, rnd, self.params, f"{c['group']}/{c['name']}", lead=lead)
         self.failed_in_a_row = self.failed_in_a_row + 1 if res != "ok" else 0
         if res == "blocked" or self.failed_in_a_row >= MAX_FAILED:
             print(f"stopped: {'the server port is taken' if res == 'blocked' else f'{self.failed_in_a_row} candidate rounds in a row failed'}"
                   " (see the errors above); run the study again to continue", flush=True)
             return "failed"
         return None
-
-
-def _pick_rounds(con, root, run_id, study, groups, rounds, params, lease=None) -> str:
-    """After the last stage, in the groups that ran adaptive rounds (`group_noise`): the candidate the pick prefers
-    (`ranking`, before quality is known) runs every round, and so does one that one more round could make the
-    preferred one (`near_boundary` on the pick). The reference does not run again. Repeated until no such candidate
-    lacks a round; then the race runs once more on what was measured."""
-    rspec = {**json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0] or "{}"),
-             "race": study.get("race", True)}
-    runs, tried = _Rounds(con, root, run_id, params, lease, "pick ", 0, study, rspec["race"]), set()
-    lead = objective_depths(study.get("objective"))
-    while True:
-        s, todo = summary(con, run_id), []
-        for g in groups:
-            rows = s["groups"].get(g, {}).get("rows", [])
-            cands = {r["candidate_id"]: r for r in rows}
-            specs_ = {r["id"]: json.loads(r["spec"]) for r in con.execute(
-                f"SELECT id, spec FROM explore_candidate WHERE id IN ({','.join('?' * len(cands))})", list(cands))}
-            engine = next((sp.get("engine") for sp in specs_.values()), None)
-            n = group_noise(rspec, engine)
-            if n is None:
-                continue
-            top = decisions(rows, ram=False, race=False, pick_of=rspec)[-1]
-            for r in rows:
-                nxt = (r["candidate_id"], r["rounds"] + 1)
-                if r["is_reference"] or r["out_after_round"] is not None or not r["rounds"] or r["rounds"] >= rounds \
-                        or nxt in tried:
-                    continue
-                if r["candidate_id"] == top or near_boundary(r, rows, n, ram=False, race=False, pick_of=rspec):
-                    todo.append((g, r, specs_[r["candidate_id"]], nxt, r["candidate_id"] == top))
-        if not todo:
-            break
-        for g, r, spec, (cid, rnd), is_top in todo:
-            tried.add((cid, rnd))
-            runs.total += 1
-            print(f"pick, {g}: {r['name']} runs round {rnd}"
-                  + (" (what the pick prefers)" if is_top else " (one round could make it the pick)"), flush=True)
-            if runs.one(rnd, {"group": g, "name": r["name"]}, {(g, r["name"]): (cid, spec)}, lead=lead) == "failed":
-                return "failed"
-        if rspec["race"]:
-            eliminate(con, run_id, rounds)
-    return "done"
 
 
 def _recall_references(cands):
@@ -1163,6 +1010,68 @@ def _between(con, run_id, lease, queued):
         con.execute("UPDATE explore_run SET status='interrupted' WHERE id=?", (run_id,))
         con.commit()
         sys.exit(runqueue.HELD_RC)
+
+
+def _pass2(con, root, run_id, study, cands, params, lease=None) -> str:
+    """Pass 2: the probes the objective does not read (KL, the other prefill depths, the recall task), only for the
+    reference and the candidates still in the race. A resumed study skips a candidate that already has them."""
+    s = summary(con, run_id)
+    lead = set(objective_depths(study.get("objective")))
+    rest = [d for d in params["depths"] if d not in lead]
+    queued = runqueue.queue_item_env() is not None
+    todo = []
+    for c in cands:
+        row = next((r for r in (s["groups"].get(c["group"]) or {}).get("rows", []) if r["name"] == c["name"]), None)
+        if row is None or row["out_after_round"] is not None or not row["rounds"]:
+            continue
+        cid = row["candidate_id"]
+        spec = json.loads(con.execute("SELECT spec FROM explore_candidate WHERE id=?", (cid,)).fetchone()[0] or "{}")
+        cfg = c.get("cfg") or spec
+        have = {r[0] for r in con.execute("SELECT probe FROM explore_measure WHERE candidate_id=? AND status='ok'",
+                                          (cid,))}
+        need_dist = bool(params.get("kl_positions") and "dist" not in have)
+        need_depth = any(f"prefill:{d}" not in have for d in rest)
+        need_recall = c.get("recall") and "recall" not in have
+        if need_dist or need_depth or need_recall:
+            todo.append((c, cid, row["rounds"], need_dist, need_depth, need_recall, spec))
+    print(f"pass 2: {len(todo)} candidate(s) still in the race", flush=True)
+    failed = 0
+    for i, (c, cid, rnd, need_dist, need_depth, need_recall, spec) in enumerate(todo, 1):
+        _between(con, run_id, lease, queued)
+        print(f"[pass 2 {i}/{len(todo)}] {c['group']}/{c['name']}", flush=True)
+        try:
+            runner.stop_kept(root / "data")
+            with runner.Server(spec, root / "data" / "logs", con=con) as srv:
+                pr = Probe(con, srv, spec, cid, rnd, params)
+                if need_dist and srv.engine.distributions:
+                    measure_dist(pr, srv, root, params)
+                if need_depth:
+                    text = long_text(root)
+                    ctx = _ctx(spec)
+                    for depth in rest:
+                        if f"prefill:{depth}" in {r[0] for r in con.execute(
+                                "SELECT probe FROM explore_measure WHERE candidate_id=? AND status='ok'", (cid,))}:
+                            continue
+                        if ctx and depth + 512 > ctx:
+                            print(f"    prefill {depth}: skipped, context is {ctx}", flush=True)
+                            continue
+                        chunk = text
+                        while len(srv.engine.tokenize(spec, [chunk], srv.base)[0]) < depth:
+                            chunk += "\n\n" + text
+                        chunk = srv.engine.prefix_by_tokens(spec, chunk, depth, srv.base)
+                        if not srv.engine.cache_control:
+                            chunk = f"Document {uuid.uuid4().hex}\n\n{chunk}"
+                        pr.ask(f"prefill:{depth}", chunk + "\n\nIn one sentence: what kind of document is this?",
+                               PREFILL_TOKENS, cache_prompt=False)
+                if need_recall:
+                    measure_recall(pr, srv, spec, root)
+            failed = 0
+        except CANDIDATE_ERRORS as e:
+            print(f"  {c['group']}/{c['name']} pass 2: failed: {type(e).__name__}: {e}", flush=True)
+            failed += 1
+            if isinstance(e, runner.PortBusy) or failed >= MAX_FAILED:
+                return "failed"
+    return "done"
 
 
 def score_text(params, root: Path) -> "scoring.Text":
@@ -1205,9 +1114,9 @@ def score_one(con, root: Path, cand_id: int, spec: dict, cfg: dict, text, params
 
 
 def with_stored_limits(study: dict, stored: dict) -> dict:
-    """A resumed study keeps `ignore_ram`, `min_context` and `ram_budget_gib` as the run stored them."""
+    """A resumed study keeps `min_context` as the run stored it."""
     out = dict(study)
-    for k in ("ignore_ram", "min_context", "ram_budget_gib"):
+    for k in ("min_context",):
         if k in stored:
             out[k] = stored[k]
         else:
@@ -1267,9 +1176,8 @@ def _score_stage(con, root, run_id, study, cands, params, lease=None) -> str:
         while True:
             gs = group(g)
             ref = next((r for r in gs["rows"] if r["is_reference"]), None)
-            budget = stored["ram_budget_gib"] * 1024 if stored.get("ram_budget_gib") else None
             nxt = None
-            for r in ranking(gs["rows"], budget, stored.get("min_context"), ram_counts(stored), stored.get("objective")):
+            for r in ranking(gs["rows"], stored.get("min_context"), stored.get("objective")):
                 if (ref and r.get("candidate_id") == ref.get("candidate_id")) or trusted(r):
                     break   # the pick is settled
                 if r["pending"] and r["candidate_id"] not in tried:
@@ -1296,57 +1204,6 @@ def _score_stage(con, root, run_id, study, cands, params, lease=None) -> str:
     return "done"
 
 
-def quality(con, root: Path, name: str, run_id=None):
-    """Measure the next-token distributions of every candidate of a run that lacks them (round 0), the reference
-    first and, as the noise floor, once more at the end. For runs from before the check; a study run measures them
-    in every round itself. Holds the GPU lease meanwhile, or refuses (runqueue.GpuBusy)."""
-    with runqueue.gpu_lease(db.db_path(con), "study", queue_item_id=runqueue.queue_item_env()) as lease:
-        return _quality(con, root, name, run_id, lease)
-
-
-def _quality(con, root: Path, name: str, run_id=None, lease=None):
-    study = load_all(root)[name]
-    params = probe_params(study)
-    q = "SELECT id FROM explore_run WHERE study=?" + (" AND id=?" if run_id else "") + " ORDER BY id DESC LIMIT 1"
-    run_id = con.execute(q, (name, run_id) if run_id else (name,)).fetchone()["id"]
-    cands = con.execute("SELECT * FROM explore_candidate WHERE explore_run_id=? AND COALESCE(out_reason,'') NOT LIKE"
-                        " 'dropped%' ORDER BY grp, is_reference DESC, id", (run_id,)).fetchall()
-    todo = []
-    for c in cands:
-        n = con.execute("SELECT COUNT(*) FROM explore_measure WHERE candidate_id=? AND probe='dist' AND status='ok'",
-                        (c["id"],)).fetchone()[0]
-        if not con.execute("SELECT 1 FROM explore_measure WHERE candidate_id=? AND probe='end'", (c["id"],)).fetchone():
-            continue   # never completed a round: nothing to judge
-        if not engines.of(json.loads(c["spec"])).distributions:
-            print(f"{c['grp']}/{c['name']}: its engine gives no next-token distributions, so only a quality suite can"
-                  " judge it", flush=True)
-            continue
-        if n == 0:
-            todo.append((c, 1))
-        if c["is_reference"] and n < 2:
-            todo.append((c, 2))   # the reference again, in a fresh server: the noise floor
-    todo.sort(key=lambda t: (t[0]["grp"], t[1], not t[0]["is_reference"], t[0]["id"]))
-    print(f"quality check of {name} run {run_id}: {len(todo)} server starts", flush=True)
-    for i, (c, rep) in enumerate(todo, 1):
-        if lease is not None:
-            lease.check()
-        print(f"[{i}/{len(todo)}] {c['grp']}/{c['name']}{' (again)' if rep == 2 else ''}", flush=True)
-        con.execute("DELETE FROM explore_measure WHERE candidate_id=? AND round=0 AND rep=? AND probe='dist'",
-                    (c["id"], rep))
-        con.commit()   # before the server starts: an open write would lock out the lease's renewal
-        spec = json.loads(c["spec"])
-        try:
-            with runner.Server(spec, root / "data" / "logs", con=con) as srv:
-                pr = Probe(con, srv, spec, c["id"], 0, params)
-                pr.store = (lambda row, _s=pr.store, _r=rep: _s({**row, "rep": _r}))
-                measure_dist(pr, srv, root, params)
-        except CANDIDATE_ERRORS as e:
-            print(f"  failed: {type(e).__name__}: {e}"[:300], flush=True)
-            if isinstance(e, runner.PortBusy):
-                break
-    return run_id
-
-
 def eta_s(units: int, scored: int = 0) -> int:
     """~4 min per server start (cold load, ~10k decoded tokens, three prefill depths), ~1.5 min per scored setup."""
     return units * 240 + scored * SCORE_S
@@ -1354,9 +1211,8 @@ def eta_s(units: int, scored: int = 0) -> int:
 
 # ---------- report ----------
 
-TIE = 0.03          # speeds within 3% count as equal: then the candidate holding less RAM wins (with `ignore_ram`:
-                    # the one changing the fewest options)
-RAM_TOL = 0.05      # RAM within 5% (and at least RAM_TOL_MIB) counts as equal
+TIE = 0.03          # speeds within 3% count as equal: then the candidate changing the fewest options wins
+RAM_TOL = 0.05      # RAM within 5% (and at least RAM_TOL_MIB) counts as equal, for the report
 RAM_TOL_MIB = 512
 LOOP_TAIL, LOOP_REPS = 600, 4   # an answer loops when its last LOOP_TAIL characters repeat a block LOOP_REPS+ times
 
@@ -1371,25 +1227,12 @@ def value(r):
     return r["merit"] if "merit" in r else speed(r)
 
 
-def turn_seconds(r, mix) -> float | None:
-    """A candidate's modelled agent turn: the mix's new input at the turn probe's prompt speed (on a cached prefix)
-    plus its output at the turn probe's decode speed. None when the turn was not measured."""
-    t = r and r.get("turn")
-    if not t or not t["prompt_tps"] or not t["gen_tps"]:
-        return None
-    return mix["new_tokens"] / t["prompt_tps"] + mix["out_tokens"] / t["gen_tps"]
-
-
 def merit(r, ref, objective) -> float | None:
     """The weighted geometric mean of a candidate's speeds against its reference's: `decode` weighs speed(), and
-    `prefill: {depth: weight}` the prompt processing at that depth. With `turn` (a run's mix, explore_plan.run_objective)
-    the reference's seconds per agent turn over the candidate's (`turn_seconds`): higher is better, as for the
-    speeds. None when one of them was not measured. Without an objective, the speed itself."""
+    `prefill: {depth: weight}` the prompt processing at that depth. None when one of them was not measured.
+    Without an objective, the speed itself."""
     if not objective:
         return speed(r)
-    if objective.get("turn"):
-        a, b = turn_seconds(r, objective["turn"]), turn_seconds(ref, objective["turn"])
-        return b / a if a and b else None
     parts = []
     if objective.get("decode"):
         parts.append((objective["decode"], speed(r), ref and speed(ref)))
@@ -1496,22 +1339,19 @@ def _ram_eq(a, b):
 
 
 def _speed_rounds(ok) -> dict:
-    """Per round: decode and long tok/s, prefill prompt tok/s by depth, and the turn probe."""
+    """Per round: decode and long tok/s, and prefill prompt tok/s by depth."""
     out = {}
     for m in ok:
-        slot = out.setdefault(m["round"], {"decode": [], "long": [], "prefill": {}, "turn": None})
+        slot = out.setdefault(m["round"], {"decode": [], "long": [], "prefill": {}})
         if m["probe"].startswith("decode:"):
             slot["decode"].append(m["gen_tps"])
         elif m["probe"] == "long":
             slot["long"].append(m["gen_tps"])
         elif m["probe"].startswith("prefill:"):
             slot["prefill"].setdefault(int(m["probe"].split(":")[1]), []).append(m["prompt_tps"])
-        elif m["probe"] == "turn":
-            slot["turn"] = {"prompt_tps": m["prompt_tps"], "gen_tps": m["gen_tps"], "seconds": None}
     return {rd: {"decode_tps": _med(v["decode"]), "long_tps": _med(v["long"]),
                  "prefill": {d: {"prompt_tps": _med(ps), "gen_tps": None, "prompt_tokens": None}
-                             for d, ps in v["prefill"].items()},
-                 "turn": v["turn"]}
+                             for d, ps in v["prefill"].items()}}
             for rd, v in sorted(out.items())}
 
 
@@ -1530,10 +1370,6 @@ def _from_rounds(r, rounds) -> dict:
             depths.setdefault(int(d), []).append((p or {}).get("prompt_tps") if isinstance(p, dict) else p)
     if depths:
         out["prefill"] = {d: {"prompt_tps": _med(v), "gen_tps": None, "prompt_tokens": None} for d, v in depths.items()}
-    turns = [x["turn"] for x in use if x.get("turn")]
-    if turns:
-        out["turn"] = {"prompt_tps": _med([t["prompt_tps"] for t in turns]),
-                       "gen_tps": _med([t["gen_tps"] for t in turns]), "seconds": None}
     return out
 
 
@@ -1576,34 +1412,19 @@ def _valued(*rows):
     return all(value(r) is not None for r in rows)
 
 
-def dominates(a, b, ram=True) -> bool:
-    """a is at least as good as b on speed (the objective) and RAM held, and clearly better on one of them. Without
-    `ram` (a study's `ignore_ram`), a is clearly faster."""
-    if not _valued(a, b):
-        return False
-    if not ram:
-        return _faster(a, b)
-    ra, rb = _ram_over([a, b])
-    return _no_slower(a, b) and (ra <= rb or _ram_eq(ra, rb)) and (_faster(a, b) or (ra < rb and not _ram_eq(ra, rb)))
+def dominates(a, b) -> bool:
+    """a is clearly faster than b on the objective."""
+    return _valued(a, b) and _faster(a, b)
 
 
-def equivalent(a, b, ram=True) -> bool:
-    """Speed (and with `ram`, RAM held) within noise, and both trusted."""
-    return (_valued(a, b) and _no_slower(a, b) and _no_slower(b, a)
-            and (not ram or _ram_eq(*_ram_over([a, b]))) and trusted(a) and trusted(b))
+def equivalent(a, b) -> bool:
+    """Speed within noise, and both trusted."""
+    return _valued(a, b) and _no_slower(a, b) and _no_slower(b, a) and trusted(a) and trusted(b)
 
 
-def improves(a, b, ram=True) -> bool:
-    """a is clearly faster than b, or (with `ram`) holds clearly less RAM: an option that helped on its own."""
-    if not _valued(a, b):
-        return False
-    ra, rb = _ram_over([a, b])
-    return _faster(a, b) or (ram and ra < rb and not _ram_eq(ra, rb))
-
-
-def ram_counts(spec: dict) -> bool:
-    """Whether RAM held counts in a study's race and pick: not when its spec says `ignore_ram: true`."""
-    return not (spec or {}).get("ignore_ram")
+def improves(a, b) -> bool:
+    """a is clearly faster than b: an option that helped on its own."""
+    return _valued(a, b) and _faster(a, b)
 
 
 def _speed_versus(a, b) -> str:
@@ -1631,10 +1452,10 @@ def _changed_axes(r, ref):
     return len(_changed(r, ref))
 
 
-def beaten_by(r, rows, ram=True):
+def beaten_by(r, rows):
     """The first of rows that pushes r out of the race: one that dominates it, and only a trusted one (the
     reference's quality) can. None when none does."""
-    return next((k for k in rows if k is not r and trusted(k) and dominates(k, r, ram)), None)
+    return next((k for k in rows if k is not r and trusted(k) and dominates(k, r)), None)
 
 
 def objective_depths(objective) -> list[int]:
@@ -1642,62 +1463,43 @@ def objective_depths(objective) -> list[int]:
     return sorted(int(d) for d in ((objective or {}).get("prefill") or {}))
 
 
-def deep_depths(depths, objective) -> list[int]:
-    """Of a study's prefill depths, those deeper than every depth its objective reads (every depth when it reads
-    none). They show how a setup holds up at long context; no decision reads them (`_Rounds.skip`)."""
-    return [d for d in depths if d > max(objective_depths(objective), default=0)]
-
-
-def _objective_probes(objective) -> str:
-    """The probes a candidate is cut after (`cut`), in words."""
-    if (objective or {}).get("turn"):
-        return "turn"
-    return ", ".join(["decode", "long", *(f"prefill:{d}" for d in objective_depths(objective))])
-
-
 def _objective_failed(con, cand_ids, rnd, objective) -> bool:
     """Whether a probe the objective reads failed for one of these candidates, in a round up to rnd."""
-    if (objective or {}).get("turn"):
-        probes, decode = ["turn:prefix", "turn"], "0"
-    else:
-        probes, decode = ["long", *(f"prefill:{d}" for d in objective_depths(objective))], "probe LIKE 'decode:%'"
+    probes, decode = ["long", *(f"prefill:{d}" for d in objective_depths(objective))], "probe LIKE 'decode:%'"
     return bool(con.execute(
         f"SELECT 1 FROM explore_measure WHERE candidate_id IN ({','.join('?' * len(cand_ids))}) AND round<=?"
         f" AND status='error' AND ({decode} OR probe IN ({','.join('?' * len(probes))})) LIMIT 1",
         (*cand_ids, rnd, *probes)).fetchone())
 
 
-def cut(con, run_id: int, cand_id: int, rnd: int, one_at_a_time: bool) -> str | None:
-    """The check within a round: once a candidate's probes the objective reads are stored (run_candidate), the reason
-    it stops now, or None. Its value is then the one the race will see after the round (`summary` up to this round).
-    It never applies with RAM counted (a slower candidate that holds less RAM can stay), to the reference, or when a
-    probe the objective reads failed or is missing, for it or for the reference.
-      - one_at_a_time (stage 1 of a planned study, every candidate changes one option): it stops when it is not
-        clearly faster than the reference (`improves`). It cannot win, as within TIE the reference changes fewer
-        options, and stage 2 combines only options that helped.
-      - else: it stops when a trusted candidate still in the race beats it (`beaten_by`, as `eliminate`)."""
-    s = summary(con, run_id, max_round=rnd)
+def prune_unhelpful(con, run_id: int, after_round: int):
+    """Stage 1 of a planned study, after a pass-1 round: an option that is not clearly faster than the reference
+    stops. It can neither win (within TIE the reference changes fewer options) nor be combined. A failed objective
+    probe leaves the candidate in, so a later round can still measure it."""
+    s = summary(con, run_id, max_round=after_round)
     rspec = json.loads(s["run"]["spec"] or "{}")
-    if ram_counts(rspec):
-        return None
-    rows = next(gs["rows"] for gs in s["groups"].values() if any(r["candidate_id"] == cand_id for r in gs["rows"]))
-    r, ref = next(r for r in rows if r["candidate_id"] == cand_id), _reference(rows)
     objective = rspec.get("objective")
-    if r is ref or ref is None or not ref["rounds"] or not _valued(r, ref) \
-            or _objective_failed(con, [cand_id, ref["candidate_id"]], rnd, objective):
-        return None
-    after = f"cut after {_objective_probes(objective)} in round {rnd}"
-    if one_at_a_time:
-        if improves(r, ref, ram=False):
-            return None
-        return (f"{after}: not clearly faster than the reference ({_speed_versus(r, ref)}; an option helps when"
-                f" it is more than {TIE:.0%} faster)")
-    alive = [k for k in rows if k is not r and k["out_after_round"] is None and k["rounds"]]
-    by = beaten_by(r, alive, ram=False)
-    return f"{after}: beaten by {by['name']} ({_speed_versus(by, r)})" if by else None
+    for g, gs in s["groups"].items():
+        rows = comparable([r for r in gs["rows"] if r["out_after_round"] is None], objective)
+        ref = _reference(rows)
+        if ref is None or not ref["rounds"]:
+            continue
+        for r in rows:
+            if r["is_reference"] or r["stage"] != 1 or len(r["axes"]) != 1 or not r["rounds"]:
+                continue
+            if _objective_failed(con, [r["candidate_id"], ref["candidate_id"]], after_round, objective):
+                continue
+            if improves(r, ref):
+                continue
+            why = (f"not clearly faster than the reference ({_speed_versus(r, ref)}; an option helps when"
+                   f" it is more than {TIE:.0%} faster)")
+            con.execute("UPDATE explore_candidate SET out_after_round=?, out_reason=? WHERE id=? AND out_after_round IS NULL",
+                        (after_round, why, r["candidate_id"]))
+            print(f"  {g}/{r['name']}: out after round {after_round}: {why}", flush=True)
+    con.commit()
 
 
-def race_out(rows, ram=True, objective=None) -> dict:
+def race_out(rows, objective=None) -> dict:
     """{candidate id: why} for the candidates of one group the race stops (`eliminate`): failed ones, duplicates
     (the simplest of equivalent candidates stays) and dominated ones (`beaten_by`). rows: the group's summary rows."""
     rows = comparable([r for r in rows if r["out_after_round"] is None], objective)
@@ -1712,30 +1514,28 @@ def race_out(rows, ram=True, objective=None) -> dict:
     alive.sort(key=lambda r: (not r["is_reference"], _changed_axes(r, ref), r["candidate_id"]))
     kept = []
     for r in alive:
-        twin = next((k for k in kept if equivalent(k, r, ram)), None)
+        twin = next((k for k in kept if equivalent(k, r)), None)
         if twin and not r["is_reference"]:
-            out[r["candidate_id"]] = (f"same as {twin['name']} (speed and RAM within noise, same quality)" if ram
-                                      else f"same as {twin['name']} (speed within noise, same quality)")
+            out[r["candidate_id"]] = f"same as {twin['name']} (speed within noise, same quality)"
         else:
             kept.append(r)
     for r in kept:
         if r["is_reference"]:
             continue
-        by = beaten_by(r, kept, ram)
+        by = beaten_by(r, kept)
         if by:
             out[r["candidate_id"]] = f"beaten by {by['name']} ({versus(by, r)})"
     return out
 
 
 def eliminate(con, run_id: int, after_round: int):
-    """Racing, after a round: duplicates and dominated candidates stop; failed ones stop (`race_out`). Stored in
-    explore_candidate.out_after_round / out_reason, so a resumed study keeps the same decisions."""
+    """Racing, after a pass-1 round: duplicates and dominated candidates stop; failed ones stop (`race_out`). Stored
+    in explore_candidate.out_after_round / out_reason, so a resumed study keeps the same decisions."""
     s = summary(con, run_id, max_round=after_round)
     rspec = json.loads(s["run"]["spec"] or "{}")
-    ram = ram_counts(rspec)
     for g, gs in s["groups"].items():
         rows = [r for r in gs["rows"] if r["out_after_round"] is None]
-        out = race_out(rows, ram, rspec.get("objective"))
+        out = race_out(rows, rspec.get("objective"))
         for cid, why in out.items():
             con.execute("UPDATE explore_candidate SET out_after_round=?, out_reason=? WHERE id=? AND out_after_round IS NULL",
                         (after_round, why, cid))
@@ -1747,32 +1547,66 @@ def eliminate(con, run_id: int, after_round: int):
 
 # ---------- adaptive rounds: another round only where it can change a decision ----------
 
-def decisions(rows, ram=True, race=True, one_at_a_time=False, pick_of=None) -> tuple:
+def decisions(rows, race=True, one_at_a_time=False, pick_of=None) -> tuple:
     """What a group's measurements decide, as one comparable value: with `race`, who the race stops (`race_out`); for
     stage 1 of a planned study, the options that helped on their own (explore_plan.helped_options, what stage 2
     combines); with `pick_of` (the study's run spec), the candidate the pick prefers before quality is known
     (`ranking`), last."""
-    out = [frozenset(race_out(rows, ram, (pick_of or {}).get("objective")))] if race else []
+    out = [frozenset(race_out(rows, (pick_of or {}).get("objective")))] if race else []
     if one_at_a_time:
         out.append(frozenset((o, lv) for o, lvs in explore_plan.helped_options(
-            rows, ram, (pick_of or {}).get("objective")).items() for lv, _ in lvs))
+            rows, (pick_of or {}).get("objective")).items() for lv, _ in lvs))
     if pick_of is not None:
-        budget = pick_of["ram_budget_gib"] * 1024 if pick_of.get("ram_budget_gib") else None
-        top = ranking([r for r in rows if r["out_after_round"] is None], budget, pick_of.get("min_context"),
-                      ram_counts(pick_of), pick_of.get("objective"))
+        top = ranking([r for r in rows if r["out_after_round"] is None], pick_of.get("min_context"),
+                      pick_of.get("objective"))
         out.append(top[0]["candidate_id"] if top else None)
     return tuple(out)
 
 
+def _scaled(r, f) -> dict:
+    """A copy of r whose speeds, and so its value, are multiplied by f. comparable() recomputes merit from the
+    speeds, so changing merit alone would not move a decision."""
+    out = dict(r)
+    for k in ("decode_tps", "long_tps"):
+        if out.get(k) is not None:
+            out[k] = out[k] * f
+    prefill = {}
+    for d, p in (out.get("prefill") or {}).items():
+        p = dict(p) if isinstance(p, dict) else {"prompt_tps": p}
+        if p.get("prompt_tps") is not None:
+            p["prompt_tps"] = p["prompt_tps"] * f
+        prefill[d] = p
+    if prefill:
+        out["prefill"] = prefill
+    if out.get("speed_rounds"):
+        rounds = {}
+        for rnd, slot in out["speed_rounds"].items():
+            slot = dict(slot)
+            for k in ("decode_tps", "long_tps"):
+                if slot.get(k) is not None:
+                    slot[k] = slot[k] * f
+            pref = {}
+            for d, p in (slot.get("prefill") or {}).items():
+                p = dict(p) if isinstance(p, dict) else {"prompt_tps": p}
+                if p.get("prompt_tps") is not None:
+                    p["prompt_tps"] = p["prompt_tps"] * f
+                pref[d] = p
+            slot["prefill"] = pref
+            rounds[rnd] = slot
+        out["speed_rounds"] = rounds
+    out.pop("merit", None)
+    return out
+
+
 def near_boundary(r, rows, noise, **how) -> bool:
-    """Whether one more round of r can change a decision (`decisions`): moving its value by the engine's noise
-    (explore_plan.value_noise) either way changes what the race, stage 2 or the pick would decide. The rules are the
-    race's own: nothing here compares values."""
+    """Whether one more pass-1 round of r can change a decision (`decisions`): moving its speeds by the engine's
+    noise (explore_plan.value_noise) either way changes what the race, stage 2 or the pick would decide. The rules
+    are the race's own: nothing here compares values."""
     if not _valued(r):
         return True
     seen = set()
     for f in (1 - noise, 1, 1 + noise):
-        moved = {**r, "merit": value(r) * f}
+        moved = _scaled(r, f)
         seen.add(decisions([moved if k is r else k for k in rows], **how))
     return len(seen) > 1
 
@@ -1794,22 +1628,20 @@ def reference_moved(con, ref_id: int, rnd: int, noise: dict, keys) -> str | None
 
 
 def group_noise(rspec: dict, engine: str) -> float | None:
-    """The noise a study's group runs adaptive rounds with (explore_plan.value_noise), or None: every candidate runs
-    every round. Only with racing and `ignore_ram` (with RAM counted, a decision also reads RAM, which changes between
-    rounds by GiBs on some engines), and only for a run whose spec stored the history (`noise`) when it started."""
-    if not rspec.get("race", True) or ram_counts(rspec):
+    """The noise a study's group uses to skip a later pass-1 round (explore_plan.value_noise), or None: every
+    candidate still in the race runs every round. Only with racing, and only for a run whose spec stored the
+    history (`noise`) when it started."""
+    if not rspec.get("race", True):
         return None
     return explore_plan.value_noise(rspec.get("noise"), engine, rspec.get("objective"))
 
 
 def rounds_note(rspec: dict, engine: str) -> str:
-    """Which candidates of a group run the rounds after the first (`group_noise`), in words."""
+    """Which candidates of a group run the pass-1 rounds after the first (`group_noise`), in words."""
     if not rspec.get("race", True):
         return "every candidate (no racing)"
-    if ram_counts(rspec):
-        return "every candidate still in the race (RAM counts: `ignore_ram` is not set)"
     if "noise" not in rspec:
-        return "every candidate still in the race (the run started before adaptive rounds stored their history)"
+        return "every candidate still in the race (the run stored no history of this engine's noise)"
     n = group_noise(rspec, engine)
     if n is None:
         per = ((rspec["noise"].get("engines") or {}).get(engine)) or {}
@@ -1818,7 +1650,7 @@ def rounds_note(rspec: dict, engine: str) -> str:
         return (f"every candidate still in the race ({engine}: {seen} earlier candidate(s) with two rounds on this GPU,"
                 f" fewer than the {rspec['noise'].get('min_candidates', explore_plan.NOISE_MIN)} its noise needs)")
     return (f"only those one more round could move across a decision ({engine} moved at most {n:.1%} between two"
-            f" rounds on this GPU), the pick and the reference")
+            f" rounds on this GPU), and the reference")
 
 
 def _med(xs):
@@ -1898,7 +1730,6 @@ def summary(con, run_id: int, max_round=None) -> dict:
         per_round = {}
         for m in dec:
             per_round.setdefault(m["round"], []).append(m["gen_tps"])
-        turns = [m for m in ok if m["probe"] == "turn"]
         depths = {}
         for m in ok:
             if m["probe"].startswith("prefill:"):
@@ -1922,8 +1753,6 @@ def summary(con, run_id: int, max_round=None) -> dict:
                "long_tps": _med([m["gen_tps"] for m in ok if m["probe"] == "long"]),
                "prefill": {d: {"prompt_tps": _med([m["prompt_tps"] for m in v]), "gen_tps": _med([m["gen_tps"] for m in v]),
                                "prompt_tokens": _med([m["prompt_tokens"] for m in v])} for d, v in sorted(depths.items())},
-               "turn": {"prompt_tps": _med([m["prompt_tps"] for m in turns]), "gen_tps": _med([m["gen_tps"] for m in turns]),
-                        "seconds": None} if turns else None,
                "rss_anon_mib": max((m["rss_anon_mib"] or 0 for m in ends), default=None),
                "rss_file_mib": max((m["rss_file_mib"] or 0 for m in ends), default=None),
                "rss_peak_mib": max((m["rss_mib"] or 0 for m in ok), default=None),
@@ -1944,7 +1773,6 @@ def summary(con, run_id: int, max_round=None) -> dict:
                "_spec": spec}
         groups.setdefault(c["grp"], []).append(row)
     objective, min_context = rspec.get("objective"), rspec.get("min_context")
-    budget = rspec["ram_budget_gib"] * 1024 if rspec.get("ram_budget_gib") else None
     for g, rows in groups.items():
         ref = next((r for r in rows if r["is_reference"]), None)
         # the reference against itself: greedy answers should not change between its rounds; if they do, the
@@ -1979,12 +1807,10 @@ def summary(con, run_id: int, max_round=None) -> dict:
                 and ref["can_score"]
             r["moves_data"] = bool(r["axes"]) and all(kinds.get(g, {}).get(o) == "data" for o in r["axes"])
             r["merit"] = merit(r, ref, objective)
-            if r["turn"] and (objective or {}).get("turn"):
-                r["turn"]["seconds"] = turn_seconds(r, objective["turn"])
         for r in rows:
             for k in ("texts", "dists", "checks", "_spec"):
                 del r[k]
-        groups[g] = {"rows": rows, "pick": pick(rows, budget, min_context, objective, ram_counts(rspec)),
+        groups[g] = {"rows": rows, "pick": pick(rows, min_context, objective),
                      "reference_stable": ref_stable,
                      "kl_noise": noise, "kl_max": params["kl_max"], "loss_max": params["loss_max"]}
     out = {"run": dict(run), "variant": rspec.get("variant"), "groups": groups}
@@ -1993,62 +1819,55 @@ def summary(con, run_id: int, max_round=None) -> dict:
     return out
 
 
-def _eligible(rows, budget_mib=None, min_context=None):
+def _eligible(rows, min_context=None):
     """Complete candidates still in the race that may be chosen on speed, before their quality is known: a candidate
-    the race stopped is out, and so is one over the RAM budget or under the minimum context."""
+    the race stopped is out, and so is one under the minimum context."""
     return [r for r in rows if r["rounds"] and speed(r) and value(r) is not None
             and r.get("out_after_round") is None
-            and not (budget_mib and (r["ram_held_mib"] or 0) > budget_mib)
             and not (min_context and r.get("context") and r["context"] < min_context)]
 
 
-def _choose(rows, ref=None, ram=True):
-    """The best by value(); within TIE of it, the one holding the least RAM, or without `ram` the one changing the
-    fewest options from the reference `ref`. (winner, the others within TIE)."""
+def _choose(rows, ref=None):
+    """The best by value(); within TIE of it, the one changing the fewest options from the reference `ref`.
+    (winner, the others within TIE)."""
     best = max(value(r) for r in rows)
     close = [r for r in rows if value(r) >= best * (1 - TIE)]
-    if not ram:
-        return min(close, key=lambda r: (_changed_axes(r, ref), -value(r))), close
-    held = dict(zip(map(id, close), _ram_over(close)))
-    return min(close, key=lambda r: (held[id(r)], -value(r))), close
+    return min(close, key=lambda r: (_changed_axes(r, ref), -value(r))), close
 
 
 def _reference(rows):
     return next((r for r in rows if r["is_reference"]), None)
 
 
-def ranking(rows, budget_mib=None, min_context=None, ram=True, objective=None) -> list:
+def ranking(rows, min_context=None, objective=None) -> list:
     """The eligible candidates in the order the pick would prefer them if all had the reference's quality."""
-    left = comparable(_eligible(rows, budget_mib, min_context), objective)
+    left = comparable(_eligible(rows, min_context), objective)
     out, ref = [], _reference(left)
     while left:
-        win, _ = _choose(left, ref, ram)
+        win, _ = _choose(left, ref)
         out.append(win)
         left = [r for r in left if r is not win]
     return out
 
 
-def pick(rows, budget_mib=None, min_context=None, objective=None, ram=True):
+def pick(rows, min_context=None, objective=None):
     """The best by the objective (the speed without one) among complete candidates still in the race whose quality
-    may win (trusted); speeds are compared over the rounds those candidates both ran. Within TIE, the one holding
-    the least RAM (without `ram`: the one changing the fewest options). Also the trade-offs: other candidates nobody
-    beats on both speed and RAM (the Pareto front; on speed alone without `ram`)."""
-    ok = [r for r in comparable(_eligible(rows, budget_mib, min_context), objective) if trusted(r)]
+    may win (trusted); speeds are compared over the rounds those candidates both ran. Within TIE, the one changing
+    the fewest options. Also the trade-offs: other candidates nobody beats on speed."""
+    ok = [r for r in comparable(_eligible(rows, min_context), objective) if trusted(r)]
     if not ok:
         return None
-    win, close = _choose(ok, _reference(rows), ram)
+    win, close = _choose(ok, _reference(rows))
     best = max(value(r) for r in ok)
     why = (f"{value(win):.2f}x the reference on the objective, " if objective else "") + \
         f"{speed(win):.1f} tok/s, holds {(win['ram_held_mib'] or 0) / 1024:.1f} GiB RAM"
     if len(close) > 1:
         why += (f"; {len(close) - 1} other(s) within {TIE:.0%} of the "
                 + (f"best ({best:.2f}x)" if objective else f"fastest ({best:.1f})")
-                + (", this one holds the least RAM" if ram else ", this one changes the fewest options"))
-    front = [r for r in ok if r is not win and not any(dominates(o, r, ram) for o in ok if o is not r)
-             and not equivalent(r, win, ram)]
+                + ", this one changes the fewest options")
+    front = [r for r in ok if r is not win and not any(dominates(o, r) for o in ok if o is not r)
+             and not equivalent(r, win)]
     alts = [f"{r['name']}: {versus(r, win)}" for r in front]
-    if budget_mib:
-        why += f"; within the RAM budget of {budget_mib / 1024:.0f} GiB"
     if min_context:
         why += f"; at least {min_context} tokens of context"
     return {"name": win["name"], "candidate_id": win.get("candidate_id"), "why": why, "alternatives": alts}
@@ -2114,8 +1933,7 @@ def _group_options(con, run_id: int, group: str, rspec: dict, root: Path | None)
 
 
 def report(con, name: str, run_id=None, as_json=False, root: Path | None = None):
-    """A study run's tables per group. `root` (paths.root() when not given) gives the catalogues the plan's online
-    priors are read from: as they are now, since they decided nothing in the run."""
+    """A study run's tables per group."""
     q = "SELECT id FROM explore_run WHERE study=?" + (" AND id=?" if run_id else "") + " ORDER BY id DESC LIMIT 1"
     row = con.execute(q, (name, run_id) if run_id else (name,)).fetchone()
     if not row:
@@ -2131,19 +1949,12 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
     f = lambda x, nd=1: "-" if x is None else (f"{x:.{nd}f}" if isinstance(x, float) else str(x))
     rspec = json.loads(r["spec"] or "{}")
     objective = rspec.get("objective")
-    if (objective or {}).get("turn"):
-        t = {**TURN, **((rspec.get("probe") or {}).get("turn") or {})}
-        print(f"objective: {explore_plan.turn_text(objective['turn'])}; the turn probe adds {t['new_tokens']} tokens"
-              f" of code to a cached prefix of ~{t['depth']} and answers up to {t['out_tokens']}")
     for g, gs in s["groups"].items():
         rows = gs["rows"]
         depths = sorted({d for x in rows for d in x["prefill"]})
-        turned = any(x["turn"] for x in rows)
         print(f"\n== {g}")
         if rspec.get("facts", {}).get(g):   # a planned study: what the plan was based on
-            online = {g: explore_plan.online_priors(_group_options(con, s["run"]["id"], g, rspec, root), rspec,
-                                                    rspec["facts"][g])}
-            for line in explore_plan.describe({g: rspec["facts"][g]}, rspec.get("plan") or {}, online=online):
+            for line in explore_plan.describe({g: rspec["facts"][g]}, rspec.get("plan") or {}):
                 print("plan: " + line.removeprefix(f"{g}: "))
             st2 = (rspec.get("stage2") or {}).get(g)
             if st2:
@@ -2151,7 +1962,6 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
                 print(f"plan: stage 2 combined what helped on its own: {helped}; {st2['combinations']} combination(s)")
         hdr = ["candidate", "rounds", "load s", "decode tok/s", "per round", "long tok/s", "first tok/s",
                *[_depth_label(rows, d) for d in depths],
-               *(["turn prompt tok/s", "turn decode tok/s", "turn s"] if turned else []),
                *(["objective"] if objective else []), "RAM held MiB",
                "own MiB", "files in RAM MiB", "VRAM MiB", "KL", "top-1 same", "greedy same", "quality", "race"]
         out = [hdr]
@@ -2160,8 +1970,6 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
             out.append([x["name"], str(x["rounds"]), f(x["load_s"], 0), f(x["decode_tps"]),
                         "/".join(map(str, x["decode_rounds"])) or "-", f(x["long_tps"]), f(x["first_tps"]),
                         *[f((x["prefill"].get(d) or {}).get("prompt_tps"), 0) for d in depths],
-                        *([f((x["turn"] or {}).get("prompt_tps"), 0), f((x["turn"] or {}).get("gen_tps")),
-                           f((x["turn"] or {}).get("seconds"), 2)] if turned else []),
                         *([f(x["merit"], 3)] if objective else []),
                         f(x["ram_held_mib"]), f(x["rss_anon_mib"]), f(x["resident_end_mib"], 0), f(x["vram_mib"]),
                         "reference" if x["is_reference"] else (f"{k['kl']:.5f}" if k else "-"),
@@ -2175,19 +1983,6 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
             print("  ".join(c.ljust(w[j]) if j == 0 else c.rjust(w[j]) for j, c in enumerate(r)))
             if i == 0:
                 print("  ".join("-" * x for x in w))
-        deep = deep_depths(depths, objective) if rspec.get("race", True) else []
-        if any(d not in x["prefill"] for x in rows if x["rounds"] for d in deep):   # older runs measured them all
-            print(f"  prefill at {', '.join(map(str, deep))}: measured for the reference and in a candidate's rounds"
-                  " after its first (the pick's second round): no decision reads it")
-        ref = _reference(rows)
-        for x in rows:   # what each option did here, beside what it did in the earlier studies the plan read
-            evidence = ((rspec.get("priors") or {}).get(g) or {}).get(next(iter(x["axes"]), None)) or []
-            if x["stage"] != 1 or len(x["axes"]) != 1 or not evidence:
-                continue
-            here = merit(x, ref, objective or {"decode": 1.0}) if ref and x["rounds"] else None
-            shown, more = evidence[:explore_plan.PRIORS_SHOWN], len(evidence) - explore_plan.PRIORS_SHOWN
-            print(f"  {x['name']}: " + ("not measured here" if here is None else f"{here - 1:+.1%} here")
-                  + "; earlier: " + "; ".join(map(explore_plan.prior_text, shown)) + (f"; {more} more" if more > 0 else ""))
         for x in rows:
             for e in dict.fromkeys(x["errors"]):
                 print(f"  {x['name']}: error: {e[:200]}")

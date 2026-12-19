@@ -122,7 +122,7 @@ TASKS = {
     "long_context.doc": {"prompt": "x " * 6000 + "What is the code?", "answer_format": "answer_line",
                          "expected": 7, "grader": {"type": "exact"}},
     "math.old": {"prompt": "What is 1+1?", "answer_format": "answer_line", "expected": 2, "grader": {"type": "exact"}},
-    "speed.probe": {"prompt": "Count to ten.", "grader": {"type": "none"}},
+    "speed.probe": {"prompt": "Count to ten.", "grader": {"type": "regex", "pattern": "."}},
 }
 SUITES = {
     "core": {"tasks": ["math.add", "math.mul", "writing.essay", "knowledge.capital", "vision.count",

@@ -44,9 +44,9 @@ def test_root_is_evalkit_root_else_the_checkout(tmp_path, monkeypatch, env_root)
 
 
 def test_a_machine_value_is_in_site_toml_only():
-    """The default port, the llama-swap port, the disks and the hwmon chip names are written once: in site.toml.
+    """The default port, the disks and the hwmon chip names are written once: in site.toml.
     Code may mention one in a docstring (a bare string statement) or a comment, never as a value."""
-    numbers, texts = {5910, 8080}, ("/mnt/nvme", "coretemp", "jc42", "models*.txt", ":5910", ":8080")
+    numbers, texts = {5910}, ("/mnt/nvme", "coretemp", "jc42", "models*.txt", ":5910")
     for p in LIVE_CODE:
         tree = ast.parse(p.read_text())
         prose = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}

@@ -25,14 +25,12 @@ def site_at(root: Path, **replace) -> Path:
 @pytest.fixture
 def root(tmp_path, monkeypatch):
     monkeypatch.setenv("EVALKIT_ROOT", str(tmp_path / "root"))
-    monkeypatch.delenv(site_config.LLAMA_SWAP_ENV, raising=False)
     return tmp_path / "root"
 
 
 def test_the_repo_site_toml_holds_the_values_the_code_used_to_carry():
     s = site_config.parse(REPO_SITE)
     assert (s.server_host, s.server_port) == ("127.0.0.1", 5910)
-    assert s.llama_swap_url == "http://127.0.0.1:8080"
     assert (s.dashboard_port, s.disks) == (8002, ("/", "/mnt/nvme"))
     assert (s.hwmon_cpu, s.hwmon_ssd, s.hwmon_ram) == ("coretemp", "nvme", "jc42")
     assert s.model_hash_lists == ("~/llm/models*.txt",)
@@ -60,12 +58,6 @@ def test_an_edited_file_is_read_again(root):
     assert site_config.get().dashboard_port == 8002
     site_at(root, **{"port = 8002": "port = 8003"})
     assert site_config.get().dashboard_port == 8003
-
-
-def test_the_llama_swap_environment_variable_replaces_the_url(root, monkeypatch):
-    assert site_config.llama_swap_url() == "http://127.0.0.1:8080"
-    monkeypatch.setenv(site_config.LLAMA_SWAP_ENV, "http://127.0.0.1:9")
-    assert site_config.llama_swap_url() == "http://127.0.0.1:9"
 
 
 @pytest.mark.parametrize("old,new,message", [

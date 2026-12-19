@@ -4,11 +4,9 @@ Each command opens the database the way it needs it: commands that only read ope
 no command migrates or syncs as a side effect (`evalkit migrate`, `evalkit sync`)."""
 import argparse
 import contextlib
-import getpass
 import json
 import os
 import sys
-import time
 from pathlib import Path
 
 from . import catalog, configs, db, graders, migrations, paths, report, runner, runqueue, specs, suites, sync, tasks, views
@@ -92,8 +90,6 @@ def queue_command(a):
         print(f"queue on hold; item #{iid} pausing" if iid else "queue on hold; nothing was running")
     elif act == "clear":
         rq.clear_finished()
-    elif act == "regroup":
-        print("waiting, in run order:", " ".join(f"#{i}" for i in rq.regroup()))
     elif act == "move":
         rq.move(a.id, a.step)
     elif act == "resume":
@@ -102,28 +98,6 @@ def queue_command(a):
         print(rq.retry(a.id))
     else:
         {"pause": rq.pause, "cancel": rq.cancel, "remove": rq.remove}[act](a.id)
-
-
-def builds_command(a, R):
-    """`evalkit builds accept|list` (evalkit/builds.py)."""
-    from . import builds
-    if a.action == "list":
-        rows = builds.listing(con_())
-        for r in rows:
-            pct = lambda x: "-" if x is None else f"{x - 1:+.1%}"
-            print(f"{r['config']} v{r['version']} ({r['own']}): {r['accepted']} accepted"
-                  f" {time.strftime('%F', time.localtime(r['accepted_at']))}, study {r['study']} run"
-                  f" {r['explore_run_id']}: KL {r['kl']:.5f}, top-1 same {r['top1_same']:.1%}, decode"
-                  f" {pct(r['speed_ratio'])}, prefill {pct(r['prefill_ratio'])}")
-        if not rows:
-            print("no build accepted yet")
-        return
-    try:
-        n = builds.accept(con_(write=not a.dry_run), R, a.study, a.run, dry_run=a.dry_run)
-    except KeyError as e:
-        sys.exit(f"evalkit builds: {e.args[0]}")
-    if not a.dry_run:
-        print(f"{n} config version(s) accepted the other build")
 
 
 def main(argv=None):
@@ -142,23 +116,9 @@ def main(argv=None):
     r.add_argument("--sync", action="store_true",
                    help="sync first when a sync is due, before each suite (the queue does this); without it a run"
                         " refuses to start while a sync is due")
-    r.add_argument("--keep-server", action="store_true",
-                   help="leave the model server running after a clean run, for a next run with the same server "
-                        "command (the queue does this; any other run stops it)")
     g = sp.add_parser("grade", help="grade samples that lack a grade at the current grader version")
     g.add_argument("-s", "--suite"); g.add_argument("-c", "--config")
-    g.add_argument("--judge", action="store_true", help="also run Claude judge graders (costs money)")
-    g.add_argument("--batch", action="store_true", help="judge via the Message Batches API (half price, slower)")
-    g.add_argument("--batch-id", help="collect an earlier judge batch")
-    g.add_argument("--judge-model"); g.add_argument("--judge-effort"); g.add_argument("--concurrency", type=int)
-    g.add_argument("--dry-run", action="store_true", help="show what would be judged and stop")
-    rg = sp.add_parser("regrade", help="run a grader again at its current version; a result that differs is recorded"
-                       " as a correction of the grade (grade_override)")
-    rg.add_argument("--grader", required=True, choices=[*graders.REGISTRY, graders.judge.NAME])
-    rg.add_argument("--reason", required=True, help="why the answers are graded again")
-    rg.add_argument("--by", help="who regrades (default: your user name)")
-    rg.add_argument("-s", "--suite"); rg.add_argument("-c", "--config")
-    rg.add_argument("--judge-model"); rg.add_argument("--judge-effort")
+    g.add_argument("--dry-run", action="store_true", help="show what would be graded and stop")
     ov = sp.add_parser("override", help="correct one answer's grade, with a reason; the grade stays and the correction"
                        " counts instead (grade_override)")
     ov.add_argument("sample_id", type=int)
@@ -169,8 +129,6 @@ def main(argv=None):
     ov.add_argument("--grader", help="the grader name whose latest grade is corrected (default: the grade the answer"
                     " is scored by)")
     ov.add_argument("--by", help="who makes the correction (default: your user name)")
-    h = sp.add_parser("human", help="grade samples by hand"); h.add_argument("-s", "--suite")
-    h.add_argument("--task")
     rp = sp.add_parser("report"); rp.add_argument("-s", "--suite", required=True)
     rp.add_argument("-c", "--config", action="append"); rp.add_argument("--by", choices=["label", "task", "category", "suite"])
     rp.add_argument("--all-versions", action="store_true")
@@ -183,9 +141,7 @@ def main(argv=None):
     jd.add_argument("--fix", action="store_true", help="import as corrections (grade_override) of grades already"
                     " imported; only lines that differ from the answer's grade as it stands are recorded")
     jd.add_argument("--reason", help="with --fix: why the judgements are corrected")
-    co = sp.add_parser("corrections", help="list grade corrections (grade_override); read-only")
-    co.add_argument("--stranded", action="store_true",
-                    help="only those that no longer count because their grade was replaced, to carry forward by hand")
+    sp.add_parser("corrections", help="list grade corrections (grade_override); read-only")
     sh = sp.add_parser("show"); sh.add_argument("sample_id", type=int)
     ex = sp.add_parser("explore", help="exploration study: the fastest way to run a model locally (explore/*.yaml)")
     ex.add_argument("study", nargs="?"); ex.add_argument("--report", action="store_true")
@@ -198,21 +154,11 @@ def main(argv=None):
                     help="planned study: survey the GPU and model files and show the plan, then stop (stops a kept"
                          " server and runs llama-fit-params: use it when the GPU is free); writes nothing")
     ex.add_argument("--notes")
-    ex.add_argument("--quality", action="store_true",
-                    help="measure the quality check (next-token distributions) for candidates of a run that lack it")
     ex.add_argument("--adopt", metavar="GROUP",
                     help="show the config change of the group's pick, with its evidence; changes nothing without --write")
     ex.add_argument("--write", action="store_true",
                     help="with --adopt: apply the change to configs/<base>.yaml (a new config version: its earlier"
                          " answers go out of date); refused while the file has uncommitted changes")
-    bu = sp.add_parser("builds", help="another build of an engine that counts as a config version's setup"
-                       " (evalkit/builds.py)")
-    bs = bu.add_subparsers(dest="action", required=True)
-    ba = bs.add_parser("accept", help="accept the builds a study showed to give the same predictions: their configs"
-                       " keep their versions and answers; starts no server")
-    ba.add_argument("study"); ba.add_argument("--run", type=int, help="this exploration run instead of the newest")
-    ba.add_argument("--dry-run", action="store_true", help="show the verdicts and what would be accepted; changes nothing")
-    bs.add_parser("list", help="the builds accepted so far; read-only")
     qu = sp.add_parser("queue", help="the run queue: every real run goes through it (evalkit/runqueue.py)")
     qs = qu.add_subparsers(dest="action", required=True)
     qa = qs.add_parser("add", help="queue a suite on a config (-s, -c) or a study (-e)")
@@ -230,15 +176,12 @@ def main(argv=None):
     qs.add_parser("stop", help="hold, and pause the running item now (its answers are kept)")
     qs.add_parser("release", help="end the hold")
     qs.add_parser("clear", help="take the finished items off the list")
-    qs.add_parser("regroup", help="put waiting items that need the same model server next to each other")
     for c, h in (("pause", "hold one item (a running one is stopped and keeps its answers)"),
                  ("resume", "put a paused or interrupted item back in line"), ("cancel", "stop an item for good"),
                  ("retry", "queue an item again"), ("remove", "take an item that is not running off the list")):
         qs.add_parser(c, help=h).add_argument("id", type=int)
     mv = qs.add_parser("move", help="move a waiting item up (-1) or down (+1) among the waiting items")
     mv.add_argument("id", type=int); mv.add_argument("step", type=int, choices=[-1, 1])
-    sp.add_parser("structured", help="answer-format enforcement: state of every answer, stale answers and rerun cost"
-                  " (read-only; `evalkit sync` refreshes the states)")
     ui = sp.add_parser("ui", help="browse the database with Datasette (read-only) on 127.0.0.1")
     ui.add_argument("--port", type=int, default=8001)
     a = p.parse_args(argv)
@@ -303,11 +246,6 @@ def command(a):
                 print(f"{x['id']:4} {x['t']} {x['suite'] + (' (' + x['collection'] + ')' if x['collection'] else ''):30} {x['name']:24} {x['status']:11} {x['n']} samples")
     elif a.cmd == "queue":
         queue_command(a)
-    elif a.cmd == "builds":
-        builds_command(a, R)
-    elif a.cmd == "structured":
-        from . import structured
-        structured.status(con_(), R)
     elif a.cmd == "run":
         con = con_(write=not a.dry_run)
         catalog.refuse_retired(con, R, suite=a.suite, config=a.config)
@@ -331,61 +269,37 @@ def command(a):
                         sync.run(con, R)
                     # the members of a collection share one model server: it is loaded once, not once per suite
                     runner.run(con, R, m, a.config, reps=a.reps, dry_run=a.dry_run, notes=a.notes,
-                               auto_grade=not a.no_grade, collection=coll, keep=a.keep_server or i < len(ms) - 1,
+                               auto_grade=not a.no_grade, collection=coll, keep=i < len(ms) - 1,
                                lease=lease)
             except runner.ServerDown as e:
                 print(f"stopped: {e}", flush=True)
                 sys.exit(3)
             finally:
-                if not a.keep_server and not a.dry_run:
+                if not a.dry_run:
                     runner.stop_kept(R / "data")
         if not a.dry_run:
             report.report(con, suites.parts(a.suite, defs, tasks.index(R)), [a.config], title=coll)
-    elif a.cmd in ("grade", "regrade"):
-        con = con_(write=not (a.cmd == "grade" and a.dry_run))
+    elif a.cmd == "grade":
+        con = con_(write=not a.dry_run)
         ids = suite_samples(con, a.suite, a.config) if a.suite else all_samples(con)
-        jo = {"model": a.judge_model, "effort": a.judge_effort, "concurrency": getattr(a, "concurrency", None)}
-        if a.cmd == "regrade":
-            new, fixed, same, conflicts = graders.regrade(con, ids, a.grader, a.reason, a.by or getpass.getuser(), jo)
-            print(f"{a.grader}: {new} new grades, {fixed} corrections, {same} unchanged"
-                  + (f", {conflicts} corrected grades left as they are" if conflicts else ""))
-            return
-        if a.batch_id:
-            from .graders import judge as J
-            _, client = J._client()
-            todo = graders.pending(con, ids, J.NAME, jo)
-            reqs = {sid: (None, ver) for sid, _, ver, _ in todo}
-            J.collect_batch(con, client, a.batch_id, reqs, J.opts(jo), graders._record_grade)
-            return
         if a.dry_run:
-            todo = graders.pending(con, ids, graders.judge.NAME, jo)
-            print(f"{len(ids)} samples in scope; judge would grade {len(todo)} (model {jo['model'] or 'default'})")
+            n = 0
+            for sid in ids:
+                s, tv = graders._load(con, sid)
+                for gspec in graders.specs_of(tv, s):
+                    t = gspec["type"]
+                    if graders.KIND.get(t) != "automatic":
+                        continue
+                    if not graders._grade_id(con, sid, t, graders.version_of(t, gspec)):
+                        n += 1
+            print(f"{len(ids)} samples in scope; {n} automatic grades would be written")
             return
-        graders.grade_many(con, ids, judge=a.judge, batch=a.batch, judge_opts=jo)
+        graders.grade_many(con, ids)
     elif a.cmd == "override":
         con = con_(write=True)
         i = graders.override(con, a.sample_id, a.score, None if a.passed is None else a.passed == "yes", a.reason,
                              a.by, a.grader)
         print(f"correction {i} recorded for answer {a.sample_id}")
-    elif a.cmd == "human":
-        con = con_(write=True)
-        ids = suite_samples(con, a.suite) if a.suite else all_samples(con)
-        for sid in ids:
-            s, tv = graders._load(con, sid)
-            if a.task and tv["task_id"] != a.task:
-                continue
-            if not any(g["type"] == "human" for g in graders.specs_of(tv, s)):
-                continue
-            if con.execute("SELECT 1 FROM grade WHERE sample_id=? AND grader='human'", (sid,)).fetchone():
-                continue
-            print("=" * 80, f"\nsample {sid}  task {tv['task_id']} v{tv['version']} rep {s['rep']}\n", "-" * 80)
-            print(tv["prompt"], "\n", "-" * 80)
-            print(s["content"], "\n", "-" * 80)
-            ans = input("score 0..1 (Enter = skip, q = quit) > ").strip()
-            if ans == "q":
-                break
-            if ans:
-                graders.store_human(con, sid, float(ans), input("note > ").strip() or None)
     elif a.cmd == "report":
         con = con_()
         defs = suites.load_all(R)
@@ -424,10 +338,6 @@ def command(a):
                                  ("out_of_date", "judged only by an older version (export --regrade)")):
                 b = by.get(state, {})
                 print(f"{sum(b.values())} answers {label}" + (": " + ", ".join(f"{k} {v}" for k, v in sorted(b.items())) if b else ""))
-            st = graders.stranded_corrections(con)
-            if st:
-                print(f"{len(st)} correction{' no longer counts' if len(st) == 1 else 's no longer count'}: their grade"
-                      " was replaced (evalkit corrections --stranded)")
         else:
             if not a.regrade:
                 todo = [t for t in todo if t[3] == "new"]
@@ -454,21 +364,12 @@ def command(a):
         if a.report:
             explore.report(con, a.study, a.run, a.json, root=R)
             return
-        if a.quality:
-            explore.report(con, a.study, explore.quality(con, R, a.study, a.run), root=R)
-            return
         explore.run(con, R, a.study, rounds=a.rounds, only=a.only, new=a.new, dry_run=a.dry_run or a.survey,
                     survey=a.survey, notes=a.notes)
         if not (a.dry_run or a.survey):
             explore.report(con, a.study, root=R)
     elif a.cmd == "corrections":
         con = con_()
-        if a.stranded:
-            for r in graders.stranded_corrections(con):
-                print(f"answer {r['sample_id']}: correction {r['id']} of {r['grader']} {r['grader_version']} by"
-                      f" {r['made_by']} (score {r['score']}, passed {r['passed']}: {r['reason']}) no longer counts;"
-                      f" now {r['now_grader']} {r['now_version']} (grade {r['now_grade_id']})")
-            return
         for r in con.execute("SELECT o.*, g.sample_id, g.grader, g.grader_version FROM grade_override o"
                              " JOIN grade g ON g.id = o.grade_id ORDER BY o.id"):
             print(f"{r['id']:5} answer {r['sample_id']} {r['grader']} {r['grader_version']}: score {r['score']} passed"

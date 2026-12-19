@@ -12,7 +12,6 @@ catalogue) and lists every problem. The loaders check what they load: tasks.inde
 suites.load_all every suite, configs.load_all every config, explore.load_all every study and the catalogue. `evalkit
 sync` loads all four, so a broken file stops the sync (and with it the queue's next run) before anything is written.
 """
-import ast
 import datetime
 import difflib
 import re
@@ -228,12 +227,6 @@ FIELD = Enum("answer", "content")   # which part of the reply the grader reads (
 _TEXTS = List(Str(), min=1)
 
 
-def _contains(v, where, errs):
-    """`all` (every text must appear: score = share found) or `any` (one is enough): exactly one, and not empty.
-    An empty list has no meaning and made the grade function divide by zero."""
-    _one_of("all", "any")(v, where, errs)
-
-
 def _regex(v, where, errs):
     _one_of("pattern", "patterns")(v, where, errs)
     for p in ([v["pattern"]] if "pattern" in v else v.get("patterns") or []):
@@ -246,16 +239,12 @@ def _regex(v, where, errs):
 
 GRADERS = {
     "exact": Obj({"type": Any(), "field": FIELD}),
-    "numeric": Obj({"type": Any(), "field": FIELD, "tol_abs": Num(min=0), "tol_rel": Num(min=0)}),
     "regex": Obj({"type": Any(), "field": FIELD, "pattern": Str(), "patterns": _TEXTS}, extra_check=_regex),
-    "contains": Obj({"type": Any(), "field": FIELD, "all": _TEXTS, "any": _TEXTS}, extra_check=_contains),
     "python_tests": Obj({"type": Any(), "tests": Str(), "allow_imports": List(Str()), "timeout_s": Num(min=0, min_open=True),
                          "per_test_s": Num(min=0, min_open=True), "mem_mb": Int(min=1)}),
     "check": Obj({"type": Any(), "file": Str(), "field": FIELD}),
     "harness_cases": Obj({"type": Any()}),
     "judge": Obj({"type": Any(), "rubric": Str(), "show_reasoning": Bool()}),
-    "human": Obj({"type": Any()}),
-    "none": Obj({"type": Any()}),
     "original_grade": Obj({"type": Any()}),
 }
 
@@ -284,25 +273,24 @@ def check_graders(spec, where="grader") -> list[str]:
 
 TASK = Obj({
     "id": Str(), "title": Str(), "labels": List(Str()), "difficulty": Str(), "description": Str(), "aka": Str(),
-    "prompt": Str(), "prompt_file": Str(), "system": Str(), "answer_format": Enum("answer_line"),
-    "expected": Any(), "expected_script": Str(), "reference": Str(),
-    "image": Str(), "limits": Obj({"max_tokens": Int(min=1), "timeout_s": Num(min=0, min_open=True)}),
+    "prompt": Str(), "prompt_file": Str(), "answer_format": Enum("answer_line"),
+    "expected": Any(), "reference": Str(),
+    "image": Str(),
     "harness": Obj({"module": Str(), "task": Str(), "files": List(Str())}, required=("module", "task")),
     "grader": Any(),
-}, required=("id", "grader"), extra_check=_all(_one_of("prompt", "prompt_file"),
-                                               _one_of("expected", "expected_script", required=False)))
+}, required=("id", "grader"), extra_check=_one_of("prompt", "prompt_file"))
 GOLDEN = ("golden", "golden_script")   # the one answer key of task.yaml before `expected` and `reference`
 
 
 def _answer_key(spec: dict, where: str) -> list[str]:
-    """The answer key goes with the graders that read it (graders.TASK_KEYS): `expected` (or `expected_script`) with
-    exact and numeric, which need it; `reference` with the judge, which shows it when it is there."""
+    """The answer key goes with the graders that read it (graders.TASK_KEYS): `expected` with exact, which needs
+    it; `reference` with the judge, which shows it when it is there."""
     from .graders import TASK_KEYS
     g = spec["grader"] if isinstance(spec["grader"], list) else [spec["grader"]]
     types = [x["type"] for x in g if isinstance(x, dict) and x.get("type") in GRADERS]
     reads = {TASK_KEYS[t][0] for t in types if t in TASK_KEYS}
     errs = []
-    given_keys = {"expected": "expected" in spec or "expected_script" in spec, "reference": "reference" in spec}
+    given_keys = {"expected": "expected" in spec, "reference": "reference" in spec}
     for key, given in given_keys.items():
         users = [t for t, (k, _) in TASK_KEYS.items() if k == key]
         if given and key not in reads:
@@ -310,16 +298,15 @@ def _answer_key(spec: dict, where: str) -> list[str]:
                         f"{'s' if len(users) > 1 else ''}, and this task has none")
         need = [t for t in types if TASK_KEYS.get(t) == (key, True)]
         if need and not given:
-            errs.append(f"{where}: the {need[0]} grader needs `{key}`" +
-                        (" (or `expected_script`)" if key == "expected" else ""))
+            errs.append(f"{where}: the {need[0]} grader needs `{key}`")
     return errs
 
 
 def check_task(spec, where="task") -> list[str]:
     errs = []
     if isinstance(spec, dict) and any(k in spec for k in GOLDEN):
-        errs.append(f"{where}: `golden` is gone: write what exact or numeric compares against as `expected` (or"
-                    f" `expected_script`), and the prose the judge is shown as `reference`")
+        errs.append(f"{where}: `golden` is gone: write what exact compares against as `expected`, and the prose"
+                    f" the judge is shown as `reference`")
         spec = {k: v for k, v in spec.items() if k not in GOLDEN}
     errs += run(TASK, spec, where)
     if isinstance(spec, dict) and "grader" in spec:
@@ -383,54 +370,22 @@ def check_config(spec, where="config", stem=None) -> list[str]:
 
 # ---------- studies and the option catalogue ----------
 
-FUNCTIONS = {"ceil", "floor", "min", "max"}   # what `when` and `sizes` expressions may call (explore_plan._eval)
-_CONSTANTS = {"True", "False", "None"}
-_OPS = (ast.Expression, ast.BoolOp, ast.And, ast.Or, ast.UnaryOp, ast.Not, ast.USub, ast.UAdd, ast.BinOp, ast.Add, ast.Sub,
-        ast.Mult, ast.Div, ast.FloorDiv, ast.Mod, ast.Pow, ast.Compare, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt,
-        ast.GtE, ast.Is, ast.IsNot, ast.IfExp, ast.Constant, ast.Load)
-
-
-def expression(expr, names) -> "code":
-    """Compile a `when` or `sizes` expression of an option. Only arithmetic, comparisons, and/or/not, the functions
-    ceil, floor, min and max, and the names in `names` (the facts a survey measures and the study's own settings) are
-    allowed: a name that is not one of them is a SpecError, not a condition that quietly does not hold."""
-    try:
-        tree = ast.parse(str(expr).strip(), mode="eval")
-    except SyntaxError as e:
-        raise SpecError(f"{expr!r} is not an expression ({e.msg})") from None
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Name):
-            if n.id not in names and n.id not in FUNCTIONS and n.id not in _CONSTANTS:
-                near = difflib.get_close_matches(n.id, sorted(names), n=1)
-                raise SpecError(f"{expr!r}: unknown name `{n.id}`" + (f" (did you mean `{near[0]}`?)" if near else
-                                                                    f"; known: {', '.join(sorted(names))}"))
-        elif isinstance(n, ast.Call):
-            if not (isinstance(n.func, ast.Name) and n.func.id in FUNCTIONS and not n.keywords):
-                raise SpecError(f"{expr!r}: only {', '.join(sorted(FUNCTIONS))} can be called")
-        elif not isinstance(n, _OPS):
-            raise SpecError(f"{expr!r}: `{type(n).__name__}` is not allowed in a condition")
-    return compile(tree, "<option>", "eval")
-
-
 def _fields(text) -> set:
     """The {names} of a format string; ValueError when the braces are unbalanced."""
     return {f.split(".")[0].split("[")[0] for _, f, _, _ in string.Formatter().parse(text) if f}
 
 
 def _dynamic(items, names, where, errs):
-    """`when` / `sizes` expressions and format strings, against the names that exist when they are evaluated."""
+    """Format strings, against the names that exist when they are evaluated."""
     for kind, text in items:
         if not isinstance(text, str):
             continue
         try:
-            if kind == "expr":
-                expression(text, names)
-            else:
-                unknown = sorted(_fields(text) - set(names))
-                if unknown:
-                    errs.append(f"{where}: {text!r} uses {', '.join('{' + u + '}' for u in unknown)}, unknown here; known: "
-                                f"{', '.join(sorted(names))}")
-        except (SpecError, ValueError) as e:
+            unknown = sorted(_fields(text) - set(names))
+            if unknown:
+                errs.append(f"{where}: {text!r} uses {', '.join('{' + u + '}' for u in unknown)}, unknown here; known: "
+                            f"{', '.join(sorted(names))}")
+        except ValueError as e:
             errs.append(f"{where}: {e}")
 
 
@@ -444,19 +399,10 @@ CHANGE = Obj({"set": Map(Either(_SCALAR, Null(), expected="text, a number or emp
 _LEVELS = Map(Either(CHANGE, Null(), expected="a change"))
 OPTION_FIELDS = {
     "does": Str(), "kind": Enum("data", "numerics", "weights", "capability"), "trades": Str(), "when": Str(),
-    "why": Str(), "why_not": Str(), "levels": _LEVELS, "sizes": List(Str(), min=1), "round_to": Int(min=1),
-    "round_down": Bool(), "name": Str(), "change": CHANGE,
+    "why": Str(), "why_not": Str(), "levels": _LEVELS,
 }
 OPTION_PATCH = Obj(OPTION_FIELDS)   # a study's `options:` entry adds to or overrides the catalogue's option of that name
-# An online prior (explore_plan.online_priors): what an upstream source says about an option, reviewed by a person
-# before it goes into the engine's catalogue. It explains a plan and never decides one, so a study cannot add one.
-PRIOR = Obj({"source": Str(pattern=r"https?://\S+"), "date": Date(), "claim": Str(), "hardware": Str(),
-             "version": Str(), "when": Str(), "confidence": Enum("low", "medium", "high")},
-            required=("source", "date", "claim", "confidence"))
-OPTION = Obj({**OPTION_FIELDS, "prior": List(PRIOR, min=1)}, required=("does", "kind"),
-             extra_check=lambda v, where, errs: ("sizes" in v and "change" not in v) and errs.append(
-                 f"{where}: `sizes` needs `change` (the change of one size, with {{value}}, {{gib}} or {{k}} in it)"))
-LEVEL_VARS = {"value", "gib", "k"}   # what a sized level's name and change can use (explore_plan.option_levels)
+OPTION = Obj(OPTION_FIELDS, required=("does", "kind"))
 
 CATALOGUE = Obj({
     "survey": Obj({"gpu_overhead_mib": Int(min=0), "mmproj_compute_mib": Int(min=0), "fit_margin_mib": Int(min=0),
@@ -468,9 +414,7 @@ PROBE = Obj({"kl_positions": Int(min=0), "kl_top": Int(min=1), "kl_max": Num(min
              "decode_tokens": Int(min=1), "long_tokens": Int(min=1), "reps": Int(min=1), "depths": List(Int(min=1)),
              "cold": Bool(), "reasoning_effort": Either(Null(), Str(), expected="text or empty"), "seed": Int(),
              "score_text": Str(pattern=r"[A-Za-z0-9][A-Za-z0-9._-]*"),   # a directory name under explore/text/
-             "score_positions": Int(min=1), "loss_max": Num(min=0, min_open=True),
-             # the turn probe of a study whose objective is `turn` (explore.TURN has the defaults)
-             "turn": Obj({"depth": Int(min=1), "new_tokens": Int(min=1), "out_tokens": Int(min=1)})})
+             "score_positions": Int(min=1), "loss_max": Num(min=0, min_open=True)})
 
 
 class DepthWeights(Node):
@@ -487,26 +431,16 @@ class DepthWeights(Node):
 
 
 def _needs_a_weight(v, where, errs):
-    if "turn" in v:
-        if any(k in v for k in ("decode", "prefill")):
-            errs.append(f"{where}: `turn` is the whole objective: it goes without `decode` and `prefill`")
-    elif not any(k in v for k in ("decode", "prefill")):
-        errs.append(f"{where}: needs at least one weight: `decode` and/or `prefill`, or `turn`")
+    if not any(k in v for k in ("decode", "prefill")):
+        errs.append(f"{where}: needs at least one weight: `decode` and/or `prefill`")
 
 
-# `turn`: seconds per agent turn (explore.merit), with the turn mix of the agent tasks' answers (`agent`,
-# explore_plan.turn_mix) or the study's own: new (uncached) input and output tokens per turn.
-TURN_MIX = Obj({"new_tokens": Num(min=0, min_open=True), "out_tokens": Num(min=0, min_open=True)},
-               required=("new_tokens", "out_tokens"))
-OBJECTIVE = Obj({"decode": Num(min=0, min_open=True), "prefill": DepthWeights(),
-                 "turn": Either(Enum("agent"), TURN_MIX, expected="`agent` or {new_tokens, out_tokens}")},
-                extra_check=_needs_a_weight)
+OBJECTIVE = Obj({"decode": Num(min=0, min_open=True), "prefill": DepthWeights()}, extra_check=_needs_a_weight)
 AXES = Map(Map(Either(CHANGE, Null(), expected="a change"), min=1), min=1)
 STUDY = Obj({
     "name": Str(), "description": Str(), "rounds": Int(min=1), "race": Bool(), "probe": PROBE,
     "groups": Map(Obj({"base": Str(), "change": CHANGE, "axes": AXES}, required=("base",)), min=1),
-    "objective": OBJECTIVE, "anchor": Str(), "min_context": Int(min=1), "ram_budget_gib": Num(min=0, min_open=True),
-    "ignore_ram": Bool(),
+    "objective": OBJECTIVE, "anchor": Str(), "min_context": Int(min=1),
     # a grid study
     "axes": AXES, "reference": Map(Str()), "exclude": List(Map(Str(), min=1)),
     # a planned study
@@ -517,8 +451,8 @@ GRID_ONLY, PLANNED_ONLY = ("axes", "reference", "exclude"), ("options",)
 
 
 def levels_of(opt) -> int:
-    """Upper bound of the levels one option can have: its listed levels and its sizes."""
-    return len(opt.get("levels") or {}) + len(opt.get("sizes") or [])
+    """Upper bound of the levels one option can have: its listed levels."""
+    return len(opt.get("levels") or {})
 
 
 def check_catalogue(cat, names, where="options catalogue") -> list[str]:
@@ -533,11 +467,12 @@ def check_catalogue(cat, names, where="options catalogue") -> list[str]:
 
 def _check_option(opt, names, where) -> list[str]:
     errs: list[str] = []
-    _dynamic([("expr", opt.get("when")), *(("expr", s) for s in opt.get("sizes") or []),
-              *(("text", opt.get(k)) for k in ("why", "why_not", "trades"))], names, where, errs)
-    for i, p in enumerate(opt.get("prior") or []):
-        _dynamic([("expr", p.get("when"))], names, f"{where}.prior[{i}]", errs)
-    _dynamic([("text", opt.get("name")), *(("text", t) for t in _strings(opt.get("change")))], LEVEL_VARS, where, errs)
+    when = opt.get("when")
+    if when:
+        from .explore_plan import WHEN
+        if when not in WHEN:
+            errs.append(f"{where}: unknown condition {when!r}; known: {', '.join(WHEN)}")
+    _dynamic([("text", opt.get(k)) for k in ("why", "why_not", "trades")], names, where, errs)
     return errs
 
 

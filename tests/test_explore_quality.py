@@ -138,13 +138,20 @@ def probe(con, tmp_path, monkeypatch):
         monkeypatch.setattr(runner, "Server", lambda *a, **k: srv)
         params = {**explore.PROBE, "cold": False, "reps": 1, "depths": [1000], "seed": 1, "speed_prompts": []}
         for rnd in (1, 2):
-            assert explore.run_candidate(con, tmp_path, {"launch": {}}, 1, rnd, params, "c") == "ok"
+            assert explore.run_candidate(con, tmp_path, {"launch": {}, "engine": "llama-server"}, 1, rnd, params, "c",
+                                         lead=(1000,)) == "ok"
+        con.execute("UPDATE explore_candidate SET spec=? WHERE id=1",
+                    (json.dumps({"engine": "llama-server", "launch": {}}),))
+        con.commit()
+        cands = [{"group": "g", "name": "c", "cfg": {"engine": "llama-server"}, "recall": False}]
+        # pass 2 asks the live server, not the stored engine name
+        explore._pass2(con, tmp_path, 1, {"objective": {"prefill": {1000: 1}}}, cands, params)
         return srv.prompts, measured
     return run
 
 
 def test_distributions_are_only_asked_of_an_engine_that_gives_them(probe):
-    assert len(probe(distributions=True, cache_control=True)[1]) == 2
+    assert len(probe(distributions=True, cache_control=True)[1]) == 1
 
 
 def test_an_engine_without_distributions_or_cache_switch_gets_a_prompt_it_never_saw(probe):

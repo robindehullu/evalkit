@@ -395,12 +395,8 @@ def upsert_config_version(con, name: str, spec: dict, provenance: str = NATIVE, 
 
 
 def version_for(con, version_hash: str) -> int | None:
-    """The config_version id a setup's hash (config_hash) stands for: the version stored with that hash, else the
-    version another build of whose setup was accepted as the same (table accepted_build, evalkit/builds.py); None
-    when neither has it."""
-    row = con.execute("SELECT id FROM config_version WHERE hash = ? UNION ALL"
-                      " SELECT config_version_id FROM accepted_build WHERE hash = ? LIMIT 1",
-                      (version_hash, version_hash)).fetchone()
+    """The config_version id a setup's hash (config_hash) stands for: the version stored with that hash, or None."""
+    row = con.execute("SELECT id FROM config_version WHERE hash = ?", (version_hash,)).fetchone()
     return row[0] if row else None
 
 

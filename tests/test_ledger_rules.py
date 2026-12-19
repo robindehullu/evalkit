@@ -42,14 +42,10 @@ def test_grading_states(history):
 
 def test_pass_follows_each_graders_rule(history):
     _, con = history
-    con.execute("INSERT INTO grade(sample_id, grader, grader_version, score, passed, created_at)"
-                " VALUES (24, 'human', 'v1', 0.5, NULL, 1)")
     rows = con.execute("SELECT grader, score, passed FROM fact_grade").fetchall()
     for r in rows:
         if r["grader"] in ("exact", "regex"):
             assert r["passed"] == (r["score"] >= 1)
-        elif r["grader"] == "human":
-            assert r["passed"] == 1   # half_score: 0.5 passes
     stored = dict(con.execute("SELECT g.id, g.passed FROM grade g WHERE g.grader IN ('judge', 'original_grade')"))
     assert {r["grade_id"]: r["passed"] for r in con.execute(
         "SELECT grade_id, passed FROM fact_grade WHERE grader IN ('judge', 'original_grade')")} == stored
@@ -115,12 +111,15 @@ def test_a_failed_insert_replaces_nothing(history):
     insert fails, that move is undone (it used to leave the answer replaced by itself)."""
     _, con = history
     from evalkit import structured
-    old = con.execute("SELECT * FROM sample WHERE id = 15").fetchone()   # alpha v3, math.old rep 2, old format
-    assert old["structured"] == "stale"
+    old = con.execute("SELECT * FROM sample WHERE id = 3").fetchone()   # alpha v2, math.mul: older config version
     row = {k: old[k] for k in ("run_id", "task_version_id", "config_version_id", "params_hash", "params", "rep",
                                "request", "started_at")}
+    # the current version's slot: insert as the current config version so the older answer is replaced
+    current = con.execute("SELECT id FROM config_version WHERE hash = (SELECT hash FROM config_version cv"
+                          " JOIN config c ON c.id = cv.config_id WHERE c.name = 'alpha' AND cv.is_current = 1)").fetchone()
+    row = {**row, "config_version_id": current[0]}
     with pytest.raises(sqlite3.IntegrityError):
         structured.insert_replacing(con, {**row, "status": "ok", "run_id": None})   # NOT NULL fails the insert
-    assert con.execute("SELECT superseded_by FROM sample WHERE id = 15").fetchone()[0] is None
-    new = structured.insert_replacing(con, {**row, "status": "ok", "content": "ANSWER: 2"})
-    assert con.execute("SELECT superseded_by FROM sample WHERE id = 15").fetchone()[0] == new
+    assert con.execute("SELECT superseded_by FROM sample WHERE id = 3").fetchone()[0] is None
+    new = structured.insert_replacing(con, {**row, "status": "ok", "content": "ANSWER: 6"})
+    assert con.execute("SELECT superseded_by FROM sample WHERE id = 3").fetchone()[0] == new

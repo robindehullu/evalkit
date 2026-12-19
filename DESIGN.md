@@ -10,13 +10,13 @@ names.
 1. Tests are easy to add and edit: one folder per task, plain YAML plus optional files.
 2. Each task's answer key (`expected` or `reference`) and every answer are stored: raw request, raw response,
    timings, memory.
-3. Grading is separate from generation and can be recomputed at any time (bug in a grader -> `regrade`).
+3. Grading is separate from generation and can be recomputed at any time (bug in a grader -> `evalkit grade`).
 4. A task is one question and exists once; suites list the tasks they run, each with its own reps and params, and
    collections combine suites. Work is never repeated: an answer is keyed by task version + config version +
    generation params + repetition, not by suite.
 5. Every variable that could change a result is captured: model file hashes, server build, full command line,
    sampling, hardware/driver state.
-6. Graders: deterministic (exact, numeric, regex, code tests), LLM judge (Claude), and human.
+6. Graders: deterministic (exact, regex, code tests) and an LLM judge (Claude, through a Claude Code session).
 7. Anything that reads SQLite can read the results: the dashboard reads them through evalkit's views, and
    `evalkit ui` opens the database in Datasette.
 
@@ -64,14 +64,12 @@ A config describes how answers are produced:
   one conversation at a time, and how it drafts (a pack drafts by lookup even without a drafter file). It has no
   answer grammar and gives no next-token distributions.
 - `engine: command`: evalkit starts any other OpenAI-compatible server from a command line.
-- `engine: external`: a server that already runs (llama-swap, vLLM, remote API). `service: <unit>` names the systemd
-  user service behind it (`llama-swap.service`): evalkit starts it when the server does not answer and leaves it
-  running. It is not part of the config's identity. evalkit cannot see the flags, files and build behind a URL, so a
-  change there goes unnoticed: prefer an engine evalkit starts.
+- `engine: external`: a server that already runs (vLLM, a remote API). evalkit cannot see the flags, files and
+  build behind a URL, so a change there goes unnoticed: prefer an engine evalkit starts.
 
-evalkit stops a server it started when the run ends, unless the queue keeps it loaded for its next item, which uses
-the same server command and variables (a kept server: the queue's items run with `--keep-server`). Loading a model
-takes minutes, and the next item would load the same one.
+evalkit stops a server it started when the run ends. The members of a collection share one server inside one
+process, so a collection loads the model once. The next queue item starts its own server: suite-run loads take
+seconds.
 
 What differs between engines is in one adapter each (`evalkit/engines/`; `base.py` lists what evalkit asks): the keys
 it takes, its command line, its files and build, when its server is ready, and what it can do (answer grammars,
@@ -108,20 +106,9 @@ no answer, so they are left out; the version keeps them under `launch`, as they 
 server evalkit starts does not inherit variables its engine reads as settings (`LLAMA_ARG_*`, QEngine's `QE_*` and
 `FLASH_*`, Strata's `STRATA_*`): one left in a shell would change the setup without a trace.
 
-A new build of an engine is a new version of every config that names it, though most commits of llama.cpp change
-nothing we run. So another build can count as a config version's setup, when there is evidence
-(`evalkit/builds.py`): a study runs the old and the new build side by side (`build` in a change), and `evalkit builds
-accept` stores, for every config version whose server setup a group shows to give the same predictions, the hash the
-same setup has on the new build (table `accepted_build`). `db.version_for` gives that version for the new build's
-hash, so it stays current and its answers count as before. The same predictions means KL within the studies'
-`kl_max` and also the same most likely token at 99% of the positions: stricter than a study's verdict, because there
-a candidate becomes a version of its own and here two builds' answers share one. Speed is recorded with the
-acceptance and not judged: a faster build is still the same answers, and a leaderboard row whose answers come from
-two builds says so. The reference has to be the build the version was stored with, so small differences cannot add
-up over several upgrades. Resolving a config stays exact (a study comparing the two must see two builds), and every
-run records the build it used (`run.engine_build`). Why a table and not a tracked file: the evidence is rows of the
-database (the study's measurements), and an acceptance is a correction recorded by an evalkit command, like
-`grade_override`.
+A new build of an engine is a new version of every config that names it, so the answers of those configs go out
+of date and run again. A study can still compare two builds (`build` in a change). Every run records the build
+it used (`run.engine_build`).
 
 The config's name is part of each version's identity (one rule for everything that affects a result: identity =
 name + hash of the inputs). Without it, two yamls that resolve to the same setup would share one version, and every
@@ -157,47 +144,31 @@ exactly what decides the grade, so that editing one grader leaves the others' gr
   or another grader elsewhere in the same module is not part of it. Following names, rather than a list written
   next to each grader, cannot forget a helper; a grader that reached a helper through a module
   (`deterministic.answer_of`) could not be followed, so `version.code` refuses it.
-- **`judge_api`**: the prompt it builds (`SYSTEM`, `TEMPLATE`), its request (with the output `SCHEMA`), how it reads
-  the reply, the rubric spec, and the judge model and effort.
 - **`judge_cc`**: the rules (`judging/RULES.md`), how a batch shows each answer (`cc_judge.HEADER`, `GROUP`, `HEAD`,
   `ITEM`), the score formula (`score_of`), the rubric spec and the judge model. `judging/SKILL.md`, the skill that
-  runs a batch, only points to the rules, so editing how a batch is run re-versions nothing. The two judges share
-  only the function that gathers the task, reference and answer (`judge.inputs`), so editing the API's prompt leaves
-  Claude Code judgements current and the other way round.
-- **`human`** and **`original_grade`**: a person's or an import's grade cannot be made again from the stored answer;
-  they keep the version they were given.
+  runs a batch, only points to the rules, so editing how a batch is run re-versions nothing.
+- **`original_grade`**: an import's grade cannot be made again from the stored answer; it keeps the version it
+  was given.
 
-A task's `type: judge` is graded under two names, `judge_api` and `judge_cc`, so the two judges' grades and versions
-never mix (`graders.GRADES_AS`; the views read it). Grades stored under the old single name `judge` were not
-converted: their versions hashed the API prompt too, so they are out of date, and the answers wait to be judged
-again.
+A task's `type: judge` is graded as `judge_cc`. Grades stored under the old name `judge` still count until a newer
+judgement replaces them (`graders.GRADES_AS`; the views read it).
 
 A grade is never changed. A correction is a row in `grade_override` with the corrected score and verdict, a reason,
-who made it and when; the views read a grade's latest correction instead of the grade. A correction stored as a
-second grade with a suffix on its version would make the version say two things at once (what graded and that
-someone changed it) and would leave the reason unrecorded. A correction belongs to one grade: when a grader
-re-versions, it moves to the new grade only if that grade gives the same result (`carried_from`), since a different
-result may already fix what the correction fixed; otherwise `evalkit corrections --stranded` lists it for a person.
-`evalkit regrade` never writes over a correction. A grade row stores score (0..1), passed (bool), details (JSON),
-and for judges the raw judge response, token usage and cost. Each grader has a kind and a pass rule
-(`graders.KIND`, `graders.PASS_RULE`): automatic graders pass at a full score, a human grade at half, a judge or an
-imported grade by its own verdict. The views apply the rule, so the stored `passed` of an automatic grader is not
-what the leaderboards read.
+who made it and when; the views read a grade's latest correction instead of the grade. A grade row stores score
+(0..1), passed (bool), details (JSON), and for judges the raw judge response, token usage and cost. Each grader
+has a kind and a pass rule (`graders.KIND`, `graders.PASS_RULE`): automatic graders pass at a full score, a judge
+or an imported grade by its own verdict. The views apply the rule, so the stored `passed` of an automatic grader
+is not what the leaderboards read.
 
 The graders:
-- `exact`, `numeric`, `regex`, `contains`: deterministic, run automatically after generation.
+- `exact`, `regex`: deterministic, run automatically after generation.
 - `python_tests`: extracts the last ```python block, runs the task's `tests.py` against it under resource limits and
   an import allow-list; score = fraction of tests passed.
 - `check`: the task folder's own `check(text)` (a Python file of the task version), which returns pass or a score.
 - `harness_cases`: the share of cases passed, from the per-case results an external harness stored with the answer.
-- `judge_cc` and `judge_api` (for `type: judge`): Claude with the task's rubric and its `reference` (when it has
-  one). Blind: the judge never sees the model or config name.
-  - `judge_cc` runs in a Claude Code session by the rules in `judging/RULES.md` (`evalkit judge export`/`import`):
-    the judge decides per rubric item, and evalkit computes the score.
-  - `judge_api` runs through the API (default `claude-opus-5-5`, effort `high`, structured JSON output). It costs
-    money, so it is not run automatically: `evalkit grade --judge`, optionally `--batch` (Message Batches API, half
-    price, results within ~1 h).
-- `human`: `evalkit human` walks through ungraded answers and stores your score.
+- `judge_cc` (for `type: judge`): Claude with the task's rubric and its `reference` (when it has one). Blind: the
+  judge never sees the model or config name. It runs in a Claude Code session by the rules in `judging/RULES.md`
+  (`evalkit judge export`/`import`): the judge decides per rubric item, and evalkit computes the score.
 
 ### Exploration studies (finding the best local setup)
 A config answers "how good is this model, run this way"; a study answers "which way of running it is fastest here".
@@ -205,8 +176,8 @@ A config answers "how good is this model, run this way"; a study answers "which 
 base setup of those weights), and candidates are compared only within their group. A grid study lists axes of server
 options (`axes:`: where a table lives, a cache size, any flag), and every combination is a candidate; a planned
 study (`consider:`) chooses its candidates from a survey (below). Exclusions can name a group, for an option that
-matters for one size only. Quants are never in one study: a smaller quant is faster and less accurate, and a pick by
-speed and RAM would always take it. Choosing the size is yours, from the leaderboards.
+matters for one size only. Quants are never in one study: a smaller quant is faster and less accurate, and a pick
+by speed would always take it. Choosing the size is yours, from the leaderboards.
 
 Results live in `explore_*` tables, never in `sample`, so candidates do not become configs or leaderboard rows; the
 pick is then written into the real config, by hand or with `evalkit explore <name> --adopt <group> --write` (a new
@@ -217,48 +188,32 @@ us, and the traps in the measurements: `explore/LEARNINGS.md`; read it before wr
 `evalkit/explore.py`.
 
 #### What a study measures
-`evalkit explore <name>` starts each candidate from a cold page cache and measures load time, a first answer,
-greedy decode (the questions of the `speed-memory` suite, a long answer), prompt processing at several depths,
-memory (RSS split into the process's own and mapped model files, page-cache residency of each model file, VRAM, the
-GPU/CPU weight split), in interleaved rounds so drift does not favour one candidate (with adaptive rounds, below, the
-reference runs first instead and checks for drift). The decode questions are part of a run's probe settings, and so
-of its hash: a run continues only with the questions it started with. An engine that keeps its prompt cache
-whatever a request asks (QEngine) gets prefill probes that start with a line no prompt had.
+Measurement is in two passes. Pass 1 starts each candidate from a cold page cache and measures load time, a first
+answer, greedy decode (the questions of the `speed-memory` suite, a long answer), prompt processing at the depths
+the objective reads, and memory (RSS split into the process's own and mapped model files, page-cache residency of
+each model file, VRAM, the GPU/CPU weight split), in interleaved rounds so drift does not favour one candidate.
+The decode questions are part of a run's probe settings, and so of its hash: a run continues only with the
+questions it started with. An engine that keeps its prompt cache whatever a request asks (QEngine) gets prefill
+probes that start with a line no prompt had.
 
-Studies race: after each round, duplicates (same speed and RAM within noise, same answers) and candidates another
-beats on speed or RAM without losing on the other stop, so later rounds measure only the contenders. Two
-candidates' RAM is compared over the rounds both ran (in the race, the pick and the anchor): a server's RAM can
-differ by GiBs between rounds (`explore/LEARNINGS.md`), so the most over two rounds would lose to the most over one.
+Studies race: after each pass-1 round, duplicates (same speed within noise, same answers) and candidates another
+clearly beats on speed stop, so later rounds measure only the contenders. In stage 1 of a planned study, an option
+that is not clearly faster than the reference also stops: within the tie margin the reference changes fewer
+options, and stage 2 combines only options that helped. RAM is reported and never decides.
 
-With `ignore_ram: true` a losing candidate also stops within its round. A round measures first what the objective
-reads (decode, the long answer, the objective's prefill depths; the turn probe for a turn objective) and then checks the candidate, with the race's own
-rules (`explore.cut`): in stage 1 of a planned study it stops when it is not clearly faster than the reference, as it
-can then neither win (within the tie margin the reference changes fewer options) nor be combined; otherwise it stops
-when a trusted candidate beats it. It keeps its end snapshot, so the round counts, and skips what only matters for a
-candidate that may win: the next-token distributions, the other depths and the recall task. A candidate is never cut
-on decode alone when the objective weighs prefill too. With RAM counted nothing is cut within a round: a slower
-candidate that holds less RAM may stay.
+A later pass-1 round runs only where it can change a decision, when the engine has enough history. A run stores,
+when it starts, how far each engine's speeds moved between two rounds of one candidate in earlier studies on the
+same GPU (the largest change seen, `noise` in its spec), so a resumed run decides as it did. After round 1 a
+candidate runs again only when moving its speeds by that noise either way changes what the race, stage 2 (the
+options that helped) or the pick would decide (`explore.near_boundary`, through the race's own functions). The
+reference runs first in each later round; when it moved more than the noise since round 1, every candidate still
+in the race runs again. A group whose only candidate left is its reference runs no more rounds. An engine with
+fewer than ten such candidates for a speed the objective reads (Strata, QEngine today) runs every round.
 
-With `ignore_ram: true` a second round also runs only where it can change a decision. A run stores, when it starts,
-how far each engine's speeds moved between two rounds of one candidate in earlier studies on the same GPU (the
-largest change seen, `noise` in its spec), so a resumed run decides as it did. After round 1 a candidate runs again
-only when moving its value by that noise either way changes what the race, stage 2 (the options that helped) or the
-pick would decide (`explore.near_boundary`, through the race's own functions). With two rounds a median moves by half
-of a round's change, the candidate's and the reference's together by at most the change itself, so the noise is the
-margin. The reference runs first in each later round; when it moved more than the noise since round 1, every
-candidate still in the race runs again, as interleaving no longer protects against drift. After the last stage the
-candidate the pick prefers runs every round, and so does one that one more round could make the pick, so the pick's
-numbers come from two rounds. A group whose only candidate left is its reference runs no more rounds. An engine with
-fewer than ten such candidates for a speed the objective reads (Strata, QEngine today) runs every round, as before;
-so does every study with RAM counted, whose decisions read RAM, which moves between rounds by GiBs on some engines.
-
-In a study that races, prefill deeper than every depth the objective reads (`explore.deep_depths`; every depth when
-it reads none) is measured only where someone reads it: in every round of the reference, and in a candidate's rounds
-after its first. Those depths show how a setup holds up at long context, decide nothing, and took nearly half of a
-study's probe time. Adaptive rounds give a second round to the pick and to a candidate near a decision, so the pick
-reports them beside the reference; an engine without enough history gives one to every candidate still in the race.
-A study of one round measures them for the reference only, and a pick the scoring changes after the pick's rounds
-reports none. A study that does not race measures every depth of every candidate.
+Pass 2, after a stage's pass-1 rounds, measures what the objective does not read: next-token distributions, the
+other prefill depths, and the recall task. Only the reference and the candidates still in the race get it. A loser
+never pays for those. Those other depths show how a setup holds up at long context and decide nothing; on run 10
+they took nearly half of the probe time.
 
 #### Quality: scoring a fixed text
 Quality is judged against the group's reference, on the same tokens for every setup, never on generated answers.
@@ -282,7 +237,7 @@ setups were not flagged; the existing task is the check that does flag them.
 KL divergence is not the verdict. Nearly every real change, Strata's more precise fp16 KV included, is above any
 threshold that still catches a broken setup, so a high KL says that predictions changed, not that they got worse. A
 KL within `kl_max` (llama.cpp) is still good evidence that nothing changed and settles a candidate without a score;
-a higher one leaves the decision to the score. `builds.py` keeps its own stricter use of KL.
+a higher one leaves the decision to the score.
 
 Each candidate's quality is one of four states (`explore.SAME`, `HOLDS`, `DIFFERS`, `NOT_MEASURED`):
 - `same`: the reference's own setup, or KL within `kl_max`. Trusted.
@@ -298,37 +253,19 @@ Each candidate's quality is one of four states (`explore.SAME`, `HOLDS`, `DIFFER
 
 Scoring is never timed together with the speed rounds. The reference is scored once, and a score is kept per setup
 and text, so later studies reuse it. Scoring covers a model's predictions on text, not the server's chat template,
-sampling or the drafters' own code; the free checks are for what shows in the answers. `evalkit explore <study>
---quality` measures only distributions (llama.cpp, KL), for runs made before scoring and for the reference's noise
-floor.
+sampling or the drafters' own code; the free checks are for what shows in the answers. KL is measured in pass 2.
 
 #### Picking a winner
 Only trusted candidates may win, push another out or be combined; so may a `not measured` one whose options only
 move data (kind `data`). A candidate whose quality differs, or was not measured, is never picked on speed alone.
 
 The winner is chosen among the candidates still in the race, comparing speeds over the rounds those candidates
-both ran (as RAM already is). It is the best by the study's `objective` (a weighted geometric mean of speeds against the reference; by
-default the decode speed; or the time of an agent turn, below), within 3% (`explore.TIE`) the one holding the least RAM, within `ram_budget_gib` and
-`min_context`. With `ignore_ram` RAM does not count: within 3% the candidate changing the fewest options wins, since
-a smaller change is less to trust and RAM is not scarce for that study. The score never breaks a tie: it is not
-precise enough. `anchor` compares each group's pick with one group's by score, so the engines of a variant are tuned
-first and then compared, reusing the scores; the report says when the weight files differ too. `evalkit explore
-<name> --report` shows the table, the pick per group and the trade-offs against it.
-
-A weighted geometric mean values a 1% prefill gain at a fixed share of a 1% decode gain, whatever a turn looks like.
-For agentic coding, what a gain is worth depends on the share of a turn's time it takes, so a study may rank on
-seconds per agent turn instead (`objective: {turn: ...}`, `explore.merit`): the turn's new input over the speed of
-prompt processing on a cached prefix, plus its output over the decode speed at that depth. Both speeds come from one
-probe (`turn`): a code prefix at agent depth is read into the prompt cache, then sent again with new code and a
-request for code back, so the prefill is what an agent sees (a few thousand new tokens on a cached prefix, not a
-cold prompt) and the decode runs at depth on code, where a drafter's gain differs from prose. A server that did not
-reuse the prefix makes it an error, as it measured a cold prompt. The turn mix (new input and output tokens per
-turn) comes from the agent tasks' answers (`explore_plan.turn_mix`): every valid answer of a harness task that took
-more than one turn, totals over the turns. Their new input counts what the server computed, so a prompt cache miss
-counts in full; it is modelled at the cached-prefix speed, a simplification while misses are a small share. On this
-machine's answers a turn writes about twice what it newly reads, so decode takes most of a turn and a prefill gain
-weighs little. The mix is stored with the run (`objective` in its spec), so a resumed run decides as it did. A turn
-objective stands alone; the weighted one stays for the studies that name it.
+both ran. It is the best by the study's `objective` (a weighted geometric mean of speeds against the reference; by
+default the decode speed), within 3% (`explore.TIE`) the one changing the fewest options, at least `min_context`.
+The score never breaks a tie: it is not precise enough. `anchor` compares each group's pick with one group's by
+score, so the engines of a variant are tuned first and then compared, reusing the scores; the report says when
+the weight files differ too. `evalkit explore <name> --report` shows the table, the pick per group and the
+trade-offs against it.
 
 Full suites remain the judgement of the chosen config, queued separately and never used to choose between setups.
 
@@ -340,11 +277,9 @@ when there is a table.
 
 So a planned study first surveys each base setup without loading it: nvidia-smi, /proc/meminfo, and, where the
 engine has a tool for it, `llama-fit-params --fit-print on` from the fork (GPU memory for weights, KV cache and
-compute with everything on the GPU). The engine's adapter also reads the model's architecture from its files (a GGUF's
-`general.architecture`, a checkpoint's `model_type`; each engine has its own names), so that a study can be compared
-with earlier ones of the same architecture. A fact an engine cannot give is unknown, and an option that needs it is
-skipped with that reason. The study then keeps only the options whose condition in its engine's catalogue holds, sizes
-their levels from the facts, and records why for every option kept or skipped. The catalogue
+compute with everything on the GPU). A fact an engine cannot give is unknown, and an option that needs it is
+skipped with that reason. The study then keeps only the options whose named condition in its engine's catalogue
+holds, with their fixed levels, and records why for every option kept or skipped. The catalogue
 (`explore/options/<engine>.yaml`, one per engine, so one study can hold groups of several engines) says what each
 option does, what it trades, when it can matter, and whether it only moves data, changes rounding, changes the
 weights or gives up a capability.
@@ -360,29 +295,7 @@ helped even when their quality is still pending. After the last stage the candid
 the best first, stopping at the first that holds, and a combination that fails gets its single options scored so the
 report names the one that costs quality.
 
-A plan also reads what earlier planned studies on this machine measured (history priors,
-`explore_plan.history_priors`): per option, every stage-1 candidate that changed only it, on the same GPU and engine,
-whose facts match today's (the model spills on both or neither, whatever the option reads, since that flips results;
-its condition gives the same answer; each size fact it reads is within a factor of two; facts of the moment, such as
-the RAM free, take no part). A fact unknown on either side does not match, so engines without a memory estimate have
-none. Priors are evidence for people, not measurements: they order the options (the ones that helped first) and are
-shown in the plan and the report with their run, build and quality, but never skip an option, stand in for a
-measurement or make a candidate trusted. Results flip on facts, and with the cut a known loser costs one partial
-round. Dropping an option is a person's edit to `consider:`. A run stores the priors it read, so a resumed run keeps
-its order after later studies add history.
-
-What upstream sources say about an option (online priors, `explore_plan.online_priors`) is a `prior:` entry on the
-option in the engine's catalogue: the source and its date, the claim, the hardware and version it was seen on, the
-facts it depends on (a `when`) and a confidence. A person collects them, never the planner: their numbers are
-anecdotal, unversioned and measured on other hardware, and a search made while planning would send what is being
-planned to an outside service. They are shown apart from the history priors, with whether their `when` holds on this
-group's facts, and they decide nothing, not even the order: a claim measured elsewhere does not rank against a
-measurement made here. They live in git, not in the run's spec, since no decision depends on them; the report shows
-the catalogue as it is now.
-
-Shorter studies are a direction, partly built: `PLAN-explore-shorter.md`. A losing candidate is cut within its round,
-a second round runs only where it can change a decision, deep prefill is measured only where it is read, and plans
-read history priors and show online priors, and a study may rank on seconds per agent turn (above).
+Dropping an option is a person's edit to `consider:`. A known loser costs one pass-1 round.
 
 ## Paths, the site and the hardware
 Three things about "where" and "on what" each have one owner, because every copy of such a fact is one that gets

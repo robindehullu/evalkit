@@ -1,8 +1,8 @@
 # Server options the exploration planner may try on Strata (see llama-server.yaml for the format). Strata has no tool
-# that estimates memory before a start, so the survey measures only the card, the RAM, the settings and the model's
-# architecture: gpu_total_mib, gpu_other_mib, ram_total_mib, ram_available_mib, context, has_drafter, architecture
-# (`model.native`'s general.architecture). A condition on any other fact is unknown here, and that option is skipped
-# with that reason. has_drafter always holds: a Strata setup always says how it drafts (evalkit/engines/strata.py).
+# that estimates memory before a start, so the survey measures only the card, the RAM and the settings:
+# gpu_total_mib, gpu_other_mib, ram_total_mib, ram_available_mib, context, has_drafter. A condition on any other
+# fact is unknown here, and that option is skipped with that reason. has_drafter always holds: a Strata setup
+# always says how it drafts (evalkit/engines/strata.py).
 #
 # A candidate is judged on its score on a fixed text (evalkit/scoring.py; Strata logs the probabilities while it reads
 # the text), and an option that changes the K/V or the context also on the 64k recall task. Sources: the engine's `--help` and

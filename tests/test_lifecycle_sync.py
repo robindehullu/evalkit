@@ -89,10 +89,6 @@ def test_run_with_sync_syncs_first_then_runs(synced, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert out.index("sync: configs changed") < out.index("suite extra:")
     assert sync.due(con, root) == []
-    # the runner stored each answer's answer-format state as a sync marks it: marking changes nothing
-    before = dict(con.execute("SELECT id, structured FROM sample"))
-    structured.mark(con, root, quiet=True)
-    assert dict(con.execute("SELECT id, structured FROM sample")) == before
 
 
 def test_without_sync_the_cli_says_what_to_do(synced, monkeypatch):

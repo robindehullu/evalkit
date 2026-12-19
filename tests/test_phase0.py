@@ -22,46 +22,42 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_score_stage_reads_limits_from_the_stored_spec_not_the_study_file(con, monkeypatch):
     """The race already reads the run's stored spec. Scoring after the last stage must do the same."""
-    stored = {"ignore_ram": True, "min_context": 1000, "ram_budget_gib": 10}
+    stored = {"min_context": 1000}
     run_id = con.execute("INSERT INTO explore_run(study, study_hash, spec, rounds, started_at, status)"
                          " VALUES ('s', 'h', ?, 1, 0, 'running')", (json.dumps(stored),)).lastrowid
     con.commit()
     seen = []
 
-    def ranking(rows, budget, min_context, ram, objective=None):
-        seen.append((budget, min_context, ram))
+    def ranking(rows, min_context, objective=None):
+        seen.append(min_context)
         return []
 
     monkeypatch.setattr(explore, "ranking", ranking)
     monkeypatch.setattr(explore, "summary", lambda *a, **k: {"groups": {"g": {"rows": [], "pick": None}}})
     monkeypatch.setattr(explore, "score_text", lambda *a, **k: type("T", (), {"hash": "t", "version": "v1"})())
-    file_study = {"ignore_ram": False, "min_context": 99999, "ram_budget_gib": 99, "groups": {"g": {}}}
+    file_study = {"min_context": 99999, "groups": {"g": {}}}
     explore._score_stage(con, Path("."), run_id, file_study, [], {})
-    assert seen == [(10 * 1024, 1000, False)]
+    assert seen == [1000]
 
 
-def test_combine_reads_ignore_ram_from_the_spec_it_is_given():
-    """Stage 2 combines an option that only saved RAM when RAM counts, and not when the run ignored RAM."""
+def test_an_option_that_only_saved_ram_did_not_help():
+    """RAM is reported and never decides: stage 2 combines an option that was clearly faster, not one that only
+    held less RAM."""
     ref = {"name": "reference", "is_reference": 1, "rounds": 1, "stage": 1, "axes": {},
            "decode_tps": 100, "long_tps": 100, "ram_held_mib": 20_000, "quality": explore.SAME,
            "out_reason": None, "out_after_round": None}
     lean = {**ref, "name": "cache=small", "is_reference": 0, "axes": {"cache": "small"},
             "ram_held_mib": 10_000, "stage": 1}
-    study = {"name": "s", "groups": {"g": {"base": "base"}}, "consider": ["cache"], "ignore_ram": False}
-    # combine also plans; this check is the ram_counts call inside combine
-    assert explore.ram_counts(study) is True
-    assert explore.ram_counts({**study, "ignore_ram": True}) is False
-    helped_ram = explore_plan.helped_options([ref, lean], ram=True)
-    helped_speed = explore_plan.helped_options([ref, lean], ram=False)
-    assert "cache" in helped_ram and "cache" not in helped_speed
+    fast = {**lean, "name": "cache=fast", "decode_tps": 120, "long_tps": 120}
+    assert "cache" not in explore_plan.helped_options([ref, lean])
+    assert "cache" in explore_plan.helped_options([ref, fast])
 
 
 def test_a_resumed_study_keeps_the_limits_the_run_started_with():
-    file_study = {"ignore_ram": False, "min_context": 1, "ram_budget_gib": 99, "rounds": 2}
-    stored = {"ignore_ram": True, "min_context": 110592}
+    file_study = {"min_context": 1, "rounds": 2}
+    stored = {"min_context": 110592}
     got = explore.with_stored_limits(file_study, stored)
-    assert got["ignore_ram"] is True and got["min_context"] == 110592
-    assert "ram_budget_gib" not in got
+    assert got["min_context"] == 110592
 
 
 # ---------- 0.5: prefill cuts by tokens ----------
@@ -115,7 +111,8 @@ def test_a_prefill_probe_asks_a_prompt_of_the_named_depth(tmp_path, monkeypatch)
         "__init__": lambda self, pid=None: None, "start": lambda self: None, "stop": lambda self: None,
         "columns": lambda self: dict.fromkeys(("vram_peak_mib", "rss_peak_mib", "ram_used_peak_mib", "gpu_power_avg_w"))}))
     params = {**explore.PROBE, "cold": False, "reps": 1, "depths": [100], "seed": 1, "speed_prompts": []}
-    assert explore.run_candidate(con, tmp_path, {"launch": {}, "engine": "chars"}, 1, 1, params, "c") == "ok"
+    assert explore.run_candidate(con, tmp_path, {"launch": {}, "engine": "chars"}, 1, 1, params, "c",
+                                 lead=(100,)) == "ok"
     deep = [p for p in asked if "what kind of document" in p]
     assert deep, asked
     body = deep[0].split("\n\nIn one sentence:")[0]

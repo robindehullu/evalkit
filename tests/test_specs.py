@@ -17,13 +17,11 @@ def errors(spec):
 
 VALID = [
     {"type": "exact"}, {"type": "exact", "field": "content"},
-    {"type": "numeric", "tol_abs": 0.5, "tol_rel": 0.01},
     {"type": "regex", "pattern": "a+"}, {"type": "regex", "patterns": ["a", "b"], "field": "answer"},
-    {"type": "contains", "all": ["a", "b"]}, {"type": "contains", "any": ["a"]},
     {"type": "python_tests", "tests": "tests.py", "allow_imports": ["numpy"], "timeout_s": 10, "per_test_s": 2, "mem_mb": 512},
     {"type": "check", "file": "check.py", "field": "content"}, {"type": "harness_cases"},
     {"type": "judge", "rubric": "1. is right", "show_reasoning": True},
-    {"type": "human"}, {"type": "none"}, {"type": "original_grade"},
+    {"type": "original_grade"},
 ]
 
 
@@ -33,14 +31,7 @@ def test_a_valid_grader_spec_passes(spec):
 
 
 def test_every_grader_type_has_a_schema():
-    assert set(specs.GRADERS) == set(graders.REGISTRY) | {"judge", "human", "none", "original_grade"}
-
-
-@pytest.mark.parametrize("spec", [{"type": "contains", "all": []}, {"type": "contains", "any": []},
-                                  {"type": "contains"}, {"type": "contains", "all": ["a"], "any": ["b"]},
-                                  {"type": "contains", "all": [""]}, {"type": "contains", "all": "a"}])
-def test_a_contains_grader_needs_one_non_empty_list_of_texts(spec):
-    assert errors(spec)
+    assert set(specs.GRADERS) == set(graders.REGISTRY) | {"judge", "original_grade"}
 
 
 @pytest.mark.parametrize("spec", [{"type": "regex"}, {"type": "regex", "pattern": "a", "patterns": ["b"]},
@@ -61,7 +52,6 @@ def test_an_unknown_type_is_an_error_with_a_hint():
 
 def test_option_values_are_typed():
     assert errors({"type": "python_tests", "timeout_s": 0})
-    assert errors({"type": "numeric", "tol_rel": "1%"})
     assert errors({"type": "judge", "show_reasoning": "yes"})
     assert errors({"type": "exact", "field": "reply"})
 
@@ -69,7 +59,7 @@ def test_option_values_are_typed():
 def test_a_task_lists_one_grader_or_a_non_empty_list():
     assert specs.check_graders([]) != []
     assert specs.check_graders([{"type": "exact"}, {"type": "judge", "rubric": "r"}]) == []
-    assert specs.check_graders([{"type": "exact"}, {"type": "contains", "all": []}])
+    assert specs.check_graders([{"type": "exact"}, {"type": "regex"}])
 
 
 # ---------- tasks ----------
@@ -80,12 +70,12 @@ def task(**kw):
 
 def test_a_task_spec_passes_and_checks_its_graders():
     assert specs.check_task(task(expected=4, answer_format="answer_line", labels=["math"])) == []
-    assert any("grader" in e for e in specs.check_task(task(grader={"type": "contains", "all": []})))
+    assert any("grader" in e for e in specs.check_task(task(grader={"type": "regex"})))
 
 
 @pytest.mark.parametrize("spec", [task(promt="x"), task(prompt_file="p.md"), {"id": "math.a", "grader": {"type": "exact"}},
-                                  task(expected=1, expected_script="g.py"), task(answer_format="boxed"),
-                                  task(harness={"module": "m"}), task(limits={"max_tokens": 0})])
+                                  task(answer_format="boxed"),
+                                  task(harness={"module": "m"}), task(system="Be brief.")])
 def test_a_bad_task_spec_fails(spec):
     assert specs.check_task(spec)
 

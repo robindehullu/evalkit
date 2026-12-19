@@ -1,5 +1,5 @@
 """The run queue's items and the changes a person (or the dashboard) can make to them: add, list, remove, move, pause,
-resume, cancel, hold, regroup. A throwaway evalkit root and database (the `queue_root` fixture); no worker runs."""
+resume, cancel, hold. A throwaway evalkit root and database (the `queue_root` fixture); no worker runs."""
 import os
 import subprocess
 import sys
@@ -104,30 +104,9 @@ def test_the_front_goes_after_items_that_are_running_or_finished(rq):
     assert [x["id"] for x in rq.read()["items"]] == [done["id"], running["id"], f["id"], w["id"]]
 
 
-def test_an_item_for_the_same_model_server_joins_its_group(rq):
-    a1, o1, b1 = rq.add("s1", "a"), rq.add("s1", "o"), rq.add("s1", "b")   # a and b start the same server
-    assert waiting(rq) == [a1["id"], b1["id"], o1["id"]]
-
-
-def test_an_item_for_a_new_server_goes_to_the_end(rq):
-    a1, o1, x1 = rq.add("s1", "a"), rq.add("s1", "o"), rq.add("s1", "x")
-    assert waiting(rq) == [a1["id"], o1["id"], x1["id"]]
-
-
-def test_an_item_for_the_running_items_server_goes_next(rq):
-    running, other = rq.add("s1", "a"), rq.add("s1", "o")
-    set_state(rq, running["id"], state="running")
-    b1 = rq.add("s1", "b")
-    assert waiting(rq) == [b1["id"], other["id"]]
-
-
-def test_the_running_servers_next_slot_comes_after_front_items(rq):
-    running = rq.add("s1", "a")
-    set_state(rq, running["id"], state="running")
-    other = rq.add("s1", "o")
-    f = rq.add("s1", "x", front=True)
-    b1 = rq.add("s1", "b")
-    assert waiting(rq) == [f["id"], b1["id"], other["id"]]
+def test_an_item_goes_to_the_end(rq):
+    a1, o1, b1 = rq.add("s1", "a"), rq.add("s1", "o"), rq.add("s1", "b")
+    assert waiting(rq) == [a1["id"], o1["id"], b1["id"]]
 
 
 def test_the_same_openai_endpoint_and_model_is_one_server_other_models_are_not(rq):
@@ -356,34 +335,6 @@ def test_holding_the_queue_is_a_flag_on_the_queue_not_on_its_items(rq):
     assert rq.read()["paused"] is False and not rq.on_hold()
 
 
-# ---------- regroup ----------
-
-def test_regroup_puts_same_server_items_together_in_order_of_each_groups_first_item(rq):
-    a1, o1, b1, x1 = (rq.add("s1", c, front=True)["id"] for c in "aobx")   # front: the queue is not grouped on add
-    order(rq, (a1, o1, b1, x1))                                            # a and b start the same server
-    assert rq.regroup() == [a1, b1, o1, x1]
-    assert waiting(rq) == [a1, b1, o1, x1]
-
-
-def test_regroup_leaves_paused_and_finished_items_where_they_are(rq):
-    a1 = rq.add("s1", "a")["id"]
-    done = rq.add("s1", "o")["id"]
-    o1 = rq.add("s1", "o")["id"]
-    paused = rq.add("s1", "x")["id"]
-    a2 = rq.add("s1", "b")["id"]
-    set_state(rq, done, state="done")
-    set_state(rq, paused, state="paused")
-    order(rq, (a1, done, o1, paused, a2))
-    rq.regroup()
-    assert [x["id"] for x in rq.read()["items"]] == [a1, done, a2, paused, o1]
-
-
-def test_a_study_groups_with_the_same_study_not_with_suites(rq):
-    g1, s1 = rq.add_explore("grid")["id"], rq.add("s1", "a")["id"]
-    g2 = rq.add_explore("grid")["id"]
-    assert waiting(rq) == [g1, g2, s1]
-
-
 # ---------- process checks ----------
 
 def test_a_live_process_is_alive_and_nothing_else_is(rq):
@@ -438,7 +389,7 @@ def test_the_command_line_needs_a_suite_and_a_config_to_add(rq):
         queue("add", "-s", "s1")
 
 
-def test_the_command_line_cancels_removes_retries_clears_moves_and_regroups(rq, capsys):
+def test_the_command_line_cancels_removes_retries_clears_and_moves(rq, capsys):
     queue("add", "-s", "s1", "-c", "a")
     queue("add", "-s", "s1", "-c", "o")
     queue("cancel", 1)
@@ -449,9 +400,6 @@ def test_the_command_line_cancels_removes_retries_clears_moves_and_regroups(rq, 
     queue("remove", 2)
     queue("clear")
     assert [(x["id"], x["state"]) for x in rq.read()["items"]] == [(3, "waiting")]
-    capsys.readouterr()
-    queue("regroup")
-    assert capsys.readouterr().out.strip() == "waiting, in run order: #3"
 
 
 def test_the_command_line_lists_the_queue_as_json_for_programs(rq, capsys):

@@ -37,8 +37,8 @@ def kind_sql(grader: str) -> str:
 
 
 def spec_type_sql(grader: str) -> str:
-    """SQL for the spec type whose grades are stored under grader name `grader` (graders.GRADES_AS: judge_api and
-    judge_cc grade `judge`); a name no spec type lists is its own."""
+    """SQL for the spec type whose grades are stored under grader name `grader` (graders.GRADES_AS: judge_cc and
+    judge grade `judge`); a name no spec type lists is its own."""
     cases = " ".join(f"WHEN '{n}' THEN '{t}'" for t in graders.GRADES_AS for n in graders.names_of(t))
     return f"CASE {grader} {cases} ELSE {grader} END"
 
@@ -213,9 +213,8 @@ WHERE n = 1""",
     #   outdated_config  made by an older version of its config (imported versions are never out of date); a retired
     #                    config keeps its last current version, so retiring changes no answer's state
     #   imported         made elsewhere (config_version.provenance imported:<source>), provenance beside it
-    #   outdated_format  made without the answer format that is now enforced (sample.structured = stale)
     #   na               why its config cannot take the question (evalkit/support.py), NULL when it can
-    #   done             valid, by the config's current version, the current question and format: nothing to rerun
+    #   done             valid, by the config's current version and the current question: nothing to rerun
     "answer_state": f"""
 SELECT s.id AS sample_id, s.run_id, cv.config_id, c.name AS config, s.config_version_id, cv.version AS config_version,
        s.task_version_id, tv.task_id, s.params_hash, s.rep, s.started_at, s.status, s.error_kind, s.superseded_by,
@@ -225,10 +224,10 @@ SELECT s.id AS sample_id, s.run_id, cv.config_id, c.name AS config, s.config_ver
        (s.status = 'ok' AND s.superseded_by IS NULL AND s.invalid_code IS NULL) AS valid,
        (tv.is_current = 0) AS outdated_task,
        (COALESCE(cv.is_current, 1) = 0 AND cv.provenance = 'native') AS outdated_config,
-       (COALESCE(s.structured, '') = 'stale') AS outdated_format,
+       0 AS outdated_format,
        {NA_WHY} AS na, {NA_KIND} AS na_kind,
        (s.status = 'ok' AND s.superseded_by IS NULL AND s.invalid_code IS NULL AND tv.is_current = 1
-        AND COALESCE(s.structured, '') <> 'stale' AND COALESCE(cv.is_current, 1) = 1
+        AND COALESCE(cv.is_current, 1) = 1
         AND cv.provenance = 'native') AS done
 FROM sample s
 JOIN config_version cv ON cv.id = s.config_version_id
@@ -254,10 +253,6 @@ SELECT a.sample_id, a.run_id, r.suite, r.collection, r.suite_version_id, a.confi
                          WHERE {kind_sql("json_extract(j.value, '$.type')")} = 'judge'
                            AND NOT EXISTS (SELECT 1 FROM grade g WHERE g.sample_id = s.id
                                            AND {GRADES_SPEC} IS NOT NULL)) THEN 'awaiting_judge'
-            WHEN EXISTS (SELECT 1 FROM {SPEC_GRADERS.format(tv='tv')} j
-                         WHERE {kind_sql("json_extract(j.value, '$.type')")} = 'human'
-                           AND NOT EXISTS (SELECT 1 FROM grade g WHERE g.sample_id = s.id
-                                           AND {GRADES_SPEC} IS NOT NULL)) THEN 'awaiting_human'
             WHEN pg.sample_id IS NOT NULL THEN 'graded' ELSE 'awaiting_grader' END AS grading,
        date(s.started_at, 'unixepoch', 'localtime') AS day, s.started_at, s.wall_s,
        s.prompt_tokens, s.gen_tokens, s.prompt_tps, s.gen_tps, s.finish_reason,
@@ -338,13 +333,10 @@ SELECT sv.id AS suite_version_id, sv.suite, sv.params_hash, COALESCE(json_extrac
 FROM suite_version sv JOIN suite_version_task x ON x.suite_version_id = sv.id
 JOIN task_version tv ON tv.id = x.task_version_id JOIN reps r ON r.rep <= sv.reps""",
     # what is still to run: a suite version's questions x reps for each config (yaml), minus the questions it
-    # cannot take and minus the answers that are done. outdated_format: an answer counts for it now but is
-    # rerun with the enforced answer format (the run replaces it).
+    # cannot take and minus the answers that are done.
     "to_run": f"""
 SELECT sl.suite_version_id, sl.suite, cs.name AS config, sl.task_version_id, sl.task_id, sl.params_hash, sl.rep,
-       EXISTS (SELECT 1 FROM answer_state a WHERE a.config = cs.name AND a.task_version_id = sl.task_version_id
-               AND a.params_hash = sl.params_hash AND a.rep = sl.rep AND a.valid AND a.outdated_format
-               AND NOT a.outdated_config AND NOT a.imported) AS outdated_format
+       0 AS outdated_format
 FROM suite_version_slot sl JOIN task_version tv ON tv.id = sl.task_version_id CROSS JOIN config_support cs
 WHERE {NA_WHY} IS NULL AND NOT EXISTS (SELECT 1 FROM config c WHERE c.name = cs.name AND c.retired)
   AND NOT EXISTS (SELECT 1 FROM answer_state a WHERE a.config = cs.name AND a.task_version_id = sl.task_version_id

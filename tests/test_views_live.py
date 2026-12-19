@@ -24,9 +24,9 @@ def test_a_resumed_run_shows_the_answers_earlier_runs_left(dash, running):
     run_id = dash.rows("SELECT id FROM run WHERE status = 'running'")[0]["id"]
     kept = dash.rows("SELECT * FROM run_answer WHERE for_run = ? AND kept", (run_id,))
     assert {a["run_id"] for a in kept} == {3}   # alpha's current version answered them in run 3
-    assert len(kept) == 7 and sum(1 for a in kept if a["out_of_date"]) == 1
+    assert len(kept) == 7 and sum(1 for a in kept if a["out_of_date"]) == 0
     p = dash.rows("SELECT * FROM run_progress WHERE run_id = ?", (run_id,))[0]
-    assert (p["reused"], p["out_of_date"], p["done"], p["total"]) == (6, 1, 6, 10)
+    assert (p["reused"], p["out_of_date"], p["done"], p["total"]) == (7, 0, 7, 10)
 
 
 def test_a_run_todo_lists_what_the_to_run_view_lists(dash):

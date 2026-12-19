@@ -13,7 +13,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import builds, code_state, configs, db, engines, graders, hw, paths, runqueue, site_config, structured, suites, tasks
+from . import code_state, configs, db, engines, graders, hw, paths, runqueue, structured, suites, tasks
 
 
 class Sampler(threading.Thread):
@@ -205,21 +205,13 @@ FOREIGN_VRAM_WARN = 300   # MiB; headless, only the driver's own ~25 MiB is left
 
 
 def _served(pid, groups) -> bool:
-    """Does this process belong to a model server: one evalkit started, or one llama-swap runs, which is unloaded
-    before evalkit starts its own (free_llama_swap)? evalkit starts each server in a session of its own, whose id is
-    the server's pid and its process group (`groups`); a child the server puts in a group of its own (Strata's engine)
-    stays in that session."""
+    """Does this process belong to a model server evalkit started? evalkit starts each server in a session of its
+    own, whose id is the server's pid and its process group (`groups`); a child the server puts in a group of its
+    own (Strata's engine) stays in that session."""
     try:
-        if os.getpgid(pid) in groups or os.getsid(pid) in groups:
-            return True
-        while pid > 1:
-            stat = Path(f"/proc/{pid}/stat").read_text()
-            if stat[stat.index("(") + 1:stat.rindex(")")] == "llama-swap":
-                return True
-            pid = int(stat[stat.rindex(")") + 1:].split()[1])   # its parent
+        return os.getpgid(pid) in groups or os.getsid(pid) in groups
     except (OSError, ValueError):   # the process is gone, or belongs to another user
-        pass
-    return False
+        return False
 
 
 def server_groups(datadir: Path) -> set[int]:
@@ -245,64 +237,6 @@ def foreign_vram(datadir: Path):
     others = [(n, m) for (_, _, n, m), s in zip(procs, served) if not s]
     mine = sum(m for (_, _, _, m), s in zip(procs, served) if s)
     return total - mine, sorted(others, key=lambda x: -x[1])
-
-
-LLAMA_SWAP = site_config.llama_swap_url()
-
-
-def free_llama_swap(url=LLAMA_SWAP, timeout=180) -> list[str]:
-    """Unload llama-swap's models so a server evalkit starts itself fits on the GPU. llama-swap keeps its last model
-    loaded for globalTTL (600 s in ~/llm/config.yaml), so a run right after a llama-swap run ran out of VRAM
-    (2026-12-14). The queue runs one job at a time, so nothing of evalkit's is using that model. Returns what it
-    unloaded; does nothing when llama-swap is not running or holds no model."""
-    def running():
-        with urllib.request.urlopen(url + "/running", timeout=5) as f:
-            return [r.get("model", "?") for r in json.loads(f.read()).get("running") or []]
-    try:
-        models = running()
-    except (urllib.error.URLError, OSError, ValueError):
-        return []
-    if not models:
-        return []
-    print(f"unloading llama-swap model(s) {', '.join(models)} to free the GPU", flush=True)
-    req = urllib.request.Request(url + "/api/models/unload", data=b"", method="POST")
-    with urllib.request.urlopen(req, timeout=60):
-        pass
-    t0 = time.time()
-    while running():
-        if time.time() - t0 > timeout:
-            raise ServerStartError(f"llama-swap still holds {', '.join(running())} after {timeout}s")
-        time.sleep(2)
-    time.sleep(3)   # the model's server process exits and the driver frees its memory
-    return models
-
-
-def ensure_service(unit, url, timeout=60):
-    """Start the systemd user service a config's endpoint needs (config `service:`, e.g. llama-swap.service) and
-    wait until the endpoint answers. Does nothing when it already answers. The service is left running afterwards,
-    and whether it starts at boot is not changed. (2026-12-15: llama-swap was not running after a reboot and four
-    queue items failed with "Connection refused".)"""
-    def answers():
-        try:
-            with urllib.request.urlopen(url.rstrip("/") + "/models", timeout=5):
-                return True
-        except urllib.error.HTTPError:
-            return True   # something is listening; the run reports what is wrong with it
-        except (urllib.error.URLError, OSError):
-            return False
-    if answers():
-        return
-    print(f"{url} does not answer: starting {unit}", flush=True)
-    env = {"XDG_RUNTIME_DIR": f"/run/user/{os.getuid()}", **os.environ}   # systemctl --user needs it
-    r = subprocess.run(["systemctl", "--user", "start", unit], capture_output=True, text=True, timeout=120, env=env)
-    if r.returncode:
-        raise ServerStartError(f"could not start {unit}: {(r.stderr or r.stdout).strip()}")
-    t0 = time.time()
-    while not answers():
-        if time.time() - t0 > timeout:
-            raise ServerStartError(f"{unit} was started but {url} does not answer after {timeout}s; "
-                               f"see journalctl --user -u {unit}")
-        time.sleep(1)
 
 
 _procs = {}                 # servers started by this process, so stopping one also reaps it
@@ -386,8 +320,8 @@ def _servers_db(datadir: Path):
 
 
 def kept(datadir: Path):
-    """The server a --keep-server run left running ({pid, argv, env, config, log, since}: the row of table model_server
-    that nobody holds), or None. A row whose process is gone is deleted."""
+    """The server a collection left running for its next suite ({pid, argv, env, config, log, since}: the row of
+    table model_server that nobody holds), or None. A row whose process is gone is deleted."""
     con = _servers_db(datadir)
     if con is None:
         return None
@@ -426,7 +360,7 @@ def _stop_rows(datadir: Path, orphans_only: bool) -> list:
 
 
 def stop_kept(datadir: Path):
-    """Stop the servers nobody uses: the one a --keep-server run left running, and any whose run was killed
+    """Stop the servers nobody uses: the one a collection left running, and any whose run was killed
     outright. Returns the config of one stopped, or None."""
     return next(iter(_stop_rows(datadir, orphans_only=False)), None)
 
@@ -487,16 +421,15 @@ class Server:
     Each server evalkit starts has a row in table model_server of the database in data/ while it runs, with the
     process that uses it (holder_pid): when that process is killed outright, whoever takes the GPU next stops it.
     keep=True leaves a server evalkit started running when the run ends without an error (holder_pid NULL, kept_at
-    set). The next run whose server command and variables (argv, env) are identical takes it over instead of loading
-    the model again; any other run stops it first. A run that fails or is interrupted always stops its server.
+    set). The next suite of the same collection, whose server command and variables (argv, env) are identical, takes
+    it over instead of loading the model again. A run that fails or is interrupted always stops its server.
 
-    service: the systemd user service behind an existing endpoint (config `service:`), started when it is down.
     con: the caller's connection. When an error (Ctrl-C, a queue pause) leaves the block while that connection has a
     write open, the write is rolled back before the server's row changes: the row is written through a connection of
     its own, which would otherwise wait for the caller's lock until the busy timeout, and Ctrl-C couldn't stop it."""
 
-    def __init__(self, spec: dict, logdir: Path, keep=False, service=None, con=None):
-        self.service, self.con = service, con
+    def __init__(self, spec: dict, logdir: Path, keep=False, con=None):
+        self.con = con
         self.spec, self.engine, self.launch = spec, engines.of(spec), spec["launch"]
         self.proc = self.log = self.load_s = None
         self.logdir, self.datadir, self.keep, self.pid, self.adopted = logdir, Path(logdir).parent, keep, None, False
@@ -524,8 +457,6 @@ class Server:
     def __enter__(self):
         if not self.engine.managed:
             stop_kept(self.datadir)   # a kept server would hold the GPU memory this one needs
-            if self.service:
-                ensure_service(self.service, self.spec["url"])
             return self
         k = kept(self.datadir)
         if k and (k["argv"], k["env"]) == (self.launch["argv"], self.launch["env"]) and self._healthy() and _server_row(
@@ -536,7 +467,6 @@ class Server:
             return self
         stop_kept(self.datadir)
         self._check_port_free()
-        free_llama_swap()
         self.logdir.mkdir(parents=True, exist_ok=True)
         self.log = self.logdir / f"server-{self.spec['name']}-{time.strftime('%Y%m%d-%H%M%S')}.log"
         cwd = None
@@ -668,9 +598,6 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
         row = con.execute("SELECT id, version FROM config_version WHERE id=?",
                           (db.version_for(con, db.config_hash(config_name, spec)),)).fetchone()
         config_version_id, version = (row["id"], row["version"]) if row else (None, None)
-        moved = None if row else builds.only_build_changed(con, config_name, spec)
-        if moved:
-            print(f"note: {builds.new_version_hint(config_name, moved)}", flush=True)
         suite_version_id = catalog.suite_version_preview(con, {**suite, "reps": reps}, tv_ids)
     else:
         models = configs.load_models(root)
@@ -699,14 +626,12 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
                            f" WHERE suite_version_id = ? AND task_id IN ({','.join('?' * len(asked))})"
                            " ORDER BY rep, task_id", (suite_version_id, *asked)).fetchall()
     else:
-        todo = con.execute("SELECT rep, task_id, task_version_id, outdated_format FROM to_run"
+        todo = con.execute("SELECT rep, task_id, task_version_id FROM to_run"
                            " WHERE suite_version_id = ? AND config = ? ORDER BY rep, task_id",
                            (suite_version_id, config_name)).fetchall()
     total = len(asked) * reps
-    n_old = sum(1 for t in todo if t["outdated_format"])
     print(f"suite {suite_name}: {len(asked)} tasks x {reps} reps = {total} samples; "
-          f"{total - len(todo)} reused, {len(todo)} to run"
-          f"{f' ({n_old} out of date: rerun with enforced answer format)' if n_old else ''};"
+          f"{total - len(todo)} reused, {len(todo)} to run;"
           + (f" config {config_name} v{version} (version id {config_version_id})" if config_version_id else
              f" config {config_name}: a new version, stored when it runs"), flush=True)
     for t, why in sorted(skipped.items()):
@@ -736,7 +661,6 @@ def _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_na
         (suite_name, db.jdump({**suite, "reps": reps, **({"skipped": skipped} if skipped else {})}), suite_version_id,
          collection, config_version_id, env_id, ph, db.jdump(sys.argv), code["commit"], code["dirty"],
          code["diff_sha"], time.time(), notes, lease.queue_item_id,
-         # the build that runs, which may be one accepted for the version's own (evalkit/builds.py)
          db.jdump(spec["build"]) if spec.get("build") else None)).lastrowid
     con.commit()
     lease.attach(run_id=run_id)
@@ -750,7 +674,7 @@ def _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_na
     status = "failed"
     streak = 0
     try:
-        with Server(spec, root / "data" / "logs", keep=keep, service=cfgs[config_name].get("service"), con=con) as srv:
+        with Server(spec, root / "data" / "logs", keep=keep, con=con) as srv:
             con.execute("UPDATE run SET load_s=?, server_log=? WHERE id=?", (srv.load_s, str(srv.log or ""), run_id))
             con.commit()
             for i, t in enumerate(todo, 1):
@@ -819,7 +743,7 @@ def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=No
         row.update(status="error", error_kind=e.kind, error_detail=str(e))
     finally:
         sampler.stop()
-    row.update(wall_s=round(time.time() - t0, 2), structured=structured.state(root, spec, tv, row), **sampler.columns())
+    row.update(wall_s=round(time.time() - t0, 2), **sampler.columns())
     return structured.insert_replacing(con, row)
 
 
@@ -838,7 +762,7 @@ def _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep,
         row.update(status="error", error_kind=e.kind, error_detail=str(e))
     finally:
         sampler.stop()
-    row.update(wall_s=round(time.time() - t0, 2), structured=structured.state(root, spec, tv, row), **sampler.columns())
+    row.update(wall_s=round(time.time() - t0, 2), **sampler.columns())
     return structured.insert_replacing(con, row)
 
 

@@ -204,9 +204,10 @@ def test_a_kv_change_holds_only_once_it_passed_the_recall_task(run):
     assert rows["passed"]["quality"] == "holds"
 
 
-def test_the_recall_task_runs_after_the_end_snapshot_in_round_1_only(con, tmp_path, monkeypatch):
+def test_the_recall_task_runs_in_pass_2_not_in_pass_1(con, tmp_path, monkeypatch):
     con.execute("INSERT INTO explore_run(id, study, study_hash, spec, started_at, status) VALUES (1, 's', 'h', '{}', 0, 'running')")
-    con.execute("INSERT INTO explore_candidate(id, explore_run_id, grp, name) VALUES (1, 1, 'g', 'c')")
+    con.execute("INSERT INTO explore_candidate(id, explore_run_id, grp, name, spec) VALUES (1, 1, 'g', 'c', ?)",
+                ('{"engine": "llama-server"}',))
     con.commit()
     order = []
 
@@ -223,11 +224,15 @@ def test_the_recall_task_runs_after_the_end_snapshot_in_round_1_only(con, tmp_pa
     monkeypatch.setattr(runner, "Server", lambda *a, **k: Srv())
     nothing = dict.fromkeys(("rss_mib", "rss_anon_mib", "rss_file_mib", "vram_mib", "ram_used_mib", "resident_mib"), 0)
     monkeypatch.setattr(explore, "snapshot", lambda srv, spec: order.append("snapshot") or {**nothing, "extra": {}})
-    monkeypatch.setattr(explore, "measure_recall", lambda pr, srv, spec, root: order.append("recall"))
+    monkeypatch.setattr(explore, "measure_recall", lambda pr, srv, spec, root: order.append("recall") or pr.store(
+        {"probe": "recall", "rep": 1, "status": "ok", "extra": {"passed": True}}))
     params = {**explore.PROBE, "cold": False, "reps": 1, "depths": [], "speed_prompts": []}
     for rnd in (1, 2):
-        assert explore.run_candidate(con, tmp_path, {"launch": {}}, 1, rnd, params, "c", recall=True) == "ok"
-    assert order == ["snapshot", "snapshot", "recall", "snapshot", "snapshot"]
+        assert explore.run_candidate(con, tmp_path, {"launch": {}}, 1, rnd, params, "c") == "ok"
+    assert "recall" not in order
+    cands = [{"group": "g", "name": "c", "cfg": {"engine": "llama-server"}, "recall": True}]
+    assert explore._pass2(con, tmp_path, 1, {}, cands, params) == "done"
+    assert order[-1] == "recall"
 
 
 # ---------- the order of scoring ----------

@@ -1,148 +1,258 @@
 {
  "live": {
   "progress": {
-   "done": 6,
-   "last": true,
-   "out_of_date": 1,
-   "reused": 6,
+   "total": 10,
+   "done": 7,
+   "reused": 7,
+   "out_of_date": 0,
    "score": 0.55,
-   "total": 10
+   "last": true
   },
   "recent": [
    {
-    "gen_tokens": null,
-    "gen_tps": null,
-    "gpu_power_avg_w": null,
-    "out_of_date": null,
-    "passed": null,
-    "rep": 1,
     "run_id": 8,
-    "score": null,
+    "task_id": "math.mul",
+    "rep": 1,
     "status": "running",
-    "task_id": "math.mul",
-    "wall_s": null
-   },
-   {
     "gen_tokens": null,
     "gen_tps": null,
-    "gpu_power_avg_w": null,
-    "out_of_date": null,
+    "wall_s": null,
+    "score": null,
     "passed": null,
+    "gpu_power_avg_w": null,
+    "out_of_date": null
+   },
+   {
+    "run_id": 8,
+    "task_id": "math.mul",
     "rep": 2,
-    "run_id": 8,
-    "score": null,
     "status": "pending",
-    "task_id": "math.mul",
-    "wall_s": null
-   },
-   {
     "gen_tokens": null,
     "gen_tps": null,
-    "gpu_power_avg_w": null,
-    "out_of_date": null,
-    "passed": null,
-    "rep": 1,
-    "run_id": 8,
+    "wall_s": null,
     "score": null,
-    "status": "pending",
-    "task_id": "math.old",
-    "wall_s": null
+    "passed": null,
+    "gpu_power_avg_w": null,
+    "out_of_date": null
    },
    {
+    "run_id": 8,
+    "task_id": "math.old",
+    "rep": 1,
+    "status": "pending",
+    "gen_tokens": null,
+    "gen_tps": null,
+    "wall_s": null,
+    "score": null,
+    "passed": null,
+    "gpu_power_avg_w": null,
+    "out_of_date": null
+   },
+   {
+    "run_id": 3,
+    "task_id": "math.old",
+    "rep": 2,
+    "status": "ok",
     "gen_tokens": 20,
     "gen_tps": 40.0,
-    "gpu_power_avg_w": null,
-    "out_of_date": 1,
-    "passed": 0,
-    "rep": 2,
-    "run_id": 3,
+    "wall_s": 1.0,
     "score": 0.0,
-    "status": "ok",
-    "task_id": "math.old",
-    "wall_s": 1.0
-   },
-   {
-    "gen_tokens": 20,
-    "gen_tps": 40.0,
-    "gpu_power_avg_w": null,
-    "out_of_date": 0,
     "passed": 0,
-    "rep": 1,
+    "gpu_power_avg_w": null,
+    "out_of_date": 0
+   },
+   {
     "run_id": 3,
+    "task_id": "knowledge.capital",
+    "rep": 1,
+    "status": "ok",
+    "gen_tokens": 20,
+    "gen_tps": 40.0,
+    "wall_s": 1.0,
     "score": 0.5,
-    "status": "ok",
-    "task_id": "knowledge.capital",
-    "wall_s": 1.0
+    "passed": 0,
+    "gpu_power_avg_w": null,
+    "out_of_date": 0
    },
    {
-    "gen_tokens": 20,
-    "gen_tps": 40.0,
-    "gpu_power_avg_w": null,
-    "out_of_date": 0,
-    "passed": 1,
+    "run_id": 3,
+    "task_id": "knowledge.capital",
     "rep": 2,
-    "run_id": 3,
-    "score": 1.0,
     "status": "ok",
-    "task_id": "knowledge.capital",
-    "wall_s": 1.0
-   },
-   {
     "gen_tokens": 20,
     "gen_tps": 40.0,
+    "wall_s": 1.0,
+    "score": 1.0,
+    "passed": 1,
     "gpu_power_avg_w": null,
-    "out_of_date": 0,
-    "passed": null,
-    "rep": 1,
+    "out_of_date": 0
+   },
+   {
     "run_id": 3,
+    "task_id": "writing.essay",
+    "rep": 1,
+    "status": "ok",
+    "gen_tokens": 20,
+    "gen_tps": 40.0,
+    "wall_s": 1.0,
     "score": null,
-    "status": "ok",
-    "task_id": "writing.essay",
-    "wall_s": 1.0
+    "passed": null,
+    "gpu_power_avg_w": null,
+    "out_of_date": 0
    },
    {
-    "gen_tokens": 20,
-    "gen_tps": 40.0,
-    "gpu_power_avg_w": null,
-    "out_of_date": 0,
-    "passed": 1,
+    "run_id": 3,
+    "task_id": "writing.essay",
     "rep": 2,
-    "run_id": 3,
-    "score": 0.8,
     "status": "ok",
-    "task_id": "writing.essay",
-    "wall_s": 1.0
-   },
-   {
     "gen_tokens": 20,
     "gen_tps": 40.0,
-    "gpu_power_avg_w": null,
-    "out_of_date": 0,
+    "wall_s": 1.0,
+    "score": 0.8,
     "passed": 1,
-    "rep": 1,
-    "run_id": 3,
-    "score": 1.0,
-    "status": "ok",
-    "task_id": "math.add",
-    "wall_s": 1.0
+    "gpu_power_avg_w": null,
+    "out_of_date": 0
    },
    {
+    "run_id": 3,
+    "task_id": "math.add",
+    "rep": 1,
+    "status": "ok",
+    "gen_tokens": 20,
+    "gen_tps": 40.0,
+    "wall_s": 1.0,
+    "score": 1.0,
+    "passed": 1,
+    "gpu_power_avg_w": null,
+    "out_of_date": 0
+   },
+   {
+    "run_id": 3,
+    "task_id": "math.add",
+    "rep": 2,
+    "status": "ok",
     "gen_tokens": 40,
     "gen_tps": 50.0,
-    "gpu_power_avg_w": null,
-    "out_of_date": 0,
-    "passed": 0,
-    "rep": 2,
-    "run_id": 3,
+    "wall_s": 1.0,
     "score": 0.0,
-    "status": "ok",
-    "task_id": "math.add",
-    "wall_s": 1.0
+    "passed": 0,
+    "gpu_power_avg_w": null,
+    "out_of_date": 0
    }
   ],
   "state": "running"
  },
  "static": {
+  "/api/usage": {
+   "days": [
+    {
+     "day": "1970-01-12",
+     "answers": 27,
+     "errors": 3,
+     "gen_tokens": 1700,
+     "prompt_tokens": 1650,
+     "wall_hours": 0.009444444,
+     "kwh": 0.000861111,
+     "imported": 5
+    }
+   ],
+   "judge_waiting": 8,
+   "total": {
+    "answers": 27,
+    "errors": 3,
+    "gen_tokens": 1700,
+    "prompt_tokens": 1650,
+    "wall_hours": 0.009444444,
+    "kwh": 0.000861111,
+    "configs": 3,
+    "tasks": 8,
+    "imported": 5,
+    "runs": 7,
+    "grades": 31
+   },
+   "graders": [
+    {
+     "grader": "exact",
+     "n": 20
+    },
+    {
+     "grader": "judge",
+     "n": 4
+    },
+    {
+     "grader": "original_grade",
+     "n": 4
+    },
+    {
+     "grader": "regex",
+     "n": 3
+    }
+   ],
+   "variants": [
+    {
+     "variant": "Textm Q2",
+     "answers": 3,
+     "gen_tokens": 30,
+     "hours": 0,
+     "tps": 20.0
+    },
+    {
+     "variant": "Textm Q4",
+     "answers": 12,
+     "gen_tokens": 470,
+     "hours": 0.004444444,
+     "tps": 41.538461538
+    },
+    {
+     "variant": "Visionm Q8",
+     "answers": 12,
+     "gen_tokens": 1200,
+     "hours": 0.004166667,
+     "tps": 20.416666667
+    }
+   ]
+  },
+  "/api/suites": [
+   {
+    "name": "both",
+    "description": "suite both",
+    "reps": null,
+    "collection": [
+     "core",
+     "extra"
+    ],
+    "n_tasks": 7
+   },
+   {
+    "name": "core",
+    "description": "suite core",
+    "reps": 2,
+    "n_tasks": 7
+   },
+   {
+    "name": "everything",
+    "description": "suite everything",
+    "reps": null,
+    "collection": [
+     "core",
+     "extra",
+     "speed"
+    ],
+    "n_tasks": 8
+   },
+   {
+    "name": "extra",
+    "description": "suite extra",
+    "reps": 1,
+    "n_tasks": 2
+   },
+   {
+    "name": "speed",
+    "description": "suite speed",
+    "reps": 1,
+    "n_tasks": 1
+   }
+  ],
   "/api/labels": {
    "alpha": {
     "label": "Textm Q4",
@@ -158,7 +268,101 @@
    }
   },
   "/api/leaderboard?suite=core": {
-   "cannot_take": [],
+   "suite": "core",
+   "suite_version": 1,
+   "reps": 2,
+   "n_tasks": 7,
+   "rows": [
+    {
+     "config": "beta",
+     "label": "Visionm Q8",
+     "variant_rank": 1,
+     "status": "active",
+     "model": "visionm",
+     "developer": "lab",
+     "quant": "Q8",
+     "engine": "external endpoint",
+     "imported": 0,
+     "retired": 0,
+     "imported_answers": 0,
+     "answers": 11,
+     "expected": 14,
+     "out_of_date": 0,
+     "builds": 0,
+     "missing": {},
+     "graded": 11,
+     "score": 0.772727273,
+     "pass": 0.727272727,
+     "tps": 20.0,
+     "wall": 1.0,
+     "tokens": 100.0,
+     "vram": 3000,
+     "vram_gib": 2.9296875,
+     "energy_j": 100.0,
+     "last": 1000031.0
+    },
+    {
+     "config": "alpha",
+     "label": "Textm Q4",
+     "variant_rank": 1,
+     "status": "active",
+     "model": "textm",
+     "developer": "lab",
+     "quant": "Q4",
+     "engine": "external endpoint",
+     "imported": 0,
+     "retired": 0,
+     "imported_answers": 0,
+     "answers": 8,
+     "expected": 10,
+     "out_of_date": 1,
+     "builds": 0,
+     "missing": {
+      "long_context": "prompt does not fit in its 4k context",
+      "vision": "no vision"
+     },
+     "graded": 7,
+     "score": 0.614285714,
+     "pass": 0.571428571,
+     "tps": 40.0,
+     "wall": 1.0,
+     "tokens": 23.75,
+     "vram": 1200,
+     "vram_gib": 1.171875,
+     "energy_j": 100.0,
+     "last": 1000015.0
+    },
+    {
+     "config": "gamma",
+     "label": "Textm Q2",
+     "variant_rank": 1,
+     "status": "active",
+     "model": "textm",
+     "developer": "lab",
+     "quant": "Q2",
+     "engine": null,
+     "imported": 1,
+     "retired": 0,
+     "imported_answers": 3,
+     "answers": 3,
+     "expected": 12,
+     "out_of_date": 0,
+     "builds": 0,
+     "missing": {
+      "vision": "no vision"
+     },
+     "graded": 2,
+     "score": 0.5,
+     "pass": 0.5,
+     "tps": 20.0,
+     "wall": null,
+     "tokens": 30.0,
+     "vram": null,
+     "vram_gib": null,
+     "energy_j": null,
+     "last": 1000042.0
+    }
+   ],
    "categories": [
     "knowledge",
     "long_context",
@@ -183,7 +387,64 @@
      "math": 0.5
     }
    },
-   "n_tasks": 7,
+   "tasks": [
+    {
+     "task_id": "math.mul",
+     "mean": 0.5,
+     "by": {
+      "alpha": 1.0,
+      "beta": 0.5,
+      "gamma": 0.0
+     }
+    },
+    {
+     "task_id": "math.old",
+     "mean": 0.5,
+     "by": {
+      "alpha": 0.0,
+      "beta": 1.0
+     }
+    },
+    {
+     "task_id": "vision.count",
+     "mean": 0.5,
+     "by": {
+      "beta": 0.5
+     }
+    },
+    {
+     "task_id": "writing.essay",
+     "mean": 0.775,
+     "by": {
+      "alpha": 0.8,
+      "beta": 0.75
+     }
+    },
+    {
+     "task_id": "math.add",
+     "mean": 0.833333333,
+     "by": {
+      "alpha": 0.5,
+      "beta": 1.0,
+      "gamma": 1.0
+     }
+    },
+    {
+     "task_id": "knowledge.capital",
+     "mean": 0.875,
+     "by": {
+      "alpha": 0.75,
+      "beta": 1.0
+     }
+    },
+    {
+     "task_id": "long_context.doc",
+     "mean": 1.0,
+     "by": {
+      "beta": 1.0
+     }
+    }
+   ],
    "na": {
     "alpha": {
      "long_context.doc": "prompt does not fit in its 4k context",
@@ -193,100 +454,7 @@
      "vision.count": "no vision"
     }
    },
-   "reps": 2,
-   "rows": [
-    {
-     "answers": 11,
-     "builds": 0,
-     "config": "beta",
-     "developer": "lab",
-     "energy_j": 100.0,
-     "engine": "external endpoint",
-     "expected": 14,
-     "graded": 11,
-     "imported": 0,
-     "imported_answers": 0,
-     "label": "Visionm Q8",
-     "last": 1000031.0,
-     "missing": {},
-     "model": "visionm",
-     "out_of_date": 0,
-     "pass": 0.727272727,
-     "quant": "Q8",
-     "retired": 0,
-     "score": 0.772727273,
-     "status": "active",
-     "tokens": 100.0,
-     "tps": 20.0,
-     "variant_rank": 1,
-     "vram": 3000,
-     "vram_gib": 2.9296875,
-     "wall": 1.0
-    },
-    {
-     "answers": 8,
-     "builds": 0,
-     "config": "alpha",
-     "developer": "lab",
-     "energy_j": 100.0,
-     "engine": "external endpoint",
-     "expected": 10,
-     "graded": 7,
-     "imported": 0,
-     "imported_answers": 0,
-     "label": "Textm Q4",
-     "last": 1000015.0,
-     "missing": {
-      "long_context": "prompt does not fit in its 4k context",
-      "vision": "no vision"
-     },
-     "model": "textm",
-     "out_of_date": 2,
-     "pass": 0.571428571,
-     "quant": "Q4",
-     "retired": 0,
-     "score": 0.614285714,
-     "status": "active",
-     "tokens": 23.75,
-     "tps": 40.0,
-     "variant_rank": 1,
-     "vram": 1200,
-     "vram_gib": 1.171875,
-     "wall": 1.0
-    },
-    {
-     "answers": 3,
-     "builds": 0,
-     "config": "gamma",
-     "developer": "lab",
-     "energy_j": null,
-     "engine": null,
-     "expected": 12,
-     "graded": 2,
-     "imported": 1,
-     "imported_answers": 3,
-     "label": "Textm Q2",
-     "last": 1000042.0,
-     "missing": {
-      "vision": "no vision"
-     },
-     "model": "textm",
-     "out_of_date": 0,
-     "pass": 0.5,
-     "quant": "Q2",
-     "retired": 0,
-     "score": 0.5,
-     "status": "active",
-     "tokens": 30.0,
-     "tps": 20.0,
-     "variant_rank": 1,
-     "vram": null,
-     "vram_gib": null,
-     "wall": null
-    }
-   ],
-   "suite": "core",
-   "suite_version": 1,
+   "cannot_take": [],
    "task_categories": {
     "knowledge.capital": "knowledge",
     "long_context.doc": "long_context",
@@ -296,68 +464,104 @@
     "speed.probe": "speed",
     "vision.count": "vision",
     "writing.essay": "writing"
-   },
-   "tasks": [
-    {
-     "by": {
-      "alpha": 1.0,
-      "beta": 0.5,
-      "gamma": 0.0
-     },
-     "mean": 0.5,
-     "task_id": "math.mul"
-    },
-    {
-     "by": {
-      "alpha": 0.0,
-      "beta": 1.0
-     },
-     "mean": 0.5,
-     "task_id": "math.old"
-    },
-    {
-     "by": {
-      "beta": 0.5
-     },
-     "mean": 0.5,
-     "task_id": "vision.count"
-    },
-    {
-     "by": {
-      "alpha": 0.8,
-      "beta": 0.75
-     },
-     "mean": 0.775,
-     "task_id": "writing.essay"
-    },
-    {
-     "by": {
-      "alpha": 0.5,
-      "beta": 1.0,
-      "gamma": 1.0
-     },
-     "mean": 0.833333333,
-     "task_id": "math.add"
-    },
-    {
-     "by": {
-      "alpha": 0.75,
-      "beta": 1.0
-     },
-     "mean": 0.875,
-     "task_id": "knowledge.capital"
-    },
-    {
-     "by": {
-      "beta": 1.0
-     },
-     "mean": 1.0,
-     "task_id": "long_context.doc"
-    }
-   ]
+   }
   },
   "/api/leaderboard?suite=everything": {
-   "cannot_take": [],
+   "suite": "everything",
+   "suite_version": "collection",
+   "reps": null,
+   "n_tasks": 8,
+   "rows": [
+    {
+     "config": "beta",
+     "label": "Visionm Q8",
+     "variant_rank": 1,
+     "status": "active",
+     "model": "visionm",
+     "developer": "lab",
+     "quant": "Q8",
+     "engine": "external endpoint",
+     "imported": 0,
+     "retired": 0,
+     "imported_answers": 0,
+     "answers": 12,
+     "expected": 15,
+     "out_of_date": 0,
+     "builds": 0,
+     "missing": {},
+     "graded": 11,
+     "score": 0.772727273,
+     "pass": 0.727272727,
+     "tps": 20.416666667,
+     "wall": 1.25,
+     "tokens": 100.0,
+     "vram": 3000,
+     "vram_gib": 2.9296875,
+     "energy_j": 125.0,
+     "last": 1000032.0
+    },
+    {
+     "config": "alpha",
+     "label": "Textm Q4",
+     "variant_rank": 1,
+     "status": "active",
+     "model": "textm",
+     "developer": "lab",
+     "quant": "Q4",
+     "engine": "external endpoint",
+     "imported": 0,
+     "retired": 0,
+     "imported_answers": 0,
+     "answers": 9,
+     "expected": 11,
+     "out_of_date": 1,
+     "builds": 0,
+     "missing": {
+      "long_context": "prompt does not fit in its 4k context",
+      "vision": "no vision"
+     },
+     "graded": 7,
+     "score": 0.614285714,
+     "pass": 0.571428571,
+     "tps": 42.222222222,
+     "wall": 1.333333333,
+     "tokens": 43.333333333,
+     "vram": 1200,
+     "vram_gib": 1.171875,
+     "energy_j": 133.333333333,
+     "last": 1000017.0
+    },
+    {
+     "config": "gamma",
+     "label": "Textm Q2",
+     "variant_rank": 1,
+     "status": "active",
+     "model": "textm",
+     "developer": "lab",
+     "quant": "Q2",
+     "engine": null,
+     "imported": 1,
+     "retired": 0,
+     "imported_answers": 3,
+     "answers": 3,
+     "expected": 13,
+     "out_of_date": 0,
+     "builds": 0,
+     "missing": {
+      "vision": "no vision"
+     },
+     "graded": 2,
+     "score": 0.5,
+     "pass": 0.5,
+     "tps": 20.0,
+     "wall": null,
+     "tokens": 30.0,
+     "vram": null,
+     "vram_gib": null,
+     "energy_j": null,
+     "last": 1000042.0
+    }
+   ],
    "categories": [
     "knowledge",
     "long_context",
@@ -383,7 +587,64 @@
      "math": 0.5
     }
    },
-   "n_tasks": 8,
+   "tasks": [
+    {
+     "task_id": "math.mul",
+     "mean": 0.5,
+     "by": {
+      "alpha": 1.0,
+      "beta": 0.5,
+      "gamma": 0.0
+     }
+    },
+    {
+     "task_id": "math.old",
+     "mean": 0.5,
+     "by": {
+      "alpha": 0.0,
+      "beta": 1.0
+     }
+    },
+    {
+     "task_id": "vision.count",
+     "mean": 0.5,
+     "by": {
+      "beta": 0.5
+     }
+    },
+    {
+     "task_id": "writing.essay",
+     "mean": 0.775,
+     "by": {
+      "alpha": 0.8,
+      "beta": 0.75
+     }
+    },
+    {
+     "task_id": "math.add",
+     "mean": 0.833333333,
+     "by": {
+      "alpha": 0.5,
+      "beta": 1.0,
+      "gamma": 1.0
+     }
+    },
+    {
+     "task_id": "knowledge.capital",
+     "mean": 0.875,
+     "by": {
+      "alpha": 0.75,
+      "beta": 1.0
+     }
+    },
+    {
+     "task_id": "long_context.doc",
+     "mean": 1.0,
+     "by": {
+      "beta": 1.0
+     }
+    }
+   ],
    "na": {
     "alpha": {
      "long_context.doc": "prompt does not fit in its 4k context",
@@ -393,100 +654,7 @@
      "vision.count": "no vision"
     }
    },
-   "reps": null,
-   "rows": [
-    {
-     "answers": 12,
-     "builds": 0,
-     "config": "beta",
-     "developer": "lab",
-     "energy_j": 125.0,
-     "engine": "external endpoint",
-     "expected": 15,
-     "graded": 11,
-     "imported": 0,
-     "imported_answers": 0,
-     "label": "Visionm Q8",
-     "last": 1000032.0,
-     "missing": {},
-     "model": "visionm",
-     "out_of_date": 0,
-     "pass": 0.727272727,
-     "quant": "Q8",
-     "retired": 0,
-     "score": 0.772727273,
-     "status": "active",
-     "tokens": 100.0,
-     "tps": 20.416666667,
-     "variant_rank": 1,
-     "vram": 3000,
-     "vram_gib": 2.9296875,
-     "wall": 1.25
-    },
-    {
-     "answers": 9,
-     "builds": 0,
-     "config": "alpha",
-     "developer": "lab",
-     "energy_j": 133.333333333,
-     "engine": "external endpoint",
-     "expected": 11,
-     "graded": 7,
-     "imported": 0,
-     "imported_answers": 0,
-     "label": "Textm Q4",
-     "last": 1000017.0,
-     "missing": {
-      "long_context": "prompt does not fit in its 4k context",
-      "vision": "no vision"
-     },
-     "model": "textm",
-     "out_of_date": 2,
-     "pass": 0.571428571,
-     "quant": "Q4",
-     "retired": 0,
-     "score": 0.614285714,
-     "status": "active",
-     "tokens": 43.333333333,
-     "tps": 42.222222222,
-     "variant_rank": 1,
-     "vram": 1200,
-     "vram_gib": 1.171875,
-     "wall": 1.333333333
-    },
-    {
-     "answers": 3,
-     "builds": 0,
-     "config": "gamma",
-     "developer": "lab",
-     "energy_j": null,
-     "engine": null,
-     "expected": 13,
-     "graded": 2,
-     "imported": 1,
-     "imported_answers": 3,
-     "label": "Textm Q2",
-     "last": 1000042.0,
-     "missing": {
-      "vision": "no vision"
-     },
-     "model": "textm",
-     "out_of_date": 0,
-     "pass": 0.5,
-     "quant": "Q2",
-     "retired": 0,
-     "score": 0.5,
-     "status": "active",
-     "tokens": 30.0,
-     "tps": 20.0,
-     "variant_rank": 1,
-     "vram": null,
-     "vram_gib": null,
-     "wall": null
-    }
-   ],
-   "suite": "everything",
-   "suite_version": "collection",
+   "cannot_take": [],
    "task_categories": {
     "knowledge.capital": "knowledge",
     "long_context.doc": "long_context",
@@ -496,138 +664,81 @@
     "speed.probe": "speed",
     "vision.count": "vision",
     "writing.essay": "writing"
-   },
-   "tasks": [
-    {
-     "by": {
-      "alpha": 1.0,
-      "beta": 0.5,
-      "gamma": 0.0
-     },
-     "mean": 0.5,
-     "task_id": "math.mul"
-    },
-    {
-     "by": {
-      "alpha": 0.0,
-      "beta": 1.0
-     },
-     "mean": 0.5,
-     "task_id": "math.old"
-    },
-    {
-     "by": {
-      "beta": 0.5
-     },
-     "mean": 0.5,
-     "task_id": "vision.count"
-    },
-    {
-     "by": {
-      "alpha": 0.8,
-      "beta": 0.75
-     },
-     "mean": 0.775,
-     "task_id": "writing.essay"
-    },
-    {
-     "by": {
-      "alpha": 0.5,
-      "beta": 1.0,
-      "gamma": 1.0
-     },
-     "mean": 0.833333333,
-     "task_id": "math.add"
-    },
-    {
-     "by": {
-      "alpha": 0.75,
-      "beta": 1.0
-     },
-     "mean": 0.875,
-     "task_id": "knowledge.capital"
-    },
-    {
-     "by": {
-      "beta": 1.0
-     },
-     "mean": 1.0,
-     "task_id": "long_context.doc"
-    }
-   ]
+   }
   },
   "/api/leaderboard?suite=speed": {
-   "cannot_take": [],
+   "suite": "speed",
+   "suite_version": 1,
+   "reps": 1,
+   "n_tasks": 1,
+   "rows": [
+    {
+     "config": "alpha",
+     "label": "Textm Q4",
+     "variant_rank": 1,
+     "status": "active",
+     "model": "textm",
+     "developer": "lab",
+     "quant": "Q4",
+     "engine": "external endpoint",
+     "imported": 0,
+     "retired": 0,
+     "imported_answers": 0,
+     "answers": 1,
+     "expected": 1,
+     "out_of_date": 0,
+     "builds": 0,
+     "missing": {
+      "long_context": "prompt does not fit in its 4k context",
+      "vision": "no vision"
+     },
+     "graded": 0,
+     "score": null,
+     "pass": null,
+     "tps": 60.0,
+     "wall": 4.0,
+     "tokens": 200.0,
+     "vram": 1000,
+     "vram_gib": 0.9765625,
+     "energy_j": 400.0,
+     "last": 1000017.0
+    },
+    {
+     "config": "beta",
+     "label": "Visionm Q8",
+     "variant_rank": 1,
+     "status": "active",
+     "model": "visionm",
+     "developer": "lab",
+     "quant": "Q8",
+     "engine": "external endpoint",
+     "imported": 0,
+     "retired": 0,
+     "imported_answers": 0,
+     "answers": 1,
+     "expected": 1,
+     "out_of_date": 0,
+     "builds": 0,
+     "missing": {},
+     "graded": 0,
+     "score": null,
+     "pass": null,
+     "tps": 25.0,
+     "wall": 4.0,
+     "tokens": 100.0,
+     "vram": 1000,
+     "vram_gib": 0.9765625,
+     "energy_j": 400.0,
+     "last": 1000032.0
+    }
+   ],
    "categories": [
     "speed"
    ],
    "heat": {},
-   "n_tasks": 1,
+   "tasks": [],
    "na": {},
-   "reps": 1,
-   "rows": [
-    {
-     "answers": 1,
-     "builds": 0,
-     "config": "alpha",
-     "developer": "lab",
-     "energy_j": 400.0,
-     "engine": "external endpoint",
-     "expected": 1,
-     "graded": 0,
-     "imported": 0,
-     "imported_answers": 0,
-     "label": "Textm Q4",
-     "last": 1000017.0,
-     "missing": {
-      "long_context": "prompt does not fit in its 4k context",
-      "vision": "no vision"
-     },
-     "model": "textm",
-     "out_of_date": 0,
-     "pass": null,
-     "quant": "Q4",
-     "retired": 0,
-     "score": null,
-     "status": "active",
-     "tokens": 200.0,
-     "tps": 60.0,
-     "variant_rank": 1,
-     "vram": 1000,
-     "vram_gib": 0.9765625,
-     "wall": 4.0
-    },
-    {
-     "answers": 1,
-     "builds": 0,
-     "config": "beta",
-     "developer": "lab",
-     "energy_j": 400.0,
-     "engine": "external endpoint",
-     "expected": 1,
-     "graded": 0,
-     "imported": 0,
-     "imported_answers": 0,
-     "label": "Visionm Q8",
-     "last": 1000032.0,
-     "missing": {},
-     "model": "visionm",
-     "out_of_date": 0,
-     "pass": null,
-     "quant": "Q8",
-     "retired": 0,
-     "score": null,
-     "status": "active",
-     "tokens": 100.0,
-     "tps": 25.0,
-     "variant_rank": 1,
-     "vram": 1000,
-     "vram_gib": 0.9765625,
-     "wall": 4.0
-    }
-   ],
-   "suite": "speed",
-   "suite_version": 1,
+   "cannot_take": [],
    "task_categories": {
     "knowledge.capital": "knowledge",
     "long_context.doc": "long_context",
@@ -637,118 +748,7 @@
     "speed.probe": "speed",
     "vision.count": "vision",
     "writing.essay": "writing"
-   },
-   "tasks": []
-  },
-  "/api/suites": [
-   {
-    "collection": [
-     "core",
-     "extra"
-    ],
-    "description": "suite both",
-    "n_tasks": 7,
-    "name": "both",
-    "reps": null
-   },
-   {
-    "description": "suite core",
-    "n_tasks": 7,
-    "name": "core",
-    "reps": 2
-   },
-   {
-    "collection": [
-     "core",
-     "extra",
-     "speed"
-    ],
-    "description": "suite everything",
-    "n_tasks": 8,
-    "name": "everything",
-    "reps": null
-   },
-   {
-    "description": "suite extra",
-    "n_tasks": 2,
-    "name": "extra",
-    "reps": 1
-   },
-   {
-    "description": "suite speed",
-    "n_tasks": 1,
-    "name": "speed",
-    "reps": 1
    }
-  ],
-  "/api/usage": {
-   "days": [
-    {
-     "answers": 27,
-     "day": "1970-01-12",
-     "errors": 3,
-     "gen_tokens": 1700,
-     "imported": 5,
-     "kwh": 0.000861111,
-     "prompt_tokens": 1650,
-     "wall_hours": 0.009444444
-    }
-   ],
-   "graders": [
-    {
-     "grader": "exact",
-     "n": 20
-    },
-    {
-     "grader": "judge",
-     "n": 4
-    },
-    {
-     "grader": "original_grade",
-     "n": 4
-    },
-    {
-     "grader": "regex",
-     "n": 3
-    }
-   ],
-   "judge_waiting": 8,
-   "total": {
-    "answers": 27,
-    "configs": 3,
-    "errors": 3,
-    "gen_tokens": 1700,
-    "grades": 31,
-    "imported": 5,
-    "kwh": 0.000861111,
-    "prompt_tokens": 1650,
-    "runs": 7,
-    "tasks": 8,
-    "wall_hours": 0.009444444
-   },
-   "variants": [
-    {
-     "answers": 3,
-     "gen_tokens": 30,
-     "hours": 0,
-     "tps": 20.0,
-     "variant": "Textm Q2"
-    },
-    {
-     "answers": 12,
-     "gen_tokens": 470,
-     "hours": 0.004444444,
-     "tps": 41.538461538,
-     "variant": "Textm Q4"
-    },
-    {
-     "answers": 12,
-     "gen_tokens": 1200,
-     "hours": 0.004166667,
-     "tps": 20.416666667,
-     "variant": "Visionm Q8"
-    }
-   ]
   }
  }
 }

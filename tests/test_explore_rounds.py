@@ -1,7 +1,8 @@
-"""Adaptive rounds (PLAN-explore-shorter.md, step 2): after round 1, a candidate runs again only where one more round
-can change a decision, judged against how much its engine's speeds moved between two rounds in earlier studies on this
-GPU (`explore_plan.engine_noise`, stored in the run's spec as `noise`). Rounds run through `explore._run_stage` against
-the stub server of test_explore_cut, whose speeds come from the candidate's setup (one value, or one per start)."""
+"""Later pass-1 rounds: after round 1, a candidate runs again only where one more round can change a decision,
+judged against how much its engine's speeds moved between two rounds in earlier studies on this GPU
+(`explore_plan.engine_noise`, stored in the run's spec as `noise`). When that history is missing, every candidate
+still in the race runs every round, so a noisy engine cannot pick the wrong config. Rounds run through
+`explore._run_stage` against the stub server of test_explore_cut."""
 import json
 
 import pytest
@@ -9,7 +10,7 @@ import pytest
 from evalkit import explore, explore_plan, migrations, runner
 from tests.test_explore_cut import DIST, PARAMS, Quiet, Srv, out, probes
 
-FULL = ["load", "first", "decode:short", "long", "prefill:16384", "dist", "prefill:4096", "prefill:32768", "end"]
+PASS1 = ["load", "first", "decode:short", "long", "prefill:16384", "end"]
 OBJECTIVE = {"decode": 1.0, "prefill": {16384: 0.5}}
 
 
@@ -19,8 +20,8 @@ def history(noise=0.01, candidates=20, engine="llama-server"):
     return {"gpus": ["RTX"], "min_candidates": explore_plan.NOISE_MIN, "engines": {engine: speeds}}
 
 
-PLANNED = {"consider": ["a"], "ignore_ram": True, "objective": OBJECTIVE, "noise": history()}
-GRID = {"ignore_ram": True, "objective": OBJECTIVE, "noise": history()}
+PLANNED = {"consider": ["a"], "objective": OBJECTIVE, "noise": history()}
+GRID = {"objective": OBJECTIVE, "noise": history()}
 
 
 @pytest.fixture
@@ -47,7 +48,7 @@ def stage(con, tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "Sampler", Quiet)
     state = {}
 
-    def go(cands, study, rounds=2, stage_no=1, run_id=None, pick=False):
+    def go(cands, study, rounds=2, stage_no=1, run_id=None, pass2=False):
         if run_id is None:
             run_id = con.execute("INSERT INTO explore_run(study, study_hash, spec, rounds, started_at, status)"
                                  " VALUES ('s', 'h', ?, ?, 0, 'running')", (json.dumps(study), rounds)).lastrowid
@@ -65,10 +66,14 @@ def stage(con, tmp_path, monkeypatch):
         con.commit()
         reg = {("g", n): (ids[n], specs[n]) for n in cands}
         monkeypatch.setattr(explore, "_register", lambda *a, **k: reg)
-        sc = [{"group": "g", "name": n, "is_reference": int(i == 0 and stage_no == 1)} for i, n in enumerate(cands)]
+        sc = [{"group": "g", "name": n, "is_reference": int(i == 0 and stage_no == 1),
+               "cfg": {"engine": "llama-server"}} for i, n in enumerate(cands)]
         assert explore._run_stage(con, tmp_path, run_id, study, sc, stage_no, rounds, PARAMS) == "done"
-        if pick:
-            assert explore._pick_rounds(con, tmp_path, run_id, study, ["g"], rounds, PARAMS) == "done"
+        if pass2:
+            monkeypatch.setattr(explore, "measure_dist", lambda pr, srv, root, params: pr.store(
+                {"probe": "dist", "rep": 1, "status": "ok", "extra": DIST}))
+            monkeypatch.setattr(explore, "long_text", lambda root: "text " * 2000)
+            assert explore._pass2(con, tmp_path, run_id, study, sc, PARAMS) == "done"
         return run_id, ids
     return go
 
@@ -84,7 +89,7 @@ def order(con, run_id, rnd):
 
 def test_a_candidate_near_a_boundary_gets_round_2(con, stage):
     run_id, ids = stage({"reference": (100, 1000), "near": (105.3, 1000)}, PLANNED)   # 1.035, noise 1%
-    assert probes(con, ids["near"], 2) == FULL
+    assert probes(con, ids["near"], 2) == PASS1
     assert order(con, run_id, 2) == ["reference", "near"]   # the reference first
     assert explore.summary(con, run_id)["groups"]["g"]["rows"][1]["rounds"] == 2
 
@@ -127,11 +132,6 @@ def test_a_run_started_before_adaptive_rounds_runs_every_round(con, stage):
     assert order(con, run_id, 2) == ["far", "reference"]
 
 
-def test_with_ram_counted_every_candidate_runs_every_round(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "far": (120, 1000)}, {**PLANNED, "ignore_ram": False})
-    assert order(con, run_id, 2) == ["far", "reference"]
-
-
 def test_a_group_whose_only_candidate_left_is_its_reference_runs_no_more_rounds(con, stage):
     run_id, ids = stage({"reference": (100, 1000), "slow": (90, 1000)}, PLANNED)
     assert out(con, ids["slow"])[0] == 1 and order(con, run_id, 2) == []
@@ -157,25 +157,11 @@ def test_a_study_interrupted_in_round_2_decides_the_same_when_resumed(con, stage
     assert order(con, run_id, 2) == ["reference", "near"]   # the reference did not run again, near did
 
 
-def test_the_pick_gets_its_second_round_and_the_reference_does_not_run_again(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "fast": (130, 1000)}, GRID, pick=True)
-    assert order(con, run_id, 2) == ["reference", "fast"]   # fast in the pick's rounds, after the stage
-    rows = {r["name"]: r for r in explore.summary(con, run_id)["groups"]["g"]["rows"]}
-    assert rows["fast"]["rounds"] == 2
-
-
-def test_the_pick_gets_its_second_round_after_a_stage_that_ran_none(con, stage, tmp_path):
+def test_a_pick_far_ahead_of_every_decision_skips_round_2(con, stage):
     run_id, ids = stage({"reference": (100, 1000), "fast": (130, 1000)}, GRID)
     assert order(con, run_id, 2) == ["reference"]
-    explore._pick_rounds(con, tmp_path, run_id, GRID, ["g"], 2, PARAMS)
-    assert order(con, run_id, 2) == ["reference", "fast"]
-
-
-def test_the_pick_rounds_leave_a_group_without_history_alone(con, stage, tmp_path):
-    study = {**GRID, "noise": history(candidates=0)}
-    run_id, ids = stage({"reference": (100, 1000), "fast": (130, 1000)}, study, rounds=1, pick=False)
-    explore._pick_rounds(con, tmp_path, run_id, study, ["g"], 2, PARAMS)
-    assert order(con, run_id, 2) == []
+    rows = {r["name"]: r for r in explore.summary(con, run_id)["groups"]["g"]["rows"]}
+    assert rows["fast"]["rounds"] == 1
 
 
 def test_the_round_rule_and_eliminate_share_one_rule(monkeypatch, con, stage):

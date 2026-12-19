@@ -35,28 +35,6 @@ def queue_write(path, timeout):
         c.close()
 
 
-def test_a_queue_write_between_the_read_and_the_write_does_not_lose_the_answer(history, monkeypatch):
-    """insert_replacing reads (the out-of-date answer it replaces) and then writes. Under WAL a transaction that read
-    first cannot upgrade to a write once another connection has committed: SQLite answers BUSY at once, whatever the
-    busy timeout. So the answer takes the write lock before it reads, and a queue write in between waits for it."""
-    _, path, con = history
-    old = con.execute("SELECT * FROM sample WHERE id = 15").fetchone()   # alpha v3, an answer in the old format
-    row = {k: old[k] for k in ("run_id", "task_version_id", "config_version_id", "params_hash", "params", "rep",
-                               "request", "started_at")}
-    real, wrote = structured.stale_sample, []
-
-    def read_then_the_queue_writes(*a):
-        out = real(*a)
-        wrote.append(queue_write(path, timeout=0.2))
-        return out
-
-    monkeypatch.setattr(structured, "stale_sample", read_then_the_queue_writes)
-    new = structured.insert_replacing(con, {**row, "status": "ok", "content": "ANSWER: 2"})
-    assert wrote == [False]   # the queue's write waited: the answer held the write lock
-    assert con.execute("SELECT superseded_by FROM sample WHERE id = 15").fetchone()[0] == new
-    assert queue_write(path, timeout=5)   # and gets it once the answer is in
-
-
 def test_answers_are_stored_while_the_queue_writes_all_the_time(history):
     """The same, the way it happens: a writer in another thread every millisecond while answers go in."""
     _, path, con = history

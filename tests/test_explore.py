@@ -32,11 +32,10 @@ def test_survey_shows_the_plan_and_writes_nothing(planned_root, monkeypatch):
     stopped = []
     monkeypatch.setattr(runner, "stop_kept", stopped.append)
     monkeypatch.setattr(explore_plan, "survey", lambda study, cfgs, root: {"g": {}})
-    monkeypatch.setattr(explore_plan, "history_priors", lambda *a, **k: {})
     monkeypatch.setattr(explore_plan, "plan",
-                        lambda study, cfgs, facts, root, priors=None: {"candidates": [], "notes": {},
-                                                                       "options": {"g": {}}})
-    monkeypatch.setattr(explore_plan, "describe", lambda facts, notes, priors=None, online=None: [])
+                        lambda study, cfgs, facts, root: {"candidates": [], "notes": {},
+                                                          "options": {"g": {}}})
+    monkeypatch.setattr(explore_plan, "describe", lambda facts, notes: [])
     con = migrations.migrated(planned_root / "data" / "e.sqlite")
     assert explore.run(con, planned_root, "plan", dry_run=True, survey=True) is None
     assert stopped == [planned_root / "data"]
@@ -95,17 +94,21 @@ def others_can_write(path):
         c.close()
 
 
-def test_the_quality_check_holds_no_write_lock_while_a_server_starts(queue_root, monkeypatch):
+def test_pass_2_holds_no_write_lock_while_a_server_starts(queue_root, monkeypatch):
     rq = queue_root
     con = migrations.db.connect(rq.db_file())
     rid, ids, _ = a_study_run(con, names=("ref", "c2"))
     for cid, _ in ids.values():
         con.execute("UPDATE explore_candidate SET spec = '{\"engine\": \"llama-server\"}' WHERE id = ?", (cid,))
         con.execute("INSERT INTO explore_measure(candidate_id, round, probe, status) VALUES (?, 1, 'end', 'ok')", (cid,))
+        con.execute("INSERT INTO explore_measure(candidate_id, round, probe, status, gen_tps) VALUES (?, 1, 'long', 'ok', 10)",
+                    (cid,))
     con.commit()
     seen = []
 
     class Server:
+        engine = type("E", (), {"distributions": True})()
+
         def __init__(self, *a, **k):
             pass
 
@@ -115,10 +118,11 @@ def test_the_quality_check_holds_no_write_lock_while_a_server_starts(queue_root,
 
         def __exit__(self, *a):
             return False
-    monkeypatch.setattr(explore, "load_all", lambda root: {"grid": {}})
     monkeypatch.setattr(runner, "Server", Server)
     monkeypatch.setattr(explore, "measure_dist", lambda *a: None)
-    explore.quality(con, rq.ROOT, "grid", rid)
+    monkeypatch.setattr(explore, "long_text", lambda root: "text")
+    cands = [{"group": "g", "name": n, "cfg": {"engine": "llama-server"}, "recall": False} for n in ("ref", "c2")]
+    explore._pass2(con, rq.ROOT, rid, {"objective": {"decode": 1.0}}, cands, {**explore.PROBE, "depths": []})
     assert seen and all(seen)
 
 

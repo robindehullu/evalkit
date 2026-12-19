@@ -17,8 +17,6 @@ which tasks exist (suites, lists, reports); discover() reads every file, renders
 task versions in the database.
 """
 import json
-import subprocess
-import sys
 import time
 from pathlib import Path
 
@@ -41,7 +39,7 @@ PROMPT_KEYS = ("prompt", "prompt_file", "answer_format")   # replaced by the ren
 # compares an answer against and the prose the judge is shown; hashing the keys that replaced it under that name keeps
 # every task version. A task with both `expected` and `reference` (no such task had a golden) hashes `reference` as
 # itself.
-HASHED_AS = {"expected": "golden", "expected_script": "golden_script", "reference": "golden"}
+HASHED_AS = {"expected": "golden", "reference": "golden"}
 
 
 class TaskError(Exception):
@@ -101,20 +99,8 @@ def _files(folder: Path) -> dict:
 
 
 def _expected(folder: Path, spec: dict):
-    """What the task's automatic graders compare an answer against: `expected`, or what `expected_script` prints."""
-    if "expected" in spec:
-        return spec["expected"]
-    script = spec.get("expected_script")
-    if not script:
-        return None
-    # Run in a clean interpreter; the script prints the expected answer as JSON on stdout.
-    r = subprocess.run([sys.executable, "-I", script], cwd=folder, capture_output=True, text=True, timeout=300)
-    if r.returncode != 0:
-        raise TaskError(f"{folder}: expected_script failed: {r.stderr.strip()[-500:]}")
-    try:
-        return json.loads(r.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError) as e:
-        raise TaskError(f"{folder}: expected_script must print JSON on its last line ({e})")
+    """What the task's automatic graders compare an answer against: `expected`."""
+    return spec.get("expected")
 
 
 def _json_or_null(v):

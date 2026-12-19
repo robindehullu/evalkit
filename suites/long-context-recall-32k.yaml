@@ -1,9 +1,0 @@
-description: 'hard-coding-32k block: the 1000-clause contract recall task alone (same params as hard-coding-32k, so answers
-  are shared)'
-tasks:
-- long_context.contract_recall_1000_clauses
-reps: 2
-params:
-  max_tokens: 32768
-  seed: 2000
-  seed_step: 100

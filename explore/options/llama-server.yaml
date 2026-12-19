@@ -12,25 +12,15 @@
 #   has_table, table_mib   an engram/PLE side table (this fork's --lazy-mode) and what sits in RAM with it
 #   mmproj_mib, mmproj_on_gpu   the vision projector;  has_drafter   settings.drafter is set
 #   ram_total_mib, ram_available_mib
-#   architecture      the GGUF's general.architecture (qwen4exp, gemma4): each engine names it its own way
 # A fact that cannot be measured for a setup is unknown, and an option whose `when` needs it is skipped.
-# Study settings usable in `when` too: min_context (default: the configured context), ram_budget_mib.
+# Study settings usable in a condition: min_context (default: the configured context).
 #
 # kind says what a candidate's answers may do: `data` only moves data (next-token distributions must stay
 # identical: KL 0), `numerics` changes rounding (KL small, judged by kl_max), `weights` changes the model (a
 # quality question: only tried when a study lists it), `capability` gives up something the model could do (only
 # with a study setting that allows it).
-#
-# prior (optional): what upstream sources (release notes, issues, discussions) say about the option, collected and
-# reviewed by a person (README.md, "Online priors"). Shown beside the plan; it never orders, skips or decides anything.
-#   prior:
-#     - source: https://...        # the page
-#       date: 2026-11-02           # the page's date
-#       claim: "+12% decode when the model spills"   # what it says, in its own terms
-#       hardware: "RTX 4090 24 GB" # optional: what it was seen on
-#       version: b6500             # optional: the engine version
-#       when: spill_mib > 0        # optional: the facts the claim depends on, as in `when`
-#       confidence: low            # low, medium or high: how far a person trusts it here
+# `when` is a named condition: has_table, has_drafter, spills, spills_experts, mmproj_spills, kv_q8_helps,
+# can_shorten_context.
 
 survey:
   # The fit estimate leaves out the CUDA context, the MTP draft context and allocator slack, and counts the vision
@@ -66,19 +56,19 @@ options:
     does: "a GPU cache for the MoE experts that -ngl auto leaves in RAM, so hot experts run on the GPU"
     kind: numerics
     trades: "RAM held and part of the VRAM for decode speed (Qwen4 Q4_K_XL: +16% with 4 GiB, KL 0.0006)"
-    when: spill_mib > 0 and experts_mib > 0
+    when: spills_experts
     why: "~{spill_gib} GiB of the model runs from RAM"
     why_not: "every expert fits in VRAM, so there is nothing in RAM to cache"
-    sizes: ["spill_mib / 2", "spill_mib", "spill_mib * 1.5"]   # Qwen4 Q4_K_XL, ~3.9 GiB spill: 2 GiB +12%, 4 GiB +16%
-    round_to: 1024
-    name: "{gib}g"
-    change: {set: {--moe-cache-mib: "{value}"}}
+    levels:
+      2g: {set: {--moe-cache-mib: "2048"}}
+      4g: {set: {--moe-cache-mib: "4096"}}
+      6g: {set: {--moe-cache-mib: "6144"}}
 
   mmproj_cpu:
     does: "the vision projector on the CPU (settings.vision: cpu): its VRAM goes to the text model"
     kind: data
     trades: "slower image encoding for {mmproj_mib} MiB of VRAM; text answers are unaffected"
-    when: mmproj_on_gpu and spill_mib > 0
+    when: mmproj_spills
     why: "the vision projector holds {mmproj_mib} MiB of VRAM while ~{spill_gib} GiB of the model runs from RAM"
     why_not: "no vision projector on the GPU, or nothing spills"
     levels:
@@ -88,7 +78,7 @@ options:
     does: "q8_0 KV cache (settings.kv) instead of f16"
     kind: numerics
     trades: "a little attention precision for {kv_q8_saving_mib} MiB of VRAM, so less of the model runs from RAM"
-    when: spill_mib > 0 and kv_q8_saving_mib > 256
+    when: kv_q8_helps
     why: "q8_0 KV frees {kv_q8_saving_mib} MiB while ~{spill_gib} GiB of the model runs from RAM"
     why_not: "nothing spills to RAM, or the KV cache is already small or quantised"
     levels:
@@ -98,14 +88,12 @@ options:
     does: "a shorter context (settings.context) frees KV cache VRAM"
     kind: capability
     trades: "the longest prompt the model can take, for VRAM"
-    when: spill_mib > 0 and min_context < context
+    when: can_shorten_context
     why: "the study allows down to {min_context} tokens; each 4096 tokens of context cost {kv_mib_per_4k} MiB"
     why_not: "nothing spills, or the study does not allow a shorter context (min_context)"
-    sizes: ["max(min_context, context - spill_mib / kv_mib_per_token)"]
-    round_to: 4096
-    round_down: true
-    name: "c{k}k"
-    change: {settings: {context: "{value}"}}
+    levels:
+      c64k: {settings: {context: 65536}}
+      c96k: {settings: {context: 98304}}
 
   drafter_length:
     does: "how many tokens the drafter proposes per step (settings.drafter.max_tokens)"

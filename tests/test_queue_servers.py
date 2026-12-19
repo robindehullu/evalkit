@@ -97,7 +97,6 @@ def test_ctrl_c_between_a_write_and_its_commit_does_not_hang_the_run_on_its_own_
     import yaml
     from evalkit import graders, migrations, sync
     from test_ledger_fixture import build
-    monkeypatch.setenv("EVALKIT_LLAMA_SWAP", "http://127.0.0.1:9")
     root, path = build(tmp_path)
     port = free_port()
     cfg = root / "configs" / "alpha.yaml"

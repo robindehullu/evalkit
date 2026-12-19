@@ -34,8 +34,3 @@ def test_reading_the_queue_changes_no_byte_of_the_database(queue_root, monkeypat
     assert "s1" in capsys.readouterr().out
     assert (digest(path), digest(wal)) == before
 
-
-def test_the_old_module_entry_point_refuses_and_points_at_evalkit_queue(tmp_path):
-    r = subprocess.run([sys.executable, "-m", "evalkit.runqueue", "list"], cwd=REPO, capture_output=True, text=True,
-                       env={"EVALKIT_ROOT": str(tmp_path), "PATH": "/usr/bin:/bin"})
-    assert r.returncode != 0 and "evalkit queue" in r.stderr

@@ -7,9 +7,6 @@
 host = "127.0.0.1"
 default_port = 5910
 
-[llama_swap]
-url = "http://127.0.0.1:8080"   # EVALKIT_LLAMA_SWAP replaces it (the tests point it at a dead port)
-
 [dashboard]
 port = 8002                     # `python dashboard/server.py` listens here unless --port says otherwise
 disks = ["/", "/mnt/nvme"]      # the disks whose use the machine panel shows

@@ -30,23 +30,23 @@ def test_speed_uses_the_one_probe_that_has_a_number():
 
 # ---------- dominates / equivalent / versus ----------
 
-def test_clearly_faster_with_the_same_ram_dominates():
+def test_clearly_faster_dominates():
     assert explore.dominates(cand(decode=110), cand(decode=100))
 
 
-def test_clearly_less_ram_at_the_same_speed_dominates():
-    assert explore.dominates(cand(ram=8_000), cand(ram=12_000))
+def test_less_ram_at_the_same_speed_dominates_nothing():
+    assert not explore.dominates(cand(ram=8_000), cand(ram=12_000))
 
 
-def test_faster_but_holding_more_ram_does_not_dominate():
-    assert not explore.dominates(cand(decode=120, ram=20_000), cand(decode=100, ram=10_000))
+def test_faster_holding_more_ram_still_dominates():
+    assert explore.dominates(cand(decode=120, ram=20_000), cand(decode=100, ram=10_000))
 
 
 def test_slower_beyond_noise_does_not_dominate_even_with_less_ram():
     assert not explore.dominates(cand(decode=90, ram=1_000), cand(decode=100, ram=10_000))
 
 
-def test_speed_and_ram_within_noise_dominate_nothing():
+def test_speed_within_noise_dominates_nothing():
     a, b = cand(decode=101, ram=10_100), cand(decode=100, ram=10_000)
     assert not explore.dominates(a, b) and not explore.dominates(b, a)
 
@@ -64,9 +64,9 @@ def test_a_candidate_that_changes_answers_is_never_equivalent():
     assert not explore.equivalent(cand(), cand(changes=True))
 
 
-def test_candidates_that_differ_in_speed_or_ram_are_not_equivalent():
+def test_candidates_that_differ_in_speed_are_not_equivalent():
     assert not explore.equivalent(cand(decode=120), cand(decode=100))
-    assert not explore.equivalent(cand(ram=20_000), cand(ram=10_000))
+    assert explore.equivalent(cand(ram=20_000), cand(ram=10_000))
 
 
 def test_versus_says_how_much_slower_and_how_much_ram_less():
@@ -95,8 +95,9 @@ def test_the_fastest_complete_candidate_wins():
     assert p["why"].startswith("120.0 tok/s")
 
 
-def test_within_the_tie_margin_the_candidate_holding_less_ram_wins():
-    p = explore.pick([cand("fastest", 100, ram=20_000), cand("close", 98, ram=10_000)])
+def test_within_the_tie_margin_the_candidate_changing_the_fewest_options_wins():
+    p = explore.pick([cand("fastest", 100, ram=20_000, axes={"kv": "q8"}),
+                      cand("close", 98, ram=10_000, ref=1)])
     assert p["name"] == "close"
     assert "1 other(s) within 3% of the fastest" in p["why"]
 
@@ -127,23 +128,10 @@ def test_candidates_without_a_complete_round_or_a_speed_are_not_picked():
     assert explore.pick(rows)["name"] == "ok"
 
 
-def test_a_ram_budget_leaves_out_candidates_holding_more():
-    rows = [cand("fast-big", 200, ram=50 * 1024), cand("slow-small", 100, ram=20 * 1024)]
-    p = explore.pick(rows, budget_mib=40 * 1024)
-    assert p["name"] == "slow-small"
-    assert "within the RAM budget of 40 GiB" in p["why"]
-    assert explore.pick(rows)["name"] == "fast-big"
-
-
-def test_nothing_fits_a_budget_nothing_is_picked():
-    assert explore.pick([cand(ram=50 * 1024)], budget_mib=40 * 1024) is None
-
-
-def test_the_trade_offs_are_the_candidates_nobody_beats_on_both_speed_and_ram():
+def test_the_trade_offs_are_the_candidates_nobody_beats_on_speed():
     rows = [cand("winner", 120, ram=20_000), cand("lean", 80, ram=5_000), cand("beaten", 70, ram=25_000)]
     alts = explore.pick(rows)["alternatives"]
-    assert len(alts) == 1 and alts[0].startswith("lean: ")
-    assert "slower" in alts[0] and "less RAM held" in alts[0]
+    assert alts == []   # a slower candidate is beaten on speed; RAM does not keep it on the front
 
 
 def test_an_equivalent_candidate_is_no_trade_off():
@@ -312,18 +300,14 @@ REF = by_round("reference", 312.6, {1: 33_312, 2: 38_147}, ref=1)
 MTP = by_round("drafter_mtp", 304.0, {1: 36_538})   # 0.97x: within the 3% tie
 
 
-def test_ram_is_compared_over_the_rounds_both_ran():
-    assert explore.dominates(REF, MTP)
+def test_ram_is_reported_over_the_rounds_both_ran():
+    assert not explore.dominates(REF, MTP)
     assert "GiB less RAM held" in explore.versus(REF, MTP)
 
 
-def test_a_candidate_stopped_after_one_round_does_not_win_the_ram_tie_on_fewer_rounds():
+def test_a_candidate_stopped_after_one_round_does_not_win_the_tie_on_fewer_rounds():
     assert explore.pick([REF, MTP])["name"] == "reference"
     assert [r["name"] for r in explore.ranking([REF, MTP])] == ["reference", "drafter_mtp"]
-
-
-def test_rows_without_rounds_compare_on_ram_held():
-    assert explore.dominates(cand(ram=8_000), cand(ram=12_000) | {"ram_rounds": {1: 12_000}})
 
 
 def by_speed_round(name, speeds, ram=10_000, ref=0):
@@ -349,37 +333,25 @@ def test_speeds_are_compared_over_the_rounds_both_ran():
     assert explore.pick([ref, g16])["name"] == "reference"
 
 
-# ---------- ignore_ram: only speed and quality count ----------
-
-def test_without_ram_faster_dominates_even_holding_more_ram():
-    assert explore.dominates(cand(decode=120, ram=20_000), cand(decode=100, ram=10_000), ram=False)
+def test_the_same_speed_is_equivalent_whatever_the_ram():
+    assert explore.equivalent(cand(decode=101, ram=30_000), cand(decode=100, ram=10_000))
 
 
-def test_without_ram_less_ram_at_the_same_speed_dominates_nothing():
-    assert not explore.dominates(cand(ram=8_000), cand(ram=12_000), ram=False)
-
-
-def test_without_ram_the_same_speed_is_equivalent_whatever_the_ram():
-    assert explore.equivalent(cand(decode=101, ram=30_000), cand(decode=100, ram=10_000), ram=False)
-    assert not explore.equivalent(cand(decode=101, ram=30_000), cand(decode=100, ram=10_000))
-
-
-def test_an_option_improves_by_speed_or_by_ram_unless_ram_is_ignored():
+def test_an_option_improves_only_by_speed():
     lean, ref = cand(ram=4_000), cand(ram=10_000)
-    assert explore.improves(lean, ref) and not explore.improves(lean, ref, ram=False)
-    assert explore.improves(cand(decode=120, ram=20_000), ref, ram=False)
+    assert not explore.improves(lean, ref)
+    assert explore.improves(cand(decode=120, ram=20_000), ref)
 
 
-def test_without_ram_within_the_tie_margin_the_fewest_changes_win():
+def test_within_the_tie_margin_the_fewest_changes_win():
     rows = [cand("base", 100, ram=10_000, ref=1),
             cand("lean", 102, ram=5_000, axes={"kv": "q8"}),
             cand("big", 99, ram=30_000, axes={"budget": "g16"})]
-    p = explore.pick(rows, ram=False)
+    p = explore.pick(rows)
     assert p["name"] == "base"
     assert "changes the fewest options" in p["why"]
-    assert explore.pick(rows)["name"] == "lean"
 
 
-def test_without_ram_a_clearly_faster_candidate_holding_more_ram_wins():
+def test_a_clearly_faster_candidate_holding_more_ram_wins():
     rows = [cand("base", 100, ram=10_000, ref=1), cand("big", 110, ram=40_000, axes={"budget": "g16"})]
-    assert explore.pick(rows, ram=False)["name"] == "big"
+    assert explore.pick(rows)["name"] == "big"

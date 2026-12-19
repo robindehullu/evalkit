@@ -1,5 +1,5 @@
-"""Corrections of grades (grade_override, migration step 7) instead of +fix / +r version suffixes: `evalkit override`,
-`evalkit regrade` and `evalkit judge import --fix` record them, and the views apply them."""
+"""Corrections of grades (grade_override, migration step 7) instead of +fix / +r version suffixes: `evalkit override`
+and `evalkit judge import --fix` record them, and the views apply them."""
 import json
 import sqlite3
 from pathlib import Path
@@ -88,45 +88,6 @@ def test_the_override_command(history, capsys):
         cli.main(["override", "12", "--score", "0.2", "--reason", "x"])
     cli.main(["override", "12", "--grader", "regex", "--score", "0", "--reason", "pattern too loose"])
     assert con2.execute("SELECT score FROM v_grade_latest WHERE sample_id = 12 AND grader = 'regex'").fetchone()[0] == 0
-
-
-# ---------- regrade ----------
-
-def test_regrade_records_a_differing_result_as_a_correction(history):
-    _, con = history
-    graders.grade_sample(con, 5)
-    ver = graders.version_of("exact", {"type": "exact"})
-    assert primary(con, 5)[:3] == ("exact", 1.0, 1)
-    assert graders.regrade(con, [5], "exact", "python upgrade", "robin") == (0, 0, 1, 0)   # same result: nothing added
-    # as if the grade had come out otherwise the first time (a timeout, a flaky test)
-    con.execute("UPDATE grade SET score = 0, passed = 0 WHERE sample_id = 5 AND grader_version = ?", (ver,))
-    assert graders.regrade(con, [5, 7], "exact", "first run timed out", "robin") == (1, 1, 0, 0)   # 7: no grade yet
-    assert primary(con, 5) == ("exact", 1.0, 1, 1)
-    assert graders.regrade(con, [5, 7], "exact", "again", "robin") == (0, 0, 2, 0)   # 5: its correction says so
-    assert con.execute("SELECT COUNT(*) FROM grade WHERE grader_version LIKE '%+%'").fetchone()[0] == 0
-
-
-def test_regrade_never_overrides_a_persons_correction(history):
-    """The review's repro: a person corrects a grade, then a regrade with the same raw result put the score back."""
-    _, con = history
-    graders.grade_sample(con, 5)
-    graders.override(con, 5, 0.0, None, "the expected answer was wrong", "robin")
-    assert graders.regrade(con, [5], "exact", "python upgrade", "robin") == (0, 0, 1, 0)   # same as the raw grade
-    assert primary(con, 5) == ("exact", 0.0, 0, 1)
-    ver = graders.version_of("exact", {"type": "exact"})
-    con.execute("UPDATE grade SET details = '{}' WHERE sample_id = 5 AND grader_version = ?", (ver,))
-    assert graders.regrade(con, [5], "exact", "python upgrade", "robin") == (0, 0, 0, 1)   # differs: a conflict
-    assert primary(con, 5) == ("exact", 0.0, 0, 1)
-    assert con.execute("SELECT COUNT(*) FROM grade_override").fetchone()[0] == 1
-
-
-def test_regrade_refuses_what_it_cannot_run_again(history):
-    _, con = history
-    for g in ("judge_cc", "human", "original_grade"):
-        with pytest.raises(graders.OverrideError, match="not " + g):
-            graders.regrade(con, [11], g, "x", "robin")
-    with pytest.raises(graders.OverrideError, match="reason"):
-        graders.regrade(con, [5], "exact", "", "robin")
 
 
 # ---------- judge import (Claude Code) ----------
@@ -232,36 +193,3 @@ def test_one_rule_for_what_waits_for_the_judge(history, capsys):
     out = capsys.readouterr().out
     assert "4 answers never judged" in out and "4 answers judged only by an older version" in out
 
-
-# ---------- corrections whose grade was replaced ----------
-
-def test_a_correction_moves_to_a_new_version_only_when_the_result_is_the_same(history):
-    _, con = history
-    graders.grade_sample(con, 5)
-    graders.override(con, 5, 0.0, None, "the expected answer was wrong", "robin")
-    raw = graders.raw(con, con.execute("SELECT id FROM v_grade_latest WHERE sample_id = 5 AND grader = 'exact'")
-                      .fetchone()[0])
-    graders._insert(con, 5, "exact", "exact@11111111", *raw)            # the grader re-versioned, same result
-    assert primary(con, 5) == ("exact", 0.0, 0, 1)                       # the correction came along
-    o = con.execute("SELECT reason, made_by, carried_from FROM grade_override ORDER BY id DESC").fetchone()
-    assert (o[0], o[1], o[2]) == ("the expected answer was wrong", "robin", 1)
-    assert graders.stranded_corrections(con) == []
-    graders._insert(con, 5, "exact", "exact@22222222", 1.0, True, {"other": "details"})   # a different result
-    assert primary(con, 5) == ("exact", 1.0, 1, 0)
-    assert [(r["sample_id"], r["grader"], r["reason"]) for r in graders.stranded_corrections(con)] == \
-        [(5, "exact", "the expected answer was wrong")]
-
-
-def test_a_correction_of_an_old_judge_grade_is_listed_once_judged_again(history, capsys):
-    root, con = history
-    graders.override(con, 11, 0.4, False, "item 1 is not met", "robin")
-    assert graders.stranded_corrections(con) == []
-    d, item = batch(con, root, [11])
-    (d / "grades.jsonl").write_text(line(item[11]) + "\n")
-    CC.import_(con, d, "m", root)
-    assert [(r["sample_id"], r["grader"]) for r in graders.stranded_corrections(con)] == [(11, "judge")]
-    cli.main(["corrections", "--stranded"])
-    out = capsys.readouterr().out
-    assert "answer 11" in out and "item 1 is not met" in out and "judge_cc" in out
-    cli.main(["judge", "status"])
-    assert "1 correction no longer counts" in capsys.readouterr().out

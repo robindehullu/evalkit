@@ -1,9 +1,0 @@
-description: 'quality block: three math questions at quality-all''s params (core-math asks them at another budget)'
-tasks:
-- math.banana_no_adjacent_a
-- math.chinese_remainder
-- math.divisible_3_or_5_not_7
-reps: 3
-params:
-  max_tokens: 16384
-  seed: 42

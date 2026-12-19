@@ -21,8 +21,7 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
   settings, llama.cpp) feeds every candidate the same text and compares its next-token distributions with the
   reference's: mean KL divergence and how often the most likely token is the same. A KL within `kl_max` settles a
   candidate as the same; a higher one no longer rejects it, the score on a fixed text decides (see "Scoring a fixed
-  text" below). The greedy answers stay in the report as illustration. Runs from before the check:
-  `evalkit explore <study> --quality`.
+  text" below). The greedy answers stay in the report as illustration.
 - **Calibrate the KL threshold (`kl_max`) against the reference's own noise floor,** which the report shows (the
   reference measured twice, in fresh servers). Rough scale from llama.cpp quant studies: rounding noise ~1e-4,
   Q8_0 vs BF16 ~1e-3, a 4-bit quant vs BF16 ~1e-2.

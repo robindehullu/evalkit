@@ -9,7 +9,7 @@ write transaction. The commands (`evalkit queue ...`, evalkit/cli.py):
   evalkit queue work                                  # be the worker, in this terminal
   evalkit queue add -s core-skills -c flung-8b-bf16 [--front] [--reps N] [--notes ..]
   evalkit queue add -e qwen4-35b-a3b                  # a study (explore/<name>.yaml)
-  evalkit queue list | remove ID | cancel ID | retry ID | pause ID | resume ID | move ID -1|+1 | regroup | clear
+  evalkit queue list | remove ID | cancel ID | retry ID | pause ID | resume ID | move ID -1|+1 | clear
   evalkit queue hold | stop | release                 # the whole queue
 
 The worker runs only while there is work, and starts itself. Adding an item, resuming or retrying one and releasing
@@ -34,7 +34,7 @@ someone else holds it. The worker itself holds the `worker` lease: a second work
 run is live while its row says running and the lease is held for it (`fact_run.live`); a run that crashed keeps
 status running in its row, and shows as not live once its lease is gone.
 
-Each item runs `evalkit run -s SUITE -c CONFIG --keep-server --sync` (a study: `evalkit explore STUDY`), its output
+Each item runs `evalkit run -s SUITE -c CONFIG --sync` (a study: `evalkit explore STUDY`), its output
 appended to data/logs/queue-item-<id>.log. `--sync` syncs the database with the repo first when a sync is due (and
 before each suite of a collection), so a yaml edited while the item waited does not make the run refuse to start.
 The run records its item in `run.queue_item_id` (a study: `explore_run.queue_item_id`).
@@ -51,17 +51,9 @@ The two queue-wide actions:
   stop     hold, and pause the running item now (Ctrl-C; its answers are kept and resume continues it).
   release  ends the hold.
 
-Grouping by model: items that need the same model server sit next to each other, so the model is loaded once per
-group instead of once per item. Same server = the same engine, build, model, settings and arguments (the
-Prelude thinking and no-thinking configs share one), or the same URL and model of a server that already runs.
-  - `add` puts a new item right after the last waiting item with the same server, or straight after the running
-    item if that one uses it; otherwise at the end. `--front` still means next, and is not jumped by grouping.
-  - `regroup` sorts the waiting items into groups once, in order of each group's first item (paused items and
-    the order inside a group stay as they are). Moving items by hand afterwards is respected.
-  - The worker passes --keep-server, so a model server stays loaded from one item to the next when the next one
-    has the same server command; any other next item stops it first, and the worker stops it as soon as it has
-    nothing to start and nobody holds the GPU. llama-swap keeps its own model loaded for 10 minutes, which covers a
-    llama-swap group."""
+A collection shares one model server inside one process. Nothing is kept from one queue item to the next: each
+item starts its own server. The worker stops any leftover server as soon as it has nothing to start and nobody
+holds the GPU."""
 import contextlib
 import json
 import os
@@ -609,35 +601,6 @@ def _first_waiting(items):
     return next((i for i, x in enumerate(items) if x["state"] == "waiting"), len(items))
 
 
-def _grouped_pos(items, x, cfgs):
-    """Where a new item goes so it joins the items that need the same model server."""
-    key = _key(x, cfgs)
-    for i in range(len(items) - 1, -1, -1):
-        if items[i]["state"] == "waiting" and _key(items[i], cfgs) == key:
-            return i + 1
-    run = next((y for y in items if y["state"] == "running"), None)
-    if run and _key(run, cfgs) == key:   # its server is loaded now: go next, after any --front items
-        return next((i for i, y in enumerate(items) if y["state"] == "waiting" and not y["front"]), len(items))
-    return len(items)
-
-
-def regroup():
-    """Sort the waiting items into same-server groups, in order of each group's first item. Paused and finished
-    items keep their places, and so does the order inside each group. Returns the new order of waiting ids."""
-    cfgs = _configs()
-    with _tx() as con:
-        items = _line(con)
-        slots = [i for i, x in enumerate(items) if x["state"] == "waiting"]
-        groups = {}
-        for i in slots:
-            groups.setdefault(_key(items[i], cfgs), []).append(items[i])
-        new = [x for g in groups.values() for x in g]
-        for i, x in zip(slots, new):
-            items[i] = x
-        _place(con, items)
-        return [x["id"] for x in new]
-
-
 def _notes(notes):
     return (notes or "").strip()[:200] or None
 
@@ -652,10 +615,9 @@ def add_explore(study, notes=None, front=False):
     it = {"kind": "study", "study": study, "notes": _notes(notes), "front": int(bool(front)),
           "estimate": json.dumps({"eta_s": e["eta_s"], "basis": f"{e['starts']} server starts x ~4 min,"
                                   f" {e['scored']} scored setups x ~{explore.SCORE_S / 60:.1f} min"})}
-    cfgs = _configs()
     with _tx() as con:
         items = _line(con)
-        x = _insert(con, it, _first_waiting(items) if front else _grouped_pos(items, it, cfgs))
+        x = _insert(con, it, _first_waiting(items) if front else len(items))
     start_worker()
     return x
 
@@ -672,10 +634,9 @@ def add(suite, config, reps=None, notes=None, front=False, estimate=None):
         raise ValueError("reps must be 1-20")
     it = {"kind": "suite_run", "suite": suite, "config": config, "reps": int(reps) if reps else None,
           "notes": _notes(notes), "front": int(bool(front)), "estimate": json.dumps(estimate) if estimate else None}
-    cfgs = _configs()
     with _tx() as con:
         items = _line(con)
-        x = _insert(con, it, _first_waiting(items) if front else _grouped_pos(items, it, cfgs))
+        x = _insert(con, it, _first_waiting(items) if front else len(items))
     start_worker()
     return x
 
@@ -849,8 +810,8 @@ def _spawn() -> int:
 # ---------- the worker ----------
 
 def _stop_kept():
-    """Stop the model servers nobody uses: the one the last item left running (evalkit run --keep-server), and any
-    whose run was killed outright."""
+    """Stop the model servers nobody uses: the one a collection left running, and any whose run was killed
+    outright."""
     from .runner import stop_kept
     try:
         stop_kept(LOGDIR.parent)
@@ -900,7 +861,7 @@ def _command(x):
     if x["kind"] == "study":
         cmd = [str(EVALKIT), "explore", x["study"]]
     else:
-        cmd = [str(EVALKIT), "run", "-s", x["suite"], "-c", x["config"], "--keep-server", "--sync"]
+        cmd = [str(EVALKIT), "run", "-s", x["suite"], "-c", x["config"], "--sync"]
     if x["reps"]:
         cmd += ["--reps", str(x["reps"])]
     if x["notes"]:
@@ -1005,6 +966,3 @@ def work(poll=3, stop_when=None, code=_code):
         wl.release()
     return None
 
-
-if __name__ == "__main__":
-    sys.exit("`python -m evalkit.runqueue` is gone: use `evalkit queue ...` (`evalkit queue --help`)")

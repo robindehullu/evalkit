@@ -6,7 +6,6 @@ import pytest
 import yaml
 
 from evalkit import explore_plan, specs
-from test_explore_architecture import gguf_file
 
 ROOT = Path(__file__).resolve().parent.parent
 CATALOGUE = yaml.safe_load((ROOT / "explore" / "options" / "llama-server.yaml").read_text())
@@ -19,7 +18,7 @@ GRID = {"name": "g", "description": "d", "groups": {"a": {"base": "base"}, "b": 
         "reference": {"cache": "none"}, "exclude": [{"group": "a", "cache": "2g"}], "rounds": 2, "race": False,
         "probe": {"reps": 1, "depths": [4096], "cold": True}}
 PLANNED = {"name": "p", "description": "d", "groups": {"a": {"base": "base"}}, "consider": ["kv_q8", "moe_cache"],
-           "min_context": 4096, "ram_budget_gib": 40}
+           "min_context": 4096}
 
 
 def problems(study, cat=CATALOGUE, cfgs=CFGS):
@@ -40,7 +39,6 @@ def test_valid_studies_pass():
     assert problems(GRID) == []
     assert problems(PLANNED) == []
     assert problems(mutate(PLANNED, consider="all")) == []
-    assert problems(mutate(PLANNED, ignore_ram=True)) == [] and problems(mutate(GRID, ignore_ram=False)) == []
 
 
 @pytest.mark.parametrize("study", [
@@ -77,7 +75,7 @@ def with_groups(study=GRID, **changes):
 
 def test_the_new_keys_parse():
     study = with_groups(objective={"decode": 1.0, "prefill": {4096: 0.5}}, anchor="a", min_context=4096,
-                        ram_budget_gib=40, reference={"cache": "none", "kv": "f16"},
+                        reference={"cache": "none", "kv": "f16"},
                         exclude=[{"group": "b", "kv": "q8"}, {"kv": "q8", "cache": "2g"}])
     study["probe"] = {**study["probe"], "score_text": "v1", "score_positions": 600, "loss_max": 0.05}
     assert problems(study) == []
@@ -136,9 +134,10 @@ def test_bad_probe_keys(probe):
 
 def test_the_limits_are_for_both_kinds_of_study():
     for study in (GRID, PLANNED):
-        assert problems(mutate(study, min_context=4096, ram_budget_gib=24.5)) == []
+        assert problems(mutate(study, min_context=4096)) == []
         assert problems(mutate(study, min_context=0))
-        assert problems(mutate(study, ram_budget_gib=0))
+        assert problems(mutate(study, ram_budget_gib=24.5))
+        assert problems(mutate(study, ignore_ram=True))
 
 
 def test_the_existing_studies_still_pass():
@@ -160,33 +159,26 @@ def test_a_study_can_add_an_option_of_its_own():
            "my_flag": {"does": "d", "kind": "data", "levels": {"on": {"add": ["--my-flag"]}}}}
     assert problems(mutate(PLANNED, consider=["table_quant", "my_flag"], options=own)) == []
     assert problems(mutate(PLANNED, options={"my_flag": {"levels": {"on": {"add": ["--f"]}}}}))   # new, needs does+kind
-    assert problems(mutate(PLANNED, options={"kv_q8": {"sizes": ["1"]}}))                         # sizes need a change
-
-
-# ---------- `when` and the other expressions ----------
+# ---------- named `when` conditions ----------
 
 def opt(**kw):
     return {"options": {"o": {"does": "d", "kind": "data", "levels": {"x": {"add": ["--x"]}}, **kw}}}
 
 
-@pytest.mark.parametrize("when", ["spil_mib > 0", "has_table and nope", "__import__('os')", "spill_mib.real > 0",
-                                  "[x for x in ()]", "open('f')", "lambda: 1", "spill_mib >", "max(spill_mib, key=len)"])
-def test_a_when_that_cannot_be_evaluated_is_an_error(when):
+@pytest.mark.parametrize("when", ["spil_mib > 0", "has_table and nope", "spill_mib > 0"])
+def test_a_when_that_is_not_a_named_condition_is_an_error(when):
     assert explore_plan.check_catalogue(opt(when=when))
 
 
-def test_a_when_may_use_the_facts_the_study_settings_and_arithmetic():
-    when = "spill_mib > 0 and min_context < context and max(1, floor(kv_mib / 2)) > 1 and not (mmproj_on_gpu or has_table)"
-    assert explore_plan.check_catalogue(opt(when=when)) == []
-    assert explore_plan.check_catalogue(opt(sizes=["ceil(spill_mib / 2)"], change={"settings": {"context": "{value}"}})) == []
+def test_a_when_may_name_a_known_condition():
+    assert explore_plan.check_catalogue(opt(when="spills")) == []
+    assert explore_plan.check_catalogue(opt(when="has_table")) == []
 
 
 def test_the_text_of_an_option_may_only_name_facts():
     assert explore_plan.check_catalogue(opt(why="holds {spill_gib} GiB", trades="{mmproj_mib} MiB")) == []
     assert explore_plan.check_catalogue(opt(why="holds {spil_gib} GiB"))
     assert explore_plan.check_catalogue(opt(why="unbalanced {"))
-    assert explore_plan.check_catalogue(opt(sizes=["1"], change={"settings": {"context": "{valu}"}}))
-    assert explore_plan.check_catalogue(opt(sizes=["1"], name="{value}g", change={"settings": {"context": "{value}"}})) == []
 
 
 def test_the_real_catalogue_passes():
@@ -212,35 +204,30 @@ def option(when, **kw):
 
 
 def test_a_condition_that_holds_keeps_the_option(tmp_path):
-    p = plan_with(tmp_path, {"o": option("spill_mib > 0")})
+    p = plan_with(tmp_path, {"o": option("spills")})
     assert [c["name"] for c in p["candidates"]] == ["reference", "o=x"]
 
 
 def test_a_condition_that_does_not_hold_says_why_not(tmp_path):
-    p = plan_with(tmp_path, {"o": option("spill_mib > 5000", why_not="it spills too little")})
+    p = plan_with(tmp_path, {"o": option("spills", why_not="it spills too little")}, facts={"spill_mib": 0})
     assert p["notes"]["a"] == [{"option": "o", "kept": False, "why": "it spills too little"}]
 
 
 def test_an_unknown_name_in_a_condition_is_an_error_not_a_skipped_option(tmp_path):
-    with pytest.raises(specs.SpecError, match="unknown name `spil_mib`"):
+    with pytest.raises(specs.SpecError, match="unknown condition"):
         plan_with(tmp_path, {"o": option("spil_mib > 0")})
 
 
 def test_a_fact_that_is_not_known_skips_the_option_and_says_so(tmp_path):
-    p = plan_with(tmp_path, {"o": option("spill_mib > 0 and min_context < context")}, facts={"context": None})
+    p = plan_with(tmp_path, {"o": option("can_shorten_context")}, facts={"context": None})
     (note,) = p["notes"]["a"]
-    assert note["kept"] is False and note["why"] == "context is not known for this setup"
+    assert note["kept"] is False and "not known" in note["why"]
 
 
 def test_an_unknown_fact_is_not_looked_at_when_an_earlier_part_decides(tmp_path):
-    p = plan_with(tmp_path, {"o": option("spill_mib > 0 and min_context < context", why_not="no spill")},
+    p = plan_with(tmp_path, {"o": option("can_shorten_context", why_not="no spill")},
                   facts={"context": None, "spill_mib": 0})
     assert p["notes"]["a"][0]["why"] == "no spill"
-
-
-def test_other_errors_in_a_condition_are_not_swallowed(tmp_path):
-    with pytest.raises(TypeError):
-        plan_with(tmp_path, {"o": option("has_table + 'a'")})
 
 
 def test_a_survey_returns_exactly_the_facts_the_conditions_may_use(tmp_path, monkeypatch):
@@ -250,7 +237,8 @@ def test_a_survey_returns_exactly_the_facts_the_conditions_may_use(tmp_path, mon
     monkeypatch.setattr(explore_plan, "fit_estimate", lambda *a, **k: est)
     (tmp_path / "explore" / "options").mkdir(parents=True)
     (tmp_path / "explore" / "options" / "llama-server.yaml").write_text(yaml.safe_dump({"options": {}}))
-    model = gguf_file(tmp_path / "m.gguf", {"general.architecture": "qwen4exp"})
+    model = tmp_path / "m.gguf"
+    model.write_bytes(b"gguf")
     cfgs = {**CFGS, "base": {**CFGS["base"], "model": {"file": str(model)}}}
     facts = explore_plan.survey({"name": "s", "groups": {"a": {"base": "base"}}}, cfgs, tmp_path)
     assert set(facts["a"]) == explore_plan.FACTS

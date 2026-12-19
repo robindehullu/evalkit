@@ -29,8 +29,6 @@ configs/<name>.yaml
   engine: external
   url: http://127.0.0.1:8080/v1
   served_model: gemma-4-26b
-  service: llama-swap.service           # the systemd user service behind it; evalkit starts it when the URL does
-                                        # not answer. Not part of the identity.
 
 A config version's identity (db.config_hash) is everything `resolve` returns except `launch`: the engine and its
 build, the content of the files by role, the settings, args (in any order and spelling) and env, the sampling and the

@@ -85,9 +85,9 @@ def test_report_of_a_suite(history, monkeypatch):
     assert {k: v for k, v in numbers(table).items() if k[0] != "gamma"} == \
         {k: v for k, v in CORE.items() if k[0] != "gamma"}
     assert na == CORE_NA
-    # out of date and still counted: alpha's math.mul from an older config version, math.old in the old format
+    # out of date and still counted: alpha's math.mul from an older config version
     out_of_date = table[("alpha", None)].get("out of date", table[("alpha", None)].get("stale"))
-    assert out_of_date == "2"
+    assert out_of_date == "1"
 
 
 def test_report_leaves_unknown_token_counts_out(history, monkeypatch):
@@ -211,8 +211,8 @@ def dry_run(con, root, suite, config):
 
 @pytest.mark.parametrize("suite, config, counts, not_asked", [
     # alpha: math.mul rep 1 exists only from an older config version, rep 2 failed and its other answer is
-    # invalid, math.old rep 1 failed and rep 2 is in the old answer format
-    ("core", "alpha", (5, 2, 10, 6, 4, 1), ["long_context.doc", "vision.count"]),
+    # invalid, math.old rep 1 failed
+    ("core", "alpha", (5, 2, 10, 7, 3, 0), ["long_context.doc", "vision.count"]),
     ("core", "beta", (7, 2, 14, 11, 3, 0), []),
     ("core", "gamma", (6, 2, 12, 0, 12, 0), ["vision.count"]),   # imported answers are run again
     ("speed", "alpha", (1, 1, 1, 1, 0, 0), []),
@@ -235,7 +235,7 @@ def live_run(dash, run_id, monkeypatch):
 def test_live_progress_matches_the_runner(dash, monkeypatch):
     a = live_run(dash, 3, monkeypatch)   # alpha's current version on core
     assert {k: a["progress"][k] for k in ("done", "total", "reused", "out_of_date")} == \
-        {"done": 6, "total": 10, "reused": 0, "out_of_date": 1}
+        {"done": 7, "total": 10, "reused": 0, "out_of_date": 0}
     assert a["progress"]["score"] == pytest.approx(0.55)
     todo = [(x["task_id"], x["rep"], x["status"]) for x in a["recent"] if x["status"] in ("pending", "running")]
     assert todo == [("math.mul", 1, "running")]

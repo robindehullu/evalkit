@@ -105,7 +105,7 @@ def test_of_two_equally_simple_duplicates_the_earlier_stays(study):
     assert list(study.race()) == ["second"]
 
 
-def test_a_candidate_clearly_beaten_on_speed_and_ram_is_out(study):
+def test_a_candidate_clearly_beaten_on_speed_is_out(study):
     study.add("base", 60, ram=11_000, ref=True)   # slower than "worse", so it does not beat it
     study.add("better", 150, ram=8_000)
     study.add("worse", 80, ram=12_000)
@@ -127,11 +127,13 @@ def test_a_faster_candidate_that_changes_the_answers_beats_nobody(study):
     assert study.race() == {}
 
 
-def test_candidates_that_trade_speed_for_ram_both_stay(study):
+def test_a_faster_candidate_holding_more_ram_stays_and_a_slower_lean_one_is_out(study):
     study.add("base", 100, ram=10_000, ref=True)
     study.add("fast", 140, ram=20_000)
     study.add("lean", 80, ram=4_000)
-    assert study.race() == {}
+    out = study.race()
+    assert "fast" not in out and "base" not in out
+    assert out["lean"][1].startswith("beaten by")
 
 
 def test_groups_race_separately(study):
@@ -161,7 +163,6 @@ def test_only_the_rounds_up_to_the_one_just_finished_count(study):
 def test_racing_a_study_with_nothing_to_remove_changes_nothing(study):
     study.add("base", 100, ref=True)
     study.add("fast", 150, ram=20_000)
-    study.add("lean", 80, ram=4_000)
     assert study.race() == {}
 
 
@@ -205,12 +206,12 @@ def test_summary_picks_the_fastest_candidate_of_each_group(study):
     assert pick["name"] == "fast"
 
 
-def test_summary_holds_the_pick_to_the_studys_ram_budget(con):
-    s = Study(con, {"ram_budget_gib": 10})
+def test_summary_picks_the_fastest_even_when_it_holds_more_ram(con):
+    s = Study(con, {})
     s.add("base", 100, ram=8 * 1024, ref=True)
     s.add("fast-but-big", 150, ram=30 * 1024)
     pick = explore.summary(con, s.run_id)["groups"]["g"]["pick"]
-    assert pick["name"] == "base" and "within the RAM budget of 10 GiB" in pick["why"]
+    assert pick["name"] == "fast-but-big"
 
 
 def test_summary_of_up_to_a_round_ignores_later_rounds(study):
@@ -221,26 +222,24 @@ def test_summary_of_up_to_a_round_ignores_later_rounds(study):
     assert explore.summary(study.con, study.run_id)["groups"]["g"]["rows"][0]["rounds"] == 2
 
 
-# ---------- ignore_ram ----------
-
-def test_with_ignore_ram_a_candidate_as_fast_with_less_ram_is_a_duplicate(con):
-    s = Study(con, {"ignore_ram": True})
+def test_a_candidate_as_fast_with_less_ram_is_a_duplicate(con):
+    s = Study(con, {})
     s.add("base", 100, ram=10_000, ref=True)
     s.add("lean", 101, ram=4_000, axes={"kv": "q8"})
     out = s.race()
     assert out["lean"][1].startswith("same as base")
 
 
-def test_with_ignore_ram_a_faster_candidate_holding_more_ram_beats_a_lean_one(con):
-    s = Study(con, {"ignore_ram": True})
+def test_a_faster_candidate_holding_more_ram_beats_a_lean_one(con):
+    s = Study(con, {})
     s.add("base", 60, ram=11_000, ref=True)
     s.add("fast", 140, ram=20_000, axes={"budget": "g16"})
     s.add("lean", 80, ram=4_000, axes={"kv": "q8"})
     assert s.race()["lean"][1].startswith("beaten by fast (")
 
 
-def test_summary_with_ignore_ram_keeps_the_reference_within_the_tie_margin(con):
-    s = Study(con, {"ignore_ram": True})
+def test_summary_keeps_the_reference_within_the_tie_margin(con):
+    s = Study(con, {})
     s.add("base", 100, ram=20_000, ref=True)
     s.add("lean", 101, ram=5_000, axes={"kv": "q8"})
     assert explore.summary(con, s.run_id)["groups"]["g"]["pick"]["name"] == "base"

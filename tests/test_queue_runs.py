@@ -52,7 +52,6 @@ def run_root(queue_worker, monkeypatch, tmp_path):
     wrapper.chmod(0o755)
     monkeypatch.setattr(rq, "EVALKIT", wrapper)
     monkeypatch.setenv("EVALKIT_ROOT", str(d))                       # the worker's `evalkit run` children inherit these
-    monkeypatch.setenv("EVALKIT_LLAMA_SWAP", "http://127.0.0.1:9")   # never touch the real llama-swap
     yield queue_worker
     runner.stop_kept(d / "data")
     for f in (d / "configs").glob("stub-*.yaml"):      # servers of a test that failed half-way
@@ -222,24 +221,24 @@ def test_items_that_need_the_same_model_server_load_it_once(run_root, tmp_path):
 
     i1 = rq.add("pipeline-pair", "stub-a")["id"]           # a collection: two suites, one server
     i3 = rq.add(SUITE, "stub-other")["id"]                  # another server
-    i2 = rq.add(SUITE, "stub-b", reps=2)["id"]              # same server as the first: joins its group
-    assert [x["id"] for x in rq.read()["items"]] == [i1, i2, i3]
+    i2 = rq.add(SUITE, "stub-b", reps=2)["id"]              # added last: nothing is kept across items
+    assert [x["id"] for x in rq.read()["items"]] == [i1, i3, i2]
 
     w.start()
-    for i in (i1, i2, i3):
+    for i in (i1, i3, i2):
         w.wait(i, "done", "failed", "cancelled", limit=240)
     assert [w.item(i)["state"] for i in (i1, i2, i3)] == ["done"] * 3
 
     logs = list((tmp_path / "data" / "logs").glob("server-*.log"))
     started = lambda cfg: [p for p in logs if p.name.startswith(f"server-{cfg}-")]
-    assert len(started("stub-a")) == 1 and not started("stub-b") and len(started("stub-other")) == 1, \
-        f"one start per group, not per suite or item: {sorted(p.name for p in logs)}"
+    assert len(started("stub-a")) == 1 and len(started("stub-b")) == 1 and len(started("stub-other")) == 1, \
+        f"one start per item, and one for a collection: {sorted(p.name for p in logs)}"
 
     con = sqlite3.connect(tmp_path / "data" / "evalkit.sqlite")
     loads = [r[0] for r in con.execute("SELECT load_s FROM run ORDER BY id")]
     con.close()
-    assert len(loads) == 4 and loads.count(0.0) == 2     # the collection's second suite and stub-b reused the server
-    assert [r[0] for r in query(tmp_path, "SELECT queue_item_id FROM run ORDER BY id")] == [i1, i1, i2, i3]
+    assert len(loads) == 4 and loads.count(0.0) == 1     # the collection's second suite reused the server
+    assert [r[0] for r in query(tmp_path, "SELECT queue_item_id FROM run ORDER BY id")] == [i1, i1, i3, i2]
 
     w.wait_until("the worker to free the GPU", lambda: not listening(po) and not listening(pa)
                  and not kept_row(tmp_path), limit=30)

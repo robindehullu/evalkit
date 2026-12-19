@@ -25,7 +25,6 @@ def h(spec, **files):
 
 def test_the_new_keys_hash_as_golden_did():
     assert h({**EXACT, "expected": 12}) == BEFORE["exact"]
-    assert h({**EXACT, "expected_script": "expected.py"}, **{"expected.py": "print(12)"}) == BEFORE["script"]
     assert h({**JUDGE, "reference": "A good answer says why."}) == BEFORE["judge"]
 
 
@@ -46,12 +45,11 @@ def test_every_task_in_the_repo_hashes_as_its_golden_form_did():
     renamed = 0
     for t in tasks.discover(ROOT):
         spec = yaml.safe_load((t["folder"] / "task.yaml").read_text())
-        keys = [k for k in ("expected", "reference", "expected_script") if k in spec]
+        keys = [k for k in ("expected", "reference") if k in spec]
         if not keys:
             continue
         assert len(keys) == 1, t["task_id"]
-        old = {("golden_script" if k == "expected_script" else "golden" if k in keys else k): v
-               for k, v in spec.items()}
+        old = {("golden" if k in keys else k): v for k, v in spec.items()}
         files = {**t["files"], "task.yaml": yaml.safe_dump(old, sort_keys=False)}
         assert tasks.content_hash(files) == t["hash"], t["task_id"]
         renamed += 1

@@ -63,7 +63,7 @@ def test_the_log_shows_the_command_the_item_ran(worker):
     worker.start()
     worker.wait(a["id"], "done")
     log = worker.log(a["id"])
-    assert f"ok a\n$ {rq.EVALKIT} run -s ok -c a --keep-server --sync --reps 3 --notes hello\n" in log
+    assert f"ok a\n$ {rq.EVALKIT} run -s ok -c a --sync --reps 3 --notes hello\n" in log
 
 
 def test_the_items_process_is_told_its_item(worker, tmp_path):

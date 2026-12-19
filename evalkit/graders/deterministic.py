@@ -1,13 +1,12 @@
-"""Deterministic graders: exact, numeric, regex, contains.
+"""Deterministic graders: exact, regex.
 
 Common options:
   field: answer (default when the task uses answer_format: answer_line) | content
 
-exact and numeric compare the answer with the task's `expected` (graders.TASK_KEYS); regex and contains read only their
-spec.
+exact compares the answer with the task's `expected` (graders.TASK_KEYS); regex reads only its spec.
 
 The options each grader reads are checked when a task is linted (evalkit/specs.py GRADERS), so the functions below
-trust their spec: a spec that would make them fail (`contains` with nothing to look for) is rejected there.
+trust their spec.
 """
 import re
 from fractions import Fraction
@@ -78,29 +77,9 @@ def exact(sample, tv, gspec, expected):
     return float(ok), ok, {"answer": ans, "expected": expected, "format": answer_format(sample)}
 
 
-def numeric(sample, tv, gspec, expected):
-    ans = answer_of(sample, tv, gspec)
-    if (r := _missing(ans)):
-        return r
-    a, g = to_num(ans), float(expected)
-    if a is None:
-        return 0.0, False, {"answer": ans, "error": "not a number"}
-    tol = max(gspec.get("tol_abs", 0), abs(g) * gspec.get("tol_rel", 1e-9))
-    ok = abs(a - g) <= tol
-    return float(ok), ok, {"answer": a, "expected": g, "tol": tol}
-
-
 def regex(sample, tv, gspec):
     text = answer_of(sample, tv, gspec) or ""
     pats = gspec["patterns"] if "patterns" in gspec else [gspec["pattern"]]
     hits = [bool(re.search(p, text, re.I | re.S)) for p in pats]
     score = sum(hits) / len(hits)
     return score, all(hits), {"hits": dict(zip(pats, hits))}
-
-
-def contains(sample, tv, gspec):
-    text = (answer_of(sample, tv, gspec) or "").casefold()
-    subs = gspec.get("all", []) or gspec.get("any", [])
-    hits = [s.casefold() in text for s in subs]
-    ok = all(hits) if "all" in gspec else any(hits)
-    return (sum(hits) / len(hits) if "all" in gspec else float(ok)), ok, {"hits": dict(zip(subs, hits))}

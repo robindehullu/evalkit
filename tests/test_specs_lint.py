@@ -86,10 +86,10 @@ def test_a_condition_with_an_unknown_name_in_the_option_catalogue_fails_lint(tmp
     cat = yaml.safe_load((ROOT / "explore" / "options" / "llama-server.yaml").read_text())
     cat["options"]["kv_q8"]["when"] = "spil_mib > 0"
     put(root, "explore/options/llama-server.yaml", cat)
-    assert any("kv_q8" in e and "unknown name `spil_mib`" in e for e in lint.check(root))
+    assert any("kv_q8" in e and "unknown condition" in e for e in lint.check(root))
 
 
-def test_a_contains_grader_that_lists_nothing_fails_lint_in_a_list_of_graders(tmp_path):
+def test_an_unknown_grader_fails_lint_in_a_list_of_graders(tmp_path):
     root = repo(tmp_path, [{"id": "math.a", "prompt": "A?",
-                            "grader": [{"type": "exact"}, {"type": "contains", "all": []}]}], ["math.a"])
+                            "grader": [{"type": "exact"}, {"type": "no_such_grader"}]}], ["math.a"])
     assert any("grader[1]" in e for e in lint.check(root))

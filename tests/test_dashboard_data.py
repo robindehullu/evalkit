@@ -63,7 +63,7 @@ def test_the_preview_is_the_to_run_view(client, dash, suite, config, monkeypatch
 
 def test_the_preview_estimates_the_time(client):
     p = client.get("/api/queue/preview?suite=core&config=alpha")[1]
-    assert p["to_run"] == 4 and p["reused"] == 6
+    assert p["to_run"] == 3 and p["reused"] == 7
     assert p["eta_s"] and p["eta_s"] > 0 and p["basis"]
 
 
@@ -118,7 +118,7 @@ def test_queue_estimates_are_not_recomputed_on_every_poll(client, plans):
     assert all(x["estimate"]["to_run"] is not None for x in waiting)
     # the queue puts items that need the same model server together: core/alpha, extra/alpha, then core/beta
     assert {(x["suite"], x["config"]): x["estimate"]["to_run"] for x in waiting} == {
-        ("core", "alpha"): 4, ("extra", "alpha"): 1, ("core", "beta"): 3}
+            ("core", "alpha"): 3, ("extra", "alpha"): 1, ("core", "beta"): 3}
 
 
 def test_queue_estimates_follow_the_database(client, dash, plans):
@@ -152,7 +152,7 @@ def test_leaderboard_rows_say_how_many_answers_are_out_of_date(client, dash):
     want = {r["config"]: r["out_of_date"] for r in view_rows(dash, "SELECT config, out_of_date FROM leaderboard"
                                                                 " WHERE scope = 'core'")}
     assert {r["config"]: r["out_of_date"] for r in lb["rows"]} == want
-    assert want["alpha"] == 2 and want["beta"] == 0   # an older config version and an old answer format
+    assert want["alpha"] == 1 and want["beta"] == 0   # an older config version
 
 
 def test_the_combined_board_knows_which_suites_have_out_of_date_answers(client, dash):
@@ -165,7 +165,7 @@ def test_the_combined_board_knows_which_suites_have_out_of_date_answers(client, 
     got = {c["config"]: c["out_of_date"] for c in board["configs"]}
     assert {c: n for c, n in got.items() if n} == want
     only_core = client.get("/api/combined?suites=core")[1]
-    assert {c["config"]: c["out_of_date"] for c in only_core["configs"]}["alpha"] == 2   # `extra`'s answer is left out
+    assert {c["config"]: c["out_of_date"] for c in only_core["configs"]}["alpha"] == 1   # `extra`'s answer is left out
 
 
 def test_a_running_run_flags_its_answers_of_an_older_config_version(dash, monkeypatch):

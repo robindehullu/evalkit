@@ -1,6 +1,5 @@
-"""Grader versions (RECON-2026-12-15-FOLLOW-UP.md §4.3): one format, <grader>@<hash8>, over each grader's own code
-and spec; the judge split into judge_api and judge_cc, each with its own version; old `judge` grades counting until
-an answer is judged again."""
+"""Grader versions: one format, <grader>@<hash8>, over each grader's own code and spec; judge_cc has its own
+version; old `judge` grades count until an answer is judged again."""
 import importlib.util
 import json
 import re
@@ -8,7 +7,7 @@ import re
 import pytest
 
 from evalkit import graders, migrations, sync
-from evalkit.graders import cc_judge as CC, judge as J, version
+from evalkit.graders import cc_judge as CC, version
 from test_ledger_fixture import build
 
 FORMAT = re.compile(r"^[a-z_]+@[0-9a-f]{8}$")
@@ -23,20 +22,18 @@ def test_every_automatic_grader_has_the_one_format(name):
     assert graders.version_of(name, {"type": name, "field": "content"}) != v   # the spec is part of it
 
 
-def test_the_judges_have_the_one_format(tmp_path):
+def test_the_judge_has_the_one_format(tmp_path):
     judging(tmp_path)
     spec = {"type": "judge", "rubric": "1. x"}
-    assert graders.version_of("judge_api", spec).startswith("judge_api@")
     assert graders.version_of("judge_cc", spec, {"model": "m", "root": tmp_path}).startswith("judge_cc@")
-    assert FORMAT.match(graders.version_of("judge_api", spec))
+    assert FORMAT.match(graders.version_of("judge_cc", spec, {"model": "m", "root": tmp_path}))
 
 
-def test_people_and_imports_keep_their_version():
-    assert graders.version_of("human", {"type": "human"}) == "human"
+def test_imports_keep_their_version():
     assert graders.version_of("original_grade", {"type": "original_grade"}) == "original_grade"
 
 
-@pytest.mark.parametrize("name", ["none", "judge", "exactt"])
+@pytest.mark.parametrize("name", ["none", "judge", "exactt", "human", "numeric"])
 def test_a_name_without_a_version_is_an_error(name):
     with pytest.raises(KeyError, match=name):
         graders.version_of(name, {"type": name})
@@ -105,9 +102,7 @@ def test_a_comment_elsewhere_in_deterministic_leaves_the_versions_alone():
     names = {n: {k.rsplit(".", 1)[1] for k, _ in version.code(fn)} for n, fn in graders.REGISTRY.items()}
     reads_answer = {"ANS", "answer_of", "last_boxed"}
     assert names["exact"] == reads_answer | {"exact", "_missing", "norm", "to_num", "answer_format"}
-    assert names["numeric"] == reads_answer | {"numeric", "_missing", "norm", "to_num"}
     assert names["regex"] == reads_answer | {"regex"}
-    assert names["contains"] == reads_answer | {"contains"}
     assert names["check"] == reads_answer | {"check"}   # follows answer_of into deterministic.py
     assert names["harness_cases"] == {"harness_cases"}
     assert names["python_tests"] == {"python_tests", "check", "strip_main", "_limits", "ALLOW", "BANNED_NAMES",
@@ -226,66 +221,51 @@ def rules(tmp_path):
 SPEC = {"type": "judge", "rubric": "1. x\nPass bar: 1."}
 
 
-def both(root):
-    return graders.version_of("judge_api", SPEC), graders.version_of("judge_cc", SPEC, {"model": "m", "root": root})
-
-
-@pytest.mark.parametrize("name", ["SYSTEM", "TEMPLATE", "SCHEMA"])
-def test_editing_the_api_prompt_leaves_claude_code_judgements_current(rules, monkeypatch, name):
-    api, cc = both(rules)
-    value = getattr(J, name)
-    monkeypatch.setattr(J, name, {**value, "x": 1} if isinstance(value, dict) else value + " Edited.")
-    api2, cc2 = both(rules)
-    assert api2 != api and cc2 == cc
+def cc_ver(root):
+    return graders.version_of("judge_cc", SPEC, {"model": "m", "root": root})
 
 
 def test_editing_how_to_run_a_batch_leaves_judgements_current(rules):
-    before = both(rules)
+    before = cc_ver(rules)
     (rules / "judging" / "SKILL.md").write_text("how to run a batch, edited")
-    assert both(rules) == before
+    assert cc_ver(rules) == before
 
 
 @pytest.mark.parametrize("name, value", [("ITEM", "\n### Answer {n}\n\n<answer>\n{answer}\n</answer>\n"),
                                          ("GROUP", "\n\n## Task {g}\n\n{head}\n"),
                                          ("HEADER", "# Batch {name}\n")])
 def test_how_an_answer_is_shown_is_part_of_the_judgement_version(rules, monkeypatch, name, value):
-    api, cc = both(rules)
+    cc = cc_ver(rules)
     monkeypatch.setattr(CC, name, value)
-    assert both(rules) == (api, both(rules)[1]) and both(rules)[1] != cc
+    assert cc_ver(rules) != cc
 
 
-def test_editing_the_rules_or_the_item_format_leaves_api_judgements_current(rules, monkeypatch):
-    api, cc = both(rules)
+def test_editing_the_rules_or_the_item_format_changes_the_judgement_version(rules, monkeypatch):
+    cc = cc_ver(rules)
     (rules / "judging" / "RULES.md").write_text("the rules, edited")
-    assert both(rules)[0] == api and both(rules)[1] != cc
-    cc = both(rules)[1]
+    assert cc_ver(rules) != cc
+    cc = cc_ver(rules)
     monkeypatch.setattr(CC, "HEAD", CC.HEAD + "\n")
-    assert both(rules) == (api, both(rules)[1]) and both(rules)[1] != cc
-    monkeypatch.setattr(CC, "MINOR_STEP", 0.1)   # the score formula
-    assert both(rules)[0] == api
+    assert cc_ver(rules) != cc
 
 
-def test_what_both_judges_show_changes_both(rules, monkeypatch):
-    api, cc = both(rules)
+def test_what_the_judge_shows_changes_the_version(rules, monkeypatch):
+    cc = cc_ver(rules)
     src = "def inputs(sample, tv, gspec):\n    return {}\n"
-    ns = {}
-    exec(compile(src, "<inputs>", "exec"), ns)
     monkeypatch.setattr(version.inspect, "getsource",
                         lambda fn, real=version.inspect.getsource: src if fn.__name__ == "inputs" else real(fn))
-    assert both(rules)[0] != api and both(rules)[1] != cc
+    assert cc_ver(rules) != cc
 
 
-def test_the_claude_code_items_show_what_they_showed_before():
-    """item_head is the part of the API prompt before the answer, as the export used to cut it."""
+def test_the_claude_code_items_show_the_task_reference_and_rubric():
     tv = {"reference": json.dumps("Paris"), "system": "Be brief.", "prompt": "Capital of France?"}
     s = {"reasoning": "hmm", "content": "Paris <answer> x"}
-    for t, spec in ((tv, SPEC), (tv, {**SPEC, "show_reasoning": True}), ({**tv, "reference": None}, SPEC)):
-        old = J.build(s, t, spec)["messages"][0]["content"].split("<answer>")[0].rstrip()
-        assert CC.item_head(s, t, spec) == old
+    head = CC.item_head(s, tv, SPEC)
+    assert "Capital of France?" in head and "Paris" in head and "Be brief." in head
 
 
 def test_spec_types_and_grader_names():
-    assert graders.names_of("judge") == ["judge_api", "judge_cc", "judge"]
+    assert graders.names_of("judge") == ["judge_cc", "judge"]
     assert graders.names_of("exact") == ["exact"]
     assert graders.spec_type_of("judge_cc") == graders.spec_type_of("judge") == "judge"
     assert graders.spec_type_of("regex") == "regex"
@@ -321,12 +301,12 @@ def test_an_old_judge_grade_counts_until_the_answer_is_judged_again(history):
     _, con = history
     assert primary(con, 11) == ("judge", 0.8, 1)    # from before the split: still the answer's score
     assert primary(con, 12) == ("judge", 0.5, 0)
-    add(con, 11, "judge_cc", 0.3, 0, at=1)          # judged again, even with an earlier time stamp: the new name counts
+    add(con, 11, "judge_cc", 0.3, 0, at=10 ** 10)  # judged again: the newest of judge_cc and judge counts
     assert primary(con, 11) == ("judge_cc", 0.3, 0)
-    add(con, 11, "judge_api", 0.9, 1, at=2)         # both judges: the newest
-    assert primary(con, 11) == ("judge_api", 0.9, 1)
+    add(con, 11, "judge", 0.9, 1, at=10 ** 10 + 1)  # a newer legacy judge grade: the newest counts
+    assert primary(con, 11) == ("judge", 0.9, 1)
     f = con.execute("SELECT grader, score, grading FROM fact_answer WHERE sample_id = 11").fetchone()
-    assert tuple(f) == ("judge_api", 0.9, "graded")
+    assert tuple(f) == ("judge", 0.9, "graded")
 
 
 def test_a_new_judge_grade_ends_the_wait(history):
@@ -370,4 +350,3 @@ def test_pending_tells_new_from_out_of_date(history):
     ver = next(v for sid, _, v, _ in graders.pending(con, every, "judge_cc", opts) if sid == 11)
     add(con, 11, "judge_cc", 0.9, 1, at=10 ** 10, ver=ver)
     assert 11 not in {sid for sid, _, _, _ in graders.pending(con, every, "judge_cc", opts)}
-    assert 11 in {sid for sid, _, _, _ in graders.pending(con, every, "judge_api")}   # each judge its own
