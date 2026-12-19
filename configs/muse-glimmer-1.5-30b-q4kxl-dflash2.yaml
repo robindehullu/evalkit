@@ -1,0 +1,16 @@
+description: Muse Glimmer 1.5 30B UD-Q4_K_XL with its DFlash-2 drafter and vision
+info: {model: muse-glimmer-1.5-30b, quant: UD-Q4_K_XL, variant: "dflash2 draft (n-max 15), KV cache f16, vision projector Q8_0 on GPU"}   # descriptive only, not part of the config's identity
+engine: llama-server
+build: ~/src/llama-serve/build/bin/llama-server
+model:
+  file: ~/models/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf
+  vision: ~/models/mmproj-Muse-Glimmer-1.5-30B-Q8_0.gguf
+  drafter: ~/models/dflash-Muse-Glimmer-1.5-30B-Q4_K_M.gguf
+settings:
+  context: 65536
+  vision: gpu
+  drafter: {type: dflash2, max_tokens: 15}
+# drafter length, image tokens and sampling: Meta's getting started guide for Muse Glimmer 1.5
+args: ["-ngl", "999", "--parallel", "1", "--flash-attn", "on", "--jinja", "--spec-draft-ngl", "999", "--image-max-tokens", "4096"]
+port: 5910
+sampling: {temperature: 1.0, top_p: 0.95, top_k: 64}

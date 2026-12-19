@@ -1,0 +1,16 @@
+description: >-
+  Muse Glimmer 1.5 30B UD-Q4_K_XL on llama.cpp: how long its DFlash-2 drafts should be at 65,536 context, and whether
+  the drafter pays at all. The base drafts 15 tokens, as Meta's getting started guide does; in a first load test
+  (three single prompts) only 19-39% of the drafted tokens were accepted.
+groups:
+  llama: {base: muse-glimmer-1.5-30b-q4kxl-dflash2}
+consider: [drafter_length, drafter_type]
+options:
+  # the catalogue's lengths (1-4) are for MTP heads; a DFlash-2 drafter proposes a block of up to 16
+  drafter_length:
+    levels:
+      d3: {settings: {drafter: {max_tokens: 3}}}
+      d5: {settings: {drafter: {max_tokens: 5}}}
+      d7: {settings: {drafter: {max_tokens: 7}}}
+      d11: {settings: {drafter: {max_tokens: 11}}}
+objective: {decode: 1.0, prefill: {16384: 0.5}}

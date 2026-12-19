@@ -2,6 +2,7 @@
 developers:
   Alibaba Qwen: {country: CN, url: "https://huggingface.co/Qwen"}
   Google DeepMind: {country: US, url: "https://huggingface.co/google"}
+  Meta: {country: US, url: "https://huggingface.co/meta-models"}
   NVIDIA: {country: US, url: "https://huggingface.co/nvidia"}
   OpenEuroLLM: {country: EU, url: "https://openeurollm.eu"}
   Black Forest Labs: {country: DE, url: "https://huggingface.co/black-forest-labs"}
@@ -25,6 +26,10 @@ models:
     {family: Gemma 4, developer: Google DeepMind, architecture: moe, params_b: 26,
      active_params_b: 4, context_max: 262144, modalities: [text, image], license: apache-2.0,
      source: "unsloth/gemma-4-26B-A4B-it-GGUF UD-Q4_K_M + MTP head + mmproj F16 (base google/gemma-4-26B-A4B-it), sha256 in ~/llm/models.txt"}
+  muse-glimmer-1.5-30b:
+    {family: Muse Glimmer, developer: Meta, architecture: dense, params_b: 30, context_max: 1048576,
+     modalities: [text, image, video], license: apache-2.0,
+     source: "unsloth/Muse-Glimmer-1.5-30B-GGUF UD-Q4_K_XL + DFlash-2 drafter Q4_K_M + mmproj Q8_0 (base meta-models/Muse-Glimmer-1.5-30B), sha256 in ~/llm/models.txt"}
   nemotron-3.5-bolt-74b-a9b:
     {family: Nemotron 3.5, developer: NVIDIA, architecture: moe, params_b: 74, active_params_b: 9, context_max: 262144,
      modalities: [text, image],
