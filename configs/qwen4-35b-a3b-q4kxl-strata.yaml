@@ -1,5 +1,5 @@
-description: Qwen4-35B-A3B UD-Q4_K_XL on Strata (experts in RAM, a cache of them in VRAM), MTP drafter, no vision
-info: {model: qwen4-35b-a3b, quant: UD-Q4_K_XL, engine: Strata, variant: "MTP drafter (3 tokens), int8 K/V"}   # descriptive only, not part of the identity
+description: Qwen4-35B-A3B UD-Q4_K_XL on Strata (experts in RAM, a cache of them in VRAM), MTP drafter, 16 GiB of experts kept in RAM, no vision
+info: {model: qwen4-35b-a3b, quant: UD-Q4_K_XL, engine: Strata, variant: "MTP drafter (3 tokens), int8 K/V, resident budget 16 GiB"}   # descriptive only, not part of the identity
 engine: strata
 build: ~/src/Strata/build-q4lite/strata   # the q4_lite geometry with native experts: the engine for Qwen4
 model:
@@ -11,12 +11,13 @@ model:
   profile: ~/src/Strata/terminal/data/qwen4_strp_ranks.bin
   drafter: ~/models/strata/qwen4-35b-a3b-mtp-rt
 settings:
-  # the context of qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram, so only the engine differs. Never started yet: on llama.cpp
-  # about 3.9 GiB of its experts did not fit the card; how many Strata's cache holds (expert-cache auto) is not measured
+  # the context of qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram, so only the engine differs. --resident-budget-gib 16: the pick
+  # of study qwen4-35b-a3b-strata-tune, run 9 (2026-12-19), 3.2% faster on its objective (227.7 against 220.8 tok/s),
+  # 5.3 GiB more RAM held; quality not scored (the option only moves data)
   context: 110592
   vision: "off"                 # quoted: YAML reads a bare off as false
   drafter: {type: mtp, max_tokens: 3}
   kv: int8
-args: [--expert-cache, auto, --prefill, 4096, --vram-reserve-mib, 512, --spec-min-p, 0.5]
+args: [--expert-cache, auto, --prefill, 4096, --vram-reserve-mib, 512, --spec-min-p, 0.5, --resident-budget-gib, 16]
 port: 5910
 sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}
