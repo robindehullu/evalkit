@@ -1,9 +1,9 @@
 # Plan: shorter studies
 
 Written 2026-12-19, rewritten the same day after replaying study run 10 (`qwen4-35b-a3b-llamacpp-tune`) against
-it. Status: **steps 1 to 3 built** (section 3: `explore.cut`, checks in `tests/test_explore_cut.py`; section 4:
+it. Status: **steps 1 to 4 built** (section 3: `explore.cut`, checks in `tests/test_explore_cut.py`; section 4:
 `explore.near_boundary`, `explore_plan.engine_noise`, checks in `tests/test_explore_rounds.py`; section 5:
-`explore.deep_depths`, checks in `tests/test_explore_depths.py`); the rest is direction. Section 8 lists the
+`explore.deep_depths`, checks in `tests/test_explore_depths.py`; step 4: the docs); the rest is direction. Section 8 lists the
 decisions still open; step 2 took the proposals of 8.2 (the largest change, 10 candidates), step 3 the proposal of
 8.1 (the reference and the pick).
 Section 9 proposes seconds per agent turn in place of the weighted objective.
@@ -232,12 +232,18 @@ Steps 1-3 are independent of priors and give most of the saving. Do them first.
    - A study that does not race (`race: false`) measures every depth of every candidate, as before.
    - The probe settings are unchanged, so a resumed study keeps its run (`study_hash`). The report notes under the
      table where the deep depths were measured.
-4. Add `noise`, `facts` and `priors` to `explore_run.spec` in SCHEMA.md. Update DESIGN.md: the racing paragraph
-   ("Studies race") and "Planned studies". Update README.md where it describes rounds.
+4. **Docs**, built. Steps 1-3 updated DESIGN.md ("Studies race" and the paragraphs after it) and README.md
+   (`objective`, `ignore_ram`) as they landed. This step:
+   - SCHEMA.md lists the keys of `explore_run.spec` under the table: `probe`, `variant`, `facts`, `plan`, `noise`,
+     `score_fresh`. `priors` is not there: nothing writes it before step 6, which adds it to SCHEMA.md.
+   - DESIGN.md, "Planned studies", points to that list.
+   - README.md: `rounds` is the most a candidate runs; the reference runs later rounds only while another candidate
+     of its group is left.
 5. **Record the architecture as a survey fact.** It is read from the model's files through the engine's adapter
    (for llama.cpp, the GGUF's `general.architecture`).
 6. **History priors** (section 6.2): the query over `explore_run`, `explore_candidate` and `explore_measure`, the
-   matching rule, ordering and sizing, shown in `--survey`, `--dry-run` and `--report`.
+   matching rule, ordering and sizing, shown in `--survey`, `--dry-run` and `--report`. The run's spec stores them
+   under `priors`, listed in SCHEMA.md.
 7. **Online priors** (section 6.3): the `prior:` format, its lint check, shown beside the history priors. README.md
    says how to add a `prior:` entry.
 8. **Seconds per agent turn** (section 9), after the decode prompts run again: the turn mix from real sessions, a

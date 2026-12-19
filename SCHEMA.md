@@ -109,12 +109,22 @@ Exploration studies (`evalkit/explore.py`) have tables of their own, outside the
 
 | Table | One row per | Holds |
 |---|---|---|
-| `explore_run` | one run of a study (`explore/<name>.yaml`) | study, hash of its candidates, spec incl. probe settings, `variant` and, for a planned study, `facts` (the survey's facts per group, which a resumed run reuses), `noise` (`gpus`, `min_candidates` and per engine
-and speed the largest change between two rounds of one candidate with how many candidates it was seen over, from the
-study runs stored on the same GPUs when this run started: `explore_plan.engine_noise`; absent in runs from before
-adaptive rounds) (the model variant it covers, `explore.variants`; none in runs from before a study covered one), rounds, environment, git commit with `evalkit_dirty` and `evalkit_diff_sha` (as in `run`), status (running / done / interrupted / failed), `queue_item_id` (the queue item that started it; a resumed study keeps its row). View `study_run`: every column of `explore_run` and `live` (running, and the GPU lease is held for it, as in `fact_run`) |
+| `explore_run` | one run of a study (`explore/<name>.yaml`) | study, hash of its candidates, spec (below), rounds, environment, git commit with `evalkit_dirty` and `evalkit_diff_sha` (as in `run`), status (running / done / interrupted / failed), `queue_item_id` (the queue item that started it; a resumed study keeps its row). View `study_run`: every column of `explore_run` and `live` (running, and the GPU lease is held for it, as in `fact_run`) |
 | `explore_candidate` | one combination of the study's options in one group | group (`grp`), name, axes, `is_reference`, base config, config hash (`db.setup_hash`) and resolved spec, as in `config_version` |
 | `explore_measure` | one probe of one candidate in one round | probe (`load`, `first`, `decode:<question>` (the last part of a `speed-memory` task id), `long`, `prefill:<tokens>`, `end`, `abort`, and the quality probes below), status/error, load time, prompt/gen tokens and tok/s, draft counts, VRAM, RSS (`rss_anon_mib` own memory, `rss_file_mib` mapped files), system RAM in use, model files in the page cache (`resident_mib`, per file in `extra`), GPU power, the greedy answer text (`text`), and in `extra` the server's weight/KV buffer split |
+
+An `explore_run`'s spec is the study's yaml as it stood when the run started, plus what the run decided with, written
+once when it starts, so a resumed run decides as it did even after later studies add history:
+- `probe`: the probe settings (depths, decode questions, score text), part of the run's hash (`study_hash`);
+- `variant`: the model variant the study covers (`explore.variants`); absent in runs from before a study covered one;
+- `facts` and `plan` (a planned study): the survey's facts per group (`explore_plan.survey`) and per group every
+  option kept or skipped and why (`explore_plan.plan`);
+- `noise`: the history adaptive rounds read (`explore_plan.engine_noise`): `gpus` (the GPUs it was taken on),
+  `min_candidates` (how many candidates with two complete rounds an engine needs before its noise is used) and
+  `engines`, per engine and speed (`decode`, `long`, `prefill:<depth>`) `max`, the largest relative change between
+  rounds 1 and 2 of one candidate in the study runs stored on the same GPUs, and `candidates`, how many it was seen
+  over. Absent in runs from before adaptive rounds, which run every round;
+- `score_fresh` (`--new`): only scores made in this run count.
 
 The quality probes are `explore_measure` rows too (`evalkit/explore.py`, `evalkit/scoring.py`):
 

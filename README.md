@@ -213,7 +213,7 @@ did; putting the file back brings it back.
    groups:
      q8: {base: <config name>}
    consider: all      # every option that does not change the weights or shorten the context, or a list of names
-   rounds: 2
+   rounds: 2          # the most a candidate runs: racing stops most after one
    ```
 
    `evalkit explore <model> --survey` shows what fits on the GPU, the size of the context cache (KV), and which
@@ -273,7 +273,8 @@ probe: {score_text: v1, score_positions: 2256, loss_max: 0.05}
   reads (its reason starts with "cut after"); within 3% the pick is the candidate changing the fewest options from the
   reference, so a config changes only for a clear speed gain, whatever RAM it costs. Stage 2 combines only options
   that made the setup faster. Rounds after the first run only where they can change a decision, judged by how much
-  the engine's speeds moved between rounds in earlier studies on this GPU; the pick and the reference always run them.
+  the engine's speeds moved between rounds in earlier studies on this GPU; the pick always runs them, and so does
+  the reference while another candidate of its group is left.
   The run prints per group which way it runs them ("rounds after the first") and, per round, who runs again and who
   needs no more rounds. An engine with too little history runs every round. Without it RAM counts as above (a shared
   machine).
