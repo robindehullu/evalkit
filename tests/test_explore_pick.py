@@ -210,7 +210,7 @@ def test_a_study_runs_two_rounds_unless_it_says_otherwise():
     assert explore.estimate_starts(study(), CFGS) == 2
 
 
-# planned studies (#6) are covered in test_specs_bugs.py, with an option catalogue under a temporary root
+# planned studies (#6) are covered in test_lint_study.py, with an option catalogue under a temporary root
 
 
 def test_a_server_start_costs_four_minutes_in_the_eta():

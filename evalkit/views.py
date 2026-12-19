@@ -210,8 +210,8 @@ LEFT JOIN config cs ON cs.id = c.id""",
     # is_newest: the newest valid answer per config, question version, params and rep (a config holds answers of
     # several versions: imported rows, older setups). counts: newest, the current question, not n/a; leaderboards
     # and reports count only these. An answer out of date by its config or format still counts until a rerun
-    # replaces it. grading: graded | awaiting_judge, awaiting_human (that grader of its task has not graded it) |
-    # awaiting_grader (no grade yet) | not_graded (its suite or task does not grade).
+    # replaces it. grading: graded | awaiting_judge | awaiting_grader (no grade yet) | not_graded (its suite or
+    # task does not grade).
     "fact_answer": f"""
 SELECT a.sample_id, a.run_id, r.suite, r.collection, r.suite_version_id, a.config_id, a.config, a.config_version_id,
        a.config_version, ci.model_id, a.imported, a.is_newest, a.counts, a.counts_all_versions, a.done, a.valid,

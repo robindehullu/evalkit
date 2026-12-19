@@ -7,7 +7,7 @@ import time
 import pytest
 
 from evalkit import migrations, structured, sync
-from test_ledger_fixture import build
+from test_fixture import build
 
 BUSY = (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 
@@ -65,8 +65,8 @@ def test_answers_are_stored_while_the_queue_writes_all_the_time(history):
 def test_a_run_holds_no_write_lock_while_the_model_answers(history):
     """Each model reply takes seconds to minutes: the queue, the dashboard and the lease's renewal write meanwhile."""
     from evalkit import runner
-    from test_ledger_errors import stub
-    from test_ledger_rules import point_alpha_at, reply
+    from test_runner_errors import stub
+    from test_views import point_alpha_at, reply
     root, path, con = history
     free = []
 

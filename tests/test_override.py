@@ -8,7 +8,7 @@ import pytest
 
 from evalkit import cli, db, graders, migrations
 from evalkit.graders import cc_judge as CC
-from test_versioning_graders import history  # noqa: F401  (fixture)
+from test_graders_version import history  # noqa: F401  (fixture)
 
 
 def primary(con, sid):

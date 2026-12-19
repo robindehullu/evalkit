@@ -1,4 +1,4 @@
-"""The dashboard API's numbers on the fixture history (test_ledger_fixture.py), pinned in tests/golden/dashboard_api.json.
+"""The dashboard API's numbers on the fixture history (test_fixture.py), pinned in tests/golden/dashboard_api.json.
 A change to a rule shows here as a changed number: say why in the commit and update the golden file by hand."""
 import json
 import sys

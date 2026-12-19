@@ -1,12 +1,13 @@
 """A replaced (superseded_by) or set-aside (invalid_code) answer is never graded: views.valid_answers is the one rule,
-and the graders and the command line read it. Runs on the fixture history (tests/test_ledger_fixture.py)."""
+and the graders and the command line read it. Runs on the fixture history (tests/test_fixture.py)."""
 import contextlib
 import io
+import json
 
 import pytest
 
 from evalkit import cli, graders, migrations, views
-from test_ledger_fixture import synced
+from test_fixture import synced
 
 
 @pytest.fixture
@@ -57,6 +58,16 @@ def test_grade_does_not_pick_them(history):
         cli.main(["grade"])
     added = {(r[0], r[1]) for r in con.execute("SELECT sample_id, id FROM grade")} - before
     assert added and not {4, 6, 9, 10, 13} & {sid for sid, _ in added}
+
+
+def test_answers_of_a_graded_suite_use_the_task_graders():
+    tv = {"spec": json.dumps({"grader": [{"type": "exact"}, {"type": "judge", "rubric": "r"}]})}
+    assert [g["type"] for g in graders.specs_of(tv, {"params": json.dumps({"max_tokens": 10})})] == ["exact", "judge"]
+
+
+def test_answers_of_an_ungraded_suite_have_no_graders():
+    tv = {"spec": json.dumps({"grader": [{"type": "exact"}, {"type": "judge", "rubric": "r"}]})}
+    assert graders.specs_of(tv, {"params": json.dumps({"max_tokens": 10, "grade": False})}) == []
 
 
 def test_show_prints_the_answer_state(history, capsys):

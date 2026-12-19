@@ -7,7 +7,7 @@ import pytest
 from evalkit import graders, migrations
 from evalkit.graders import cc_judge, deterministic
 
-from test_ledger_fixture import synced
+from test_fixture import synced
 
 RUBRIC = {"type": "judge", "rubric": "1. Says why.\nPass bar: item 1 met."}
 

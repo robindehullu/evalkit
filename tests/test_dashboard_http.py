@@ -1,6 +1,6 @@
 """The dashboard's HTTP layer: real status codes (no {"error": ...} with 200), a token for every POST, local-only
 access, static files. Runs the server in a thread against a temporary evalkit root (the fixture history of
-test_ledger_fixture.py), a temporary queue and no live database."""
+test_fixture.py), a temporary queue and no live database."""
 import http.client
 import importlib
 import json
@@ -16,7 +16,7 @@ from conftest import serve
 from evalkit import estimate, migrations, runqueue
 
 sys.path.insert(0, str(Path(__file__).parent))
-import test_ledger_fixture as F  # noqa: E402
+import test_fixture as F  # noqa: E402
 
 DASHBOARD = Path(__file__).resolve().parents[1] / "dashboard"
 

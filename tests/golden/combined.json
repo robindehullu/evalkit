@@ -15,22 +15,21 @@
   },
   "models": {
    "alpha": {
-    "score": 0.683333333,
     "categories": {
      "knowledge": 0.75,
      "math": 0.5,
      "writing": 0.8
     },
-    "wall": 1.0,
-    "tokens": 24.0,
-    "n": 5,
-    "of": 5,
-    "need_all": 10,
     "done": 2,
-    "reps": 7
+    "n": 5,
+    "need_all": 10,
+    "of": 5,
+    "reps": 7,
+    "score": 0.683333333,
+    "tokens": 24.0,
+    "wall": 1.0
    },
    "beta": {
-    "score": 0.816666667,
     "categories": {
      "knowledge": 1.0,
      "long_context": 1.0,
@@ -38,13 +37,14 @@
      "vision": 0.5,
      "writing": 0.75
     },
-    "wall": 1.0,
-    "tokens": 100.0,
-    "n": 7,
-    "of": 7,
-    "need_all": 14,
     "done": 4,
-    "reps": 11
+    "n": 7,
+    "need_all": 14,
+    "of": 7,
+    "reps": 11,
+    "score": 0.816666667,
+    "tokens": 100.0,
+    "wall": 1.0
    }
   },
   "names": {
@@ -65,58 +65,6 @@
   "selected": [
    "alpha",
    "beta"
-  ],
-  "configs": [
-   {
-    "config": "alpha",
-    "name": "Textm Q4",
-    "label": "Textm Q4",
-    "status": "active",
-    "missing": {
-     "long_context": "prompt does not fit in its 4k context",
-     "vision": "no vision"
-    },
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 2,
-    "complete": false,
-    "coverage": {
-     "core": 0.7,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "beta",
-    "name": "Visionm Q8",
-    "label": "Visionm Q8",
-    "status": "active",
-    "missing": {},
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.785714286,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "gamma",
-    "name": "Textm Q2",
-    "label": "Textm Q2",
-    "status": "active",
-    "missing": {
-     "vision": "no vision"
-    },
-    "imported": 1,
-    "selected": false,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.166666667,
-     "extra": 1.0
-    }
-   }
   ]
  },
  "all/task": {
@@ -135,22 +83,21 @@
   },
   "models": {
    "alpha": {
-    "score": 0.61,
     "categories": {
      "knowledge": 0.75,
      "math": 0.5,
      "writing": 0.8
     },
-    "wall": 1.0,
-    "tokens": 24.0,
-    "n": 5,
-    "of": 5,
-    "need_all": 10,
     "done": 2,
-    "reps": 7
+    "n": 5,
+    "need_all": 10,
+    "of": 5,
+    "reps": 7,
+    "score": 0.61,
+    "tokens": 24.0,
+    "wall": 1.0
    },
    "beta": {
-    "score": 0.821428571,
     "categories": {
      "knowledge": 1.0,
      "long_context": 1.0,
@@ -158,13 +105,14 @@
      "vision": 0.5,
      "writing": 0.75
     },
-    "wall": 1.0,
-    "tokens": 100.0,
-    "n": 7,
-    "of": 7,
-    "need_all": 14,
     "done": 4,
-    "reps": 11
+    "n": 7,
+    "need_all": 14,
+    "of": 7,
+    "reps": 11,
+    "score": 0.821428571,
+    "tokens": 100.0,
+    "wall": 1.0
    }
   },
   "names": {
@@ -185,58 +133,6 @@
   "selected": [
    "alpha",
    "beta"
-  ],
-  "configs": [
-   {
-    "config": "alpha",
-    "name": "Textm Q4",
-    "label": "Textm Q4",
-    "status": "active",
-    "missing": {
-     "long_context": "prompt does not fit in its 4k context",
-     "vision": "no vision"
-    },
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 2,
-    "complete": false,
-    "coverage": {
-     "core": 0.7,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "beta",
-    "name": "Visionm Q8",
-    "label": "Visionm Q8",
-    "status": "active",
-    "missing": {},
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.785714286,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "gamma",
-    "name": "Textm Q2",
-    "label": "Textm Q2",
-    "status": "active",
-    "missing": {
-     "vision": "no vision"
-    },
-    "imported": 1,
-    "selected": false,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.166666667,
-     "extra": 1.0
-    }
-   }
   ]
  },
  "configs=alpha,beta": {
@@ -255,22 +151,21 @@
   },
   "models": {
    "alpha": {
-    "score": 0.683333333,
     "categories": {
      "knowledge": 0.75,
      "math": 0.5,
      "writing": 0.8
     },
-    "wall": 1.0,
-    "tokens": 24.0,
-    "n": 5,
-    "of": 5,
-    "need_all": 10,
     "done": 2,
-    "reps": 7
+    "n": 5,
+    "need_all": 10,
+    "of": 5,
+    "reps": 7,
+    "score": 0.683333333,
+    "tokens": 24.0,
+    "wall": 1.0
    },
    "beta": {
-    "score": 0.816666667,
     "categories": {
      "knowledge": 1.0,
      "long_context": 1.0,
@@ -278,13 +173,14 @@
      "vision": 0.5,
      "writing": 0.75
     },
-    "wall": 1.0,
-    "tokens": 100.0,
-    "n": 7,
-    "of": 7,
-    "need_all": 14,
     "done": 4,
-    "reps": 11
+    "n": 7,
+    "need_all": 14,
+    "of": 7,
+    "reps": 11,
+    "score": 0.816666667,
+    "tokens": 100.0,
+    "wall": 1.0
    }
   },
   "names": {
@@ -307,58 +203,6 @@
   "selected": [
    "alpha",
    "beta"
-  ],
-  "configs": [
-   {
-    "config": "alpha",
-    "name": "Textm Q4",
-    "label": "Textm Q4",
-    "status": "active",
-    "missing": {
-     "long_context": "prompt does not fit in its 4k context",
-     "vision": "no vision"
-    },
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 2,
-    "complete": false,
-    "coverage": {
-     "core": 0.7,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "beta",
-    "name": "Visionm Q8",
-    "label": "Visionm Q8",
-    "status": "active",
-    "missing": {},
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.785714286,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "gamma",
-    "name": "Textm Q2",
-    "label": "Textm Q2",
-    "status": "active",
-    "missing": {
-     "vision": "no vision"
-    },
-    "imported": 1,
-    "selected": false,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.166666667,
-     "extra": 1.0
-    }
-   }
   ]
  },
  "configs=alpha,gamma/task": {
@@ -373,30 +217,30 @@
   },
   "models": {
    "alpha": {
-    "score": 0.75,
     "categories": {
      "math": 0.75
     },
-    "wall": 1.0,
-    "tokens": 30.0,
-    "n": 2,
-    "of": 5,
-    "need_all": 10,
     "done": 2,
-    "reps": 7
+    "n": 2,
+    "need_all": 10,
+    "of": 5,
+    "reps": 7,
+    "score": 0.75,
+    "tokens": 30.0,
+    "wall": 1.0
    },
    "gamma": {
-    "score": 0.5,
     "categories": {
      "math": 0.5
     },
-    "wall": 0.0,
-    "tokens": 15.0,
-    "n": 2,
-    "of": 6,
-    "need_all": 12,
     "done": 0,
-    "reps": 2
+    "n": 2,
+    "need_all": 12,
+    "of": 6,
+    "reps": 2,
+    "score": 0.5,
+    "tokens": 15.0,
+    "wall": 0.0
    }
   },
   "names": {
@@ -420,58 +264,6 @@
   "selected": [
    "alpha",
    "gamma"
-  ],
-  "configs": [
-   {
-    "config": "alpha",
-    "name": "Textm Q4",
-    "label": "Textm Q4",
-    "status": "active",
-    "missing": {
-     "long_context": "prompt does not fit in its 4k context",
-     "vision": "no vision"
-    },
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 2,
-    "complete": false,
-    "coverage": {
-     "core": 0.7,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "beta",
-    "name": "Visionm Q8",
-    "label": "Visionm Q8",
-    "status": "active",
-    "missing": {},
-    "imported": 0,
-    "selected": false,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.785714286,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "gamma",
-    "name": "Textm Q2",
-    "label": "Textm Q2",
-    "status": "active",
-    "missing": {
-     "vision": "no vision"
-    },
-    "imported": 1,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.166666667,
-     "extra": 1.0
-    }
-   }
   ]
  },
  "core/category": {
@@ -489,35 +281,35 @@
   },
   "models": {
    "alpha": {
-    "score": 0.683333333,
     "categories": {
      "knowledge": 0.75,
      "math": 0.5,
      "writing": 0.8
     },
-    "wall": 1.0,
-    "tokens": 24.0,
-    "n": 5,
-    "of": 5,
-    "need_all": 10,
     "done": 2,
-    "reps": 7
+    "n": 5,
+    "need_all": 10,
+    "of": 5,
+    "reps": 7,
+    "score": 0.683333333,
+    "tokens": 24.0,
+    "wall": 1.0
    },
    "beta": {
-    "score": 0.895833333,
     "categories": {
      "knowledge": 1.0,
      "long_context": 1.0,
      "math": 0.833333333,
      "writing": 0.75
     },
-    "wall": 1.0,
-    "tokens": 100.0,
-    "n": 6,
-    "of": 6,
-    "need_all": 12,
     "done": 3,
-    "reps": 9
+    "n": 6,
+    "need_all": 12,
+    "of": 6,
+    "reps": 9,
+    "score": 0.895833333,
+    "tokens": 100.0,
+    "wall": 1.0
    }
   },
   "names": {
@@ -538,58 +330,6 @@
   "selected": [
    "alpha",
    "beta"
-  ],
-  "configs": [
-   {
-    "config": "alpha",
-    "name": "Textm Q4",
-    "label": "Textm Q4",
-    "status": "active",
-    "missing": {
-     "long_context": "prompt does not fit in its 4k context",
-     "vision": "no vision"
-    },
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 2,
-    "complete": false,
-    "coverage": {
-     "core": 0.7,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "beta",
-    "name": "Visionm Q8",
-    "label": "Visionm Q8",
-    "status": "active",
-    "missing": {},
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.785714286,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "gamma",
-    "name": "Textm Q2",
-    "label": "Textm Q2",
-    "status": "active",
-    "missing": {
-     "vision": "no vision"
-    },
-    "imported": 1,
-    "selected": false,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.166666667,
-     "extra": 1.0
-    }
-   }
   ]
  },
  "core/task": {
@@ -607,35 +347,35 @@
   },
   "models": {
    "alpha": {
-    "score": 0.61,
     "categories": {
      "knowledge": 0.75,
      "math": 0.5,
      "writing": 0.8
     },
-    "wall": 1.0,
-    "tokens": 24.0,
-    "n": 5,
-    "of": 5,
-    "need_all": 10,
     "done": 2,
-    "reps": 7
+    "n": 5,
+    "need_all": 10,
+    "of": 5,
+    "reps": 7,
+    "score": 0.61,
+    "tokens": 24.0,
+    "wall": 1.0
    },
    "beta": {
-    "score": 0.875,
     "categories": {
      "knowledge": 1.0,
      "long_context": 1.0,
      "math": 0.833333333,
      "writing": 0.75
     },
-    "wall": 1.0,
-    "tokens": 100.0,
-    "n": 6,
-    "of": 6,
-    "need_all": 12,
     "done": 3,
-    "reps": 9
+    "n": 6,
+    "need_all": 12,
+    "of": 6,
+    "reps": 9,
+    "score": 0.875,
+    "tokens": 100.0,
+    "wall": 1.0
    }
   },
   "names": {
@@ -656,58 +396,6 @@
   "selected": [
    "alpha",
    "beta"
-  ],
-  "configs": [
-   {
-    "config": "alpha",
-    "name": "Textm Q4",
-    "label": "Textm Q4",
-    "status": "active",
-    "missing": {
-     "long_context": "prompt does not fit in its 4k context",
-     "vision": "no vision"
-    },
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 2,
-    "complete": false,
-    "coverage": {
-     "core": 0.7,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "beta",
-    "name": "Visionm Q8",
-    "label": "Visionm Q8",
-    "status": "active",
-    "missing": {},
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.785714286,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "gamma",
-    "name": "Textm Q2",
-    "label": "Textm Q2",
-    "status": "active",
-    "missing": {
-     "vision": "no vision"
-    },
-    "imported": 1,
-    "selected": false,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.166666667,
-     "extra": 1.0
-    }
-   }
   ]
  },
  "full/category": {
@@ -724,7 +412,6 @@
   },
   "models": {
    "beta": {
-    "score": 0.816666667,
     "categories": {
      "knowledge": 1.0,
      "long_context": 1.0,
@@ -732,13 +419,14 @@
      "vision": 0.5,
      "writing": 0.75
     },
-    "wall": 1.0,
-    "tokens": 100.0,
-    "n": 7,
-    "of": 7,
-    "need_all": 14,
     "done": 4,
-    "reps": 11
+    "n": 7,
+    "need_all": 14,
+    "of": 7,
+    "reps": 11,
+    "score": 0.816666667,
+    "tokens": 100.0,
+    "wall": 1.0
    }
   },
   "names": {
@@ -754,23 +442,6 @@
   },
   "selected": [
    "beta"
-  ],
-  "configs": [
-   {
-    "config": "beta",
-    "name": "Visionm Q8",
-    "label": "Visionm Q8",
-    "status": "active",
-    "missing": {},
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.785714286,
-     "extra": 1.0
-    }
-   }
   ]
  },
  "full/task": {
@@ -787,7 +458,6 @@
   },
   "models": {
    "beta": {
-    "score": 0.821428571,
     "categories": {
      "knowledge": 1.0,
      "long_context": 1.0,
@@ -795,13 +465,14 @@
      "vision": 0.5,
      "writing": 0.75
     },
-    "wall": 1.0,
-    "tokens": 100.0,
-    "n": 7,
-    "of": 7,
-    "need_all": 14,
     "done": 4,
-    "reps": 11
+    "n": 7,
+    "need_all": 14,
+    "of": 7,
+    "reps": 11,
+    "score": 0.821428571,
+    "tokens": 100.0,
+    "wall": 1.0
    }
   },
   "names": {
@@ -817,23 +488,6 @@
   },
   "selected": [
    "beta"
-  ],
-  "configs": [
-   {
-    "config": "beta",
-    "name": "Visionm Q8",
-    "label": "Visionm Q8",
-    "status": "active",
-    "missing": {},
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.785714286,
-     "extra": 1.0
-    }
-   }
   ]
  },
  "long_context/category": {
@@ -845,26 +499,26 @@
   },
   "models": {
    "beta": {
-    "score": null,
     "categories": {},
-    "wall": 0.0,
-    "tokens": 0.0,
-    "n": 0,
-    "of": 0,
-    "need_all": 0,
     "done": 0,
-    "reps": 0
+    "n": 0,
+    "need_all": 0,
+    "of": 0,
+    "reps": 0,
+    "score": null,
+    "tokens": 0.0,
+    "wall": 0.0
    },
    "gamma": {
-    "score": null,
     "categories": {},
-    "wall": 0.0,
-    "tokens": 0.0,
-    "n": 0,
-    "of": 0,
-    "need_all": 0,
     "done": 0,
-    "reps": 0
+    "n": 0,
+    "need_all": 0,
+    "of": 0,
+    "reps": 0,
+    "score": null,
+    "tokens": 0.0,
+    "wall": 0.0
    }
   },
   "names": {
@@ -883,40 +537,6 @@
   "selected": [
    "beta",
    "gamma"
-  ],
-  "configs": [
-   {
-    "config": "beta",
-    "name": "Visionm Q8",
-    "label": "Visionm Q8",
-    "status": "active",
-    "missing": {},
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.785714286,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "gamma",
-    "name": "Textm Q2",
-    "label": "Textm Q2",
-    "status": "active",
-    "missing": {
-     "vision": "no vision"
-    },
-    "imported": 1,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.166666667,
-     "extra": 1.0
-    }
-   }
   ]
  },
  "long_context/task": {
@@ -928,26 +548,26 @@
   },
   "models": {
    "beta": {
-    "score": null,
     "categories": {},
-    "wall": 0.0,
-    "tokens": 0.0,
-    "n": 0,
-    "of": 0,
-    "need_all": 0,
     "done": 0,
-    "reps": 0
+    "n": 0,
+    "need_all": 0,
+    "of": 0,
+    "reps": 0,
+    "score": null,
+    "tokens": 0.0,
+    "wall": 0.0
    },
    "gamma": {
-    "score": null,
     "categories": {},
-    "wall": 0.0,
-    "tokens": 0.0,
-    "n": 0,
-    "of": 0,
-    "need_all": 0,
     "done": 0,
-    "reps": 0
+    "n": 0,
+    "need_all": 0,
+    "of": 0,
+    "reps": 0,
+    "score": null,
+    "tokens": 0.0,
+    "wall": 0.0
    }
   },
   "names": {
@@ -966,40 +586,6 @@
   "selected": [
    "beta",
    "gamma"
-  ],
-  "configs": [
-   {
-    "config": "beta",
-    "name": "Visionm Q8",
-    "label": "Visionm Q8",
-    "status": "active",
-    "missing": {},
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.785714286,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "gamma",
-    "name": "Textm Q2",
-    "label": "Textm Q2",
-    "status": "active",
-    "missing": {
-     "vision": "no vision"
-    },
-    "imported": 1,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.166666667,
-     "extra": 1.0
-    }
-   }
   ]
  },
  "suites=core": {
@@ -1018,22 +604,21 @@
   },
   "models": {
    "alpha": {
-    "score": 0.683333333,
     "categories": {
      "knowledge": 0.75,
      "math": 0.5,
      "writing": 0.8
     },
-    "wall": 1.0,
-    "tokens": 24.0,
-    "n": 5,
-    "of": 5,
-    "need_all": 10,
     "done": 2,
-    "reps": 7
+    "n": 5,
+    "need_all": 10,
+    "of": 5,
+    "reps": 7,
+    "score": 0.683333333,
+    "tokens": 24.0,
+    "wall": 1.0
    },
    "beta": {
-    "score": 0.816666667,
     "categories": {
      "knowledge": 1.0,
      "long_context": 1.0,
@@ -1041,13 +626,14 @@
      "vision": 0.5,
      "writing": 0.75
     },
-    "wall": 1.0,
-    "tokens": 100.0,
-    "n": 7,
-    "of": 7,
-    "need_all": 14,
     "done": 4,
-    "reps": 11
+    "n": 7,
+    "need_all": 14,
+    "of": 7,
+    "reps": 11,
+    "score": 0.816666667,
+    "tokens": 100.0,
+    "wall": 1.0
    }
   },
   "names": {
@@ -1069,58 +655,6 @@
   "selected": [
    "alpha",
    "beta"
-  ],
-  "configs": [
-   {
-    "config": "alpha",
-    "name": "Textm Q4",
-    "label": "Textm Q4",
-    "status": "active",
-    "missing": {
-     "long_context": "prompt does not fit in its 4k context",
-     "vision": "no vision"
-    },
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 1,
-    "complete": false,
-    "coverage": {
-     "core": 0.7,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "beta",
-    "name": "Visionm Q8",
-    "label": "Visionm Q8",
-    "status": "active",
-    "missing": {},
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.785714286,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "gamma",
-    "name": "Textm Q2",
-    "label": "Textm Q2",
-    "status": "active",
-    "missing": {
-     "vision": "no vision"
-    },
-    "imported": 1,
-    "selected": false,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.166666667,
-     "extra": 1.0
-    }
-   }
   ]
  },
  "suites=extra,configs=all": {
@@ -1135,43 +669,43 @@
   },
   "models": {
    "alpha": {
-    "score": 0.75,
     "categories": {
      "math": 0.75
     },
-    "wall": 1.0,
-    "tokens": 30.0,
-    "n": 2,
-    "of": 2,
-    "need_all": 2,
     "done": 2,
-    "reps": 2
+    "n": 2,
+    "need_all": 2,
+    "of": 2,
+    "reps": 2,
+    "score": 0.75,
+    "tokens": 30.0,
+    "wall": 1.0
    },
    "beta": {
-    "score": 0.75,
     "categories": {
      "math": 0.75
     },
-    "wall": 1.0,
-    "tokens": 100.0,
-    "n": 2,
-    "of": 2,
-    "need_all": 2,
     "done": 2,
-    "reps": 2
+    "n": 2,
+    "need_all": 2,
+    "of": 2,
+    "reps": 2,
+    "score": 0.75,
+    "tokens": 100.0,
+    "wall": 1.0
    },
    "gamma": {
-    "score": 0.5,
     "categories": {
      "math": 0.5
     },
-    "wall": 0.0,
-    "tokens": 15.0,
-    "n": 2,
-    "of": 2,
-    "need_all": 2,
     "done": 2,
-    "reps": 2
+    "n": 2,
+    "need_all": 2,
+    "of": 2,
+    "reps": 2,
+    "score": 0.5,
+    "tokens": 15.0,
+    "wall": 0.0
    }
   },
   "names": {
@@ -1199,58 +733,6 @@
    "alpha",
    "beta",
    "gamma"
-  ],
-  "configs": [
-   {
-    "config": "alpha",
-    "name": "Textm Q4",
-    "label": "Textm Q4",
-    "status": "active",
-    "missing": {
-     "long_context": "prompt does not fit in its 4k context",
-     "vision": "no vision"
-    },
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 1,
-    "complete": true,
-    "coverage": {
-     "core": 0.7,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "beta",
-    "name": "Visionm Q8",
-    "label": "Visionm Q8",
-    "status": "active",
-    "missing": {},
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": true,
-    "coverage": {
-     "core": 0.785714286,
-     "extra": 1.0
-    }
-   },
-   {
-    "config": "gamma",
-    "name": "Textm Q2",
-    "label": "Textm Q2",
-    "status": "active",
-    "missing": {
-     "vision": "no vision"
-    },
-    "imported": 1,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": true,
-    "coverage": {
-     "core": 0.166666667,
-     "extra": 1.0
-    }
-   }
   ]
  },
  "vision/category": {
@@ -1263,17 +745,17 @@
   },
   "models": {
    "beta": {
-    "score": 0.5,
     "categories": {
      "vision": 0.5
     },
-    "wall": 1.0,
-    "tokens": 100.0,
-    "n": 1,
-    "of": 1,
-    "need_all": 2,
     "done": 1,
-    "reps": 2
+    "n": 1,
+    "need_all": 2,
+    "of": 1,
+    "reps": 2,
+    "score": 0.5,
+    "tokens": 100.0,
+    "wall": 1.0
    }
   },
   "names": {
@@ -1289,23 +771,6 @@
   },
   "selected": [
    "beta"
-  ],
-  "configs": [
-   {
-    "config": "beta",
-    "name": "Visionm Q8",
-    "label": "Visionm Q8",
-    "status": "active",
-    "missing": {},
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.785714286,
-     "extra": 1.0
-    }
-   }
   ]
  },
  "vision/task": {
@@ -1318,17 +783,17 @@
   },
   "models": {
    "beta": {
-    "score": 0.5,
     "categories": {
      "vision": 0.5
     },
-    "wall": 1.0,
-    "tokens": 100.0,
-    "n": 1,
-    "of": 1,
-    "need_all": 2,
     "done": 1,
-    "reps": 2
+    "n": 1,
+    "need_all": 2,
+    "of": 1,
+    "reps": 2,
+    "score": 0.5,
+    "tokens": 100.0,
+    "wall": 1.0
    }
   },
   "names": {
@@ -1344,23 +809,6 @@
   },
   "selected": [
    "beta"
-  ],
-  "configs": [
-   {
-    "config": "beta",
-    "name": "Visionm Q8",
-    "label": "Visionm Q8",
-    "status": "active",
-    "missing": {},
-    "imported": 0,
-    "selected": true,
-    "out_of_date": 0,
-    "complete": false,
-    "coverage": {
-     "core": 0.785714286,
-     "extra": 1.0
-    }
-   }
   ]
  }
 }

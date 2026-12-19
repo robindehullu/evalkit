@@ -2,13 +2,13 @@
 judged against how much its engine's speeds moved between two rounds in earlier studies on this GPU
 (`explore_race.engine_noise`, stored in the run's spec as `noise`). When that history is missing, every candidate
 still in the race runs every round, so a noisy engine cannot pick the wrong config. Rounds run through
-`explore._run_stage` against the stub server of test_explore_cut."""
+`explore._run_stage` against the stub server of test_explore_passes."""
 import json
 
 import pytest
 
 from evalkit import explore, explore_plan, explore_race, migrations, runner
-from tests.test_explore_cut import DIST, PARAMS, Quiet, Srv, out, probes
+from tests.test_explore_passes import DIST, PARAMS, Quiet, Srv, out, probes
 
 PASS1 = ["load", "first", "decode:short", "long", "prefill:16384", "end"]
 OBJECTIVE = {"decode": 1.0, "prefill": {16384: 0.5}}

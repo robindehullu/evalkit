@@ -121,12 +121,12 @@ there (`ssh -t desktop`, then `claude` in `~/bench/evalkit`), because it loads t
 edit over SSH, read these on the desktop first:
 
 - `CLAUDE.md`: the rules, always.
-- `README.md`, "Adding a task" or "Adding a model": the steps.
+- `README.md`, "Adding a task" or "Step 1: find the best way to run a model": the steps.
 - `NAMING.md`: the names.
 
 Editing a task or a config's setup makes a new version. Its earlier answers then count as out of date and run again,
-which can take hours of GPU time. Say so before you edit. A new build of the engine is the exception when a study shows
-it gives the same predictions: README.md, "A new build of the engine".
+which can take hours of GPU time. Say so before you edit. A new build of the engine is a new config version too:
+README.md, "Step 1: find the best way to run a model".
 
 ## Grading
 

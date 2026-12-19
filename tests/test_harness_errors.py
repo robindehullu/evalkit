@@ -76,4 +76,4 @@ def test_how_a_lost_server_is_stored(turns, then, status, trouble):
     assert runner.harness_row(rec)["status"] == status
 
 
-# Which failures stop a run is tested in test_ledger_errors.py, with the failure harness.run reports.
+# Which failures stop a run is tested in test_runner_errors.py, with the failure harness.run reports.

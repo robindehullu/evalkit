@@ -1,6 +1,6 @@
 """`evalkit sync` runs on demand and is cached by file hash; a run refuses to start while a sync is due, and
 `evalkit run --sync` (what the queue runs) syncs first. Spec checks happen at sync time; task metadata comes from the
-task.yaml files alone. On the fixture history (tests/test_ledger_fixture.py) against a stub server."""
+task.yaml files alone. On the fixture history (tests/test_fixture.py) against a stub server."""
 import contextlib
 import io
 import os
@@ -10,9 +10,9 @@ import pytest
 import yaml
 
 from evalkit import catalog, cli, configs, migrations, runner, specs, structured, sync, tasks
-from test_ledger_errors import stub
-import test_ledger_fixture as F
-from test_ledger_rules import point_alpha_at, reply
+from test_runner_errors import stub
+import test_fixture as F
+from test_views import point_alpha_at, reply
 
 QUIET = dict(log=lambda *a: None)
 

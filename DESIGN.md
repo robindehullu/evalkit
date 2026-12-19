@@ -17,8 +17,7 @@ names.
 5. Every variable that could change a result is captured: model file hashes, server build, full command line,
    sampling, hardware/driver state.
 6. Graders: deterministic (exact, regex, code tests) and an LLM judge (Claude, through a Claude Code session).
-7. Anything that reads SQLite can read the results: the dashboard reads them through evalkit's views, and
-   `evalkit ui` opens the database in Datasette.
+7. Anything that reads SQLite can read the results: the dashboard reads them through evalkit's views.
 
 ## Concepts
 
@@ -86,8 +85,8 @@ derives that file from the yaml (`Engine.launch_files`), as it derives argv, so 
 the file can carry what only this machine needs (how long the engine may load). `runner.Server` writes the files
 into a directory of their own beside the server's log and starts the server in it, so the command line names them
 by their bare name and anything the server writes by a relative path (Strata's engine log) lands there too. The
-name carries the start of the content's hash: a kept server is taken over only when argv and the variables are the
-same, so a run config that changed gives another argv. Why not a file in the repo or under `~/.config`: it would be
+name carries the start of the content's hash, so a run config that changed gives another argv. Why not a file in the
+repo or under `~/.config`: it would be
 a second place for the same facts, and an old copy could start a server the config no longer describes.
 
 A server evalkit starts gets a session of its own (`start_new_session`), whose id is the server's pid and its
@@ -233,8 +232,8 @@ setups were not flagged; the existing task is the check that does flag them.
 
 KL divergence is not the verdict. Nearly every real change, Strata's more precise fp16 KV included, is above any
 threshold that still catches a broken setup, so a high KL says that predictions changed, not that they got worse. A
-KL within `kl_max` (llama.cpp) is still good evidence that nothing changed and settles a candidate without a score;
-a higher one leaves the decision to the score.
+KL within `kl_max` (llama.cpp; default 0.003 in `explore.PROBE`) is still good evidence that nothing changed and
+settles a candidate without a score; a higher one leaves the decision to the score.
 
 Each candidate's quality is one of four states (`explore.SAME`, `HOLDS`, `DIFFERS`, `NOT_MEASURED`):
 - `same`: the reference's own setup, or KL within `kl_max`. Trusted.
@@ -273,7 +272,7 @@ expert cache when experts sit in RAM, a q8 KV cache or a shorter context when so
 when there is a table.
 
 So a planned study first surveys each base setup without loading it: nvidia-smi, /proc/meminfo, and, where the
-engine has a tool for it, `llama-fit-params --fit-print on` from the fork (GPU memory for weights, KV cache and
+engine has a tool for it, `llama-fit-params --fit-print on` from mainline llama.cpp (GPU memory for weights, KV cache and
 compute with everything on the GPU). A fact an engine cannot give is unknown, and an option that needs it is
 skipped with that reason. The study then keeps only the options whose named condition in its engine's catalogue
 holds, with their fixed levels, and records why for every option kept or skipped. The catalogue
@@ -281,10 +280,10 @@ holds, with their fixed levels, and records why for every option kept or skipped
 option does, what it trades, when it can matter, and whether it only moves data, changes rounding, changes the
 weights or gives up a capability.
 
-`evalkit explore <name> --survey` makes the survey and shows the plan without running it. It stops a kept server
-first, because that server's VRAM would count against the model; `--dry-run` changes nothing, so it cannot make the
-survey. The facts and the reasons are stored in the run's spec (SCHEMA.md, `explore_run`) and the plan in its
-candidates (`stage`, `rationale`), so a resumed run keeps its plan.
+`evalkit explore <name> --survey` makes the survey and shows the plan without running it. It stops a leftover
+model server first, because that server's VRAM would count against the model; `--dry-run` changes nothing, so it
+cannot make the survey. The facts and the reasons are stored in the run's spec (SCHEMA.md, `explore_run`) and the
+plan in its candidates (`stage`, `rationale`), so a resumed run keeps its plan.
 
 Stage 1 tries each kept option alone against the reference; stage 2 combines only the options that helped on their
 own. Racing prunes within each stage. Quality is scored after the speed rounds, so stage 2 combines options that
@@ -300,8 +299,7 @@ forgotten when it changes.
 - **Where files are** (`evalkit/paths.py`): the root of the repo files and the data is `EVALKIT_ROOT`, else the
   checkout; the checkout is the folder of the code that runs. No module finds either from its own `__file__`. The
   code's own folder is the checkout, not the root: a sync's code fingerprint, a run's git state and the queue's
-  `.venv` are the code that runs, whatever data it was pointed at. (The dashboard's start-up line is the one
-  exception: it has to find this checkout's evalkit before it can ask `paths`.)
+  `.venv` are the code that runs, whatever data it was pointed at.
 - **The machine's values** (`site.toml`, read by `evalkit/site_config.py`): ports, URLs, disks, sensor names and
   model lists are a fact about this desktop, not about evalkit's rules. The file is tracked in git because a run
   records only the commit it ran at; then the values a run used are recoverable from that commit, and `code_state`
@@ -373,10 +371,21 @@ definitions; the reasons:
   model on its own.
 - A reader that does not sync uses what each config can take as of the last sync, and says when a sync is due.
 - An answer to an older version of a question does not count: the question changed, so the answer may be wrong
-  for it. An answer from an older setup of the config, or made before its answer format was enforced, keeps
-  counting until a rerun replaces it: the model and the question are the same, and dropping it would leave holes
-  in the leaderboard until the rerun has run. The report shows how many such answers each row holds (out of date).
+  for it. An answer from an older setup of the config keeps counting until a rerun replaces it: the model and the
+  question are the same, and dropping it would leave holes in the leaderboard until the rerun has run. The report
+  shows how many such answers each row holds (out of date).
 - A question a config cannot take (no vision, a prompt larger than its context: `evalkit/support.py`) is n/a: not
   asked, not in its score, and not counted against it.
 - A collection counts each (question version, params, rep) once, under its first member suite that asks it, so a
   question two member suites share is not counted twice.
+
+## Open decisions
+
+These still change behaviour that was chosen on purpose. Until one is taken, the current rule stays.
+
+1. **Imported November answers:** leave them counting, or make them ordinary out-of-date versions.
+2. **One leaderboard:** the per-collection board, or the combined board. Today both exist.
+3. **The GPU lease:** keep expiry and renewal, or treat a holder as alive while its pid is, then PDEATHSIG
+   instead of table `model_server`.
+4. **The Usage page and machine monitoring:** keep, shrink to "GPU now", or drop.
+5. **Content:** retire ceiling and floor tasks, grow writing and knowledge. Each edit makes new task versions.

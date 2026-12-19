@@ -46,10 +46,6 @@ FIRST_TOKENS = PREFILL_TOKENS = 64   # max_tokens of the first answer and of the
 def probe_params(study: dict) -> dict:
     """A study's probe settings: PROBE with the study's `probe` over it."""
     return {**PROBE, **(study.get("probe") or {})}
-# Another build counts as the same setup (evalkit/builds.py) only with predictions within PROBE's kl_max **and** the
-# same most likely token at this share of the positions. Stricter than a study's SAME: there a candidate becomes a
-# config version of its own, here the new build's answers join the old build's under one version.
-BUILD_TOP1 = 0.99
 
 
 SPEED_SUITE = "speed-memory"   # the decode probes ask this suite's questions
@@ -143,23 +139,6 @@ def _limit_errors(study: dict, cfgs: dict | None) -> list[str]:
                 errs.append(f"{where}.groups.{g}: base {study['groups'][g]['base']} has {ctx} tokens of context, less"
                             f" than min_context {study['min_context']}")
     return errs
-
-
-PROBE = {"kl_positions": 256, "kl_top": 20, "kl_max": 0.003, "decode_tokens": 1024, "long_tokens": 4096, "reps": 2, "depths": [4096, 16384, 32768, 65536], "cold": True,
-         "reasoning_effort": "low", "seed": 42, "score_text": scoring.VERSION, "loss_max": 0.05}
-# Probe settings that judge quality without changing what the rounds measure: left out of the study's hash, so a
-# study whose quality settings change continues its run. (score_positions: a cap on the positions scored.)
-JUDGING = ("kl_", "score_", "loss_max")
-FIRST_TOKENS = PREFILL_TOKENS = 64   # max_tokens of the first answer and of the answer at each prefill depth
-
-
-def probe_params(study: dict) -> dict:
-    """A study's probe settings: PROBE with the study's `probe` over it."""
-    return {**PROBE, **(study.get("probe") or {})}
-# Another build counts as the same setup (evalkit/builds.py) only with predictions within PROBE's kl_max **and** the
-# same most likely token at this share of the positions. Stricter than a study's SAME: there a candidate becomes a
-# config version of its own, here the new build's answers join the old build's under one version.
-BUILD_TOP1 = 0.99
 
 
 def change_args(args: list, ch: dict) -> list:

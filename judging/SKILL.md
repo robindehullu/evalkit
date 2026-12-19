@@ -27,8 +27,7 @@ Run on the desktop: `cd ~/bench/evalkit && E=.venv/bin/evalkit`.
 4. Consistency pass: `$E judge preview data/judge/<batch>` prints each group sorted by computed score; fix lines as
    RULES.md says, then preview again.
 5. `$E judge import data/judge/<batch> --model <your model id>`. It refuses lines that miss an item or a note.
-6. Report to Robin: per task, pass count and the notable faults. When imported answers have an `original_grade`,
-   run `.venv/bin/python tools/agreement.py` and explain every disagreement.
+6. Report to Robin: per task, pass count and the notable faults.
 
 A grade found wrong after import: correct the line in `grades.jsonl` and run import again with
 `--fix --reason "<why>"`. It records a correction (table `grade_override`, made by `claude-code:<model>`) for each

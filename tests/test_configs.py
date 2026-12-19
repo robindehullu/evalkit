@@ -1,10 +1,9 @@
-"""One versioning rule for configs, suites and imported data (RECON-2026-12-15-FOLLOW-UP.md §4.3):
+"""One versioning rule for configs, suites and imported data:
 - a config version's identity is the config's name + its resolved setup, so two config yamls never share a version
-  or take versions from each other (bug #10); migration step 6 re-keys the stored versions in place;
-- a deleted config yaml retires its config and a deleted suite file its suite (bug #9), and restoring the file
-  brings it back;
+  or take versions from each other;
+- a deleted config yaml retires its config and a deleted suite file its suite, and restoring the file brings it back;
 - one provenance field, `native | imported:<source>`, in place of the four labels imported data had.
-On the fixture history (tests/test_ledger_fixture.py) against a stub server: no GPU, no live database."""
+On the fixture history (tests/test_fixture.py) against a stub server: no GPU, no live database."""
 import json
 import re
 import shutil
@@ -15,9 +14,9 @@ import pytest
 import yaml
 
 from evalkit import catalog, cli, configs, db, estimate, migrations, runner, specs, sync, views
-from test_ledger_errors import stub
-from test_ledger_fixture import synced
-from test_ledger_rules import point_alpha_at, reply
+from test_runner_errors import stub
+from test_fixture import synced
+from test_views import point_alpha_at, reply
 
 QUIET = dict(log=lambda *a: None)
 
@@ -282,3 +281,34 @@ def test_explore_still_matches_its_candidates_by_setup_alone(history):
     assert first[("g", "kv-f16")][0] == again[("g", "kv-default")][0]
     assert con.execute("SELECT hash FROM explore_candidate").fetchone()[0] == \
         db.setup_hash(configs.resolve(con, cfg))
+
+
+def test_may_run_follows_load_all_status():
+    assert configs.may_run({"status": "preferred"})
+    assert configs.may_run({"status": "active"})
+    assert configs.may_run({"status": "test"})
+    assert not configs.may_run({"status": "archived"})
+
+
+def test_an_archived_config_is_refused_by_run(tmp_path, monkeypatch):
+    root, path = synced(tmp_path)
+    (root / "configs" / "archive").mkdir()
+    src = next((root / "configs").glob("*.yaml"))
+    archived = yaml.safe_load(src.read_text())
+    archived["archived"] = "replaced"
+    (root / "configs" / "archive" / "old.yaml").write_text(yaml.safe_dump(archived))
+    con = db.connect(path)
+    sync.run(con, root, log=lambda *a: None)
+    con.close()
+    monkeypatch.setenv("EVALKIT_ROOT", str(root))
+    with pytest.raises(SystemExit, match="archived"):
+        cli.main(["run", "-s", "core", "-c", "old", "--dry-run"])
+
+
+def test_an_unknown_config_is_a_clean_cli_error(tmp_path, monkeypatch, capsys):
+    root, path = synced(tmp_path)
+    monkeypatch.setenv("EVALKIT_ROOT", str(root))
+    with pytest.raises(SystemExit, match="unknown config"):
+        cli.main(["run", "-s", "core", "-c", "no-such-config", "--dry-run"])
+    err = capsys.readouterr()
+    assert "Traceback" not in err.err and "KeyError" not in err.err

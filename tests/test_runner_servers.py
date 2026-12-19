@@ -96,7 +96,7 @@ def test_ctrl_c_between_a_write_and_its_commit_does_not_hang_the_run_on_its_own_
     write must not wait for the run's own open transaction until the busy timeout: the open write is rolled back."""
     import yaml
     from evalkit import graders, migrations, sync
-    from test_ledger_fixture import build
+    from test_fixture import build
     root, path = build(tmp_path)
     port = free_port()
     cfg = root / "configs" / "alpha.yaml"

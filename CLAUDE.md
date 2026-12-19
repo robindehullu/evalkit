@@ -2,9 +2,9 @@
 
 evalkit benchmarks local LLMs on this desktop. Tasks, suites, configs and graders are versioned, and every result
 lives in one SQLite database, `data/evalkit.sqlite`. Read README.md (how to use it), DESIGN.md (concepts),
-SCHEMA.md (tables and views) and NAMING.md (names) before changing behaviour. The 2026-12-15 review in
-`RECON-2026-12-15.md` lists known bugs and weak spots. Check it before you "discover" one.
-For a change too big for one session, follow WORKING.md (waves of parallel sessions, one owner per file).
+SCHEMA.md (tables and views) and NAMING.md (names) before changing behaviour. History lives in `docs/history/`.
+For a change too big for one session, follow `docs/history/WORKING.md` (waves of parallel sessions, one owner per
+file).
 
 ## Commands
 
@@ -24,16 +24,14 @@ Query the database read-only: `sqlite3 -readonly data/evalkit.sqlite`, or from P
 
 ## Safety: the machine is shared with running work
 
-- The queue may be running a model right now. Never start, stop or restart llama-server, llama-swap, a kept
-  server or the queue worker without asking. That includes `evalkit explore … --survey`, which stops a kept server
-  and runs llama-fit-params. The worker starts itself: `evalkit queue add`, `resume`, `retry`, `release` and `start`
+- The queue may be running a model right now. Never start, stop or restart a model server or the queue worker
+  without asking. That includes `evalkit explore … --survey`, which stops a leftover server and, on llama.cpp,
+  runs llama-fit-params. The worker starts itself: `evalkit queue add`, `resume`, `retry`, `release` and `start`
   start a run on the GPU unless the queue is on hold, so ask before them as before a run.
 - Only `evalkit migrate` changes the schema; every other command refuses a database that is behind. Back up
   `data/evalkit.sqlite` before you run `evalkit migrate`, and ask first: the queue may be running. Until it has run
   on new schema code, the queue's runs and the dashboard's estimates refuse the old database, so say so when you
-  land such code. After merging new evalkit code: back up the database, `evalkit migrate`, `evalkit sync` once, then
-  `evalkit queue start` if `evalkit queue list` says a worker is needed, and the user restarts the dashboard. A
-  running worker moves to the new code by itself between items; on new schema code it stops until the migration.
+  land such code. After merging new evalkit code, follow README.md, "The database".
 - Results are append-only. Never edit rows by hand or with a one-off script. Corrections go through evalkit
   commands that record what changed and why.
 - Before queueing or starting a run, run `git status`. Runs record only `git rev-parse HEAD`, so a run made with
@@ -67,7 +65,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | Where the repo root and the running checkout are | `evalkit/paths.py` (`root()`, `CHECKOUT`, `PACKAGE`) |
 | This machine's values (default port and host, dashboard port and disks, hwmon chips, model hash lists) | `site.toml`, read only by `evalkit/site_config.py` |
 | Hardware readings (`nvidia-smi`, `/proc/meminfo`, `/sys/class/hwmon`) | `evalkit/hw.py` |
-| How far an engine's speeds moved between two rounds of one candidate in earlier studies on this GPU | `evalkit/explore_plan.py` (`engine_noise`) |
+| How far an engine's speeds moved between two rounds of one candidate in earlier studies on this GPU | `evalkit/explore_race.py` (`engine_noise`) |
 | A study's value for a candidate: the weighted speeds against the reference | `explore.merit` |
 | Which task.yaml answer key a grader reads (`expected`, `reference`) | `graders.TASK_KEYS` |
 | The task categories and their descriptions | `evalkit/catalog.py` (`CATEGORIES`, `CATEGORY_TEXT`) |
@@ -111,14 +109,14 @@ owner and delete the copy.
   one command for both, because under the load of every worker a real run can miss its pause and the test fails.
 - Tests run on every core (pytest-xdist, `addopts` in pyproject.toml), so each test builds its own state: no order
   between tests and no shared files outside `tmp_path`. Start servers with `conftest.serve`, which stops in 10 ms.
-  Take the fixture history from `test_ledger_fixture.build` or `.synced`: each process makes it once and copies it.
+  Take the fixture history from `test_fixture.build` or `.synced`: each process makes it once and copies it.
 
 ## Data and content
 
 - Changing what the model receives, the answer key or any other file in a task folder makes a new task version, and
   editing a config's setup makes a new config version. Earlier answers then count as out of date and get run again. Say so before you make such an edit.
-- Keep one task.yaml style: `answer_format` plus `expected` (or `expected_script`) for exact and numeric, or
-  `reference` for the judge, with the grader in `grader:`. Don't write the answer instructions into the prompt.
+- Keep one task.yaml style: `answer_format` plus `expected` for exact, or `reference` for the judge, with the
+  grader in `grader:`. Don't write the answer instructions into the prompt.
 - Each question exists once. To use a question in another suite or with other settings, list the existing task in
   that suite. Never copy a task or its prompt into a new task. `evalkit lint` fails on a repeated question.
 - Suites list task ids under `tasks:` (no label selection). Labels are topic words and never name a suite. A task

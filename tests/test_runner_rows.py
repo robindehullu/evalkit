@@ -1,6 +1,9 @@
 """How one model reply becomes an answer row: `split_think` (reasoning moved out of the content) and `harness_row`
 (an agent task's record becomes the columns of an answer, and a lost server becomes an error, not a score)."""
 import json
+import os
+import subprocess
+import sys
 
 import pytest
 
@@ -108,3 +111,25 @@ def test_an_http_4xx_after_the_model_worked_is_the_models_own_end():
     row = runner.harness_row(record(stop="http 400: context full"))
     assert (row["status"], row["error_kind"], row["error_detail"], row["finish_reason"]) == (
         "ok", None, None, "http 400: context full")
+
+
+def test_the_sampler_counts_every_process_of_the_server_session():
+    engine_code = "import os, time; os.setpgid(0, 0); x = bytearray(80 << 20); print(os.getpid(), flush=True); time.sleep(30)"
+    server = subprocess.Popen(
+        [sys.executable, "-c",
+         f"import subprocess, sys; subprocess.run([sys.executable, '-c', {engine_code!r}])"],
+        start_new_session=True, stdout=subprocess.PIPE, text=True)
+    try:
+        engine = int(server.stdout.readline())
+        s = runner.Sampler(server.pid, every=0.05)
+        s.start()
+        s.stop()
+        parent = 0
+        for line in open(f"/proc/{server.pid}/status"):
+            if line.startswith("VmRSS"):
+                parent = int(line.split()[1]) // 1024
+        assert s.rss is not None and s.rss >= parent + 80
+        assert engine
+    finally:
+        os.killpg(server.pid, 9)
+        server.wait()

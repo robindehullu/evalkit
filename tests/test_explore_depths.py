@@ -1,7 +1,7 @@
 """Pass 2 measures the prefill depths the objective does not read, and only for the reference and the candidates
-still in the race. Pass 1 never measures them. Rounds run through the stub server of test_explore_cut."""
+still in the race. Pass 1 never measures them. Rounds run through the stub server of test_explore_passes."""
 from evalkit import explore, explore_plan, explore_race
-from tests.test_explore_cut import PARAMS, probes
+from tests.test_explore_passes import PARAMS, probes
 from tests.test_explore_rounds import GRID, OBJECTIVE, PLANNED, con, history, stage  # noqa: F401 (fixtures)
 
 PASS1 = ["load", "first", "decode:short", "long", "prefill:16384", "end"]

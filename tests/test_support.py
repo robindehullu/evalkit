@@ -5,7 +5,7 @@ import sqlite3
 import yaml
 
 from evalkit import estimate, migrations, sync
-from test_ledger_fixture import synced
+from test_fixture import synced
 
 
 def numbers(con, config):

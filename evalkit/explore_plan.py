@@ -117,7 +117,7 @@ _PLACEMENT = {"-ngl", "--n-gpu-layers", "--gpu-layers", "-ot", "--override-tenso
 
 def fit_estimate(binary: str, model: str, args: list, extra=()) -> dict | None:
     """{gpu_model, gpu_ctx, gpu_compute, host_model, host_ctx, host_compute} in MiB, every layer on the GPU, from the
-    fork's llama-fit-params next to the server binary (None when it is not built: ninja -C build llama-fit-params).
+    llama-fit-params next to the server binary (None when it is not built: ninja -C build llama-fit-params).
     `extra` arguments are passed as they are (after the placement flags of `args` are dropped)."""
     tool = str(Path(os.path.expanduser(binary)).parent / "llama-fit-params")
     if not Path(tool).exists():

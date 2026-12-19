@@ -1,5 +1,5 @@
 """Golden numbers: what `evalkit report`, the dashboard's leaderboards and the runner's "to run" give on the fixture
-history (test_ledger_fixture.py). They pin the numbers from before the ledger views owned the rules.
+history (test_fixture.py). They pin the numbers from before the ledger views owned the rules.
 
 Two cases differed between the report and the dashboard. The tests expect the right answer:
 - collections: the dashboard counted an answer once for every member suite holding its question with the same
@@ -19,7 +19,7 @@ import pytest
 from evalkit import combined, migrations, report, runner, suites, tasks
 
 sys.path.insert(0, str(Path(__file__).parent))
-import test_ledger_fixture as F  # noqa: E402
+import test_fixture as F  # noqa: E402
 
 DASHBOARD = Path(__file__).resolve().parents[1] / "dashboard"
 

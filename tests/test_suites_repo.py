@@ -1,4 +1,4 @@
-"""Phase 4: the reduced suite set, one budget for hard-coding single-shot tasks, no aka, one category list."""
+"""The repo's suites: the reduced set, one budget for hard-coding single-shot tasks, no aka, one category list."""
 from pathlib import Path
 
 import yaml
@@ -66,3 +66,10 @@ def test_aka_is_an_unknown_key():
 def test_lint_reads_the_category_list_from_catalog():
     assert lint.CATEGORIES is catalog.CATEGORIES
     assert catalog.CATEGORIES <= set(catalog.CATEGORY_TEXT)
+
+
+def test_quality_all_does_not_repeat_core_math_questions_at_another_budget():
+    suites = {p.stem: yaml.safe_load(p.read_text()) for p in (ROOT / "suites").glob("*.yaml")}
+    core = set(suites["core-math"]["tasks"])
+    quality = set(suites["quality-all"]["tasks"])
+    assert not (core & quality), core & quality

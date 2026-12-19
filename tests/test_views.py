@@ -1,5 +1,5 @@
 """The rules the views own (evalkit/views.py), and the runner writing answer states into their own columns. Runs on
-the fixture history (tests/test_ledger_fixture.py) against a stub server: no GPU, no live database."""
+the fixture history (tests/test_fixture.py) against a stub server: no GPU, no live database."""
 import json
 import sqlite3
 
@@ -7,8 +7,8 @@ import pytest
 import yaml
 
 from evalkit import migrations, runner, sync
-from test_ledger_errors import stub
-from test_ledger_fixture import synced
+from test_runner_errors import stub
+from test_fixture import synced
 
 
 @pytest.fixture

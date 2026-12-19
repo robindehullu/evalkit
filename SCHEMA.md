@@ -63,7 +63,7 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `scope_slot` | scope × slot | each (question version, params, rep) once per scope, under the first member suite that asks it |
 | `scope_expected` | scope × config | answers it can give in the scope (`expected`) and its questions |
 | `scope_answer` | scope × answer in one of its slots | the scope, the member suite that asks it (`scope_suite`) and every `fact_answer` column |
-| `leaderboard`, `leaderboard_task`, `leaderboard_category` | scope × config (× task / category) | over the answers that count: answers, graded, score, pass, tok/s, wall, tokens, VRAM, energy, draft acceptance, out of date, imported, `builds` (how many builds of the engine its answers come from: more than one when a build was accepted as the same, `evalkit/builds.py`); `leaderboard` also `expected` and `retired` (the config's yaml is gone) (`views.leaderboard_sql` gives other groupings: suite, label, all versions) |
+| `leaderboard`, `leaderboard_task`, `leaderboard_category` | scope × config (× task / category) | over the answers that count: answers, graded, score, pass, tok/s, wall, tokens, VRAM, energy, draft acceptance, out of date, imported, `builds` (how many builds of the engine its answers come from); `leaderboard` also `expected` and `retired` (the config's yaml is gone) (`views.leaderboard_sql` gives other groupings: suite, label, all versions) |
 | `leaderboard_task_mean` | scope × task | the mean over configs of each config's score (how hard the question is) |
 | `benchmark_item`, `benchmark_score`, `benchmark_config`, `benchmark_coverage` | gradable question × params (× config, × suite) | the combined board's input (`evalkit/combined.py` picks the questions and scores them for the models selected): items from every graded suite, each config's mean score and graded reps, its speed, and the share of its askable answers that are graded |
 | `config_summary` | config | its description over all versions for the combined board: model, developer, quant, status, `variant` (`config.label`); `imported` only when every version is imported, `has_imported` when any is |
@@ -81,7 +81,7 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 |---|---|
 | `sample` | every answer: request, raw response, answer, reasoning, timings, resource measurements, `extra` (harness records); `status` ok (the server replied) or error, `error_kind` (server_down, timeout, token_limit, harness, request: a key of table `error_kind`) and `error_detail` (the message, for people); `superseded_by` (the answer that replaced it) and `superseded_note` (why, as text: the notes of answers replaced before schema 5, such as "superseded by sample 1233: newer version of the config (config id 4 -> 21)"), `invalid_code` (why it is set aside, `invalid_reason`) and `invalid_note`; triggers `sample_status_insert` and `sample_status_update` refuse any status but ok and error |
 | `invalid_reason` | the codes an answer can be set aside with, and what each means (`db.INVALID_REASONS`) |
-| `error_kind` | the kinds an answer can fail with, and what each means. Every connect adds the kinds of `db.ERROR_KINDS`, so a new kind needs no schema change |
+| `error_kind` | the kinds an answer can fail with, and what each means. `evalkit migrate` stores the kinds of `db.ERROR_KINDS`; a writing connection refuses a database that lacks one |
 | `grade` | every grade (automatic, judge, imported original): `grader` is the grader name (`exact`, ..., `judge_cc`; `judge` for judgements from before that name), `grader_version` its version (`<grader>@<hash8>`, NAMING.md; older forms on older grades), score, passed, details, and for a judge its model, raw reply, tokens and cost. Unique per answer, grader and version. Never changed: a correction goes into `grade_override` |
 | `grade_override` | a correction of one grade (`grade_id`): the corrected `score`, `passed` and `details` (NULL when none were given), the `reason`, who made it (`made_by`: a user name, or `claude-code:<model>` for `judge import --fix`) and when (`created_at`). The views read the latest correction of a grade instead of the grade. Written by `evalkit override` and `evalkit judge import --fix`. Grades corrected before this table have a `+fix…` or `+r…` version suffix |
 | `run` | one `evalkit run` of one plain suite (or an import): suite, `suite_version_id`, `collection` (when started through one), config, environment, argv, git commit; `evalkit_dirty` 1 when evalkit's code had uncommitted changes (NULL: not recorded, before 2026-12-15) and `evalkit_diff_sha`, a hash of those changes (`evalkit/code_state.py`); `queue_item_id`, the queue item it ran for (NULL: started by hand, or before schema 9, when the worker wrote "queue item N" into `notes` instead); `engine_build` (JSON: the build that ran, as `configs.resolve` gave it: version lines, commit, dirty; NULL for an engine without one and for runs before schema 11, whose version names their build); `status` stays `running` in the row of a run that crashed: whether it is going is `fact_run.live` |
@@ -184,19 +184,18 @@ Defined once, in the views (`evalkit/views.py`); DESIGN.md says why.
 - `is_newest`: the newest valid answer per config, question version, params and rep (a config holds answers of
   several versions: imported rows, older setups).
 - Out of date: `outdated_task` (an older version of the question), `outdated_config` (an older, non-imported
-  version of the config; a retired config keeps its last current version), `outdated_format` (made before its answer
-  format was enforced, `structured = stale`).
+  version of the config; a retired config keeps its last current version), `outdated_format` (always 0: answer-format
+  states were deleted).
 - `na`: the config cannot take the question (`config_task_na`).
 - `counts` = valid, newest, not `outdated_task`, not n/a. Leaderboards and `evalkit report` count only these; an
-  answer out of date by its config or answer format keeps counting until a rerun replaces it. `counts_all_versions`
+  answer out of date by its config keeps counting until a rerun replaces it. `counts_all_versions`
   drops the `outdated_task` condition (`report --all-versions`).
 - `done` (the runner reuses it): valid, current question version, not `outdated_format`, made by the config's
   current, non-imported version. `to_run` = a suite version's slots × config, minus n/a, minus `done`.
-- `grading`: graded, awaiting_judge, awaiting_human (that grader of its task has not graded it), awaiting_grader (no
-  grade yet), not_graded (its suite does not grade or its task has no grader); NULL when it is not valid (an
-  error, replaced or set aside). An answer judged only by an older judge version is `graded` here: what waits for
-  the judge, out-of-date judgements included, is `graders.judge_waiting` (the current version is a hash of code and
-  rules that SQL cannot compute).
+- `grading`: graded, awaiting_judge, awaiting_grader (no grade yet), not_graded (its suite does not grade or its
+  task has no grader); NULL when it is not valid (an error, replaced or set aside). An answer judged only by an
+  older judge version is `graded` here: what waits for the judge, out-of-date judgements included, is
+  `graders.judge_waiting` (the current version is a hash of code and rules that SQL cannot compute).
 
 ## Example queries
 
@@ -224,4 +223,4 @@ WHERE m.scope = 'core-skills' AND t.config = 'qwen3.8-27b-q4km-mtp';
 ```
 
 Reading it from elsewhere: `sqlite3 data/evalkit.sqlite`, pandas (`pd.read_sql("SELECT * FROM fact_answer", con)`),
-DuckDB (`ATTACH 'data/evalkit.sqlite' (TYPE sqlite)`), or `evalkit ui` (Datasette, with a JSON API for every view).
+DuckDB (`ATTACH 'data/evalkit.sqlite' (TYPE sqlite)`), `evalkit dashboard`, or `evalkit ui` (Datasette).

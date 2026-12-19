@@ -21,13 +21,13 @@ Every name in evalkit should say what the thing is, so someone who never saw the
 - category: one of `math`, `reasoning`, `coding`, `instructions`, `honesty`, `vision`, `writing`, `knowledge`,
   `agent` (multi-turn with tools), `hard_coding` (single-shot, large), `long_context`.
   Add a category to `CATEGORIES` and `CATEGORY_TEXT` in `evalkit/catalog.py` when a new kind of task appears.
-- subject: what is asked, 2-6 words: `semver_compare`, `fake_premise_list_fastsort`, `fix_inventory_orders`.
+- subject: what is asked, 2-6 words: `semver_compare`, `fake_premise_list_fastsort`, `fix_inventory_order_bugs`.
 - Labels: the category plus topic words (`combinatorics`, `dutch`), lowercase with `_` between words. Labels
   never name a suite: suites list their tasks.
 - Each question exists once. A suite that needs it, also with other settings, references it; never copy it.
-- The answer key is named for who reads it: `expected` (or `expected_script`), what `exact` and `numeric` compare an
-  answer against, and `reference`, prose the judge is shown. Not `golden`, which meant both until schema 8 and stays
-  only as the database column `task_version.golden`.
+- The answer key is named for who reads it: `expected`, what `exact` compares an answer against, and `reference`,
+  prose the judge is shown. Not `golden`, which meant both until schema 8 and stays only as the database column
+  `task_version.golden`.
 
 ## Suites
 

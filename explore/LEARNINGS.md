@@ -19,35 +19,35 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
   for all 7 prompts, exactly like the Q8_0 n-gram table, which does change the weights. Judged on greedy answers,
   both were "DIFFER" and the study picked the slowest setup. The quality check (on by default, `kl_*` probe
   settings, llama.cpp) feeds every candidate the same text and compares its next-token distributions with the
-  reference's: mean KL divergence and how often the most likely token is the same. A KL within `kl_max` settles a
-  candidate as the same; a higher one no longer rejects it, the score on a fixed text decides (see "Scoring a fixed
-  text" below). The greedy answers stay in the report as illustration.
-- **Calibrate the KL threshold (`kl_max`) against the reference's own noise floor,** which the report shows (the
+  reference's: mean KL divergence and how often the most likely token is the same. A KL within the study's
+  `kl_max` settles a candidate as the same; a higher one leaves the decision to the score on a fixed text
+  (DESIGN.md, "Quality: scoring a fixed text"). The greedy answers stay in the report as illustration.
+- **The KL default was calibrated against the reference's own noise floor,** which the report shows (the
   reference measured twice, in fresh servers). Rough scale from llama.cpp quant studies: rounding noise ~1e-4,
   Q8_0 vs BF16 ~1e-3, a 4-bit quant vs BF16 ~1e-2.
 
 ## How to run a study
 
-- **One study per model variant (quant).** A smaller quant is faster and less accurate, and a pick by speed and RAM
+- **One study per model variant (quant).** A smaller quant is faster and less accurate, and a pick by speed
   would always take it: the trade-off is yours, from the leaderboards. The speed comparisons across quants below
   (IQ4_XS against Q4_K_XL, QEngine's KF4 against both) come from studies that mixed them (`explore/history/`) and
   pick nothing.
 - **Plan, don't crawl: write planned studies (`consider:`), not grids.** The planner skips what cannot matter from
-  facts measured in seconds before any start, sizes levels from them (cache sizes around the spill) and only combines
-  options that helped alone. For Qwen4 it plans what took us a 32-candidate grid and two corrections to learn: IQ4_XS
-  fits on the GPU, so only the table's place is a question; Q4_K_XL spills ~3.9 GiB, so cache, q8 KV and context are.
-  Put what a study teaches about an option into its `when`/`why` in explore/options/<engine>.yaml, not only here.
+  facts measured in seconds before any start, and only combines options that helped alone. For Qwen4 it plans what
+  took us a 32-candidate grid and two corrections to learn: IQ4_XS fits on the GPU, so only the table's place is a
+  question; Q4_K_XL spills ~3.9 GiB, so cache, q8 KV and context are. Put what a study teaches about an option into
+  its `when`/`why` in explore/options/<engine>.yaml, not only here.
 - **The fit estimate needs calibration against a measured case.** `llama-fit-params --fit-print on` leaves out the
   CUDA context, the MTP draft and allocator slack (~1.5 GiB here) and does not count the vision projector (its file
   + ~0.4 GiB on GPU). Calibrated on two Qwen4 IQ4_XS loads (2026-12-14); a predicted spill under 0.5 GiB counts as
   "fits". Recheck the overhead when the server build, the GPU or the draft setup changes: a study that surveys
   "everything fits" while its reference shows experts in RAM (VRAM full, cache helps) means the overhead is low.
 
-- **Race (the default).** Round 1 runs every candidate; after each round, duplicates (same speed and RAM within
-  noise, same answers) and candidates another beats on speed or RAM without losing on the other stop. On Qwen4
+- **Race (the default).** Round 1 runs every candidate; after each round, duplicates (same speed within noise,
+  same answers) and candidates another clearly beats on speed stop. RAM is reported and never decides. On Qwen4
   IQ4_XS it left 2 of 8 candidates for round 2.
-- **Noise is small: identical setups agreed within ~0.3% decode.** The 3% tie band is conservative; a real 2-4%
-  difference (like SSD vs RAM below) shows up as a trade-off, not a tie.
+- **Round-to-round noise is not always small.** Identical llama.cpp setups once agreed within ~0.3% decode; later
+  Strata rounds of one candidate moved by up to 31%. The tie margin is DESIGN.md, "Picking a winner".
 - **Change the study file freely while it runs.** A run is identified by its probe settings and group bases;
   candidates are matched by setup (config hash), so dropping or renaming an axis keeps every measurement. Setups
   no longer in the file show as "dropped". Changing the probe settings or a group's base starts a new run.
@@ -61,12 +61,9 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
   in RAM. The n-gram table loaded into RAM counts here; read from SSD on demand it does not. "Files in RAM" is the
   page cache (reclaimable, shared with the rest of the system).
 - **RAM held changes between rounds of the same setup.** QEngine held 33 GiB in one round and 38 GiB in another.
-  evalkit therefore compares two candidates' RAM over the rounds both ran: the most over two rounds would lose to the
-  most over one.
-- **Prefill depths are approximate.** The long-context text is cut at 3.6 characters a token, but the contract
-  text has ~2.4: the nominal 4k/16k/32k/64k depths were really 6k/24k/48k/96k tokens. The report labels columns by
-  the measured prompt length. Keep the largest depth well under the context size (`-c`), or cut by tokens instead
-  (`/tokenize`) in a future version of the probe.
+  The report compares two candidates' RAM over the rounds both ran.
+- **Prefill depths are token counts.** The adapter cuts the probe text by tokens, so a depth named 16384 is 16384
+  tokens. Keep the largest depth well under the context size (`-c`).
 - **The GPU/CPU weight split is not in the server log at its default log level.** The `buffers` field stays empty;
   check VRAM and RAM held instead, or raise the log level in a study that needs the split.
 
@@ -85,7 +82,7 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
 - **Quality check (256 positions, 7-9 s a candidate):** the reference against itself in a fresh server: KL exactly 0
   (the server is deterministic). Table on SSD vs RAM: 0. Expert cache (Q4_K_XL): 0.0006, top-1 same 97%. Q8_0
   table: 0.010-0.024, top-1 same 91-94%. So the cache changes predictions about 20x less than a different table
-  quant, at the level of Q8_0 vs BF16; `kl_max` 0.003 sits between the two.
+  quant, at the level of Q8_0 vs BF16; the default `kl_max` sits between the two (DESIGN.md).
 - **Q4_K_XL (experts partly in RAM):** the expert cache is the big lever: 2 GiB +12%, 4 GiB +16% (decode 113 and
   4k-answer 118 tok/s vs 98 and 95), prompt processing unchanged (~1,300 tok/s, about a third of IQ4_XS). Cost:
   ~10 GiB more RAM held, and VRAM to 23.3 of 24 GB. Pick: table in RAM + 4 GiB cache (116 tok/s, 37 GiB RAM held);

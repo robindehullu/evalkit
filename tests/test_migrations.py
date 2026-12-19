@@ -6,7 +6,7 @@ import time
 import pytest
 
 from evalkit import db, migrations
-from test_ledger_fixture import build
+from test_fixture import build
 
 QUIET = dict(log=lambda *a: None)
 

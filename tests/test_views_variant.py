@@ -1,14 +1,14 @@
 """A config's model variant has one owner, configs.display_name: every path that makes a config row stores its
 label from it, and the views read that label as it is. On the fixture history
-(tests/test_ledger_fixture.py) against a stub server: no GPU, no live database."""
+(tests/test_fixture.py) against a stub server: no GPU, no live database."""
 import shutil
 
 import pytest
 
 from evalkit import configs, db, migrations, runner, sync
-from test_ledger_errors import stub
-from test_ledger_fixture import synced
-from test_ledger_rules import point_alpha_at, reply
+from test_runner_errors import stub
+from test_fixture import synced
+from test_views import point_alpha_at, reply
 
 QUIET = dict(log=lambda *a: None)
 

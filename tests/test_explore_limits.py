@@ -1,24 +1,14 @@
-"""Phase 0 checks: the bugs named in PLAN-2026-12-19.md. Temporary databases and stub servers; no live database."""
+"""Study limits, token-cut prefill, race-aware progress, and ContextFull on a study request.
+Temporary databases and stub servers; no live database."""
 import json
-import os
-import subprocess
-import sys
-import types
 from pathlib import Path
 
 import pytest
-import yaml
 
-from conftest import serve
-from evalkit import cli, configs, explore, explore_plan, explore_race, migrations, runner
+from evalkit import explore, explore_race, migrations, runner
 from evalkit.engines.base import Engine
-from test_ledger_errors import stub
-from test_ledger_fixture import synced
+from test_runner_errors import stub
 
-ROOT = Path(__file__).resolve().parent.parent
-
-
-# ---------- 0.4: a resumed study reads limits from the stored spec ----------
 
 def test_score_stage_reads_limits_from_the_stored_spec_not_the_study_file(con, monkeypatch):
     """The race already reads the run's stored spec. Scoring after the last stage must do the same."""
@@ -59,8 +49,6 @@ def test_a_resumed_study_keeps_the_limits_the_run_started_with():
     got = explore.with_stored_limits(file_study, stored)
     assert got["min_context"] == 110592
 
-
-# ---------- 0.5: prefill cuts by tokens ----------
 
 class CharEngine(Engine):
     name = "chars"
@@ -119,83 +107,6 @@ def test_a_prefill_probe_asks_a_prompt_of_the_named_depth(tmp_path, monkeypatch)
     assert len(CharEngine().tokenize({}, [body])[0]) == 100
 
 
-# ---------- 0.6: Sampler sums the server session ----------
-
-def test_the_sampler_counts_every_process_of_the_server_session():
-    engine_code = "import os, time; os.setpgid(0, 0); x = bytearray(80 << 20); print(os.getpid(), flush=True); time.sleep(30)"
-    server = subprocess.Popen(
-        [sys.executable, "-c",
-         f"import subprocess, sys; subprocess.run([sys.executable, '-c', {engine_code!r}])"],
-        start_new_session=True, stdout=subprocess.PIPE, text=True)
-    try:
-        engine = int(server.stdout.readline())
-        s = runner.Sampler(server.pid, every=0.05)
-        s.start()
-        s.stop()
-        parent = 0
-        for line in open(f"/proc/{server.pid}/status"):
-            if line.startswith("VmRSS"):
-                parent = int(line.split()[1]) // 1024
-        assert s.rss is not None and s.rss >= parent + 80
-        assert engine
-    finally:
-        os.killpg(server.pid, 9)
-        server.wait()
-
-
-# ---------- 0.7: a level that cannot start is not offered ----------
-
-def test_strata_drafter_spec_does_not_offer_a_window_of_one():
-    cat = yaml.safe_load((ROOT / "explore/options/strata.yaml").read_text())
-    assert "s1" not in cat["options"]["drafter_spec"]["levels"]
-    assert set(cat["options"]["drafter_spec"]["levels"]) >= {"s2", "s3"}
-
-
-# ---------- 0.8: quality-all asks each question at one budget ----------
-
-def test_quality_all_does_not_repeat_core_math_questions_at_another_budget():
-    suites = {p.stem: yaml.safe_load(p.read_text()) for p in (ROOT / "suites").glob("*.yaml")}
-    core = set(suites["core-math"]["tasks"])
-    quality = set(suites["quality-all"]["tasks"])
-    assert not (core & quality), core & quality
-
-
-# ---------- 0.9 / 0.10: which config may run, and a clean error ----------
-
-def test_may_run_follows_load_all_status():
-    assert configs.may_run({"status": "preferred"})
-    assert configs.may_run({"status": "active"})
-    assert configs.may_run({"status": "test"})
-    assert not configs.may_run({"status": "archived"})
-
-
-def test_an_archived_config_is_refused_by_run(tmp_path, monkeypatch):
-    root, path = synced(tmp_path)
-    (root / "configs" / "archive").mkdir()
-    src = next((root / "configs").glob("*.yaml"))
-    archived = yaml.safe_load(src.read_text())
-    archived["archived"] = "replaced"
-    (root / "configs" / "archive" / "old.yaml").write_text(yaml.safe_dump(archived))
-    from evalkit import db, sync
-    con = db.connect(path)
-    sync.run(con, root, log=lambda *a: None)
-    con.close()
-    monkeypatch.setenv("EVALKIT_ROOT", str(root))
-    with pytest.raises(SystemExit, match="archived"):
-        cli.main(["run", "-s", "core", "-c", "old", "--dry-run"])
-
-
-def test_an_unknown_config_is_a_clean_cli_error(tmp_path, monkeypatch, capsys):
-    root, path = synced(tmp_path)
-    monkeypatch.setenv("EVALKIT_ROOT", str(root))
-    with pytest.raises(SystemExit, match="unknown config"):
-        cli.main(["run", "-s", "core", "-c", "no-such-config", "--dry-run"])
-    err = capsys.readouterr()
-    assert "Traceback" not in err.err and "KeyError" not in err.err
-
-
-# ---------- 0.11: study progress uses the race ----------
-
 def test_study_progress_counts_only_the_rounds_the_race_will_run(tmp_path):
     con = migrations.migrated(tmp_path / "e.sqlite")
     run_id = con.execute("INSERT INTO explore_run(study, study_hash, spec, rounds, started_at, status)"
@@ -212,8 +123,6 @@ def test_study_progress_counts_only_the_rounds_the_race_will_run(tmp_path):
     assert p["starts_total"] == 5
     con.close()
 
-
-# ---------- 0.13: study POST raises ContextFull ----------
 
 def test_a_study_request_that_fills_the_context_is_context_full():
     httpd = stub(lambda n: (400, {"error": {"type": "exceed_context_size_error", "message": "too long"}}))

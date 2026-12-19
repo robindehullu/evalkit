@@ -231,3 +231,9 @@ def test_a_study_covers_one_model_variant():
 def test_groups_whose_config_names_no_model_have_no_variant_to_compare():
     cfgs = {**CFGS, "q8": {**CFGS["base"], "name": "q8", "info": {"model": "m-8b", "quant": "Q8_0"}}}
     assert problems(mutate(BASE, groups={"a": {"base": "base"}, "b": {"base": "q8"}}), cfgs=cfgs) == []
+
+
+def test_strata_drafter_spec_does_not_offer_a_window_of_one():
+    cat = yaml.safe_load((ROOT / "explore/options/strata.yaml").read_text())
+    assert "s1" not in cat["options"]["drafter_spec"]["levels"]
+    assert set(cat["options"]["drafter_spec"]["levels"]) >= {"s2", "s3"}

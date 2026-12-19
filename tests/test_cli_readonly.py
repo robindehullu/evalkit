@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from evalkit import cli, db, migrations, sync
-from test_ledger_fixture import build
+from test_fixture import build
 
 READ_ONLY = [
     ["lint"],
