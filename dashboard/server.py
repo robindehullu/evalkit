@@ -323,6 +323,14 @@ def integer(q, name):
         raise BadRequest(f"{name} must be a whole number") from None
 
 
+def log(q):
+    """One queue item's log, from byte `start` on."""
+    start = integer(q, "start")
+    if start < 0:
+        raise BadRequest("start must be 0 or more")
+    return host.log_text(ROOT, text(q, "file"), start)
+
+
 def text(q, name):
     v = q.get(name, [""])[0]
     if not v:
@@ -331,7 +339,8 @@ def text(q, name):
 
 
 ROUTES = {"/api/history": lambda q: history(number(q, "minutes", 0, 7 * 24 * 60)),
-          "/api/combined": combined_board, "/api/live": lambda q: live(), "/api/usage": lambda q: usage(),
+          "/api/combined": combined_board, "/api/live": lambda q: live(), "/api/log": log,
+          "/api/usage": lambda q: usage(),
           "/api/runs": lambda q: runs(), "/api/studies": lambda q: studies(),
           "/api/study": lambda q: study(integer(q, "run")), "/api/suites": lambda q: suites_list(), "/api/labels": lambda q: labels(),
           "/api/queue": lambda q: queue_api.queue(request_con(), queue_api.fingerprint(ROOT, DB), ROOT),

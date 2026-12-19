@@ -63,6 +63,8 @@ models holds the GPU lease; a run by hand refuses while someone else holds it. C
 `.venv/bin/evalkit dashboard` listens on 127.0.0.1 only. Reach it from another device through an SSH tunnel.
 Queue buttons need the token in `data/dashboard-token`. The page can queue a suite. Studies are queued with
 `evalkit queue add -e`; the Studies tab is for reading. The page draws what evalkit's owners give it.
+The Live tab (latest queue run) and the Runs tab (running item, "Run log") show the whole log: it follows the newest
+line until you scroll up.
 
 ## Step 1: find the best way to run a model
 

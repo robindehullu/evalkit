@@ -101,11 +101,6 @@ def queue(con, fp, root):
     # the model load counts once per group of items on the same server (the runner keeps it loaded in between)
     prev = next((x["config"] for x in q["items"] if x["state"] == "running"), None)
     for x in q["items"]:
-        if x["state"] == "running" and x.get("log"):
-            try:
-                x["tail"] = (rq.ROOT / x["log"]).read_text(errors="replace").splitlines()[-6:]
-            except OSError:
-                x["tail"] = []
         if x["state"] not in ("waiting", "paused", "running") or x.get("kind") == "explore":
             continue   # a study has no per-task estimate: the one it was queued with stays
         run = x["state"] == "running"

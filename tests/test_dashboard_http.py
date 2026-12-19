@@ -437,3 +437,66 @@ def test_an_item_running_between_its_lease_and_the_worker_marking_it_is_not_stal
     q = client.get("/api/queue")[1]
     run = next(x for x in q["items"] if x["id"] == item)
     assert q["gpu"] is None and run["state"] == "running" and "stalled" not in json.dumps(run)
+
+
+# ---------- /api/log: a queue run's whole log, then only what was added ----------
+
+def a_log(dash, name="queue-item-7.log", data=b""):
+    f = dash.ROOT / "data" / "logs" / name
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_bytes(data)
+    return f
+
+
+def test_a_log_is_served_from_its_first_line(client, dash):
+    lines = "".join(f"line {i}\n" for i in range(2000))
+    a_log(dash, data=lines.encode())
+    status, log = client.get("/api/log?file=queue-item-7.log&start=0")
+    assert status == 200 and log == {"file": "queue-item-7.log", "start": 0, "end": len(lines), "text": lines}
+
+
+def test_a_log_is_continued_from_where_the_page_stopped(client, dash):
+    f = a_log(dash, data=b"one\n")
+    end = client.get("/api/log?file=queue-item-7.log&start=0")[1]["end"]
+    with f.open("ab") as out:
+        out.write(b"two\n")
+    log = client.get(f"/api/log?file=queue-item-7.log&start={end}")[1]
+    assert (log["start"], log["text"], log["end"]) == (4, "two\n", 8)
+    assert client.get("/api/log?file=queue-item-7.log&start=8")[1]["text"] == ""
+
+
+def test_a_character_still_being_written_waits_for_its_last_byte(client, dash):
+    whole = "a → b\n".encode()
+    f = a_log(dash, data=whole[:3])   # cut inside the arrow
+    log = client.get("/api/log?file=queue-item-7.log&start=0")[1]
+    assert (log["text"], log["end"]) == ("a ", 2)
+    f.write_bytes(whole)
+    assert client.get("/api/log?file=queue-item-7.log&start=2")[1]["text"] == "→ b\n"
+
+
+def test_a_log_shorter_than_what_the_page_has_is_served_from_the_start(client, dash):
+    a_log(dash, data=b"new\n")
+    log = client.get("/api/log?file=queue-item-7.log&start=500")[1]
+    assert (log["start"], log["text"]) == (0, "new\n")
+
+
+@pytest.mark.parametrize("name", ["queue-item-99.log", "../evalkit.sqlite", "queue-worker.log", "/etc/passwd",
+                                  "queue-item-7.log%00", "queue-item-7.log%0a"])
+def test_only_the_logs_of_queue_items_are_served(client, dash, name):
+    a_log(dash, data=b"x\n")
+    a_log(dash, "queue-worker.log", b"x\n")
+    assert client.get(f"/api/log?file={name}&start=0")[0] == 404
+
+
+@pytest.mark.parametrize("query", ["start=0", "file=queue-item-7.log", "file=queue-item-7.log&start=x",
+                                   "file=queue-item-7.log&start=-1"])
+def test_a_bad_log_request_is_400(client, dash, query):
+    a_log(dash, data=b"x\n")
+    assert client.get(f"/api/log?{query}")[0] == 400
+
+
+def test_live_names_the_latest_log(client, dash):
+    os.utime(a_log(dash, "queue-item-8.log", b"old\n"), (1, 1))
+    a_log(dash, "queue-item-7.log", b"new\n")
+    log = client.get("/api/live")[1]["machine"]["log"]
+    assert log["file"] == "queue-item-7.log" and log["age_s"] < 60

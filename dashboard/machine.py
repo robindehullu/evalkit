@@ -5,10 +5,11 @@ Sizes leave this module in GiB (the page shows one unit). The history file keeps
 `ram`) so an old file stays readable; `History.points` converts them.
 The machine's own names (hwmon sensors, disks) are in site.toml and the readings come from evalkit/hw.py; this module
 shapes them for the page."""
+import codecs
 import collections
-import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -17,6 +18,8 @@ import traceback
 from pathlib import Path
 
 from evalkit import hw, runner, site_config
+
+from .errors import NotFound
 
 MIB = 1024
 EXPECTED_ERRORS = (OSError, subprocess.SubprocessError, ValueError)   # a reading that fails is left empty
@@ -79,6 +82,38 @@ def evalkit_processes(datadir):
     return [l[:200] for l in dict.fromkeys(lines) if "pgrep" not in l]
 
 
+LOG_NAME = re.compile(r"queue-item-[0-9]+\.log")   # the logs the page may read: the output of one queue item each
+
+
+def latest_log(root):
+    """The queue item log written to last, as {file, age_s}, or None when there is none. log_text reads it."""
+    logs = [(f.stat().st_mtime, f.name) for f in (Path(root) / "data" / "logs").glob("queue-item-*.log")
+            if LOG_NAME.fullmatch(f.name)]
+    if not logs:
+        return None
+    changed, name = max(logs)
+    return {"file": name, "age_s": time.time() - changed}
+
+
+def log_text(root, name, start=0):
+    """A queue item's log from byte `start` to its end: {file, start, end, text}. The page asks for the whole log once
+    and then only for what was added, from the `end` it has. A log shorter than `start` is another log than the page
+    has, so it is served from the beginning (`start` in the reply says so)."""
+    if not LOG_NAME.fullmatch(name):
+        raise NotFound(f"no log {name!r}")
+    try:
+        with open(Path(root) / "data" / "logs" / name, "rb") as f:
+            if start > f.seek(0, os.SEEK_END):
+                start = 0
+            f.seek(start)
+            data = f.read()
+    except FileNotFoundError:
+        raise NotFound(f"no log {name}") from None
+    decoder = codecs.getincrementaldecoder("utf-8")("replace")
+    text = decoder.decode(data)   # keeps back the bytes of a character whose last byte is not written yet
+    return {"file": name, "start": start, "end": start + len(data) - len(decoder.getstate()[0]), "text": text}
+
+
 def snapshot(root, light=False):
     """The machine now. light: only what the history records (the sampler's every-5-seconds call)."""
     mem = meminfo()
@@ -91,11 +126,7 @@ def snapshot(root, light=False):
     out["disks"] = [{"path": p, "used_gib": (u := shutil.disk_usage(p)).used / 2**30, "total_gib": u.total / 2**30}
                     for p in site_config.get().disks if os.path.exists(p)]
     out["procs"] = evalkit_processes(Path(root) / "data")
-    logs = sorted(glob.glob(str(Path(root) / "data" / "logs" / "queue-item-*.log")), key=os.path.getmtime)
-    if logs:
-        lines = Path(logs[-1]).read_text(errors="replace").splitlines()
-        out["log"] = {"file": os.path.basename(logs[-1]), "age_s": time.time() - os.path.getmtime(logs[-1]),
-                      "steps": [l for l in lines if l.startswith("===")][-20:], "tail": lines[-12:]}
+    out["log"] = latest_log(root)
     return out
 
 

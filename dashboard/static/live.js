@@ -1,15 +1,17 @@
-/* The Live tab: the machine now and its history, explorations and runs in progress, the latest queue log. */
+/* The Live tab: the machine now and its history, explorations and runs in progress, the latest queue run log (log.js). */
 import {get} from "./api.js";
 import {gauge, level, sparkline} from "./charts.js";
 import {$, $$, card, showError} from "./dom.js";
 import {ago, dur, esc, fmt, pct, shortDt, clock} from "./format.js";
 import {icon} from "./icons.js";
 import {RANGE, UNIT} from "./labels.js";
+import {logView} from "./log.js";
 import {cfgHtml, suiteHtml} from "./names.js";
 import {byTask, earlier, repRows, runPart, runStats, scoreColor, toRun} from "./runs.js";
 
 let range = 10, procsOpen = false;   /* minutes shown in the machine history charts */
 const GPU_TEMP_MAX = 95;
+const loadLog = logView($("#live-log pre"));
 
 /** one compact row per metric: its name (with note and maximum underneath), its history line and its value; the main
     metric of a card gets a small gauge instead. Metrics without history show a bar against the maximum. */
@@ -90,11 +92,14 @@ export async function loadLive() {
   h += EX.map(exploration).join("") + d.active.map(runCard).join("");
   h += `<details id="procs" class="procs" ${procsOpen ? "open" : ""}><summary>${m.procs.length ? `${m.procs.length} evalkit and model-server process${m.procs.length === 1 ? "" : "es"}` : "no evalkit or model server running"}</summary>
     <pre data-keep="procs">${esc(m.procs.join("\n"))}</pre></details>`;
-  if (m.log) h += card(icon("terminal") + `Latest queue run log: ${esc(m.log.file)} (updated ${dur(m.log.age_s)} ago)`,
-    `<pre data-keep="log">${esc(m.log.steps.join("\n"))}\n…\n${esc(m.log.tail.join("\n"))}</pre>`, "margin-top:16px");
   root.innerHTML = h;
   $("#procs").ontoggle = e => procsOpen = e.target.open;
   $("#rangesel").onchange = e => { range = +e.target.value; loadLive().catch(err => showError("live", err)); };
-  /* logs follow the newest line unless you scrolled up */
+  /* the list follows its last line unless you scrolled up */
   $$("#live pre[data-keep]").forEach(e => { const k = keep[e.dataset.keep]; e.scrollTop = !k || k.bottom ? e.scrollHeight : k.top; });
+  $("#live-log").hidden = !m.log;
+  if (m.log) {
+    $("#live-log h3").innerHTML = icon("terminal") + `Latest queue run log: ${esc(m.log.file)} (updated ${dur(m.log.age_s)} ago)`;
+    await loadLog(m.log.file);
+  }
 }

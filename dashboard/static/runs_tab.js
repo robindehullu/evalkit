@@ -7,11 +7,13 @@ import {$, card, showError, statePill, toast} from "./dom.js";
 import {ago, dt, dur, esc, fmt, pct, plural} from "./format.js";
 import {icon} from "./icons.js";
 import {UNIT, WORD} from "./labels.js";
+import {logView} from "./log.js";
 import {cfgHtml, cfgLabel, cfgStatus, shared, suiteHtml, suiteName} from "./names.js";
 import {byTask, earlier, etaBasis, repRows, runAnswers, runCfg, runPart, runStats, scoreColor, toRun} from "./runs.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 
-let formReady = false, previewKey = "", logOpen = false, histMode = "desktop", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
+let formReady = false, previewKey = "", runningLog = null, histMode = "desktop", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
+const readLog = logView($("#qlog pre"));
 const what = x => (x.kind === "explore" ? `Study ${esc(x.study)}` : suiteHtml(x.suite) + ` <span class="muted">·</span> ` + cfgHtml(x.config));
 
 async function act(action, body, message) {
@@ -64,7 +66,7 @@ function initForm(q) {
   formReady = true;
 }
 
-/** the running run, condensed from the Live tab's run card; the log is one click away for when something goes wrong */
+/** the running run, condensed from the Live tab's run card */
 function runBody(a) {
   if (!a) return `<div class="empty">Starting: no answers yet.</div>`;
   const p = a.progress, f = p.total ? Math.min(1, p.done / p.total) : 0;
@@ -109,7 +111,6 @@ function nowRunning(q, run, wait, lv) {
     return card(title, `<div class="t" style="font-weight:600;font-size:16px">${what(run)}</div>
       <div class="tag" style="margin:4px 0 12px">queue #${run.id} · started ${dt(run.started)} · running ${dur(q.now - run.started)}${run.starts > 1 ? ` · resumed (part ${run.starts}, ${dur(run.ran_s || 0)} before)` : ""}${run.notes ? ` · ${esc(run.notes)}` : ""}${run.pause ? ` · <b style="color:var(--warn)">pausing…</b>` : run.cancel ? ` · <b style="color:var(--bad)">stopping…</b>` : ""}</div>
       ${runBody(a)}
-      <details class="qlog" ${logOpen ? "open" : ""}><summary>Run log</summary><pre style="margin-top:6px;max-height:160px">${esc((run.tail || []).join("\n"))}</pre></details>
       <div class="qacts" style="margin-top:12px"><button class="btn" data-act="pause" data-id="${run.id}" ${stopping ? "disabled" : ""} title="Pause this run: it stops now and keeps its answers; Resume continues where it stopped">${icon("pause")}Pause</button><button class="btn danger" data-act="cancel-run" data-id="${run.id}" ${stopping ? "disabled" : ""}>${icon("square")}Stop for good</button></div>`);
   }
   if (ext) {
@@ -180,20 +181,26 @@ export async function loadRuns() {
   if (!formReady) initForm(q);
   const items = q.items, run = items.find(x => x.state === "running"), wait = items.filter(x => x.state === "waiting");
   $("#qstatus").innerHTML = status(q, run, wait);
-  const keepLog = $("#qnow .qlog pre"), atBottom = !keepLog || keepLog.scrollHeight - keepLog.scrollTop - keepLog.clientHeight < 8, top = keepLog?.scrollTop;
   $("#qnow").innerHTML = nowRunning(q, run, wait, lv);
-  const d = $("#qnow .qlog");
-  if (d) { d.ontoggle = () => logOpen = d.open; const pe = d.querySelector("pre"); pe.scrollTop = atBottom ? pe.scrollHeight : top; }
+  runningLog = run?.log ? run.log.split("/").pop() : null;
   $("#qnext").innerHTML = upNext(wait);
   $("#qpaused").innerHTML = held(items.filter(x => x.state === "paused"));
   $("#qdone").innerHTML = problems(items.filter(x => ["failed", "interrupted"].includes(x.state)).reverse());
   lastRuns = runs;
   history();
+  await showLog();
+}
+
+/** the running item's log, one click away for when something goes wrong; read only while it is open */
+async function showLog() {
+  $("#qlog").hidden = !runningLog;
+  if (runningLog && $("#qlog").open) await readLog(runningLog);
 }
 
 /** one click handler for every button of the tab; the buttons say what they do in data-act */
 export function initRuns() {
   const root = $("#runs");
+  $("#qlog").ontoggle = () => showLog().catch(e => showError("runs", e));
   root.addEventListener("click", e => {
     const b = e.target.closest("button[data-act]");
     if (!b) return;

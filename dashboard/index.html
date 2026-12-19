@@ -21,6 +21,7 @@ if (localStorage.getItem("evalkit-theme") == "light") document.documentElement.d
 <main>
   <section id="live" role="tabpanel" aria-label="Live">
     <div id="live-error"></div><div id="live-body"></div>
+    <div id="live-log" class="card" style="margin-top:16px" hidden><h3></h3><pre tabindex="0" aria-label="Queue run log"></pre></div>
   </section>
 
   <section id="runs" role="tabpanel" aria-label="Runs">
@@ -46,7 +47,10 @@ if (localStorage.getItem("evalkit-theme") == "light") document.documentElement.d
           </div>
         </div>
       </div>
-      <div id="qnow"></div>
+      <div>
+        <div id="qnow"></div>
+        <details id="qlog" class="card qlog" hidden><summary>Run log</summary><pre tabindex="0" aria-label="Run log"></pre></details>
+      </div>
     </div>
     <div id="qnext"></div><div id="qpaused"></div><div id="qdone"></div><div id="qhist"></div>
   </section>
