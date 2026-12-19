@@ -27,7 +27,11 @@ is dominated. With `ignore_ram: true` RAM counts in neither: a duplicate matches
 candidate dominates. Only the rest, the reference always among them, run the next round. With `ignore_ram: true` a
 loser also stops within its round, at step 6: in stage 1 of a planned study when it is not clearly faster than the
 reference (it can neither win nor be combined), otherwise when a trusted candidate beats it (`beaten_by`, the race's
-rule). Its round counts; what it skips (steps 7 and 9) only matters for a candidate that may win.
+rule). Its round counts; what it skips (steps 7 and 9) only matters for a candidate that may win. With `ignore_ram:
+true` and enough history of the engine (`group_noise`), a later round runs only for the candidates it can move across
+a decision (`near_boundary`), with the reference first to check for drift (`reference_moved`); after the last stage the
+candidate the pick prefers gets its rounds (`_pick_rounds`). A group whose only candidate left is its reference runs
+no more rounds.
 
 Quality is judged against the group's reference, never on generated answers alone (one different token changes
 every word after it). The verdict per candidate (`judge`):
@@ -732,15 +736,26 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         if code["dirty"]:
             print(f"warning: evalkit's code has uncommitted changes; this study records commit {code['commit']}"
                   f" + changes {code['diff_sha'][:12]}", flush=True)
+        env_id = configs.environment_id(con)
+        gpus = explore_plan.gpu_names(json.loads(con.execute("SELECT spec FROM environment WHERE id=?",
+                                                             (env_id,)).fetchone()[0]))
         spec = {**study, "probe": params, "variant": next(iter(variants(study, cfgs)), None),
                 **({"facts": facts, "plan": plan_notes} if planned else {}),
+                # the history adaptive rounds read, as it stood when the run started (explore_plan.engine_noise)
+                "noise": {"gpus": gpus, "min_candidates": explore_plan.NOISE_MIN,
+                          "engines": explore_plan.engine_noise(con, gpus)},
                 **({"score_fresh": True} if new else {})}   # --new: scores made before this run do not count
         run_id = con.execute(
             "INSERT INTO explore_run(study, study_hash, spec, environment_id, evalkit_commit, evalkit_dirty,"
             " evalkit_diff_sha, argv, notes, started_at, status, rounds, queue_item_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (name, h, db.jdump(spec), configs.environment_id(con), code["commit"], code["dirty"], code["diff_sha"],
+            (name, h, db.jdump(spec), env_id, code["commit"], code["dirty"], code["diff_sha"],
              db.jdump(sys.argv), notes, time.time(), "running", rounds, lease.queue_item_id)).lastrowid
     con.commit()
+    rspec = {**json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0]),
+             "race": study.get("race", True)}
+    if rounds > 1:
+        for g, eng in {c["group"]: c["cfg"]["engine"] for c in cands}.items():
+            print(f"rounds after the first, {g}: {rounds_note(rspec, eng)}", flush=True)
     lease.attach(explore_run_id=run_id)
     status = "interrupted"
     try:
@@ -761,6 +776,9 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
             if c2:
                 status = _run_stage(con, root, run_id, study, c2, 2, rounds, params, drop=not only, lease=lease)
             cands = cands + c2
+        if status == "done" and rounds > 1:
+            status = _pick_rounds(con, root, run_id, study, list(dict.fromkeys(c["group"] for c in cands)), rounds,
+                                  params, lease=lease)
         if status == "done":
             status = _score_stage(con, root, run_id, study, cands, params, lease=lease)
     finally:
@@ -874,43 +892,145 @@ def _register(con, run_id, study, cands, stage, drop=True):
 
 
 def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True, lease=None) -> str:
-    """The rounds of one stage, interleaved, raced at every round boundary and after the last round. Between
-    candidates it stops when another process took the GPU lease (runqueue.LeaseLost) or, for a queue item, when the
-    queue is on hold."""
+    """The rounds of one stage, raced at every round boundary and after the last round. Round 1 runs every candidate;
+    a later round, in reverse order, runs those still in the race (a group whose only candidate left is its reference
+    runs no more rounds). For a group whose engine has enough history (`group_noise`), its reference runs first, then
+    only the candidates one more round could move across a decision (`near_boundary`), or all of them when the
+    reference moved more than the noise (`reference_moved`). Between candidates it stops when another process took the
+    GPU lease (runqueue.LeaseLost) or, for a queue item, when the queue is on hold."""
     ids = _register(con, run_id, study, cands, stage, drop)
-    units = [(r, c) for r in range(1, rounds + 1) for c in (cands if r % 2 else cands[::-1])]
-    queued = runqueue.queue_item_env() is not None   # a queue item's process stops between candidates on a hold
-    race, raced, failed_in_a_row = study.get("race", True), set(), 0
-    tag = f"stage {stage} " if stage > 1 else ""
+    rspec = {**json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0] or "{}"),
+             "race": study.get("race", True)}
+    race, tag = rspec["race"], f"stage {stage} " if stage > 1 else ""
     lead = objective_depths(study.get("objective"))
     # stage 1 of a planned study tries one option at a time: one that does not help on its own is out (`cut`)
     one_at_a_time = explore_plan.is_planned(study) and stage == 1
-    for i, (rnd, c) in enumerate(units, 1):
-        cid, spec = ids[(c["group"], c["name"])]
-        if race and rnd > 1 and rnd not in raced:
+    engine = {c["group"]: ids[(c["group"], c["name"])][1].get("engine") for c in cands}
+    noise = {g: group_noise(rspec, e) for g, e in engine.items()}
+    keys = explore_plan.objective_speeds(rspec.get("objective"))
+    runs = _Rounds(con, root, run_id, params, lease, f"{tag}", len(cands) * rounds)
+    for rnd in range(1, rounds + 1):
+        order = cands if rnd % 2 else cands[::-1]
+        chosen = None   # candidate ids that run this round; None: every candidate not out of the race
+        if race and rnd > 1:
             eliminate(con, run_id, rnd - 1)   # once per round boundary; decisions are stored
-            raced.add(rnd)
-        if con.execute("SELECT 1 FROM explore_measure WHERE candidate_id=? AND round=? AND probe='end'",
-                       (cid, rnd)).fetchone():
-            continue   # done in an earlier, interrupted invocation (failed rounds are tried again)
-        out = con.execute("SELECT out_after_round FROM explore_candidate WHERE id=?", (cid,)).fetchone()[0]
-        if out is not None and out < rnd:
-            continue
-        _between(con, run_id, lease, queued)
-        con.execute("DELETE FROM explore_measure WHERE candidate_id=? AND round=?", (cid, rnd))  # a half round
-        con.commit()   # before the server starts: an open write would lock out the lease's renewal for minutes
-        print(f"[{tag}{i}/{len(units)}] {c['group']}/{c['name']} round {rnd}", flush=True)
-        check = (lambda cid=cid, rnd=rnd: cut(con, run_id, cid, rnd, one_at_a_time)) \
-            if race and not c.get("is_reference") else None
-        res = run_candidate(con, root, spec, cid, rnd, params, f"{c['group']}/{c['name']}",
-                            recall=c.get("recall", False), lead=lead, check=check)
-        failed_in_a_row = failed_in_a_row + 1 if res != "ok" else 0
-        if res == "blocked" or failed_in_a_row >= MAX_FAILED:
-            print(f"stopped: {'the server port is taken' if res == 'blocked' else f'{failed_in_a_row} candidate rounds in a row failed'}"
-                  " (see the errors above); run the study again to continue", flush=True)
-            return "failed"
+            s, chosen = summary(con, run_id, max_round=rnd - 1), set()
+            for g in dict.fromkeys(c["group"] for c in cands):
+                mine = {ids[(c["group"], c["name"])][0] for c in cands if c["group"] == g}
+                rows = s["groups"][g]["rows"]
+                left = [r for r in rows if r["candidate_id"] in mine and r["out_after_round"] is None]
+                others = [r for r in left if not r["is_reference"]]
+                if not others:
+                    if left:
+                        print(f"round {rnd}, {g}: only the reference is left, it runs no more rounds", flush=True)
+                    continue
+                if noise[g] is None:
+                    chosen |= {r["candidate_id"] for r in left}
+                    continue
+                ref = _reference(left)
+                if ref is not None:   # first: whether the machine drifted since round 1
+                    c = next(c for c in cands if ids[(c["group"], c["name"])][0] == ref["candidate_id"])
+                    if runs.one(rnd, c, ids, None, lead) == "failed":
+                        return "failed"
+                    chosen.add(ref["candidate_id"])
+                moved = ref and reference_moved(con, ref["candidate_id"], rnd, rspec["noise"]["engines"][engine[g]],
+                                                keys)
+                again = [r for r in others if moved or (
+                    r["rounds"] == rnd - 1 and near_boundary(r, rows, noise[g], ram=False, one_at_a_time=one_at_a_time))]
+                chosen |= {r["candidate_id"] for r in again}
+                rest = [r["name"] for r in others if r not in again]
+                print(f"round {rnd}, {g}: " + (f"the reference's {moved}: every candidate runs again" if moved else
+                      f"{len(again)} run again, near a decision{': ' if again else ''}"
+                      + ", ".join(r["name"] for r in again)
+                      + (f"; {len(rest)} need no round {rnd} (far from every decision by more than the engine's"
+                         f" noise, {noise[g]:.1%}): " + ", ".join(rest) if rest else "")), flush=True)
+        for c in order:
+            cid = ids[(c["group"], c["name"])][0]
+            if chosen is not None and cid not in chosen:
+                continue
+            check = (lambda cid=cid, rnd=rnd: cut(con, run_id, cid, rnd, one_at_a_time)) \
+                if race and not c.get("is_reference") else None
+            if runs.one(rnd, c, ids, check, lead) == "failed":
+                return "failed"
     if race:
         eliminate(con, run_id, rounds)   # the last round decides too: the next stage builds on what is left
+    return "done"
+
+
+class _Rounds:
+    """Runs candidate rounds one at a time and counts the ones that fail in a row (MAX_FAILED)."""
+
+    def __init__(self, con, root, run_id, params, lease, tag, total):
+        self.con, self.root, self.run_id, self.params, self.lease, self.tag, self.total = \
+            con, root, run_id, params, lease, tag, total
+        self.queued = runqueue.queue_item_env() is not None   # a queue item's process stops between candidates on a hold
+        self.i = self.failed_in_a_row = 0
+
+    def one(self, rnd, c, ids, check=None, lead=()) -> str | None:
+        """Round rnd of candidate c (`ids` from _register), unless it was done in an earlier, interrupted invocation
+        or the candidate is out of the race. "failed" when the stage must stop."""
+        con = self.con
+        cid, spec = ids[(c["group"], c["name"])]
+        if con.execute("SELECT 1 FROM explore_measure WHERE candidate_id=? AND round=? AND probe='end'",
+                       (cid, rnd)).fetchone():
+            return None   # done in an earlier, interrupted invocation (failed rounds are tried again)
+        out = con.execute("SELECT out_after_round FROM explore_candidate WHERE id=?", (cid,)).fetchone()[0]
+        if out is not None and out < rnd:
+            return None
+        _between(con, self.run_id, self.lease, self.queued)
+        con.execute("DELETE FROM explore_measure WHERE candidate_id=? AND round=?", (cid, rnd))  # a half round
+        con.commit()   # before the server starts: an open write would lock out the lease's renewal for minutes
+        self.i += 1
+        print(f"[{self.tag}{self.i}/{self.total}] {c['group']}/{c['name']} round {rnd}", flush=True)
+        res = run_candidate(con, self.root, spec, cid, rnd, self.params, f"{c['group']}/{c['name']}",
+                            recall=c.get("recall", False), lead=lead, check=check)
+        self.failed_in_a_row = self.failed_in_a_row + 1 if res != "ok" else 0
+        if res == "blocked" or self.failed_in_a_row >= MAX_FAILED:
+            print(f"stopped: {'the server port is taken' if res == 'blocked' else f'{self.failed_in_a_row} candidate rounds in a row failed'}"
+                  " (see the errors above); run the study again to continue", flush=True)
+            return "failed"
+        return None
+
+
+def _pick_rounds(con, root, run_id, study, groups, rounds, params, lease=None) -> str:
+    """After the last stage, in the groups that ran adaptive rounds (`group_noise`): the candidate the pick prefers
+    (`ranking`, before quality is known) runs every round, and so does one that one more round could make the
+    preferred one (`near_boundary` on the pick). The reference does not run again. Repeated until no such candidate
+    lacks a round; then the race runs once more on what was measured."""
+    rspec = {**json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0] or "{}"),
+             "race": study.get("race", True)}
+    runs, tried = _Rounds(con, root, run_id, params, lease, "pick ", 0), set()
+    lead = objective_depths(study.get("objective"))
+    while True:
+        s, todo = summary(con, run_id), []
+        for g in groups:
+            rows = s["groups"].get(g, {}).get("rows", [])
+            cands = {r["candidate_id"]: r for r in rows}
+            specs_ = {r["id"]: json.loads(r["spec"]) for r in con.execute(
+                f"SELECT id, spec FROM explore_candidate WHERE id IN ({','.join('?' * len(cands))})", list(cands))}
+            engine = next((sp.get("engine") for sp in specs_.values()), None)
+            n = group_noise(rspec, engine)
+            if n is None:
+                continue
+            top = decisions(rows, ram=False, race=False, pick_of=rspec)[-1]
+            for r in rows:
+                nxt = (r["candidate_id"], r["rounds"] + 1)
+                if r["is_reference"] or r["out_after_round"] is not None or not r["rounds"] or r["rounds"] >= rounds \
+                        or nxt in tried:
+                    continue
+                if r["candidate_id"] == top or near_boundary(r, rows, n, ram=False, race=False, pick_of=rspec):
+                    todo.append((g, r, specs_[r["candidate_id"]], nxt, r["candidate_id"] == top))
+        if not todo:
+            break
+        for g, r, spec, (cid, rnd), is_top in todo:
+            tried.add((cid, rnd))
+            runs.total += 1
+            print(f"pick, {g}: {r['name']} runs round {rnd}"
+                  + (" (what the pick prefers)" if is_top else " (one round could make it the pick)"), flush=True)
+            if runs.one(rnd, {"group": g, "name": r["name"]}, {(g, r["name"]): (cid, spec)}, lead=lead) == "failed":
+                return "failed"
+        if rspec["race"]:
+            eliminate(con, run_id, rounds)
     return "done"
 
 
@@ -1356,36 +1476,44 @@ def cut(con, run_id: int, cand_id: int, rnd: int, one_at_a_time: bool) -> str | 
     return f"{after}: beaten by {by['name']} ({_speed_versus(by, r)})" if by else None
 
 
+def race_out(rows, ram=True) -> dict:
+    """{candidate id: why} for the candidates of one group the race stops (`eliminate`): failed ones, duplicates
+    (the simplest of equivalent candidates stays) and dominated ones (`beaten_by`). rows: the group's summary rows."""
+    rows = [r for r in rows if r["out_after_round"] is None]
+    ref = _reference(rows)
+    out = {}
+    for r in rows:
+        if not r["rounds"] or not speed(r):
+            err = (r["errors"] or ["no complete round"])[-1]
+            out[r["candidate_id"]] = f"failed: {err[:160]}"
+    alive = [r for r in rows if r["candidate_id"] not in out]
+    # duplicates: keep the simplest (fewest options changed from the reference), then the earliest
+    alive.sort(key=lambda r: (not r["is_reference"], _changed_axes(r, ref), r["candidate_id"]))
+    kept = []
+    for r in alive:
+        twin = next((k for k in kept if equivalent(k, r, ram)), None)
+        if twin and not r["is_reference"]:
+            out[r["candidate_id"]] = (f"same as {twin['name']} (speed and RAM within noise, same quality)" if ram
+                                      else f"same as {twin['name']} (speed within noise, same quality)")
+        else:
+            kept.append(r)
+    for r in kept:
+        if r["is_reference"]:
+            continue
+        by = beaten_by(r, kept, ram)
+        if by:
+            out[r["candidate_id"]] = f"beaten by {by['name']} ({versus(by, r)})"
+    return out
+
+
 def eliminate(con, run_id: int, after_round: int):
-    """Racing, after a round: duplicates and dominated candidates stop; failed ones stop. Stored in
+    """Racing, after a round: duplicates and dominated candidates stop; failed ones stop (`race_out`). Stored in
     explore_candidate.out_after_round / out_reason, so a resumed study keeps the same decisions."""
     s = summary(con, run_id, max_round=after_round)
     ram = ram_counts(json.loads(s["run"]["spec"] or "{}"))
     for g, gs in s["groups"].items():
         rows = [r for r in gs["rows"] if r["out_after_round"] is None]
-        ref = next((r for r in gs["rows"] if r["is_reference"]), None)
-        out = {}
-        for r in rows:
-            if not r["rounds"] or not speed(r):
-                err = (r["errors"] or ["no complete round"])[-1]
-                out[r["candidate_id"]] = f"failed: {err[:160]}"
-        alive = [r for r in rows if r["candidate_id"] not in out]
-        # duplicates: keep the simplest (fewest options changed from the reference), then the earliest
-        alive.sort(key=lambda r: (not r["is_reference"], _changed_axes(r, ref), r["candidate_id"]))
-        kept = []
-        for r in alive:
-            twin = next((k for k in kept if equivalent(k, r, ram)), None)
-            if twin and not r["is_reference"]:
-                out[r["candidate_id"]] = (f"same as {twin['name']} (speed and RAM within noise, same quality)" if ram
-                                          else f"same as {twin['name']} (speed within noise, same quality)")
-            else:
-                kept.append(r)
-        for r in kept:
-            if r["is_reference"]:
-                continue
-            by = beaten_by(r, kept, ram)
-            if by:
-                out[r["candidate_id"]] = f"beaten by {by['name']} ({versus(by, r)})"
+        out = race_out(rows, ram)
         for cid, why in out.items():
             con.execute("UPDATE explore_candidate SET out_after_round=?, out_reason=? WHERE id=? AND out_after_round IS NULL",
                         (after_round, why, cid))
@@ -1393,6 +1521,81 @@ def eliminate(con, run_id: int, after_round: int):
         if out:
             print(f"race after round {after_round}, {g}: {len(out)} out, still running: {', '.join(left)}", flush=True)
     con.commit()
+
+
+# ---------- adaptive rounds: another round only where it can change a decision ----------
+
+def decisions(rows, ram=True, race=True, one_at_a_time=False, pick_of=None) -> tuple:
+    """What a group's measurements decide, as one comparable value: with `race`, who the race stops (`race_out`); for
+    stage 1 of a planned study, the options that helped on their own (explore_plan.helped_options, what stage 2
+    combines); with `pick_of` (the study's run spec), the candidate the pick prefers before quality is known
+    (`ranking`), last."""
+    out = [frozenset(race_out(rows, ram))] if race else []
+    if one_at_a_time:
+        out.append(frozenset((o, lv) for o, lvs in explore_plan.helped_options(rows, ram).items() for lv, _ in lvs))
+    if pick_of is not None:
+        budget = pick_of["ram_budget_gib"] * 1024 if pick_of.get("ram_budget_gib") else None
+        top = ranking([r for r in rows if r["out_after_round"] is None], budget, pick_of.get("min_context"),
+                      ram_counts(pick_of))
+        out.append(top[0]["candidate_id"] if top else None)
+    return tuple(out)
+
+
+def near_boundary(r, rows, noise, **how) -> bool:
+    """Whether one more round of r can change a decision (`decisions`): moving its value by the engine's noise
+    (explore_plan.value_noise) either way changes what the race, stage 2 or the pick would decide. The rules are the
+    race's own: nothing here compares values."""
+    if not _valued(r):
+        return True
+    seen = set()
+    for f in (1 - noise, 1, 1 + noise):
+        moved = {**r, "merit": value(r) * f}
+        seen.add(decisions([moved if k is r else k for k in rows], **how))
+    return len(seen) > 1
+
+
+def reference_moved(con, ref_id: int, rnd: int, noise: dict, keys) -> str | None:
+    """How the reference's speeds the objective reads (explore_plan.objective_speeds) changed between its round 1 and
+    round rnd, in words, when one moved more than the engine's noise for it (`noise`: one engine's entry of
+    explore_plan.engine_noise), or when one is missing; None when none did. The protection interleaving gave against
+    drift (heat, other load), now that most candidates run one round."""
+    per = explore_plan.round_speeds(con, [ref_id])[ref_id]
+    a, b = per.get(1) or {}, per.get(rnd) or {}
+    for k in keys:
+        if not a.get(k) or not b.get(k):
+            return f"{k} is missing in round 1 or {rnd}"
+        change = b[k] / a[k] - 1
+        if abs(change) > noise[k]["max"]:
+            return f"{k} {change:+.1%} since round 1, more than the noise ({noise[k]['max']:.1%})"
+    return None
+
+
+def group_noise(rspec: dict, engine: str) -> float | None:
+    """The noise a study's group runs adaptive rounds with (explore_plan.value_noise), or None: every candidate runs
+    every round. Only with racing and `ignore_ram` (with RAM counted, a decision also reads RAM, which changes between
+    rounds by GiBs on some engines), and only for a run whose spec stored the history (`noise`) when it started."""
+    if not rspec.get("race", True) or ram_counts(rspec):
+        return None
+    return explore_plan.value_noise(rspec.get("noise"), engine, rspec.get("objective"))
+
+
+def rounds_note(rspec: dict, engine: str) -> str:
+    """Which candidates of a group run the rounds after the first (`group_noise`), in words."""
+    if not rspec.get("race", True):
+        return "every candidate (no racing)"
+    if ram_counts(rspec):
+        return "every candidate still in the race (RAM counts: `ignore_ram` is not set)"
+    if "noise" not in rspec:
+        return "every candidate still in the race (the run started before adaptive rounds stored their history)"
+    n = group_noise(rspec, engine)
+    if n is None:
+        per = ((rspec["noise"].get("engines") or {}).get(engine)) or {}
+        seen = min((per.get(k) or {"candidates": 0})["candidates"]
+                   for k in explore_plan.objective_speeds(rspec.get("objective")))
+        return (f"every candidate still in the race ({engine}: {seen} earlier candidate(s) with two rounds on this GPU,"
+                f" fewer than the {rspec['noise'].get('min_candidates', explore_plan.NOISE_MIN)} its noise needs)")
+    return (f"only those one more round could move across a decision ({engine} moved at most {n:.1%} between two"
+            f" rounds on this GPU), the pick and the reference")
 
 
 def _med(xs):

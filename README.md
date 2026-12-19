@@ -269,7 +269,11 @@ probe: {score_text: v1, score_positions: 2256, loss_max: 0.05}
   faster, or as a duplicate on speed alone; a loser stops within its round, right after the probes the objective
   reads (its reason starts with "cut after"); within 3% the pick is the candidate changing the fewest options from the
   reference, so a config changes only for a clear speed gain, whatever RAM it costs. Stage 2 combines only options
-  that made the setup faster. Without it RAM counts as above (a shared machine).
+  that made the setup faster. Rounds after the first run only where they can change a decision, judged by how much
+  the engine's speeds moved between rounds in earlier studies on this GPU; the pick and the reference always run them.
+  The run prints per group which way it runs them ("rounds after the first") and, per round, who runs again and who
+  needs no more rounds. An engine with too little history runs every round. Without it RAM counts as above (a shared
+  machine).
 - `min_context` and `ram_budget_gib` (planned studies, and grid studies too): a candidate with less context or more
   RAM cannot be the pick. A group whose base config has less context than `min_context` is an error in `--dry-run`.
 - `axes` inside a group: options for that group's engine only, merged with the study's `axes` (a group's axis name

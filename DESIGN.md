@@ -220,7 +220,8 @@ us, and the traps in the measurements: `explore/LEARNINGS.md`; read it before wr
 `evalkit explore <name>` starts each candidate from a cold page cache and measures load time, a first answer,
 greedy decode (speed prompts, a long answer), prompt processing at several depths, memory (RSS split into the
 process's own and mapped model files, page-cache residency of each model file, VRAM, the GPU/CPU weight split), in
-interleaved rounds so drift does not favour one candidate. An engine that keeps its prompt cache whatever a request
+interleaved rounds so drift does not favour one candidate (with adaptive rounds, below, the reference runs first
+instead and checks for drift). An engine that keeps its prompt cache whatever a request
 asks (QEngine) gets prefill probes that start with a line no prompt had.
 
 Studies race: after each round, duplicates (same speed and RAM within noise, same answers) and candidates another
@@ -236,6 +237,19 @@ when a trusted candidate beats it. It keeps its end snapshot, so the round count
 candidate that may win: the next-token distributions, the other depths and the recall task. A candidate is never cut
 on decode alone when the objective weighs prefill too. With RAM counted nothing is cut within a round: a slower
 candidate that holds less RAM may stay.
+
+With `ignore_ram: true` a second round also runs only where it can change a decision. A run stores, when it starts,
+how far each engine's speeds moved between two rounds of one candidate in earlier studies on the same GPU (the
+largest change seen, `noise` in its spec), so a resumed run decides as it did. After round 1 a candidate runs again
+only when moving its value by that noise either way changes what the race, stage 2 (the options that helped) or the
+pick would decide (`explore.near_boundary`, through the race's own functions). With two rounds a median moves by half
+of a round's change, the candidate's and the reference's together by at most the change itself, so the noise is the
+margin. The reference runs first in each later round; when it moved more than the noise since round 1, every
+candidate still in the race runs again, as interleaving no longer protects against drift. After the last stage the
+candidate the pick prefers runs every round, and so does one that one more round could make the pick, so the pick's
+numbers come from two rounds. A group whose only candidate left is its reference runs no more rounds. An engine with
+fewer than ten such candidates for a speed the objective reads (Strata, QEngine today) runs every round, as before;
+so does every study with RAM counted, whose decisions read RAM, which moves between rounds by GiBs on some engines.
 
 #### Quality: scoring a fixed text
 Quality is judged against the group's reference, on the same tokens for every setup, never on generated answers.
@@ -319,9 +333,9 @@ helped even when their quality is still pending. After the last stage the candid
 the best first, stopping at the first that holds, and a combination that fails gets its single options scored so the
 report names the one that costs quality.
 
-Shorter studies are a direction, partly built: `PLAN-explore-shorter.md`. A losing candidate is cut within its round
-(above); still to come are a second round only where it can change a decision, and using what earlier studies and
-upstream sources say about an option (priors) to shape a plan.
+Shorter studies are a direction, partly built: `PLAN-explore-shorter.md`. A losing candidate is cut within its round,
+and a second round runs only where it can change a decision (above); still to come are deep prefill only where it is
+used, and using what earlier studies and upstream sources say about an option (priors) to shape a plan.
 
 ## Paths, the site and the hardware
 Three things about "where" and "on what" each have one owner, because every copy of such a fact is one that gets

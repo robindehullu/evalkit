@@ -1,8 +1,9 @@
 # Plan: shorter studies
 
 Written 2026-12-19, rewritten the same day after replaying study run 10 (`qwen4-35b-a3b-llamacpp-tune`) against
-it. Status: **step 1 built** (section 3: `explore.cut`, checks in `tests/test_explore_cut.py`); the rest is direction.
-Section 8 lists the decisions still open.
+it. Status: **steps 1 and 2 built** (section 3: `explore.cut`, checks in `tests/test_explore_cut.py`; section 4:
+`explore.near_boundary`, `explore_plan.engine_noise`, checks in `tests/test_explore_rounds.py`); the rest is direction.
+Section 8 lists the decisions still open; step 2 took the proposals of 8.2 (the largest change, 10 candidates).
 
 ## 1. Goal
 
@@ -201,10 +202,22 @@ Steps 1-3 are independent of priors and give most of the saving. Do them first.
    - a candidate slower on decode but faster on prefill is not cut;
    - with RAM counted, nothing is cut;
    - a resumed study keeps the cut.
-2. **Adaptive rounds** (section 4): engine noise from history, the round rule in `explore._run_stage`, the reference
-   first in round 2, no rounds for a reference left alone. Checks: a candidate near a boundary gets round 2 and one
-   far from it does not; a reference that moved sends every survivor to round 2; an engine without history runs
-   every round.
+2. **Adaptive rounds** (section 4), built: engine noise from history, the round rule in `explore._run_stage`, the
+   reference first in round 2, no rounds for a reference left alone, the pick's rounds after the last stage. As
+   built:
+   - "Within the noise of a boundary" is tested with the race's own functions: a candidate runs again when moving its
+     value by the noise either way changes a decision (`explore.decisions`: who the race stops, in stage 1 of a
+     planned study the options that helped, after the last stage what the pick prefers). No boundary is written out
+     a second time.
+   - A speed's noise is per engine and per speed the objective reads (`decode`, `long`, `prefill:<depth>`); the
+     value's noise is the largest of them. On today's data llama.cpp's is 1.46% (`prefill:16384`), as section 2 says.
+   - Only with `ignore_ram: true`: with RAM counted, a decision reads RAM, which moves between rounds by GiBs.
+   - Stage 2 has no reference among its candidates, so it has no drift check, as before (stage 2 was never
+     interleaved with the reference).
+   - The pick's round after the last stage goes to the candidate `ranking` puts first; the scoring after it can pick
+     another one, which then reports one round.
+   - The decision to skip a round is not stored: it is recomputed from the stored noise and measurements, which give
+     the same answer on resume.
 3. **Deep depths** (section 5), as decision 8.1 settles.
 4. Add `noise`, `facts` and `priors` to `explore_run.spec` in SCHEMA.md. Update DESIGN.md: the racing paragraph
    ("Studies race") and "Planned studies". Update README.md where it describes rounds.
