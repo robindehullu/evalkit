@@ -12,8 +12,8 @@ import yaml
 
 from evalkit import explore, explore_plan, migrations, runner
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "dashboard"))
-import machine  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from dashboard import machine  # noqa: E402
 
 DIST = {"warmup": 0, "tokens": [1, 2], "ids": [[1, 2], [1, 2]], "logprobs": [[-0.1, -3.0], [-0.1, -3.0]]}
 FAR = {**DIST, "logprobs": [[-3.0, -0.1], [-3.0, -0.1]]}

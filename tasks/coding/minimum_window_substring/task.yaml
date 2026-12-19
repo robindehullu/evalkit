@@ -13,4 +13,3 @@ prompt: 'Write a function min_window(s, t) returning the shortest substring of s
 grader:
   type: python_tests
   tests: tests.py
-aka: r1_c_window

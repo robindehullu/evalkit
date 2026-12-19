@@ -1,17 +1,10 @@
 description: >-
   Qwen4-35B-A3B UD-Q4_K_M: the fastest setup of each engine at the full 110,592 context, llama.cpp and Strata, then
-  the Strata pick against the llama.cpp one (anchor). Candidates are judged on a score on a fixed text against their
-  group's reference, and K/V options also on the 64k recall task. Unsloth's middle 4-bit quant, between IQ4_XS and
-  Q4_K_XL in size: whether it is worth its speed against them is for the leaderboards, not this study.
+  the Strata pick against the llama.cpp one (anchor). Unsloth's middle 4-bit quant, between IQ4_XS and Q4_K_XL in
+  size: whether it is worth its speed against them is for the leaderboards, not this study.
 groups:
   llama: {base: qwen4-35b-a3b-q4km-ngram-iq4nl-ram}
   strata: {base: qwen4-35b-a3b-q4km-strata}
-# Each option is tried in the groups whose engine has it. Left out: table_quant (other weights), context (the full
-# context is the point), mmproj_cpu (already on the CPU), drafter_type, and on Strata what qwen4-35b-a3b-strata-tune
-# left out for the same reasons (expert_cache, kv_fp16, deterministic, drafter_dflash2).
 consider: [table_place, moe_cache, kv_q8, drafter_length, kv_q4, kv_k8v4, resident_budget, drafter_spec]
 anchor: llama
-min_context: 110592
-objective: {decode: 1.0, prefill: {16384: 0.5}}   # long prompts count: agent work reads them on every turn
-rounds: 2
-probe: {decode_tokens: 1024, long_tokens: 4096, reps: 2, depths: [4096, 16384, 32768, 65536], cold: true}
+objective: {decode: 1.0, prefill: {16384: 0.5}}

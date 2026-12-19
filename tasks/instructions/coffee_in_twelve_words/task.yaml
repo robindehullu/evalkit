@@ -6,4 +6,3 @@ prompt: Describe coffee in exactly 12 words. Output only those words.
 grader:
   type: check
   file: check.py
-aka: r1_i_twelve

@@ -80,7 +80,7 @@ export function drawCombined(suiteSel) {
   if (!R.common) h += `<p class="err" role="alert">The ticked models share no graded tasks. Untick models with low coverage or use the button above.</p>`;
   const unit = state.xmetric;
   h += `<div class="grid g2">${card("Combined score", hbars(C_.filter(r => r.score != null).sort((a, b) => b.score - a.score).map(r => ({k: dag(r) + r.name, v: r.score})), {max: 1, fmtv: pct, color: (i, it) => heat(it.v).replace("--h1", "--green")}) + naNote)}
-    ${card("Quality vs speed, on the shared tasks" + xsel(), scatter(C_.filter(r => r.score != null).map(r => ({k: r.name, y: r.score, x: {time: r.wall, solved: r.score ? r.wall / r.score : null, tokens: r.tokens, tps: r.tps}[state.xmetric]})),
+    ${card("Quality vs speed, on the shared tasks" + xsel(), scatter(C_.filter(r => r.score != null).map(r => ({k: r.name, y: r.score, x: {time: r.wall, solved: r.solved, tokens: r.tokens, tps: r.tps}[state.xmetric]})),
       state.xmetric, v => ["time", "solved"].includes(unit) ? dur(v) : fmt(v)))}</div>`;
   h += card("Combined leaderboard", `<div class="hs"><table class="heat" data-table="combined"><tr>${header(cols, sort, "combined")}</tr>
     ${rows.map((r, i) => `<tr><td style="text-align:left">${modelCell(`<b>${i + 1}.</b>`, r.config, r.name, `${supTags(by[r.config].missing)}${impTag(by[r.config].imported)}${by[r.config].status === "archived" ? archTag() : ""}${oodTag(by[r.config].out_of_date)}`)}</td>

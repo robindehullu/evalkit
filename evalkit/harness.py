@@ -11,7 +11,9 @@ results; the runner stores the record in sample.extra and the harness_cases grad
 the errors of its own requests and words them in the record's `stop`; run() also watches its requests, so the runner
 learns which error ended the task (runner.answer_error) without reading that text.
 Suite params: seed (rep 1), seed_step (added per rep; the harness used 100), harness_overrides (module settings,
-e.g. {MAX_TOKENS: 64000}).
+e.g. {MAX_TOKENS: 64000}). The harness files set the reply budget that counts: h2h2 MAX_TOKENS (32768, or 64000
+when hard-coding-oneshot-64k overrides it), h2h3 SINGLE_TOKENS 64000 for a single-shot reply and AGENT_REPLY 48000
+for an agent reply. Suite max_tokens is part of the answer key; it is not passed into the harness.
 Structured output (evalkit/structured.py): the long-document recall tasks get the answer-line grammar added to the
 harness's tool-free requests, for every config that enforces it; the harness files themselves stay unchanged.
 """

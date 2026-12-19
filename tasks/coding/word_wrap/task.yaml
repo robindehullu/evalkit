@@ -14,4 +14,3 @@ prompt: 'Write a function wrap(text, width) that returns a list of lines. Split 
 grader:
   type: python_tests
   tests: tests.py
-aka: r1_c_wrap

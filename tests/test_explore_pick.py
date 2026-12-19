@@ -150,61 +150,38 @@ def study(**kw):
     return {"name": "s", "groups": {"g": {"base": "base"}}, **kw}
 
 
-def test_a_study_without_axes_has_one_candidate_the_base():
+def test_a_study_without_consider_has_one_candidate_the_base_as_reference():
     [c] = explore.candidates(study(), CFGS)
-    assert (c["group"], c["name"], c["axes"], c["is_reference"]) == ("g", "base", {}, 0)
-    assert c["cfg"]["name"] == "explore-s-g-base"
+    assert (c["group"], c["name"], c["axes"], c["is_reference"]) == ("g", "reference", {}, 1)
+    assert c["cfg"]["name"] == "explore-s-g-reference"
 
 
-def test_every_combination_of_the_axes_is_a_candidate_per_group():
-    axes = {"kv": {"f16": None, "q8": {"settings": {"kv": "q8_0"}}}, "fa": {"on": {"add": ["-fa"]}, "off": None}}
-    cands = explore.candidates(study(axes=axes, groups={"g1": {"base": "base"}, "g2": {"base": "base"}}), CFGS)
-    assert len(cands) == 2 * 2 * 2
-    assert {c["group"] for c in cands} == {"g1", "g2"}
-    assert sorted(c["name"] for c in cands if c["group"] == "g1") == ["f16-off", "f16-on", "q8-off", "q8-on"]
+def test_each_group_is_measured_as_its_base():
+    cands = explore.candidates(study(groups={"g1": {"base": "base"}, "g2": {"base": "base"}}), CFGS)
+    assert [(c["group"], c["name"], c["is_reference"]) for c in cands] == [("g1", "reference", 1), ("g2", "reference", 1)]
 
 
-def test_a_candidates_server_arguments_have_its_changes_applied():
-    axes = {"ngl": {"few": {"set": {"-ngl": "10"}}, "many": {"set": {"--n-gpu-layers": "50"}}}}
-    args = {c["name"]: c["cfg"]["args"] for c in explore.candidates(study(axes=axes), CFGS)}
-    assert args["few"] == ["-ngl", "10"] and args["many"] == ["-ngl", "50"]
+def test_a_change_sets_server_arguments():
+    cfg = explore.apply_change(CFGS["base"], {"set": {"-ngl": "10"}})
+    assert cfg["args"] == ["-ngl", "10"]
+    cfg = explore.apply_change(CFGS["base"], {"set": {"--n-gpu-layers": "50"}})
+    assert cfg["args"] == ["-ngl", "50"]
 
 
 def test_a_change_sets_settings_and_variables_and_null_removes_them():
-    axes = {"o": {"a": {"settings": {"context": 4096, "kv": "q8_0"}, "env": {"X": 1}}, "b": {"settings": {"context": None}}}}
-    cfgs = {c["name"]: c["cfg"] for c in explore.candidates(study(axes=axes), CFGS)}
-    assert cfgs["a"]["settings"] == {"context": 4096, "kv": "q8_0"} and cfgs["a"]["env"] == {"X": 1}
-    assert cfgs["b"]["settings"] == {} and "env" not in cfgs["b"]
+    a = explore.apply_change(CFGS["base"], {"settings": {"context": 4096, "kv": "q8_0"}, "env": {"X": 1}})
+    assert a["settings"] == {"context": 4096, "kv": "q8_0"} and a["env"] == {"X": 1}
+    b = explore.apply_change(CFGS["base"], {"settings": {"context": None}})
+    assert b["settings"] == {} and "env" not in b
 
 
 def test_a_change_can_swap_the_model_file():
-    axes = {"quant": {"q4": {"model": "m-q4.gguf"}, "q8": None}}
-    models = {c["name"]: c["cfg"]["model"]["file"] for c in explore.candidates(study(axes=axes), CFGS)}
-    assert models == {"q4": "m-q4.gguf", "q8": "m.gguf"}
+    assert explore.apply_change(CFGS["base"], {"model": "m-q4.gguf"})["model"]["file"] == "m-q4.gguf"
 
 
 def test_candidates_leave_the_base_config_alone():
-    explore.candidates(study(axes={"ctx": {"a": {"settings": {"context": 1}, "set": {"-ngl": "1"}}}}), CFGS)
+    explore.candidates(study(groups={"g": {"base": "base", "change": {"settings": {"context": 1}, "set": {"-ngl": "1"}}}}), CFGS)
     assert (CFGS["base"]["settings"], CFGS["base"]["args"]) == ({"context": 8192}, ["-ngl", "99"])
-
-
-def test_exclude_drops_the_combinations_it_matches():
-    axes = {"kv": {"f16": None, "q8": None}, "fa": {"on": None, "off": None}}
-    cands = explore.candidates(study(axes=axes, exclude=[{"kv": "q8", "fa": "off"}]), CFGS)
-    assert sorted(c["name"] for c in cands) == ["f16-off", "f16-on", "q8-on"]
-
-
-def test_exclude_can_name_a_group():
-    axes = {"kv": {"f16": None, "q8": None}}
-    groups = {"g1": {"base": "base"}, "g2": {"base": "base"}}
-    cands = explore.candidates(study(axes=axes, groups=groups, exclude=[{"group": "g2", "kv": "q8"}]), CFGS)
-    assert sorted((c["group"], c["name"]) for c in cands) == [("g1", "f16"), ("g1", "q8"), ("g2", "f16")]
-
-
-def test_the_reference_is_the_candidate_with_the_named_axis_values():
-    axes = {"kv": {"f16": None, "q8": None}, "fa": {"on": None, "off": None}}
-    cands = explore.candidates(study(axes=axes, reference={"kv": "f16", "fa": "off"}), CFGS)
-    assert [c["name"] for c in cands if c["is_reference"]] == ["f16-off"]
 
 
 def test_a_group_whose_base_studies_cannot_change_is_an_error():
@@ -225,13 +202,12 @@ def test_a_group_can_change_its_own_base():
 
 # ---------- estimates ----------
 
-def test_a_grid_study_costs_one_server_start_per_candidate_and_round():
-    axes = {"kv": {"f16": None, "q8": None, "q4": None}}
-    assert explore.estimate_starts(study(axes=axes, rounds=2), CFGS) == 6
+def test_a_study_without_consider_costs_one_server_start_per_group_and_round():
+    assert explore.estimate_starts(study(rounds=2), CFGS) == 2
 
 
 def test_a_study_runs_two_rounds_unless_it_says_otherwise():
-    assert explore.estimate_starts(study(axes={"kv": {"a": None, "b": None}}), CFGS) == 4
+    assert explore.estimate_starts(study(), CFGS) == 2
 
 
 # planned studies (#6) are covered in test_specs_bugs.py, with an option catalogue under a temporary root

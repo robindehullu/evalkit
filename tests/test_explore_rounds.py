@@ -1,13 +1,13 @@
 """Later pass-1 rounds: after round 1, a candidate runs again only where one more round can change a decision,
 judged against how much its engine's speeds moved between two rounds in earlier studies on this GPU
-(`explore_plan.engine_noise`, stored in the run's spec as `noise`). When that history is missing, every candidate
+(`explore_race.engine_noise`, stored in the run's spec as `noise`). When that history is missing, every candidate
 still in the race runs every round, so a noisy engine cannot pick the wrong config. Rounds run through
 `explore._run_stage` against the stub server of test_explore_cut."""
 import json
 
 import pytest
 
-from evalkit import explore, explore_plan, migrations, runner
+from evalkit import explore, explore_plan, explore_race, migrations, runner
 from tests.test_explore_cut import DIST, PARAMS, Quiet, Srv, out, probes
 
 PASS1 = ["load", "first", "decode:short", "long", "prefill:16384", "end"]
@@ -17,7 +17,7 @@ OBJECTIVE = {"decode": 1.0, "prefill": {16384: 0.5}}
 def history(noise=0.01, candidates=20, engine="llama-server"):
     """A run spec's `noise`: every speed the objective reads moved at most `noise` over `candidates` candidates."""
     speeds = {k: {"max": noise, "candidates": candidates} for k in ("decode", "long", "prefill:16384")}
-    return {"gpus": ["RTX"], "min_candidates": explore_plan.NOISE_MIN, "engines": {engine: speeds}}
+    return {"gpus": ["RTX"], "min_candidates": explore_race.NOISE_MIN, "engines": {engine: speeds}}
 
 
 PLANNED = {"consider": ["a"], "objective": OBJECTIVE, "noise": history()}
@@ -122,7 +122,7 @@ def test_a_reference_moving_within_the_noise_does_not(con, stage):
 
 def test_an_engine_without_enough_history_runs_every_round(con, stage):
     run_id, ids = stage({"reference": (100, 1000), "far": (120, 1000)},
-                        {**PLANNED, "noise": history(candidates=explore_plan.NOISE_MIN - 1)})
+                        {**PLANNED, "noise": history(candidates=explore_race.NOISE_MIN - 1)})
     assert order(con, run_id, 2) == ["far", "reference"]   # as before: reversed
 
 
@@ -195,7 +195,7 @@ def test_engine_noise_is_the_largest_change_between_two_rounds_on_the_same_gpu(c
     _past_run(con, "RTX", {"a": [(100, 50, 1000), (101, 50, 990)], "b": [(80, 40, 800), (80, 40.4, 800)],
                            "one round": [(100, 50, 1000)]})
     _past_run(con, "other", {"c": [(100, 50, 1000), (150, 50, 1000)]})
-    n = explore_plan.engine_noise(con, ["RTX"])
+    n = explore_race.engine_noise(con, ["RTX"])
     assert n == {"llama-server": {"decode": {"max": 0.01, "candidates": 2}, "long": {"max": 0.01, "candidates": 2},
                                   "prefill:16384": {"max": 0.01, "candidates": 2}}}
 
@@ -203,18 +203,18 @@ def test_engine_noise_is_the_largest_change_between_two_rounds_on_the_same_gpu(c
 def test_a_round_without_its_end_snapshot_is_not_history(con):
     _past_run(con, "RTX", {"a": [(100, 50, 1000), (150, 50, 1000)]})
     con.execute("DELETE FROM explore_measure WHERE round=2 AND probe='end'")
-    assert explore_plan.engine_noise(con, ["RTX"]) == {}
+    assert explore_race.engine_noise(con, ["RTX"]) == {}
 
 
 def test_value_noise_needs_enough_candidates_for_every_speed_the_objective_reads(con):
     noise = history(0.01)
     noise["engines"]["llama-server"]["prefill:16384"] = {"max": 0.02, "candidates": 20}
-    assert explore_plan.value_noise(noise, "llama-server", OBJECTIVE) == 0.02
-    assert explore_plan.value_noise(noise, "llama-server", {"decode": 1.0}) == 0.01
-    assert explore_plan.value_noise(noise, "llama-server", {"decode": 1.0, "prefill": {32768: 1}}) is None
-    assert explore_plan.value_noise(noise, "strata", OBJECTIVE) is None
-    noise["engines"]["llama-server"]["long"]["candidates"] = explore_plan.NOISE_MIN - 1
-    assert explore_plan.value_noise(noise, "llama-server", OBJECTIVE) is None
+    assert explore_race.value_noise(noise, "llama-server", OBJECTIVE) == 0.02
+    assert explore_race.value_noise(noise, "llama-server", {"decode": 1.0}) == 0.01
+    assert explore_race.value_noise(noise, "llama-server", {"decode": 1.0, "prefill": {32768: 1}}) is None
+    assert explore_race.value_noise(noise, "strata", OBJECTIVE) is None
+    noise["engines"]["llama-server"]["long"]["candidates"] = explore_race.NOISE_MIN - 1
+    assert explore_race.value_noise(noise, "llama-server", OBJECTIVE) is None
 
 
 def test_a_new_run_stores_the_noise_of_its_gpu_and_rounds_say_so(queue_root, monkeypatch, capsys):
@@ -234,7 +234,7 @@ def test_a_new_run_stores_the_noise_of_its_gpu_and_rounds_say_so(queue_root, mon
     with pytest.raises(Started):
         explore.run(con, rq.ROOT, "grid", rounds=2)
     spec = json.loads(con.execute("SELECT spec FROM explore_run WHERE study = 'grid'").fetchone()["spec"])
-    assert spec["noise"] == {"gpus": ["RTX"], "min_candidates": explore_plan.NOISE_MIN,
-                             "engines": explore_plan.engine_noise(con, ["RTX"])}
+    assert spec["noise"] == {"gpus": ["RTX"], "min_candidates": explore_race.NOISE_MIN,
+                             "engines": explore_race.engine_noise(con, ["RTX"])}
     assert spec["noise"]["engines"]["llama-server"]["decode"] == {"max": 0.01, "candidates": 1}
     assert "rounds after the first" in capsys.readouterr().out

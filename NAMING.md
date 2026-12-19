@@ -11,8 +11,8 @@ Every name in evalkit should say what the thing is, so someone who never saw the
 - No single-letter prefixes or codes (`r_`, `c_`, `xl`, `nl`) unless they are the real name of the thing
   (`q4kxl` is the name of a quant).
 - Every task has a `title`, every suite and config a `description`, written for someone new.
-- When a thing is renamed, record the old name: tasks carry `aka: <old id>` in task.yaml; suites and configs list
-  it in `tools/names_*.py`. Renaming keeps all results (names are not part of the version hash).
+- When a thing is renamed, record the old name in `tools/names_*.py`. Renaming keeps all results (names are not
+  part of the version hash).
 
 ## Tasks
 
@@ -20,7 +20,7 @@ Every name in evalkit should say what the thing is, so someone who never saw the
 
 - category: one of `math`, `reasoning`, `coding`, `instructions`, `honesty`, `vision`, `writing`, `knowledge`,
   `agent` (multi-turn with tools), `hard_coding` (single-shot, large), `long_context`.
-  Add a category to `CATEGORIES` in `evalkit/lint.py` when a new kind of task appears.
+  Add a category to `CATEGORIES` and `CATEGORY_TEXT` in `evalkit/catalog.py` when a new kind of task appears.
 - subject: what is asked, 2-6 words: `semver_compare`, `fake_premise_list_fastsort`, `fix_inventory_orders`.
 - Labels: the category plus topic words (`combinatorics`, `dutch`), lowercase with `_` between words. Labels
   never name a suite: suites list their tasks.
@@ -31,11 +31,11 @@ Every name in evalkit should say what the thing is, so someone who never saw the
 
 ## Suites
 
-`<what it measures>[-<scope>][-<budget>]`: `core-skills`, `core-skills-text`, `quality-easy`, `speed-memory`,
+`<what it measures>[-<scope>][-<budget>]`: `core-skills`, `quality-all`, `speed-memory`,
 `hard-coding-64k`. The budget part is the reply/context budget when two suites differ only by it.
 
 Small blocks are named `<group>-<part>` (`core-math`, `core-honesty`); collections name what they combine
-(`core-skills`, `hard-coding`, `everything-text`).
+(`core-skills`, `hard-coding`, `everything`).
 
 ## Configs
 

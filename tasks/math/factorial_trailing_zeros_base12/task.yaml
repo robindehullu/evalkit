@@ -8,4 +8,3 @@ expected: 497
 grader:
   type: exact
   field: answer
-aka: r1_r_base12

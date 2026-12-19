@@ -1,6 +1,5 @@
 description: 'Speed and memory probes: a writing, a Dutch knowledge and a coding question with 512-token answers, low reasoning
   effort, not graded'
-aka: perf
 tasks:
 - coding.iso8601_duration_parser
 - knowledge.ghent_history_in_dutch

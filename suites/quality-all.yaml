@@ -1,5 +1,4 @@
-description: Every quality task that is not already asked by core-math, 3 reps (reuses quality-easy answers)
-aka: standard
+description: Every quality task that is not already asked by core-math, 3 reps
 tasks:
 - coding.iso8601_duration_parser
 - knowledge.ghent_history_in_dutch

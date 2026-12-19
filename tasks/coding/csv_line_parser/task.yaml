@@ -14,4 +14,3 @@ prompt: 'Write a function parse_csv_line(line) that splits one CSV line into a l
 grader:
   type: python_tests
   tests: tests.py
-aka: r1_c_csv

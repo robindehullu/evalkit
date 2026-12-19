@@ -1,6 +1,5 @@
 id: agent.sql_engine_null_semantics
 title: 'Agent: extend a SQL engine to a README spec (NULLs, arithmetic, ...)'
-aka: h2h3:a_sql
 labels:
 - agent
 description: Runs unchanged in harnesses/h2h/h2h3.py (see PATCHES.md); the prompt file is for reading and judging

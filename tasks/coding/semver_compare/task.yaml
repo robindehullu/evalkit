@@ -12,4 +12,3 @@ prompt: 'Write a function semver_cmp(a, b) that compares two Semantic Versioning
 grader:
   type: python_tests
   tests: tests.py
-aka: r1_c_semver

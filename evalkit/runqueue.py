@@ -9,7 +9,7 @@ write transaction. The commands (`evalkit queue ...`, evalkit/cli.py):
   evalkit queue work                                  # be the worker, in this terminal
   evalkit queue add -s core-skills -c flung-8b-bf16 [--front] [--reps N] [--notes ..]
   evalkit queue add -e qwen4-35b-a3b                  # a study (explore/<name>.yaml)
-  evalkit queue list | remove ID | cancel ID | retry ID | pause ID | resume ID | move ID -1|+1 | clear
+  evalkit queue list | cancel ID | retry ID | pause ID | resume ID | move ID -1|+1
   evalkit queue hold | stop | release                 # the whole queue
 
 The worker runs only while there is work, and starts itself. Adding an item, resuming or retrying one and releasing
@@ -45,9 +45,7 @@ generated at that moment is lost. The pause is also written into the item (`stop
 each answer or candidate (StopAsked): one Ctrl-C can be lost, and the process then stops there instead. Resuming (resume ID) puts the item back in line at its old place, and its next run
 reuses those answers, so it continues where it stopped. Cancelling stops it for good the same way.
 The two queue-wide actions:
-  hold     the running item stops at its next clean boundary (between the suites of a collection, between the
-           candidates of a study; a plain suite finishes) and nothing new starts. An item stopped by the hold exits
-           with HELD_RC and goes back to waiting at its place; it continues from there, reusing its answers.
+  hold     nothing new starts. The running item finishes.
   stop     hold, and pause the running item now (Ctrl-C; its answers are kept and resume continues it).
   release  ends the hold.
 
@@ -71,7 +69,6 @@ ROOT = paths.root()   # the data and repo files; the code and its .venv are path
 LOGDIR = ROOT / "data" / "logs"
 EVALKIT = paths.CHECKOUT / ".venv" / "bin" / "evalkit"
 RESTART = "restart"   # work() returns it when the code changed: `evalkit queue work` runs itself again
-HELD_RC = 75   # `evalkit run` / `evalkit explore` stopped at a boundary because the queue was put on hold
 FINISHED = ("done", "failed", "cancelled", "interrupted")  # "paused" is not finished: it can be resumed
 ITEM_ENV = "EVALKIT_QUEUE_ITEM"   # set by the worker for the process of the item it starts: the item's id
 # The lease's timing. A holder renews every RENEW_S; a renewal that finds the database locked waits at most BUSY_S
@@ -384,7 +381,7 @@ def gpu_lease(path, purpose, queue_item_id=None):
         yield lease
         outcome = "done"
     except SystemExit as e:
-        outcome = "held" if e.code == HELD_RC else "done" if e.code in (0, None) else "failed"
+        outcome = "done" if e.code in (0, None) else "failed"
         raise
     except (KeyboardInterrupt, LeaseLost):
         outcome = "interrupted"
@@ -648,15 +645,6 @@ def _find(q, iid):
     raise ValueError(f"no queue item {iid}")
 
 
-def remove(iid):
-    """Take an item off the list. Its row stays (runs point at it)."""
-    with _tx() as con:
-        x = _row(con, iid)
-        if x["state"] == "running":
-            raise ValueError("item is running; cancel it instead")
-        con.execute("UPDATE queue_item SET removed_at = ? WHERE id = ?", (time.time(), x["id"]))
-
-
 def move(iid, step):
     """Move a waiting item up (-1) or down (+1) among the waiting items."""
     with _tx() as con:
@@ -713,10 +701,16 @@ def resume(iid, estimate=None):
 
 
 def cancel(iid):
+    """Stop an item for good. A waiting or paused one is cancelled; a running one is interrupted and keeps its
+    answers. A finished one is taken off the list (its row stays: runs point at it)."""
     with _tx() as con:
         x = _row(con, iid)
         if x["state"] in ("waiting", "paused"):
-            con.execute("UPDATE queue_item SET state = 'cancelled', finished_at = ? WHERE id = ?", (time.time(), x["id"]))
+            con.execute("UPDATE queue_item SET state = 'cancelled', finished_at = ? WHERE id = ?",
+                        (time.time(), x["id"]))
+            return
+        if x["state"] in FINISHED:
+            con.execute("UPDATE queue_item SET removed_at = ? WHERE id = ?", (time.time(), x["id"]))
             return
         if x["state"] != "running":
             raise ValueError(f"item is {x['state']}")
@@ -734,15 +728,8 @@ def retry(iid):
     return add(x["suite"], x["config"], x["reps"], x["notes"])
 
 
-def clear_finished():
-    """Take the finished items off the list."""
-    with _tx() as con:
-        con.execute(f"UPDATE queue_item SET removed_at = ? WHERE removed_at IS NULL AND state IN"
-                    f" ({','.join('?' * len(FINISHED))})", (time.time(), *FINISHED))
-
-
 def hold():
-    """The running item stops at its next clean boundary and nothing new starts (until release)."""
+    """Nothing new starts (until release). The running item finishes."""
     with _tx() as con:
         con.execute("UPDATE queue_control SET on_hold = 1, changed_at = ? WHERE id = 1", (time.time(),))
 
@@ -831,9 +818,9 @@ def _clear_dead(con):
 def _end(x, rc) -> tuple[str, dict]:
     """What becomes of an item whose process ended: its state and the columns that go with it. How its process said
     it ended (queue_item.outcome, written as it let the GPU go) decides. Without one (it never took the GPU, or was
-    killed outright) its exit code does: 0 done, HELD_RC held, killed by a signal or unknown (None) interrupted, any
-    other failed. A pause or cancel asked for wins over all but done; held goes back in line at its place."""
-    o = x["outcome"] or ("done" if rc == 0 else "held" if rc == HELD_RC else
+    killed outright) its exit code does: 0 done, killed by a signal or unknown (None) interrupted, any other failed.
+    A pause or cancel asked for wins over all but done."""
+    o = x["outcome"] or ("done" if rc == 0 else
                          "interrupted" if rc is None or rc < 0 else "failed")
     now = time.time()
     if o == "done":
@@ -842,8 +829,8 @@ def _end(x, rc) -> tuple[str, dict]:
         return "paused", {"paused_at": now, "stop_asked": None}
     if x["stop_asked"] == "cancel":
         return "cancelled", {"finished_at": now}
-    if o == "held":
-        return "waiting", {"held_at": now}   # continues when the hold is released
+    if o == "held":   # rows written before hold stopped meaning "nothing new starts"
+        return "waiting", {"held_at": now}
     return o, {"finished_at": now}           # failed or interrupted (resume runs it again)
 
 

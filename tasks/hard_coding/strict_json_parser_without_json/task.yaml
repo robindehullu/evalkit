@@ -1,6 +1,5 @@
 id: hard_coding.strict_json_parser_without_json
 title: Write an RFC 8259 JSON parser without the json module
-aka: h2h2:s_json
 labels:
 - hard_coding
 description: Runs unchanged in harnesses/h2h/h2h2.py (see PATCHES.md); the prompt file is for reading and judging

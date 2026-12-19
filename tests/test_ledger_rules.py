@@ -102,8 +102,13 @@ def test_a_rerun_supersedes_the_answers_it_replaces(history):
     assert con.execute("SELECT COUNT(*) FROM to_run WHERE config = 'alpha' AND suite = 'core'").fetchone()[0] == 0
     lb = con.execute("SELECT answers, out_of_date FROM leaderboard WHERE scope = 'core' AND config = 'alpha'").fetchone()
     assert (lb["answers"], lb["out_of_date"]) == (10, 0)
-    spec = json.loads(con.execute("SELECT suite_spec FROM run WHERE id = ?", (new_run,)).fetchone()[0])
-    assert sorted(spec["skipped"]) == ["long_context.doc", "vision.count"]
+    skipped = [r[0] for r in con.execute(
+        "SELECT task_id FROM config_task_na WHERE config = 'alpha' ORDER BY task_id")]
+    assert skipped == ["long_context.doc", "vision.count"]
+    answered = {r[0] for r in con.execute(
+        "SELECT tv.task_id FROM sample s JOIN task_version tv ON tv.id = s.task_version_id WHERE s.run_id = ?",
+        (new_run,))}
+    assert "long_context.doc" not in answered and "vision.count" not in answered
 
 
 def test_a_failed_insert_replaces_nothing(history):

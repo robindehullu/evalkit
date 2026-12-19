@@ -9,4 +9,3 @@ expected: '48270'
 grader:
   type: exact
   field: answer
-aka: r1_v_digits

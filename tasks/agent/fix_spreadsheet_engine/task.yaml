@@ -1,6 +1,5 @@
 id: agent.fix_spreadsheet_engine
 title: 'Agent: fix a spreadsheet engine (columns past Z, staleness, cycles, ...)'
-aka: h2h3:a_sheet
 labels:
 - agent
 description: Runs unchanged in harnesses/h2h/h2h3.py (see PATCHES.md); the prompt file is for reading and judging

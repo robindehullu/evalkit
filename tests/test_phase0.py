@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 from conftest import serve
-from evalkit import cli, configs, explore, explore_plan, migrations, runner
+from evalkit import cli, configs, explore, explore_plan, explore_race, migrations, runner
 from evalkit.engines.base import Engine
 from test_ledger_errors import stub
 from test_ledger_fixture import synced
@@ -49,8 +49,8 @@ def test_an_option_that_only_saved_ram_did_not_help():
     lean = {**ref, "name": "cache=small", "is_reference": 0, "axes": {"cache": "small"},
             "ram_held_mib": 10_000, "stage": 1}
     fast = {**lean, "name": "cache=fast", "decode_tps": 120, "long_tps": 120}
-    assert "cache" not in explore_plan.helped_options([ref, lean])
-    assert "cache" in explore_plan.helped_options([ref, fast])
+    assert "cache" not in explore_race.helped_options([ref, lean])
+    assert "cache" in explore_race.helped_options([ref, fast])
 
 
 def test_a_resumed_study_keeps_the_limits_the_run_started_with():

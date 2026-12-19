@@ -1,9 +1,0 @@
-description: One harness task (long-document recall, 1 rep) to check that the harness path works for a config before the long
-  hard-coding runs; shares its sample with hard-coding-64k
-tasks:
-- long_context.contract_recall_harder
-reps: 1
-params:
-  max_tokens: 64000
-  seed: 3000
-  seed_step: 100

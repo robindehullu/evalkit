@@ -46,9 +46,8 @@ old ones). Deleting a task folder retires the task: none of its versions is curr
 ### Suites that reuse answers
 A suite has a list of tasks and generation params (`max_tokens`, `reasoning_effort`, sampling overrides).
 `reps` is NOT part of an answer's key: rep 1 and 2 from a 2-rep suite are reused by a 3-rep suite.
-Rule of thumb: keep generation params identical across suites that grow from one another (pipeline-check,
-quality-easy, quality-all) and vary only the tasks and reps; then every larger suite reuses everything the smaller
-one already ran.
+Rule of thumb: keep generation params identical across suites that ask the same questions, and vary only the
+tasks and reps; then a later suite reuses everything an earlier one already ran.
 
 ### Configs
 A config describes how answers are produced:
@@ -173,19 +172,17 @@ The graders:
 ### Exploration studies (finding the best local setup)
 A config answers "how good is this model, run this way"; a study answers "which way of running it is fastest here".
 `explore/<name>.yaml` tunes one model variant (model, quant, mode). It names one base config per group (an engine or
-base setup of those weights), and candidates are compared only within their group. A grid study lists axes of server
-options (`axes:`: where a table lives, a cache size, any flag), and every combination is a candidate; a planned
-study (`consider:`) chooses its candidates from a survey (below). Exclusions can name a group, for an option that
-matters for one size only. Quants are never in one study: a smaller quant is faster and less accurate, and a pick
-by speed would always take it. Choosing the size is yours, from the leaderboards.
+base setup of those weights), and candidates are compared only within their group. `consider:` chooses candidates
+from a survey (below); without it each group's base is measured as it is. Quants are never in one study: a smaller
+quant is faster and less accurate, and a pick by speed would always take it. Choosing the size is yours, from the
+leaderboards.
 
 Results live in `explore_*` tables, never in `sample`, so candidates do not become configs or leaderboard rows; the
-pick is then written into the real config, by hand or with `evalkit explore <name> --adopt <group> --write` (a new
-config version). A study is one queue item (`evalkit queue add -e <name>`), resumes where it stopped, and stops
-between candidates when the queue is put on hold. A run is identified by its probe settings and group bases and
-candidates by their setup, so editing the axes of a running study keeps its measurements. What studies have taught
-us, and the traps in the measurements: `explore/LEARNINGS.md`; read it before writing a study. Details:
-`evalkit/explore.py`.
+pick is then written into the real config by hand. `evalkit explore <name> --adopt <group>` prints `key: old → new`
+and the `preferred:` text. A study is one queue item (`evalkit queue add -e <name>`), resumes where it stopped, and
+the queue's hold lets it finish. A run is identified by its probe settings and group bases and candidates by their
+setup, so editing `consider` of a running study keeps its measurements. What studies have taught us, and the traps
+in the measurements: `explore/LEARNINGS.md`; read it before writing a study. Details: `evalkit/explore.py`.
 
 #### What a study measures
 Measurement is in two passes. Pass 1 starts each candidate from a cold page cache and measures load time, a first
@@ -331,7 +328,7 @@ definitions; the reasons:
   computes it from the `benchmark_*` views. The page sends the selection and draws the answer, so a rule never has a
   second copy in a script that could drift from the report. A model variant's name is the config's label, which
   `configs.display_name` decides wherever a config row is made (its first run, `db.upsert_config_version`) and sync
-  keeps current; the views take it as stored, from `config_variant`, so SQL has no copy of that rule.
+  keeps current; the views take it as stored, from `config.label`, so SQL has no copy of that rule.
 - Results are append-only, so an answer's state is a column, never an edit of the answer: a rerun that replaces an
   answer points the old row at the new one (`superseded_by`), an answer made under a bug is set aside with a code
   (`invalid_code`), and a failed request keeps `status = error` with its `error_kind`, which the runner sets where
@@ -364,9 +361,8 @@ definitions; the reasons:
   whose run was killed outright. A direct `evalkit run` takes the lease or refuses, rather than queue itself, so the
   commands keep doing what they say; queueing is `evalkit queue add`. The worker reserves the lease for the item it
   starts and the item's process takes it over, so nothing can slip in between.
-- The queue's two queue-wide actions are named for what they do: `hold` lets the running item reach its next clean
-  boundary (between the suites of a collection, between the candidates of a study) and starts nothing new; `stop`
-  holds and pauses the running item now. Both keep every answer made, and resuming reuses them.
+- The queue's two queue-wide actions are named for what they do: `hold` starts nothing new and lets the running
+  item finish; `stop` holds and pauses the running item now. Both keep every answer made, and resuming reuses them.
 - The worker runs only while there is work, and the queue starts it (`runqueue.start_worker`), as gamekit's queue
   worker plays until its queue is empty and exits. A worker that stays up keeps running the code it started on, so
   every merge would need someone to restart it, and a missed restart launches runs with an old command line. So a
@@ -375,9 +371,7 @@ definitions; the reasons:
   a worker after its own write when it finds none, so an item can't be left waiting between the two. It is not a
   systemd service: after a reboot waiting items need `evalkit queue start`, which keeps a reboot from starting a
   model on its own.
-- A reader that does not sync reads what each config can take from the yamls as they are now
-  (`views.with_yaml_support`), so a yaml edited since the last sync, or a database just migrated, shows the right
-  n/a and the right work left.
+- A reader that does not sync uses what each config can take as of the last sync, and says when a sync is due.
 - An answer to an older version of a question does not count: the question changed, so the answer may be wrong
   for it. An answer from an older setup of the config, or made before its answer format was enforced, keeps
   counting until a rerun replaces it: the model and the question are the same, and dropping it would leave holes

@@ -80,8 +80,7 @@ def queue_root(tmp_path, monkeypatch):
     write_yaml(tmp_path / "configs" / "base.yaml", {"engine": "llama-server", "build": "/none/llama-server",
                                                     "model": {"file": "/none/m.gguf"}, "settings": {"context": 8192}})
     write_yaml(tmp_path / "configs" / "archive" / "old.yaml", {**server, "archived": "replaced by a"})
-    write_yaml(tmp_path / "explore" / "grid.yaml", {"description": "a grid", "groups": {"g": {"base": "base"}},
-                                                    "axes": {"kv": {"f16": None, "q8": {"settings": {"kv": "q8_0"}}}}})
+    write_yaml(tmp_path / "explore" / "grid.yaml", {"description": "the base setup", "groups": {"g": {"base": "base"}}})
     (tmp_path / "data").mkdir()
     migrations.migrated(tmp_path / "data" / "evalkit.sqlite").close()   # `evalkit migrate`: the queue's tables
     monkeypatch.setattr(runqueue, "ROOT", tmp_path)

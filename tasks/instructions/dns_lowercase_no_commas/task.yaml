@@ -6,4 +6,3 @@ prompt: Explain what DNS is in fewer than 30 words, using all lowercase letters 
 grader:
   type: check
   file: check.py
-aka: r1_i_dns

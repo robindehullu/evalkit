@@ -9,4 +9,3 @@ expected: 213
 grader:
   type: exact
   field: answer
-aka: r1_r_crt

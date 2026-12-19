@@ -53,8 +53,7 @@ def a_study_run(con, names=("c1", "c2", "c3")):
     return rid, ids, [{"group": "g", "name": n} for n in names]
 
 
-@pytest.mark.parametrize("queued", [True, False])
-def test_the_hold_stops_a_queued_study_between_candidates(queue_root, monkeypatch, queued):
+def test_the_hold_does_not_stop_a_queued_study_between_candidates(queue_root, monkeypatch):
     rq = queue_root
     con = migrations.db.connect(rq.db_file())
     rid, ids, cands = a_study_run(con)
@@ -66,15 +65,9 @@ def test_the_hold_stops_a_queued_study_between_candidates(queue_root, monkeypatc
         rq.hold()                                    # put on hold while the first candidate runs
         return "ok"
     monkeypatch.setattr(explore, "run_candidate", candidate)
-    if queued:
-        monkeypatch.setenv(rq.ITEM_ENV, "7")
-        with pytest.raises(SystemExit) as e:
-            explore._run_stage(con, rq.ROOT, rid, {"race": False}, cands, 1, 1, {})
-        assert e.value.code == rq.HELD_RC and ran == ["g/c1"]
-        assert con.execute("SELECT status FROM explore_run WHERE id = ?", (rid,)).fetchone()[0] == "interrupted"
-    else:                                            # a study started by hand is not the queue's
-        assert explore._run_stage(con, rq.ROOT, rid, {"race": False}, cands, 1, 1, {}) == "done"
-        assert ran == ["g/c1", "g/c2", "g/c3"]
+    monkeypatch.setenv(rq.ITEM_ENV, "7")
+    assert explore._run_stage(con, rq.ROOT, rid, {"race": False}, cands, 1, 1, {}) == "done"
+    assert ran == ["g/c1", "g/c2", "g/c3"]
 
 
 # ---------- no write lock held while a server starts or a model answers ----------

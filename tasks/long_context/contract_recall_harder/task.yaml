@@ -1,6 +1,5 @@
 id: long_context.contract_recall_harder
 title: Answer 6 questions from a long contract, harder version
-aka: h2h3:l_contract2
 labels:
 - long_context
 description: Runs unchanged in harnesses/h2h/h2h3.py (see PATCHES.md); the prompt file is for reading and judging

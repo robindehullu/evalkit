@@ -10,8 +10,8 @@ import pytest
 from evalkit import configs, explore, explore_plan, hw, runner, site_config
 
 CHECKOUT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(CHECKOUT / "dashboard"))
-import machine  # noqa: E402
+sys.path.insert(0, str(CHECKOUT))
+from dashboard import machine  # noqa: E402
 
 TABLE = """\
 +-----------------------------------------------------------------------------------------+

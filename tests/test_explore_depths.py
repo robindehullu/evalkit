@@ -1,6 +1,6 @@
 """Pass 2 measures the prefill depths the objective does not read, and only for the reference and the candidates
 still in the race. Pass 1 never measures them. Rounds run through the stub server of test_explore_cut."""
-from evalkit import explore, explore_plan
+from evalkit import explore, explore_plan, explore_race
 from tests.test_explore_cut import PARAMS, probes
 from tests.test_explore_rounds import GRID, OBJECTIVE, PLANNED, con, history, stage  # noqa: F401 (fixtures)
 
@@ -39,7 +39,7 @@ def test_a_grid_survivor_gets_pass_2_as_well(con, stage):
 
 def test_without_engine_history_every_survivor_still_gets_pass_2(con, stage):
     _, ids = stage({"reference": (100, 1000), "far": (120, 1000)},
-                   {**PLANNED, "noise": history(candidates=explore_plan.NOISE_MIN - 1)}, pass2=True)
+                   {**PLANNED, "noise": history(candidates=explore_race.NOISE_MIN - 1)}, pass2=True)
     got = [r[0] for r in con.execute("SELECT probe FROM explore_measure WHERE candidate_id=?", (ids["far"],))]
     assert all(p in got for p in PASS2)
 

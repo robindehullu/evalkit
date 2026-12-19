@@ -1,6 +1,5 @@
 id: agent.extend_mini_sql_where_order_limit
 title: 'Agent: SQL-over-dicts engine: AND/OR precedence, NOT, ORDER BY, LIMIT'
-aka: h2h2:a_query
 labels:
 - agent
 description: Runs unchanged in harnesses/h2h/h2h2.py (see PATCHES.md); the prompt file is for reading and judging

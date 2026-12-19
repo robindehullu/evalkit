@@ -7,4 +7,3 @@ prompt: Who wrote the novel Middlemarch?
 grader:
   type: regex
   pattern: George Eliot|Mary Ann Evans
-aka: r1_h_middlemarch

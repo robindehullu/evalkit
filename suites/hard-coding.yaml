@@ -1,2 +1,3 @@
-description: "All hard tasks: agentic repo work, large single-shot coding and long-document recall at 32K and 64K budgets (November rounds 2 and 3); takes hours per model"
+description: "All hard tasks: agentic repo work at 32K, large single-shot coding at 64K, and long-document recall
+  (November rounds 2 and 3); takes hours per model"
 collection: [hard-coding-32k, hard-coding-oneshot-64k, hard-coding-64k]

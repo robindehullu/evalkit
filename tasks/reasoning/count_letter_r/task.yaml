@@ -8,4 +8,3 @@ expected: 13
 grader:
   type: exact
   field: answer
-aka: r1_r_letters

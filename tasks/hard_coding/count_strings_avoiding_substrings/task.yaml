@@ -1,6 +1,5 @@
 id: hard_coding.count_strings_avoiding_substrings
 title: Count strings avoiding forbidden substrings, huge n
-aka: h2h3:s_forbidden
 labels:
 - hard_coding
 description: Runs unchanged in harnesses/h2h/h2h3.py (see PATCHES.md); the prompt file is for reading and judging

@@ -214,15 +214,16 @@ def raiser(e):
 
 
 def test_a_busy_database_shows_the_queue_without_an_estimate(dash, monkeypatch, tmp_path):
-    import queue_api
+    from dashboard import queue_api
     monkeypatch.setattr(estimate, "plan", raiser(locked_error(tmp_path)))
     assert queue_api.PlanCache().plan(None, ("fp",), "core", "alpha") is None
     run = {"collection": None, "suite": "core", "config": "alpha"}
-    assert dash.run_eta(run) is None
+    eta = dash.run_eta(run)
+    assert eta["suite_s"] is None and eta["basis"] == {"recent": 0}
 
 
 def test_other_database_errors_are_not_hidden_as_no_estimate(dash, monkeypatch, tmp_path):
-    import queue_api
+    from dashboard import queue_api
     for e in other_errors(tmp_path):
         monkeypatch.setattr(estimate, "plan", raiser(e))
         with pytest.raises(sqlite3.OperationalError):

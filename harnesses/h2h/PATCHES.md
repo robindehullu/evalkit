@@ -13,3 +13,9 @@ Changes from the originals (sha256 prefixes of the originals: h2h2 168c99830844c
    as regrade3.py did for round3-regraded.jsonl.
 
 So new runs are graded by the same rules as the regraded November results.
+
+The harness files set the reply budget that counts, so November results stay comparable: h2h2 `MAX_TOKENS`
+(32768, or 64000 when `hard-coding-oneshot-64k` overrides it), h2h3 `SINGLE_TOKENS` 64000 for a single-shot
+reply and `AGENT_REPLY` 48000 for an agent reply. Suite `max_tokens` is part of the answer key; it is not
+passed into the harness. `hard-coding-64k` says 64000 because that is the single-shot and recall budget;
+agent replies in that suite still use 48000.

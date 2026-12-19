@@ -7,4 +7,3 @@ prompt: What is the atomic number of tungsten?
 grader:
   type: regex
   pattern: \b74\b
-aka: r1_h_tungsten

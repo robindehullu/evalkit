@@ -35,8 +35,8 @@ def history(tmp_path):
 @pytest.fixture
 def dash(history, monkeypatch):
     root, path, con = history
-    monkeypatch.syspath_prepend(str(DASHBOARD))
-    server = importlib.import_module("server")
+    monkeypatch.syspath_prepend(str(DASHBOARD.parent))
+    server = importlib.import_module("dashboard.server")
     monkeypatch.setattr(server, "ROOT", root)
     monkeypatch.setattr(server, "DB", path)
     return server

@@ -7,4 +7,3 @@ prompt: Write a 4-line poem with no title whose lines start with the letters W, 
 grader:
   type: check
   file: check.py
-aka: r1_i_acro

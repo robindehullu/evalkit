@@ -6,7 +6,7 @@ Suites list the tasks they run; a task says nothing about the suites it is in.
 The version hash covers the prompt as the model receives it and every other file in the folder, so editing a test,
 the expected-answer script or the question creates a new version. How the prompt is written down is not part of it:
 inline or in prompt_file, with the ANSWER line spelled out or asked for by `answer_format: answer_line`. Naming
-metadata (id, title, labels, difficulty, description, aka) is left out too: renaming or relabelling a task keeps its
+metadata (id, title, labels, difficulty, description) is left out too: renaming or relabelling a task keeps its
 version and all its results (see NAMING.md). Nor is the name of the key that holds the answer key: `expected`
 (automatic graders) and `reference` (the judge) hash as the one key `golden` they replaced (HASHED_AS). A task whose
 folder is deleted is retired: none of its versions is current.
@@ -28,7 +28,7 @@ from .db import jdump, sha
 ANSWER_SUFFIX = ("\n\nThink it through, then end your reply with a final line in exactly this form:\n"
                  "ANSWER: <value>")
 SKIP = {"__pycache__", ".pytest_cache"}
-META = ("id", "title", "labels", "difficulty", "description", "aka")
+META = ("id", "title", "labels", "difficulty", "description")
 # Only the grader's type is part of the task version: how answers are graded does not change them. Editing a grader's
 # settings (a rubric, a pass bar) keeps the task version and its answers; the grader's own version changes, so the
 # grades go stale. (The type stays so two tasks with one prompt but different kinds of grading stay apart.)

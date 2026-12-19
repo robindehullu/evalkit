@@ -27,8 +27,8 @@ def dash(tmp_path, monkeypatch):
     root, path = F.synced(tmp_path)
     con = migrations.migrated(path)
     con.close()
-    monkeypatch.syspath_prepend(str(DASHBOARD))
-    server = importlib.import_module("server")
+    monkeypatch.syspath_prepend(str(DASHBOARD.parent))
+    server = importlib.import_module("dashboard.server")
     monkeypatch.setattr(server, "ROOT", root)
     monkeypatch.setattr(server, "DB", path)
     monkeypatch.setattr(server, "METRICS", root / "data" / "dashboard-metrics.jsonl")
@@ -143,7 +143,7 @@ def test_a_post_from_another_site_is_refused(client):
 def test_a_domain_error_is_a_4xx_with_a_message(client):
     status, body = client.post("/api/queue/add", {"suite": "no-such-suite", "config": "alpha"})
     assert status == 400 and "no-such-suite" in body["error"]
-    status, body = client.post("/api/queue/remove", {"id": 999})
+    status, body = client.post("/api/queue/cancel", {"id": 999})
     assert status == 400 and "999" in body["error"]
 
 
@@ -250,9 +250,9 @@ def test_a_nul_byte_in_a_path_is_404(client, path):
 def test_the_dashboard_and_its_queue_module_share_one_root(tmp_path):
     import subprocess
     """The dashboard, the queue and the estimates take the root from one rule (evalkit/paths.py)."""
-    out = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import server;"
+    out = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); from dashboard import server;"
                           " from evalkit import estimate, runqueue; print(server.ROOT, runqueue.ROOT, estimate.ROOT,"
-                          " server.DB.parent.parent)", str(DASHBOARD)],
+                          " server.DB.parent.parent)", str(DASHBOARD.parent)],
                          env={**os.environ, "EVALKIT_ROOT": str(tmp_path)}, capture_output=True, text=True, check=True)
     assert out.stdout.split() == [str(tmp_path)] * 4
 
@@ -268,8 +268,8 @@ def a_run(dash, status="running"):
                    " WHERE c.name = 'alpha' AND cv.is_current = 1").fetchone()[0]
     sv, ph, env = c.execute("SELECT id, params_hash, (SELECT MIN(id) FROM environment) FROM suite_version"
                             " WHERE suite = 'core'").fetchone()
-    rid = c.execute("INSERT INTO run (suite, suite_spec, config_version_id, environment_id, params_hash, started_at,"
-                    " status, suite_version_id) VALUES ('core', '{}', ?, ?, ?, ?, ?, ?)",
+    rid = c.execute("INSERT INTO run (suite, config_version_id, environment_id, params_hash, started_at,"
+                    " status, suite_version_id) VALUES ('core', ?, ?, ?, ?, ?, ?)",
                     (cv, env, ph, time.time(), status, sv)).lastrowid
     c.commit()
     c.close()

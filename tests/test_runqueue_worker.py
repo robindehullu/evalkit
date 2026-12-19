@@ -24,14 +24,14 @@ mode = args[args.index("-s") + 1] if "-s" in args else "ok"          # `explore 
 if mode == "bad":
     sys.exit(1)
 if mode == "held":
-    signal.signal(signal.SIGINT, lambda *a: sys.exit(75))              # stopped by Ctrl-C: also "held"
-    (data / "held-ready").write_text("")                               # from here on Ctrl-C ends it with 75
+    signal.signal(signal.SIGINT, lambda *a: sys.exit(1))
+    (data / "held-ready").write_text("")
     if (data / "held-once").exists():
         sys.exit(0)
-    while not (data / "release").exists():                            # the test puts the queue on hold, then releases
+    while not (data / "release").exists():                            # the test puts the queue on hold, then lets it finish
         time.sleep(0.02)
     (data / "held-once").write_text("")
-    sys.exit(75)                                                       # evalkit's code for "stopped because of the hold"
+    sys.exit(0)
 if mode == "slow":
     time.sleep(60)
 time.sleep(0.05)
@@ -350,22 +350,21 @@ def test_running_time_adds_up_over_the_parts_of_a_paused_item(worker):
 
 # ---------- hold in the middle of an item ----------
 
-def test_an_item_stopped_by_the_hold_goes_back_in_line_and_continues_when_released(worker, tmp_path):
+def test_the_hold_lets_the_running_item_finish_and_starts_nothing_new(worker, tmp_path):
     rq = worker.rq
     a, behind = rq.add("held", "a"), rq.add("ok", "o")
     worker.start()
     worker.wait(a["id"], "running")
-    rq.set_paused(True)
-    (tmp_path / "data" / "release").write_text("")      # the run now stops with evalkit's "held" exit code
-    x = worker.wait(a["id"], "waiting")
-    assert "held_at" in x and "rc" not in x and "finished" not in x and x["starts"] == 1
-    assert [y["id"] for y in rq.read()["items"]] == [a["id"], behind["id"]]     # same place in line
-    time.sleep(0.5)
-    assert worker.item(a["id"])["state"] == "waiting" and worker.item(behind["id"])["state"] == "waiting"
-    rq.set_paused(False)
+    rq.hold()
+    time.sleep(0.3)
+    assert worker.item(a["id"])["state"] == "running"          # hold does not stop the running item
+    assert worker.item(behind["id"])["state"] == "waiting"
+    (tmp_path / "data" / "release").write_text("")            # the running item finishes
     x = worker.wait(a["id"], "done")
-    assert x["starts"] == 2 and x["rc"] == 0
-    assert "(resumed)" in worker.log(a["id"])
+    assert x["starts"] == 1 and x["rc"] == 0
+    time.sleep(0.3)
+    assert worker.item(behind["id"])["state"] == "waiting"    # nothing new starts
+    rq.release()
     worker.wait(behind["id"], "done")
 
 
@@ -375,9 +374,9 @@ def test_a_cancelled_item_is_not_held_back_in_line(worker, tmp_path):
     worker.start()
     worker.wait(a["id"], "running")
     worker.wait_until("its Ctrl-C handler", lambda: (tmp_path / "data" / "held-ready").exists())   # a pid alone is too early
-    rq.cancel(a["id"])                       # Ctrl-C ends the stand-in with the "held" code; the cancel flag decides
+    rq.cancel(a["id"])                       # Ctrl-C ends the stand-in; the cancel flag decides
     x = worker.wait(a["id"], "cancelled")
-    assert x["rc"] == 75 and "held_at" not in x
+    assert "held_at" not in x
 
 
 # ---------- start-up ----------
@@ -467,7 +466,7 @@ def test_an_item_whose_process_ended_after_its_worker_died_gets_the_outcome_it_r
     # The worker records its pid before it reaps (in _start_next), so wait for the items, not for the pid.
     worker.wait_until("the worker to reap", lambda: all(worker.item(i)["state"] != "running" for i in ids))
     assert [worker.item(i)["state"] for i in ids] == ["done", "waiting", "failed", "interrupted"]
-    assert "held_at" in worker.item(ids[1])
+    assert "held_at" in worker.item(ids[1])   # an old "held" outcome still goes back in line
 
 
 # ---------- the real start, and `evalkit queue work` ----------

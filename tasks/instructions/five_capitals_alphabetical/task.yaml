@@ -7,4 +7,3 @@ prompt: List exactly 5 European capital cities in alphabetical order, one per li
 grader:
   type: check
   file: check.py
-aka: r1_i_cap

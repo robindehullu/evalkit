@@ -209,7 +209,7 @@ def test_beyond_fourteen_configs_the_least_covered_are_dropped_first():
     assert len(got) >= 2 and "c00" in got and "c15" not in got
 
 
-# ---------- the variant name: the stored label (configs.display_name), read through config_variant ----------
+# ---------- the variant name: the stored label (configs.display_name) ----------
 
 def test_every_page_names_a_variant_the_same_way(client, dash):
     set_config(dash, "alpha", label="Other")

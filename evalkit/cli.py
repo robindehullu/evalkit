@@ -88,8 +88,6 @@ def queue_command(a):
     elif act == "stop":
         iid = rq.stop()
         print(f"queue on hold; item #{iid} pausing" if iid else "queue on hold; nothing was running")
-    elif act == "clear":
-        rq.clear_finished()
     elif act == "move":
         rq.move(a.id, a.step)
     elif act == "resume":
@@ -97,7 +95,7 @@ def queue_command(a):
     elif act == "retry":
         print(rq.retry(a.id))
     else:
-        {"pause": rq.pause, "cancel": rq.cancel, "remove": rq.remove}[act](a.id)
+        {"pause": rq.pause, "cancel": rq.cancel}[act](a.id)
 
 
 def main(argv=None):
@@ -155,10 +153,7 @@ def main(argv=None):
                          " server and runs llama-fit-params: use it when the GPU is free); writes nothing")
     ex.add_argument("--notes")
     ex.add_argument("--adopt", metavar="GROUP",
-                    help="show the config change of the group's pick, with its evidence; changes nothing without --write")
-    ex.add_argument("--write", action="store_true",
-                    help="with --adopt: apply the change to configs/<base>.yaml (a new config version: its earlier"
-                         " answers go out of date); refused while the file has uncommitted changes")
+                    help="print the config change of the group's pick, with its evidence; edit the yaml by hand")
     qu = sp.add_parser("queue", help="the run queue: every real run goes through it (evalkit/runqueue.py)")
     qs = qu.add_subparsers(dest="action", required=True)
     qa = qs.add_parser("add", help="queue a suite on a config (-s, -c) or a study (-e)")
@@ -172,23 +167,25 @@ def main(argv=None):
     qs.add_parser("work", help="be the worker: run the waiting items one at a time, stop when none is left")
     qs.add_parser("start", help="start a worker if there is work and none runs (the queue starts its own; this is"
                   " for after a reboot or a crash)")
-    qs.add_parser("hold", help="the running item stops at its next boundary; nothing new starts")
+    qs.add_parser("hold", help="nothing new starts; the running item finishes")
     qs.add_parser("stop", help="hold, and pause the running item now (its answers are kept)")
     qs.add_parser("release", help="end the hold")
-    qs.add_parser("clear", help="take the finished items off the list")
     for c, h in (("pause", "hold one item (a running one is stopped and keeps its answers)"),
-                 ("resume", "put a paused or interrupted item back in line"), ("cancel", "stop an item for good"),
-                 ("retry", "queue an item again"), ("remove", "take an item that is not running off the list")):
+                 ("resume", "put a paused or interrupted item back in line"),
+                 ("cancel", "stop an item for good, or take a finished one off the list"),
+                 ("retry", "queue an item again")):
         qs.add_parser(c, help=h).add_argument("id", type=int)
     mv = qs.add_parser("move", help="move a waiting item up (-1) or down (+1) among the waiting items")
     mv.add_argument("id", type=int); mv.add_argument("step", type=int, choices=[-1, 1])
     ui = sp.add_parser("ui", help="browse the database with Datasette (read-only) on 127.0.0.1")
     ui.add_argument("--port", type=int, default=8001)
+    dash = sp.add_parser("dashboard", help="the evalkit dashboard on 127.0.0.1 (site.toml dashboard port)")
+    dash.add_argument("--port", type=int)
     a = p.parse_args(argv)
     try:
         command(a)
-    except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns, migrations.QueueBusy,
-            migrations.QueueFileUnreadable, runqueue.LeaseLost, runqueue.StopAsked, catalog.Retired,
+    except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns, migrations.OldSchema,
+            runqueue.LeaseLost, runqueue.StopAsked, catalog.Retired,
             specs.SpecError, graders.OverrideError, runqueue.GpuBusy, configs.CannotRun) as e:
         sys.exit(f"evalkit {a.cmd}: {e}")
 
@@ -258,11 +255,6 @@ def command(a):
             lease = None if a.dry_run else held.enter_context(runqueue.gpu_lease(db_path(), "run", item))
             try:
                 for i, m in enumerate(ms):
-                    if i and item is not None and not a.dry_run and runqueue.on_hold(db_path()):
-                        # the queue was put on hold: stop between suites; the worker puts this item back in line,
-                        # and its next run reuses the answers so far and continues with this suite
-                        print(f"queue on hold: stopping before {m}", flush=True)
-                        sys.exit(runqueue.HELD_RC)
                     if coll:
                         print(f"--- collection {coll}: {m}", flush=True)
                     if a.sync and not a.dry_run:
@@ -305,6 +297,10 @@ def command(a):
         defs = suites.load_all(R)
         report.report(con, suites.parts(a.suite, defs, tasks.index(R)), a.config, a.by, a.all_versions,
                       title=a.suite if suites.is_collection(a.suite, defs) else None)
+    elif a.cmd == "dashboard":
+        sys.path.insert(0, str(paths.CHECKOUT))
+        from dashboard import server as dash
+        dash.serve(a.port)
     elif a.cmd == "ui":
         con_().close()   # the database is at this code's schema (Datasette opens the file itself)
         print(f"Datasette on http://127.0.0.1:{a.port}  (from another machine: ssh -L {a.port}:127.0.0.1:{a.port} desktop)")
@@ -351,12 +347,10 @@ def command(a):
             for n, s in explore.load_all(R).items():
                 print(f"{n:28} {' '.join(str(s.get('description', '')).split())[:110]}")
             return
-        if a.write and not a.adopt:
-            sys.exit("--write goes with --adopt GROUP")
         if a.adopt:
             from . import adopt
-            try:   # the database is only read: --write changes the config file
-                adopt.adopt(con_(), R, a.study, a.adopt, a.run, write=a.write)
+            try:
+                adopt.adopt(con_(), R, a.study, a.adopt, a.run)
             except adopt.Refused as e:
                 sys.exit(f"refused: {e}")
             return

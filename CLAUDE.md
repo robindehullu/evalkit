@@ -50,7 +50,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | Rule | Owner |
 |---|---|
 | Which answers count (valid, newest, out of date), the primary grade, pass and score, n/a answers, what is still to run, leaderboard numbers | SQL views in `evalkit/views.py` (`fact_answer`, `fact_grade`, `config_task_na`, `to_run`, `leaderboard`); which answers may be graded: `views.valid_answers` |
-| Which questions a config can't take (n/a), a config's context | `evalkit/support.py` (`config_support` for the config, `na_sql` for the rule the views use, `from_yaml` for readers that do not sync, through `views.with_yaml_support`) |
+| Which questions a config can't take (n/a), a config's context | `evalkit/support.py` (`config_support` for the config, `na_sql` for the rule the views use); sync stores vision and context on `config` |
 | A grader's kind and pass rule, which grader names a spec type's grades use | `evalkit/graders/__init__.py` (`KIND`, `PASS_RULE`, `GRADES_AS`) |
 | A grader's version, what waits for a grade or the judge | `evalkit/graders/version.py`; `graders.pending`, `graders.judge_waiting` |
 | Which tasks count on the combined board for a set of model variants | `evalkit/combined.py` |
@@ -70,6 +70,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | How far an engine's speeds moved between two rounds of one candidate in earlier studies on this GPU | `evalkit/explore_plan.py` (`engine_noise`) |
 | A study's value for a candidate: the weighted speeds against the reference | `explore.merit` |
 | Which task.yaml answer key a grader reads (`expected`, `reference`) | `graders.TASK_KEYS` |
+| The task categories and their descriptions | `evalkit/catalog.py` (`CATEGORIES`, `CATEGORY_TEXT`) |
 
 No known duplicates exist today. Don't add one. When you find a second copy of an owner's rule, move it onto the
 owner and delete the copy.
@@ -91,8 +92,8 @@ owner and delete the copy.
 - **Catch narrowly.** Don't turn `except Exception` into data ("failed candidate", "condition does not hold"). A
   bug should crash with a traceback.
 - **Machine-specific values** (paths like `/mnt/nvme`, ports, hwmon names, model list files)
-  belong in `site.toml` (read through `evalkit/site_config.py`). Don't add another copy of port 5910, `HELD_RC`
-  (`runqueue.HELD_RC`) or the repo root; take the root from `evalkit/paths.py`.
+  belong in `site.toml` (read through `evalkit/site_config.py`). Don't add another copy of port 5910 or the repo
+  root; take the root from `evalkit/paths.py`.
 - **One way in.** New commands go under `evalkit` (`evalkit/cli.py`), not into a new `python -m` entry point.
 - **The dashboard computes nothing of its own.** `dashboard/server.py` returns what evalkit's owners give it.
   Signal errors with an HTTP status, not `{"error": …}` with 200. The page is `index.html` plus one ES module per

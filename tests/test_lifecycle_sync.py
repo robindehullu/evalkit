@@ -102,7 +102,7 @@ def test_without_sync_the_cli_says_what_to_do(synced, monkeypatch):
 def test_a_broken_file_stops_the_sync_before_it_writes(synced):
     root, con = synced
     (root / "explore").mkdir()
-    (root / "explore" / "s.yaml").write_text(yaml.safe_dump({"groups": {"g": {"base": "alpha"}}, "axes": {}}))
+    (root / "explore" / "s.yaml").write_text(yaml.safe_dump({"groups": {"g": {"base": "alpha"}}, "axes": {}}))  # unknown key
     edit_yaml(root / "configs" / "beta.yaml", description="edited")
     before = sync.stored(con)
     with pytest.raises(specs.SpecError, match="explore/s.yaml|study s"):

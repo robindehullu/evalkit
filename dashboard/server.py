@@ -1,6 +1,6 @@
 """evalkit dashboard: a web view of data/evalkit.sqlite plus live machine state and the run queue.
 
-  .venv/bin/python dashboard/server.py [--port N]          (N: site.toml [dashboard] port, 8002 on this machine)
+  .venv/bin/evalkit dashboard [--port N]                   (N: site.toml [dashboard] port, 8002 on this machine)
   laptop: ssh -L 8002:127.0.0.1:8002 desktop, then open http://127.0.0.1:8002
 
 Only the Python standard library; the database is opened read-only. Listens on 127.0.0.1 only and answers only
@@ -11,7 +11,6 @@ start, mode 0600; read it on this machine and paste it into the page once).
 
 Errors are HTTP status codes with {"error": message}: 400 a bad request, 401/403 not allowed, 404 not found, 500 a bug
 (its traceback goes to the server log)."""
-import argparse
 import contextlib
 import hmac
 import json
@@ -26,24 +25,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-# `python dashboard/server.py` has to find this checkout's evalkit before it can ask evalkit.paths where the checkout is
-# (the editable install may point at another checkout). This is the one line that does it.
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from evalkit import paths  # noqa: E402
+from evalkit import paths
 
 ROOT = paths.root()
 DB = paths.db_path()
 METRICS = ROOT / "data" / "dashboard-metrics.jsonl"
 STATIC = paths.CHECKOUT / "dashboard" / "static"
 
-import machine as host  # noqa: E402  (this machine: GPU, CPU, memory, disks)
-import queue_api  # noqa: E402  (run management)
-from errors import BadRequest, HttpError, NotFound, is_busy  # noqa: E402
+from . import machine as host  # this machine: GPU, CPU, memory, disks
+from . import queue_api  # run management
+from .errors import BadRequest, HttpError, NotFound, is_busy
 from evalkit import combined  # noqa: E402  (the combined board, the list of suites)
 from evalkit import estimate as est  # noqa: E402  (time estimates)
 from evalkit import explore  # noqa: E402  (studies: summary)
 from evalkit import graders  # noqa: E402  (what waits for the judge)
 from evalkit import site_config  # noqa: E402  (this machine's values: the default port)
+from evalkit import db as edb  # noqa: E402
 from evalkit import views  # noqa: E402
 
 HISTORY = None   # host.History, set when the server starts: the machine readings of the last 7 days
@@ -54,10 +51,8 @@ _local = threading.local()
 
 
 def con():
-    """The database, read-only, with config_support as the config yamls say now (views.with_yaml_support)."""
-    c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=10)
-    c.row_factory = sqlite3.Row
-    return views.with_yaml_support(c, ROOT)
+    """The database, read-only. n/a is as of the last sync."""
+    return edb.connect(DB, readonly=True)
 
 
 @contextlib.contextmanager
@@ -133,7 +128,7 @@ def leaderboard(suite):
                     "quant": ci.get("quant"), "engine": ci.get("engine"), "imported": r["imported"], "retired": r["retired"],
                     "imported_answers": r["imported_answers"], "answers": r["answers"], "expected": r["expected"],
                     "out_of_date": r["out_of_date"], "builds": r["builds"], "missing": missing.get(r["config"], {}), "graded": r["graded"], "score": r["score"],
-                    "pass": r["pass"], "tps": r["tps"], "wall": r["wall"], "tokens": r["tokens"], "vram": r["vram"],
+                    "pass": r["pass"], "tps": r["tps"], "wall": r["wall"], "solved": r["solved"], "tokens": r["tokens"], "vram": r["vram"],
                     "vram_gib": None if r["vram"] is None else r["vram"] / host.MIB,
                     "energy_j": r["energy_j"], "last": r["last"]})
     out.sort(key=lambda r: (r["score"] is None, -(r["score"] or 0)))
@@ -249,7 +244,8 @@ def finite(x):
 
 
 def run_eta(r):
-    """Time left for a running run, per question (evalkit/estimate.py): this suite, and the whole collection."""
+    """Time left for a running run, per question (evalkit/estimate.py): this suite, and the whole collection.
+    When the estimate cannot be made, estimate.fallback uses this run's recent answers."""
     with reading() as c:
         try:
             p = est.plan(r["collection"] or r["suite"], r["config"], con=c, load=False,
@@ -257,7 +253,13 @@ def run_eta(r):
         except sqlite3.OperationalError as e:
             if not is_busy(e):
                 raise
-            return None   # the database is busy: the run card shows without a time left
+            p = None   # the database is busy: fall back to this run's recent answers
+    if p is None:
+        own = [a["wall_s"] for a in r.get("recent") or [] if a.get("run_id") == r["run_id"] and a.get("status") == "ok"
+               and a.get("wall_s") is not None]
+        left = max(0, (r.get("progress") or {}).get("total", 0) - (r.get("progress") or {}).get("done", 0))
+        eta = est.fallback(left, own)
+        return {"suite_s": eta, "suite_left": left, "total_s": eta, "total_left": left, "basis": {"recent": len(own)}}
     part = next((x for x in p["parts"] if x["suite"] == r["suite"]), None)
     return {"suite_s": part and part["eta_s"], "suite_left": part and part["to_run"], "total_s": p["eta_s"],
             "total_left": p["to_run"], "basis": p["basis"]}
@@ -294,7 +296,7 @@ def combined_board(q):
 def labels():
     """config name -> how it is shown (its model variant, configs.display_name) and its status, for every page."""
     return {r["config"]: {"label": r["variant"], "status": r["status"]}
-            for r in rows("SELECT config, variant, status FROM config_variant")}
+            for r in rows("SELECT name AS config, label AS variant, status FROM config")}
 
 
 # ---------- requests ----------
@@ -454,14 +456,18 @@ def make_server(port):
     return ThreadingHTTPServer(("127.0.0.1", port), type("Handler", (H,), {"token": load_token()}))
 
 
-if __name__ == "__main__":
-    p = argparse.ArgumentParser()
-    p.add_argument("--port", type=int, default=site_config.get().dashboard_port)
-    a = p.parse_args()
+def serve(port=None):
+    """Listen on 127.0.0.1. `evalkit dashboard` calls this."""
+    global HISTORY
+    port = site_config.get().dashboard_port if port is None else port
     HISTORY = host.History(METRICS)
     HISTORY.load()
     threading.Thread(target=HISTORY.run, args=(ROOT,), daemon=True).start()
-    httpd = make_server(a.port)
-    print(f"evalkit dashboard on http://127.0.0.1:{a.port} (database {DB}, read-only); POSTs need the token in "
+    httpd = make_server(port)
+    print(f"evalkit dashboard on http://127.0.0.1:{port} (database {DB}, read-only); POSTs need the token in "
           f"{token_file()}", flush=True)
     httpd.serve_forever()
+
+
+if __name__ == "__main__":
+    serve()

@@ -16,7 +16,7 @@ import yaml
 
 from evalkit import catalog, cli, configs, db, estimate, migrations, runner, specs, sync, views
 from test_ledger_errors import stub
-from test_ledger_fixture import build, stored_spec, synced
+from test_ledger_fixture import synced
 from test_ledger_rules import point_alpha_at, reply
 
 QUIET = dict(log=lambda *a: None)
@@ -58,25 +58,6 @@ def test_setup_hash_is_the_identity_rule_from_before_schema_6():
     assert db.setup_hash(spec) == "7d20e31d3f3d9cb3d67eca3026eda0a55f20cbf227ca0d0f6c9325e8a686a9c0"
 
 
-def test_step_4_hashes_config_versions_as_it_did_before(tmp_path, monkeypatch):
-    """Step 4 on a database from before schema 4 (test_lifecycle_migrate.SCHEMA_3) gives the hashes evalkit at
-    7f2ea60 gave; step 6 then re-keys them."""
-    from test_lifecycle_migrate import SCHEMA_3
-    path = tmp_path / "old.sqlite"
-    sqlite3.connect(path).executescript(SCHEMA_3)
-    with monkeypatch.context() as m:
-        for v in [v for v in migrations.STEPS if v > 4]:
-            m.delitem(migrations.STEPS, v)
-        m.setattr(views, "stored_current", lambda con: True)
-        con = db.open_raw(path)
-        migrations.migrate(con, **QUIET)
-    assert [tuple(r) for r in con.execute("SELECT id, hash FROM config_version ORDER BY id")] == [
-        (1, "48bac83dccb3d81eaee3aabed7081ea4db693565956281b26aa3aa4a567e4b88"),
-        (2, "2330243e19d26b6eb0564a876ba2b60f67605a814685bc9fd27ff5d10a8d431a"),
-        (3, "506ffaaf30af78539f3e24bc742251777663fd885ee0e54fc8137c1b21a36499")]
-    con.close()
-
-
 def test_two_configs_with_the_same_setup_never_share_or_take_a_version(history):
     root, con = history
     httpd = stub(lambda n: reply("ANSWER: 4"))
@@ -110,88 +91,6 @@ def test_a_setup_another_config_holds_becomes_a_version_of_its_own(history):
     assert other != 4 and versions(con)[4][0] == "beta" and versions(con)[other][0] == "alpha"
 
 
-def _at_schema_5(root, path, monkeypatch):
-    """The fixture as the code before step 6 left it: migrated with the steps up to 5 only, and the current version
-    of each config marked by that code's rule (the setup's hash, without the name). Its views are not stored: the
-    views of this code read step 6's columns."""
-    with monkeypatch.context() as m:
-        for v in [v for v in migrations.STEPS if v > 5]:
-            m.delitem(migrations.STEPS, v)
-        m.setattr(migrations, "LATEST", 5)
-        m.setattr(views, "stored_current", lambda con: True)
-        con = db.open_raw(path)
-        migrations.migrate(con, **QUIET)
-    for name in configs.load_all(root):
-        con.execute("UPDATE config_version SET is_current = (hash = ?) WHERE config_id = (SELECT id FROM config"
-                    " WHERE name = ?)", (db.setup_hash(stored_spec(name)), name))
-    con.commit()
-    return con
-
-
-# imported and out of date by config, by the rule before step 6 (config_version_info.imported)
-OLD_STATE = """SELECT s.id, COALESCE(ci.imported, 0),
-  (COALESCE(cv.is_current, 1) = 0 AND COALESCE(ci.imported, 0) = 0)
-  FROM sample s JOIN config_version cv ON cv.id = s.config_version_id
-  LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id ORDER BY s.id"""
-NEW_STATE = "SELECT sample_id, imported, outdated_config FROM answer_state ORDER BY sample_id"
-
-
-def test_step_6_rekeys_the_versions_in_place_and_changes_no_answer(tmp_path, monkeypatch):
-    root, path = build(tmp_path)
-    raw = _at_schema_5(root, path, monkeypatch)
-    old = {r["id"]: dict(r) for r in raw.execute("SELECT * FROM config_version")}
-    before = [tuple(r) for r in raw.execute(OLD_STATE)]
-    assert sorted(i for i, r in old.items() if r["is_current"]) == [3, 4]   # alpha v3, beta v1
-    raw.close()
-
-    con = migrations.migrated(path)
-    assert db.schema_version(con) == migrations.LATEST   # step 6 and every later one ran
-    new = {r["id"]: dict(r) for r in con.execute("SELECT * FROM config_version")}
-    assert new.keys() == old.keys()
-    names = dict(con.execute("SELECT id, name FROM config").fetchall())
-    for i, r in new.items():
-        assert (r["config_id"], r["version"], r["is_current"]) == \
-               (old[i]["config_id"], old[i]["version"], old[i]["is_current"])
-        assert r["hash"] == db.config_hash(names[r["config_id"]], json.loads(r["spec"])) != old[i]["hash"]
-    assert [tuple(r) for r in con.execute(NEW_STATE)] == before
-    # the sync finds the same current versions under the new hashes
-    sync.run(con, root, force=True, **QUIET)
-    assert {i: r[2] for i, r in versions(con).items()} == {i: r["is_current"] for i, r in old.items()}
-    assert [tuple(r) for r in con.execute(NEW_STATE)] == before
-    con.close()
-    # a second migrate writes nothing
-    raw = db.open_raw(path)
-    changes = raw.total_changes
-    assert migrations.migrate(raw, **QUIET) == [] and raw.total_changes == changes
-
-
-def test_step_6_rekeys_a_hash_an_earlier_rehash_suffixed(tmp_path, monkeypatch):
-    """An earlier rehash (migrations.rehash) gave a version that hashed like another a -superseded-<id> suffix. Under
-    the new rule no two versions hash the same (each had a distinct setup within its config), so it gets the plain
-    hash."""
-    root, path = build(tmp_path)
-    raw = _at_schema_5(root, path, monkeypatch)
-    raw.execute("UPDATE config_version SET hash = hash || '-superseded-2' WHERE id = 2")
-    raw.commit()
-    raw.close()
-    con = migrations.migrated(path)
-    h = con.execute("SELECT hash FROM config_version WHERE id = 2").fetchone()[0]
-    spec = json.loads(con.execute("SELECT spec FROM config_version WHERE id = 2").fetchone()[0])
-    assert h == db.config_hash("alpha", spec)
-    con.close()
-
-
-def test_step_6_is_checked_by_state(tmp_path, monkeypatch):
-    """Run on a database already in the new shape (columns there, hashes re-keyed), step 6 changes nothing."""
-    _, path = build(tmp_path)
-    con = migrations.migrated(path)
-    con.close()
-    raw = db.open_raw(path)
-    raw.execute("BEGIN IMMEDIATE")
-    assert migrations.STEPS[6].apply(raw) == {}
-    raw.execute("ROLLBACK")
-
-
 # ---------- retiring deleted configs and suites (#9) ----------
 
 def dump(con):
@@ -199,7 +98,7 @@ def dump(con):
     q = lambda sql: [tuple(r) for r in con.execute(sql)]
     return {"state": q("SELECT * FROM answer_state ORDER BY sample_id"),
             "versions": q("SELECT id, config_id, version, hash, is_current FROM config_version ORDER BY id"),
-            "support": q("SELECT * FROM config_support ORDER BY name"),
+            "support": q("SELECT name, vision, context FROM config ORDER BY name"),
             "na": q("SELECT * FROM config_task_na ORDER BY 1, 2"),
             "leaderboard": q("SELECT scope, config, answers, expected, score, out_of_date FROM leaderboard"
                              " ORDER BY scope, config"),
@@ -235,8 +134,8 @@ def test_a_deleted_config_yaml_retires_its_config_and_restoring_it_brings_it_bac
     refused(lambda: runner.run(con, root, "extra", "beta", auto_grade=False), msg)
     refused(lambda: runner.run(con, root, "extra", "beta", dry_run=True), msg)
     # a reader that does not sync keeps what the retired config could take
-    ro = views.with_yaml_support(db.connect(Path(db.db_path(con)), readonly=True), root)
-    assert ro.execute("SELECT * FROM config_support WHERE name = 'beta'").fetchall() != []
+    ro = db.connect(Path(db.db_path(con)), readonly=True)
+    assert ro.execute("SELECT vision, context FROM config WHERE name = 'beta'").fetchone() is not None
     assert ro.execute("SELECT COUNT(*) FROM to_run WHERE config = 'beta'").fetchone()[0] == 0
     ro.close()
 
@@ -310,7 +209,7 @@ def test_deleting_a_file_another_file_lists_stops_the_sync_with_a_message(histor
         {"engine": "llama-server", "build": "/none/llama-server", "model": {"file": "/none/m.gguf"}}))
     (root / "explore").mkdir()
     (root / "explore" / "speedup.yaml").write_text(yaml.safe_dump(
-        {"description": "d", "groups": {"g": {"base": "local"}}, "axes": {"kv": {"f16": None}}}))
+        {"description": "d", "groups": {"g": {"base": "local"}}}))
     sync.run(con, root, **QUIET)
     con.commit()
     path = db.db_path(con)
@@ -334,54 +233,8 @@ def test_named_exceptions_for_hashes_made_by_another_rule(history, tmp_path, mon
     con.execute("UPDATE config SET name = 'zeta' WHERE name = 'beta'")   # renamed by hand: the hash says beta
     with pytest.raises(db.HashNotByRule, match="config version 4 of zeta"):
         db.upsert_config_version(con, "beta", spec, label="B")
-    con.close()
-    (tmp_path / "b").mkdir()
-    root, path = build(tmp_path / "b")
-    raw = _at_schema_5(root, path, monkeypatch)   # a second alpha version with alpha v3's setup
-    raw.execute("INSERT INTO config_version(id, config_id, version, hash, spec, created_at) SELECT 50, config_id, 9,"
-                " 'other', spec, 0 FROM config_version WHERE id = 3")
-    raw.commit()
-    raw.close()
-    with pytest.raises(migrations.HashCollision, match=r"\[3, 50\]"):
-        migrations.migrated(path)
-
 
 # ---------- provenance ----------
-
-def test_provenance_replaces_the_imported_labels_and_changes_no_state(tmp_path, monkeypatch):
-    root, path = build(tmp_path)
-    raw = sqlite3.connect(path)   # an answer of the first import: endpoint type legacy, its environment $.legacy
-    raw.execute("INSERT INTO environment(id, hash, spec, created_at) VALUES (9, 'h1', ?, 0)",
-                (json.dumps({"legacy": "h2h round 1", "hostname": "desktop"}),))
-    raw.execute("INSERT INTO config_version(id, hash, spec, created_at, config_id, version) VALUES (9, 'x', ?, 0,"
-                " (SELECT id FROM config WHERE name = 'gamma'), 2)",
-                (json.dumps({"name": "legacy-r1-g", "legacy": "h2h round 1", "endpoint": {"type": "legacy"}}),))
-    raw.execute("INSERT INTO config_version_info(config_version_id, engine, imported) VALUES (9, 'x', 1)")
-    raw.execute("INSERT INTO run(id, suite, suite_spec, config_version_id, environment_id, params_hash, started_at,"
-                " status) VALUES (99, 'core', '{}', 9, 9, 'p', 0, 'done')")
-    raw.commit()
-    raw.close()
-    raw = _at_schema_5(root, path, monkeypatch)
-    imported_before = dict(raw.execute("SELECT config_version_id, imported FROM config_version_info").fetchall())
-    before = [tuple(r) for r in raw.execute(OLD_STATE)]
-    raw.close()
-
-    con = migrations.migrated(path)
-    sync.run(con, root, **QUIET)
-    prov = dict(con.execute("SELECT id, provenance FROM config_version").fetchall())
-    assert prov == {1: "imported:h2h-rounds-2-3", 2: "native", 3: "native", 4: "native",
-                    5: "imported:h2h-rounds-2-3", 9: "imported:h2h-round-1"}
-    assert dict(con.execute("SELECT config_version_id, imported FROM dim_config_version").fetchall()) == imported_before
-    assert dict(con.execute("SELECT config_version_id, provenance FROM dim_config_version").fetchall()) == prov
-    assert [tuple(r) for r in con.execute(NEW_STATE)] == before
-    assert {r[0]: r[1] for r in con.execute("SELECT sample_id, provenance FROM answer_state")}[40] == \
-           "imported:h2h-rounds-2-3"
-    env = {r["environment_id"]: (r["provenance"], r["imported_from"]) for r in con.execute("SELECT * FROM dim_environment")}
-    assert env[9] == ("imported:h2h-round-1", "h2h round 1")
-    # config_version_info.imported is derived from provenance, whatever the yaml or models.yaml say
-    assert dict(con.execute("SELECT config_version_id, imported FROM config_version_info").fetchall()) == \
-           {i: int(p != "native") for i, p in prov.items()}
-
 
 def test_new_versions_are_native_and_provenance_is_not_part_of_the_identity(history):
     root, con = history
@@ -409,9 +262,9 @@ def test_models_yaml_imported_configs_no_longer_write_engine_imported(history):
     m["imported_configs"] = {"gamma": {"model": "textm", "quant": "Q2"}}
     (root / "models.yaml").write_text(yaml.safe_dump(m))
     catalog.sync_models(con, root)
-    rows = con.execute("SELECT ci.engine, ci.imported FROM config_version_info ci JOIN config_version cv"
+    rows = con.execute("SELECT ci.engine, cv.provenance FROM config_version_info ci JOIN config_version cv"
                        " ON cv.id = ci.config_version_id WHERE cv.id = 5").fetchone()
-    assert rows["engine"] != "imported" and rows["imported"] == 1
+    assert rows["engine"] != "imported" and rows["provenance"] != "native"
 
 
 def test_explore_still_matches_its_candidates_by_setup_alone(history):

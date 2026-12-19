@@ -1,6 +1,5 @@
 id: hard_coding.literal_eval_without_ast
 title: Reimplement ast.literal_eval without the ast module
-aka: h2h3:s_literal
 labels:
 - hard_coding
 description: Runs unchanged in harnesses/h2h/h2h3.py (see PATCHES.md); the prompt file is for reading and judging

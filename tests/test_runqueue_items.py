@@ -50,9 +50,9 @@ def test_an_added_item_waits_with_its_suite_config_and_a_new_id(rq):
     assert [x["id"] for x in rq.read()["items"]] == [1, 2]
 
 
-def test_ids_are_not_reused_after_an_item_is_removed(rq):
+def test_ids_are_not_reused_after_an_item_is_cancelled(rq):
     first = rq.add("s1", "a")
-    rq.remove(first["id"])
+    rq.cancel(first["id"])
     assert rq.add("s1", "a")["id"] == first["id"] + 1
 
 
@@ -123,8 +123,8 @@ def test_a_study_is_queued_as_an_exploration_item(rq):
     it = rq.add_explore("grid", notes="try it")
     assert (it["kind"], it["study"], it["suite"], it["config"], it["state"], it["notes"]) == (
         "explore", "grid", "explore", "grid", "waiting", "try it")   # the shape the dashboard reads
-    # two candidates x two rounds, ~4 minutes a server start; then both scored, ~1.5 minutes each
-    assert it["estimate"]["eta_s"] == 4 * 240 + 2 * 90
+    # one candidate (the base) x two rounds, ~4 minutes a server start; the reference alone is not scored
+    assert it["estimate"]["eta_s"] == 2 * 240
 
 
 def test_a_study_is_stored_as_kind_study_without_a_suite_or_config(rq):
@@ -157,20 +157,13 @@ def test_read_returns_a_copy_that_changes_nothing(rq):
     assert len(rq.read()["items"]) == 1
 
 
-def test_a_waiting_item_can_be_removed(rq):
+def test_a_waiting_item_can_be_cancelled(rq):
     a, b = rq.add("s1", "a"), rq.add("s1", "o")
-    rq.remove(a["id"])
-    assert states(rq) == {b["id"]: "waiting"}
+    rq.cancel(a["id"])
+    assert states(rq) == {a["id"]: "cancelled", b["id"]: "waiting"}
 
 
-def test_a_running_item_cannot_be_removed(rq):
-    a = rq.add("s1", "a")
-    set_state(rq, a["id"], state="running")
-    with pytest.raises(ValueError, match="cancel it instead"):
-        rq.remove(a["id"])
-
-
-@pytest.mark.parametrize("call", ["remove", "pause", "resume", "cancel", "retry"])
+@pytest.mark.parametrize("call", ["pause", "resume", "cancel", "retry"])
 def test_an_unknown_item_is_an_error(rq, call):
     with pytest.raises(ValueError, match="no queue item 99"):
         getattr(rq, call)(99)
@@ -269,11 +262,11 @@ def test_a_waiting_or_paused_item_can_be_cancelled(rq, state):
 
 
 @pytest.mark.parametrize("state", ["done", "failed", "cancelled", "interrupted"])
-def test_a_finished_item_cannot_be_cancelled(rq, state):
+def test_a_finished_item_is_taken_off_the_list_when_cancelled(rq, state):
     a = rq.add("s1", "a")
     set_state(rq, a["id"], state=state)
-    with pytest.raises(ValueError, match=f"item is {state}"):
-        rq.cancel(a["id"])
+    rq.cancel(a["id"])
+    assert rq.read()["items"] == []
 
 
 @pytest.mark.parametrize("call, flag", [("pause", "pause"), ("cancel", "cancel")])
@@ -314,14 +307,13 @@ def test_retry_refuses_what_is_no_longer_there(rq, tmp_path):
         rq.retry(a["id"])
 
 
-# ---------- clear ----------
-
-def test_clearing_removes_finished_items_and_keeps_the_rest(rq):
+def test_cancelling_a_finished_item_takes_it_off_the_list(rq):
     ids = {s: rq.add("s1", "a")["id"] for s in ("waiting", "running", "paused", "done", "failed", "cancelled", "interrupted")}
     for s, i in ids.items():
         if s != "waiting":
             set_state(rq, i, state=s)
-    rq.clear_finished()
+    for s in ("done", "failed", "cancelled", "interrupted"):
+        rq.cancel(ids[s])
     assert set(states(rq).values()) == {"waiting", "running", "paused"}
 
 
@@ -389,7 +381,7 @@ def test_the_command_line_needs_a_suite_and_a_config_to_add(rq):
         queue("add", "-s", "s1")
 
 
-def test_the_command_line_cancels_removes_retries_clears_and_moves(rq, capsys):
+def test_the_command_line_cancels_retries_and_moves(rq, capsys):
     queue("add", "-s", "s1", "-c", "a")
     queue("add", "-s", "s1", "-c", "o")
     queue("cancel", 1)
@@ -397,9 +389,8 @@ def test_the_command_line_cancels_removes_retries_clears_and_moves(rq, capsys):
     queue("move", 3, -1)
     assert waiting(rq) == [3, 2]
     queue("move", 3, "+1")
-    queue("remove", 2)
-    queue("clear")
-    assert [(x["id"], x["state"]) for x in rq.read()["items"]] == [(3, "waiting")]
+    queue("cancel", 2)
+    assert [(x["id"], x["state"]) for x in rq.read()["items"]] == [(1, "cancelled"), (2, "cancelled"), (3, "waiting")]
 
 
 def test_the_command_line_lists_the_queue_as_json_for_programs(rq, capsys):
@@ -432,14 +423,15 @@ def test_the_command_line_lists_who_holds_the_gpu(rq, capsys):
     assert "GPU: evalkit explore (pid" in capsys.readouterr().out
 
 
-def test_removed_and_cleared_items_keep_their_rows(rq):
+def test_cancelled_items_keep_their_rows(rq):
     a, b = rq.add("s1", "a"), rq.add("s1", "a")
     set_state(rq, b["id"], state="done")
-    rq.remove(a["id"])
-    rq.clear_finished()
-    assert rq.read()["items"] == []
+    rq.cancel(a["id"])
+    rq.cancel(b["id"])
+    assert [(x["id"], x["state"]) for x in rq.read()["items"]] == [(a["id"], "cancelled")]
     con = queue_db(rq)
-    assert con.execute("SELECT COUNT(*) FROM queue_item WHERE removed_at IS NOT NULL").fetchone()[0] == 2
+    assert con.execute("SELECT COUNT(*) FROM queue_item WHERE removed_at IS NOT NULL").fetchone()[0] == 1
+    assert con.execute("SELECT state FROM queue_item WHERE id = ?", (a["id"],)).fetchone()[0] == "cancelled"
     con.close()
 
 

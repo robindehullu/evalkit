@@ -9,7 +9,7 @@ from tests.test_lint import repo
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = {"description": "d", "engine": "llama-server", "build": "/x/llama-server", "model": {"file": "/x/m.gguf"}}
-STUDY = {"description": "d", "groups": {"g": {"base": "base"}}, "axes": {"cache": {"none": {"remove": ["--moe-cache-mib"]}}}}
+STUDY = {"description": "d", "groups": {"g": {"base": "base"}}}
 
 
 def put(root, rel, data):

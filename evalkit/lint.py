@@ -3,10 +3,9 @@ NAMING.md, and that every question exists once and is used by a suite."""
 import re
 from pathlib import Path
 
-from . import configs, explore, specs, suites, tasks
+from . import catalog, configs, explore, specs, suites, tasks
 
-CATEGORIES = {"math", "reasoning", "coding", "instructions", "honesty", "vision", "writing", "knowledge", "agent",
-              "hard_coding", "long_context"}
+CATEGORIES = catalog.CATEGORIES
 LABEL = re.compile(r"^[a-z]+(?:_[a-z]+)*$")   # a topic word; suites list their tasks, labels never name a suite
 TASK_ID = re.compile(r"^([a-z_]+)\.([a-z0-9]+(?:_[a-z0-9.]+)*)$")
 NAME = re.compile(r"^[a-z0-9]+(?:[-.][a-z0-9]+)*$")
@@ -48,7 +47,7 @@ def check(root: Path) -> list[str]:
             continue
         cat, subj = m.groups()
         if cat not in CATEGORIES:
-            errs.append(f"task {tid}: unknown category {cat} (add it to CATEGORIES in evalkit/lint.py)")
+            errs.append(f"task {tid}: unknown category {cat} (add it to CATEGORIES in evalkit/catalog.py)")
         if where != f"tasks/{cat}/{subj}":
             errs.append(f"task {tid}: folder should be tasks/{cat}/{subj}, is {where}")
         if HISTORY.search(subj):

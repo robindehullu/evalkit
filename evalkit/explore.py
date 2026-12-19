@@ -1,97 +1,23 @@
 """Exploration studies: find the fastest way to run one model locally, without adding configs to the leaderboards.
 
 A study (explore/<name>.yaml) tunes one model variant (configs.display_name: model, quant, mode): one base config per
-group, an engine or base setup of those weights, and every combination of the options on its axes: where a table
-lives, a cache size, a server flag. Candidates are compared only within their group. Other quants are other studies:
-a smaller quant trades accuracy for speed, which a pick by speed cannot weigh. Measurement is in two passes.
+group, an engine or base setup of those weights. `consider:` names options from the engine's catalogue; without it
+each group's base is measured as it is. Candidates are compared only within their group. Other quants are other
+studies: a smaller quant trades accuracy for speed, which a pick by speed cannot weigh. Measurement is in two passes.
 
-Pass 1, for each candidate in every round, measures what the objective reads:
+Pass 1 measures what the objective reads. Pass 2 measures the rest, and only for the reference and the candidates
+still in the race. RAM is reported and never decides. Quality is judged against the group's reference on a fixed
+text (evalkit/scoring.py). The pick is chosen among the candidates still in the race.
 
-  1. the page cache of its model files is emptied (cold start, no root needed: posix_fadvise DONTNEED), then its
-     server is started: load time, idle memory, how much of each model file sits in RAM, the GPU/CPU split
-  2. one short first answer (the cost of a cold start on the first request)
-  3. decode probes: the questions of suite SPEED_SUITE (speed-memory), greedy (temperature 0), `decode_tokens`
-     each, `reps` times. They are part of the run's probe settings (`speed_prompts`), so of the study's hash
-  4. one long answer of `long_tokens`
-  5. prompt processing at the depths the objective reads (`depths`, in tokens; natural text from the long-context
-     tasks, prompt cache off), with a short answer at that depth
-  6. memory again at the end: peak RSS split into anonymous (the process's own) and file-backed (mapped model
-     files, reclaimable), system RAM in use, model-file residency
+`consider:` (evalkit/explore_plan.py) names options from explore/options/<engine>.yaml. Without `consider`, each
+group's base is the only candidate. Defaults: two rounds, the standard probe, `min_context` the lowest context of
+the groups' base configs.
 
-Rounds interleave the candidates (round 2 runs them in reverse order) so drift such as heat or other load does not
-favour one candidate. Studies race (`race: true`, the default): after each pass-1 round, candidates that cannot win
-stop. A candidate that matches a simpler one (fewer options changed from the reference) on speed within noise, with
-the same answers, is a duplicate; one that another candidate clearly beats on speed is dominated. In stage 1 of a
-planned study, an option that is not clearly faster than the reference also stops: it can neither win nor be
-combined. Only the rest, the reference always among them, run the next pass-1 round. When the engine has enough
-history of round-to-round noise (`group_noise`), a later pass-1 round runs only for the candidates it can move
-across a decision (`near_boundary`), with the reference first to check for drift (`reference_moved`). A group whose
-only candidate left is its reference runs no more pass-1 rounds. RAM is reported and never decides.
-
-Pass 2, after a stage's pass-1 rounds, measures the rest, and only for the reference and the candidates still in
-the race: next-token distributions (`dist`), prompt processing at the other depths, and the long-context recall
-task for a candidate that changes the positions (and its reference). A loser never pays for those.
-
-Quality is judged against the group's reference, never on generated answers alone (one different token changes
-every word after it). The verdict per candidate (`judge`):
-  - same: the reference's setup, or (llama.cpp) next-token distributions within `kl_max` of the reference's;
-  - holds: its score on a fixed text (evalkit/scoring.py) is not worse beyond the margin, and the difference plus
-    the margin stays within `loss_max`;
-  - differs: worse beyond the margin; or a free check failed where the reference's did not (an answer is empty,
-    reaches its max_tokens, or repeats itself in a loop); or it changes the KV cache, the context or the position
-    setup and fails the long-context recall task the reference passes (a score on ordinary text misses that damage);
-  - not measured: no score yet ("pending" while it can still be scored), or a margin too wide to say.
-Only `same` and `holds` may win, push another out or be combined; so may `not measured` when every option of the
-candidate only moves data (kind `data`). Scoring comes after the last stage, in ranking order: the best candidate
-first, stopping at the first that holds; a combination that fails gets its single options scored, so the report names
-the one that costs quality. A score is kept per setup and text, so the reference is scored once, also for later
-studies (`--new` scores again).
-
-The pick per group: among the candidates still in the race, comparing speeds over the rounds they both ran, the
-best by the study's `objective` (the weighted geometric mean of its speeds against the
-reference's: `{decode: 1.0, prefill: {16384: 0.5}}`; without one, the decode speed), within TIE the one changing
-the fewest options, at least `min_context`. With `anchor: <group>`, every group's pick is compared with that
-group's pick on the score: the engines of one variant, after each is tuned.
-
-A study either lists `axes` (a grid: every combination, as below) or `consider` (a planned study, see
-evalkit/explore_plan.py): options from explore/options/<engine>.yaml that can matter for the model and the
-machine, chosen from facts measured before any start, tried one at a time and then combined only when each helped.
-Prefer planned studies; a grid is for when the options' effects are unknown.
-
-Results go to explore_run / explore_candidate / explore_measure (SCHEMA.md), not to sample: no config versions,
-no leaderboard rows. `evalkit explore NAME` runs or resumes the study (a resumed study skips candidate rounds it
-has), `evalkit explore NAME --report` shows the comparison and the pick per group.
-
-explore/<name>.yaml
-  description: ...
-  groups:                       # compared separately; each from a config in configs/
-    iq4xs: {base: qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram}
-    q4kxl: {base: qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram, change: {settings: {vision: cpu}}}
-  axes:                         # every combination of one option per axis is a candidate (a group's own `axes` add
-                                # axes for that group only; an axis `reference` does not name is at its first level)
-    table:
-      nl-ram: {set: {--lazy-mode: "off"}, remove: [--ple]}
-      nl-ssd: {set: {--lazy-mode: "on"}, remove: [--ple]}
-    moe_cache:
-      none: {remove: [--moe-cache-mib]}
-      2g: {set: {--moe-cache-mib: "2048"}}
-  reference: {table: nl-ram, moe_cache: none}   # answers are compared with this candidate of each group
-  exclude: [{table: nl-ssd, moe_cache: 2g}]      # optional: combinations to skip; `group: iq4xs` in an entry
-                                                 # limits it to that group (an axis that matters for one size only)
-  rounds: 2
-  race: true                    # default; false runs every candidate every round
-  probe: {decode_tokens: 1024, long_tokens: 4096, reps: 2, depths: [4096, 16384, 32768], cold: true}
-
-A change: `settings` {context, vision, drafter, kv} sets a config's settings (null removes one); for what only the
-engine knows, `set` {flag: value} replaces an argument's value or adds it (null removes it), `remove` [flags] drops
-arguments with their value, `add` [...] appends some, and `env` {name: value} sets variables (null removes one);
-`model` swaps the model file, or with a mapping its parts ({drafter: file}); `build` runs another build of the
-engine (a path, as in a config), to compare two builds.
+Results go to explore_run / explore_candidate / explore_measure (SCHEMA.md), not to sample.
 """
 import ctypes
 import dataclasses
 import http.client
-import itertools
 import json
 import math
 import mmap
@@ -105,10 +31,51 @@ from pathlib import Path
 
 import yaml
 
-from . import code_state, configs, db, engines, explore_plan, hw, runner, runqueue, scoring, server_args, specs
+from . import code_state, configs, db, engines, explore_plan, explore_race, hw, runner, runqueue, scoring, server_args, specs
 
 MAX_FAILED = 3  # candidate rounds failing one after another: something is wrong beyond one candidate, stop
 
+PROBE = {"kl_positions": 256, "kl_top": 20, "kl_max": 0.003, "decode_tokens": 1024, "long_tokens": 4096, "reps": 2, "depths": [4096, 16384, 32768, 65536], "cold": True,
+         "reasoning_effort": "low", "seed": 42, "score_text": scoring.VERSION, "loss_max": 0.05}
+# Probe settings that judge quality without changing what the rounds measure: left out of the study's hash, so a
+# study whose quality settings change continues its run. (score_positions: a cap on the positions scored.)
+JUDGING = ("kl_", "score_", "loss_max")
+FIRST_TOKENS = PREFILL_TOKENS = 64   # max_tokens of the first answer and of the answer at each prefill depth
+
+
+def probe_params(study: dict) -> dict:
+    """A study's probe settings: PROBE with the study's `probe` over it."""
+    return {**PROBE, **(study.get("probe") or {})}
+# Another build counts as the same setup (evalkit/builds.py) only with predictions within PROBE's kl_max **and** the
+# same most likely token at this share of the positions. Stricter than a study's SAME: there a candidate becomes a
+# config version of its own, here the new build's answers join the old build's under one version.
+BUILD_TOP1 = 0.99
+
+
+SPEED_SUITE = "speed-memory"   # the decode probes ask this suite's questions
+
+LONG_PROMPT = ("Write a detailed history of computing, from mechanical calculators to today's GPUs, in clear "
+               "sections with headings. Be thorough.")
+
+KL_WARMUP = 32   # tokens of context before the first measured position
+# What makes a probe an error row instead of a crash: the server failed the request or answered something evalkit
+# cannot read (runner.AnswerError). Anything else is a bug and crashes.
+PROBE_ERRORS = (runner.AnswerError,)
+# What makes a candidate round "failed" (it stops racing) instead of a crash: its server would not start, its
+# requests failed (two in a row end the round: ServerDown), or reading its process state failed.
+CANDIDATE_ERRORS = (runner.ServerStartError, runner.ServerDown, runner.AnswerError, OSError)
+
+RECALL_SUITE = "long-context-recall-64k"
+RECALL_CONTEXT = 65536   # the context the task needs: a setup with less does not run it
+
+STAGE2_ESTIMATE = 2   # combinations a planned study's stage 2 is assumed to try per group (at most 8 are ever tried)
+SCORE_ESTIMATE = 2    # setups scored per group whose engine scores: the reference and the best candidate, typically
+SCORE_S = 90          # s per scored setup: a start and the text (llama.cpp ~1.5-2 min, Strata and QEngine ~1 min)
+
+TIE = 0.03          # speeds within 3% count as equal: then the candidate changing the fewest options wins
+RAM_TOL = 0.05      # RAM within 5% (and at least RAM_TOL_MIB) counts as equal, for the report
+RAM_TOL_MIB = 512
+LOOP_TAIL, LOOP_REPS = 600, 4   # an answer loops when its last LOOP_TAIL characters repeat a block LOOP_REPS+ times
 
 # ---------- study files ----------
 
@@ -123,6 +90,24 @@ def load_all(root: Path, check=True) -> dict:
     if check:
         specs.raise_if(spec_errors(root, out, configs.load_all(root)))
     return out
+
+
+def apply_defaults(study: dict, cfgs: dict | None) -> dict:
+    """Fill two rounds, the standard probe, and `min_context` from the groups' base configs when the file omits them."""
+    study.setdefault("rounds", 2)
+    study["probe"] = probe_params(study)
+    if study.get("min_context") is None and cfgs:
+        ctxs = []
+        for grp in (study.get("groups") or {}).values():
+            base = (cfgs or {}).get(grp.get("base") if isinstance(grp, dict) else None)
+            if base is None:
+                continue
+            ctx = engines.of(apply_change(base, grp.get("change"))).settings(apply_change(base, grp.get("change"))).get("context")
+            if ctx is not None:
+                ctxs.append(ctx)
+        if ctxs:
+            study["min_context"] = min(ctxs)
+    return study
 
 
 def spec_errors(root: Path, studies: dict, cfgs: dict | None) -> list[str]:
@@ -160,7 +145,7 @@ def _limit_errors(study: dict, cfgs: dict | None) -> list[str]:
     return errs
 
 
-PROBE = {"kl_positions": 256, "kl_top": 20, "kl_max": 0.003, "decode_tokens": 1024, "long_tokens": 4096, "reps": 2, "depths": [4096, 16384, 32768], "cold": True,
+PROBE = {"kl_positions": 256, "kl_top": 20, "kl_max": 0.003, "decode_tokens": 1024, "long_tokens": 4096, "reps": 2, "depths": [4096, 16384, 32768, 65536], "cold": True,
          "reasoning_effort": "low", "seed": 42, "score_text": scoring.VERSION, "loss_max": 0.05}
 # Probe settings that judge quality without changing what the rounds measure: left out of the study's hash, so a
 # study whose quality settings change continues its run. (score_positions: a cap on the positions scored.)
@@ -219,30 +204,45 @@ def setup_text(cfg: dict) -> str:
 
 
 def candidates(study: dict, cfgs: dict) -> list[dict]:
-    """[{group, name, axes, cfg, is_reference}] in run order: per group, every combination of its axes (the study's
-    and the group's own). The reference of a group is the combination `reference` names; an axis it does not name is
-    at its first level, and an axis the group lacks is left out. A study without `reference` has none."""
-    def excluded(group, c):
-        return any(all(str({**c, "group": group}.get(k)) == str(v) for k, v in ex.items())
-                   for ex in study.get("exclude") or [])
-    named = {k: str(v) for k, v in (study.get("reference") or {}).items()}
+    """[{group, name, axes, cfg, is_reference}] in run order: one candidate per group, the group's base after its
+    `change`. That candidate is the reference. A study with `consider` builds its candidates in explore_plan.plan."""
     out = []
     for group in study["groups"]:
-        axes = {**(study.get("axes") or {}), **(study["groups"][group].get("axes") or {})}
-        names = list(axes)
-        combos = [dict(zip(names, vals)) for vals in itertools.product(*(list(axes[a]) for a in names))] or [{}]
-        ref = {a: named.get(a, str(next(iter(axes[a])))) for a in names} if named else {}
-        base = group_base(study, cfgs, group)
-        for c in (c for c in combos if not excluded(group, c)):
-            cfg = base
-            for ch in [None, *(axes[a][v] for a, v in c.items())]:
-                cfg = apply_change(cfg, ch)
-            name = "-".join(str(v) for v in c.values()) or "base"
-            cfg["name"] = f"explore-{study['name']}-{group}-{name}"
-            out.append({"group": group, "name": name, "axes": c, "cfg": cfg,
-                        "is_reference": int(bool(named) and all(str(c.get(k)) == v for k, v in ref.items()))})
+        cfg = group_base(study, cfgs, group)
+        name = "reference"
+        cfg["name"] = f"explore-{study['name']}-{group}-{name}"
+        out.append({"group": group, "name": name, "axes": {}, "cfg": cfg, "is_reference": 1})
     return out
 
+def study_hash(study, params):
+    """What makes measurements comparable: the probe settings and each group's base setup. Axes, exclusions,
+    rounds and racing are left out, so changing them continues the same run: candidates are matched by their
+    setup (config hash), so a measured setup is never run again under a new name, and setups no longer in the
+    study file are reported as dropped."""
+    return db.sha({"probe": {k: v for k, v in params.items() if not k.startswith(JUDGING)},
+                   "groups": {g: {"base": v["base"], "change": v.get("change")} for g, v in study["groups"].items()}})
+
+def variants(study, cfgs) -> dict:
+    """{model variant: [groups]}: the variant (configs.display_name: model, quant, mode) of each group's base config
+    after its change. A study covers one (specs checks it). Groups whose base is unknown or names no model
+    (`info.model`, so no variant is known) are left out."""
+    out = {}
+    for g, grp in study["groups"].items():
+        base = cfgs.get(grp.get("base"))
+        if base is not None and (base.get("info") or {}).get("model"):
+            out.setdefault(configs.display_name(apply_change(base, grp.get("change"))), []).append(g)
+    return out
+
+
+def group_base(study, cfgs, group) -> dict:
+    """A copy of a group's base config with the group's own `change` applied."""
+    g = study["groups"][group]
+    if g["base"] not in cfgs:
+        raise KeyError(f"group {group}: unknown base config {g['base']}")
+    base = cfgs[g["base"]]
+    if not engines.of(base).studies:
+        raise ValueError(f"group {group}: studies cannot change the setup of base {g['base']} (engine {base['engine']})")
+    return apply_change(base, g.get("change"))
 
 # ---------- page cache: empty it before a cold start, and measure what sits in it ----------
 
@@ -637,17 +637,43 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label, lead=()):
 def _ctx(spec):
     return (spec.get("settings") or {}).get("context")
 
+def score_text(params, root: Path) -> "scoring.Text":
+    """The text a study scores on: probe `score_text` (a version), at most `score_positions` positions, spread evenly
+    over its segments. A cap keeps the text's hash: its positions are the start of the full text's."""
+    text = scoring.load(params.get("score_text") or scoring.VERSION, root)
+    cap = params.get("score_positions")
+    if not cap:
+        return text
+    k = max(1, cap // len(text.segments))
+    return dataclasses.replace(text, segments=tuple(dataclasses.replace(s, few=min(s.few, k), many=min(s.many, k))
+                                                    for s in text.segments))
 
-# ---------- a study ----------
 
-def study_hash(study, params):
-    """What makes measurements comparable: the probe settings and each group's base setup. Axes, exclusions,
-    rounds and racing are left out, so changing them continues the same run: candidates are matched by their
-    setup (config hash), so a measured setup is never run again under a new name, and setups no longer in the
-    study file are reported as dropped."""
-    return db.sha({"probe": {k: v for k, v in params.items() if not k.startswith(JUDGING)},
-                   "groups": {g: {"base": v["base"], "change": v.get("change")} for g, v in study["groups"].items()}})
-
+def score_one(con, root: Path, cand_id: int, spec: dict, cfg: dict, text, params) -> bool:
+    """Score one setup and store it as a `score` row of its candidate (round 0; extra: scoring.Score.extra()). An
+    engine that scores on its own server gets one, started for this alone; the others start their own program. A
+    failure is an error row: the candidate stays not measured."""
+    from .engines import ScoreError
+    eng = engines.of(cfg)
+    t0 = time.time()
+    row = {"probe": "score", "rep": 1, "started_at": t0}
+    logdir = root / "data" / "logs"
+    con.commit()   # before anything starts: an open write would lock out the lease's renewal
+    try:
+        runner.stop_kept(root / "data")   # a kept server holds VRAM the scoring program needs
+        if eng.scores_on_server:
+            with runner.Server(spec, logdir, con=con) as srv:
+                sc = scoring.score(cfg, logdir, base=srv.base, text=text)
+        else:
+            sc = scoring.score(cfg, logdir, text=text)
+        row.update(status="ok", prompt_tokens=sc.positions, extra=sc.extra())
+        print(f"    score: {sc.positions} positions in {time.time() - t0:.0f}s, mean {sc.mean():.4f}", flush=True)
+    except (ScoreError, *CANDIDATE_ERRORS) as e:
+        row.update(status="error", error=f"{type(e).__name__}: {e}"[:2000])
+        print(f"    score: failed: {type(e).__name__}: {e}"[:300], flush=True)
+    row["wall_s"] = round(time.time() - t0, 1)
+    Probe(con, None, spec, cand_id, 0, params).store(row)
+    return row["status"] == "ok"
 
 def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=False, survey=False, notes=None,
         lease=None):
@@ -665,9 +691,10 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     if name not in studies:
         raise KeyError(f"unknown study {name}; known: {', '.join(studies) or 'none (explore/*.yaml)'}")
     study = studies[name]
+    cfgs = configs.load_all(root)
+    apply_defaults(study, cfgs)
     params = {**probe_params(study), "speed_prompts": speed_prompts(root)}
     rounds = rounds or study.get("rounds", 2)
-    cfgs = configs.load_all(root)
     planned = explore_plan.is_planned(study)
     h = study_hash(study, params)
     prev = None if new else con.execute(
@@ -682,7 +709,7 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         facts = prev_spec.get("facts")
         if facts is None and dry_run and not survey:   # the survey needs the GPU to itself
             consider = study["consider"] if isinstance(study["consider"], str) else ", ".join(study["consider"])
-            print(f"study {name}: planned (considers {consider}) in groups {', '.join(study['groups'])}; the"
+            print(f"study {name}: considers {consider} in groups {', '.join(study['groups'])}; the"
                   " candidates come from a survey of the GPU and the model files, which a dry run does not make."
                   f" `evalkit explore {name} --survey` makes it and shows the plan (it stops a kept server and runs"
                   " llama-fit-params: use it when the GPU is free)", flush=True)
@@ -728,13 +755,13 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
             print(f"warning: evalkit's code has uncommitted changes; this study records commit {code['commit']}"
                   f" + changes {code['diff_sha'][:12]}", flush=True)
         env_id = configs.environment_id(con)
-        gpus = explore_plan.gpu_names(json.loads(con.execute("SELECT spec FROM environment WHERE id=?",
+        gpus = explore_race.gpu_names(json.loads(con.execute("SELECT spec FROM environment WHERE id=?",
                                                              (env_id,)).fetchone()[0]))
         spec = {**study, "probe": params, "variant": next(iter(variants(study, cfgs)), None),
                 **({"facts": facts, "plan": plan_notes} if planned else {}),
-                # the history later pass-1 rounds read, as it stood when the run started (explore_plan.engine_noise)
-                "noise": {"gpus": gpus, "min_candidates": explore_plan.NOISE_MIN,
-                          "engines": explore_plan.engine_noise(con, gpus)},
+                # the history later pass-1 rounds read, as it stood when the run started (explore_race.engine_noise)
+                "noise": {"gpus": gpus, "min_candidates": explore_race.NOISE_MIN,
+                          "engines": explore_race.engine_noise(con, gpus)},
                 **({"score_fresh": True} if new else {})}   # --new: scores made before this run do not count
         run_id = con.execute(
             "INSERT INTO explore_run(study, study_hash, spec, environment_id, evalkit_commit, evalkit_dirty,"
@@ -784,35 +811,6 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         con.commit()
     return run_id
 
-
-def variants(study, cfgs) -> dict:
-    """{model variant: [groups]}: the variant (configs.display_name: model, quant, mode) of each group's base config
-    after its change. A study covers one (specs checks it). Groups whose base is unknown or names no model
-    (`info.model`, so no variant is known) are left out."""
-    out = {}
-    for g, grp in study["groups"].items():
-        base = cfgs.get(grp.get("base"))
-        if base is not None and (base.get("info") or {}).get("model"):
-            out.setdefault(configs.display_name(apply_change(base, grp.get("change"))), []).append(g)
-    return out
-
-
-def group_base(study, cfgs, group) -> dict:
-    """A copy of a group's base config with the group's own `change` applied."""
-    g = study["groups"][group]
-    if g["base"] not in cfgs:
-        raise KeyError(f"group {group}: unknown base config {g['base']}")
-    base = cfgs[g["base"]]
-    if not engines.of(base).studies:
-        raise ValueError(f"group {group}: studies cannot change the setup of base {g['base']} (engine {base['engine']})")
-    return apply_change(base, g.get("change"))
-
-
-STAGE2_ESTIMATE = 2   # combinations a planned study's stage 2 is assumed to try per group (at most 8 are ever tried)
-SCORE_ESTIMATE = 2    # setups scored per group whose engine scores: the reference and the best candidate, typically
-SCORE_S = 90          # s per scored setup: a start and the text (llama.cpp ~1.5-2 min, Strata and QEngine ~1 min)
-
-
 def scored_estimate(candidates_per_group: dict, anchor=False) -> int:
     """Setups scored after the speed rounds: per group whose engine scores, SCORE_ESTIMATE (or as many candidates as
     it has); a group of the reference alone scores nothing, unless an anchor compares its pick."""
@@ -822,32 +820,29 @@ def scored_estimate(candidates_per_group: dict, anchor=False) -> int:
 def estimate(study, cfgs, root: Path | None = None) -> dict:
     """{starts, scored, eta_s}: the server starts of the speed rounds (estimate_starts) and the setups scored after
     them (scored_estimate; a planned study's groups count as having several candidates)."""
+    study = apply_defaults(dict(study), cfgs)
     starts = estimate_starts(study, cfgs, root)
     scores = lambda g: engines.of(cfgs[study["groups"][g]["base"]]).scores
     if explore_plan.is_planned(study):
         per_group = {g: SCORE_ESTIMATE for g in study["groups"] if scores(g)}
     else:
-        per_group = {}
-        for c in candidates(study, cfgs):
-            if scores(c["group"]):
-                per_group[c["group"]] = per_group.get(c["group"], 0) + 1
+        per_group = {g: 1 for g in study["groups"] if scores(g)}
     scored = scored_estimate(per_group, bool(study.get("anchor")))
     return {"starts": starts, "scored": scored, "eta_s": eta_s(starts, scored)}
 
 
 def estimate_starts(study, cfgs, root: Path | None = None) -> int:
-    """Server starts of the speed rounds before racing: a grid study's candidates x rounds; for a planned study an
-    upper bound, as the plan needs the survey: per group the reference and every level of every option the study
-    considers (read from the option catalogue under `root`), plus a few stage-2 combinations."""
-    rounds = study.get("rounds", 2)
+    """Server starts of the speed rounds before racing: a study without `consider` measures each group's base;
+    with `consider`, an upper bound, as the plan needs the survey: per group the reference and every level of every
+    option the study considers (read from the option catalogue under `root`), plus a few stage-2 combinations."""
+    rounds = study.get("rounds") or 2
     if explore_plan.is_planned(study):
         if root is None:
-            raise ValueError("estimating a planned study needs the repo root, to read its option catalogue")
+            raise ValueError("estimating a study with consider needs the repo root, to read its option catalogue")
         cats = explore_plan.catalogues(root)
         return rounds * sum(explore_plan.stage1_candidates(study, cats.get(cfgs[g["base"]]["engine"]) or {})
                             + STAGE2_ESTIMATE for g in study["groups"].values())
     return len(candidates(study, cfgs)) * rounds
-
 
 def _register(con, run_id, study, cands, stage, drop=True):
     """Candidate rows for one stage: matched by setup (config hash), so renamed candidates keep their measurements;
@@ -881,8 +876,8 @@ def _register(con, run_id, study, cands, stage, drop=True):
                              (run_id, stage, *keep)).fetchall():
             done = con.execute("SELECT MAX(round) FROM explore_measure WHERE candidate_id=? AND probe='end'",
                                (r["id"],)).fetchone()[0] or 0
-            con.execute("UPDATE explore_candidate SET out_after_round=?, out_reason=?, is_reference=0 WHERE id=?",
-                        (done, "dropped from the study file", r["id"]))
+            con.execute("UPDATE explore_candidate SET out_after_round=?, out_code=?, out_reason=?, is_reference=0 WHERE id=?",
+                        (done, "dropped", "dropped from the study file", r["id"]))
             print(f"  {r['grp']}/{r['name']}: dropped from the study file (its {done} round(s) stay in the report)",
                   flush=True)
     con.commit()
@@ -895,7 +890,7 @@ def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True
     runs no more rounds). For a group whose engine has enough history (`group_noise`), its reference runs first, then
     only the candidates one more round could move across a decision (`near_boundary`), or all of them when the
     reference moved more than the noise (`reference_moved`). Between candidates it stops when another process took the
-    GPU lease (runqueue.LeaseLost) or, for a queue item, when the queue is on hold."""
+    GPU lease (runqueue.LeaseLost)."""
     ids = _register(con, run_id, study, cands, stage, drop)
     rspec = {**json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0] or "{}"),
              "race": study.get("race", True)}
@@ -905,7 +900,7 @@ def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True
     one_at_a_time = explore_plan.is_planned(study) and stage == 1
     engine = {c["group"]: ids[(c["group"], c["name"])][1].get("engine") for c in cands}
     noise = {g: group_noise(rspec, e) for g, e in engine.items()}
-    keys = explore_plan.objective_speeds(rspec.get("objective"))
+    keys = explore_race.objective_speeds(rspec.get("objective"))
     runs = _Rounds(con, root, run_id, params, lease, f"{tag}", len(cands) * rounds)
     for rnd in range(1, rounds + 1):
         order = cands if rnd % 2 else cands[::-1]
@@ -964,7 +959,7 @@ class _Rounds:
     def __init__(self, con, root, run_id, params, lease, tag, total):
         self.con, self.root, self.run_id, self.params, self.lease, self.tag, self.total = \
             con, root, run_id, params, lease, tag, total
-        self.queued = runqueue.queue_item_env() is not None   # a queue item's process stops between candidates on a hold
+        self.queued = runqueue.queue_item_env() is not None
         self.i = self.failed_in_a_row = 0
 
     def one(self, rnd, c, ids, lead=()) -> str | None:
@@ -1001,15 +996,9 @@ def _recall_references(cands):
 
 
 def _between(con, run_id, lease, queued):
-    """Between two server starts: stop when another process took the GPU lease (runqueue.LeaseLost) or, for a queue
-    item, when the queue is on hold."""
+    """Between two server starts: stop when another process took the GPU lease (runqueue.LeaseLost)."""
     if lease is not None:
         lease.check()
-    if queued and runqueue.on_hold(db.db_path(con)):
-        print("queue on hold: stopping between candidates", flush=True)
-        con.execute("UPDATE explore_run SET status='interrupted' WHERE id=?", (run_id,))
-        con.commit()
-        sys.exit(runqueue.HELD_RC)
 
 
 def _pass2(con, root, run_id, study, cands, params, lease=None) -> str:
@@ -1207,15 +1196,6 @@ def _score_stage(con, root, run_id, study, cands, params, lease=None) -> str:
 def eta_s(units: int, scored: int = 0) -> int:
     """~4 min per server start (cold load, ~10k decoded tokens, three prefill depths), ~1.5 min per scored setup."""
     return units * 240 + scored * SCORE_S
-
-
-# ---------- report ----------
-
-TIE = 0.03          # speeds within 3% count as equal: then the candidate changing the fewest options wins
-RAM_TOL = 0.05      # RAM within 5% (and at least RAM_TOL_MIB) counts as equal, for the report
-RAM_TOL_MIB = 512
-LOOP_TAIL, LOOP_REPS = 600, 4   # an answer loops when its last LOOP_TAIL characters repeat a block LOOP_REPS+ times
-
 
 def speed(r):
     """One speed per candidate: the median of its short-answer and long-answer decode speeds."""
@@ -1493,14 +1473,14 @@ def prune_unhelpful(con, run_id: int, after_round: int):
                 continue
             why = (f"not clearly faster than the reference ({_speed_versus(r, ref)}; an option helps when"
                    f" it is more than {TIE:.0%} faster)")
-            con.execute("UPDATE explore_candidate SET out_after_round=?, out_reason=? WHERE id=? AND out_after_round IS NULL",
-                        (after_round, why, r["candidate_id"]))
+            con.execute("UPDATE explore_candidate SET out_after_round=?, out_code=?, out_reason=? WHERE id=? AND out_after_round IS NULL",
+                        (after_round, "not_faster", why, r["candidate_id"]))
             print(f"  {g}/{r['name']}: out after round {after_round}: {why}", flush=True)
     con.commit()
 
 
 def race_out(rows, objective=None) -> dict:
-    """{candidate id: why} for the candidates of one group the race stops (`eliminate`): failed ones, duplicates
+    """{candidate id: (code, why)} for the candidates of one group the race stops (`eliminate`): failed ones, duplicates
     (the simplest of equivalent candidates stays) and dominated ones (`beaten_by`). rows: the group's summary rows."""
     rows = comparable([r for r in rows if r["out_after_round"] is None], objective)
     ref = _reference(rows)
@@ -1508,7 +1488,7 @@ def race_out(rows, objective=None) -> dict:
     for r in rows:
         if not r["rounds"] or not speed(r):
             err = (r["errors"] or ["no complete round"])[-1]
-            out[r["candidate_id"]] = f"failed: {err[:160]}"
+            out[r["candidate_id"]] = ("failed", f"failed: {err[:160]}")
     alive = [r for r in rows if r["candidate_id"] not in out]
     # duplicates: keep the simplest (fewest options changed from the reference), then the earliest
     alive.sort(key=lambda r: (not r["is_reference"], _changed_axes(r, ref), r["candidate_id"]))
@@ -1516,7 +1496,7 @@ def race_out(rows, objective=None) -> dict:
     for r in alive:
         twin = next((k for k in kept if equivalent(k, r)), None)
         if twin and not r["is_reference"]:
-            out[r["candidate_id"]] = f"same as {twin['name']} (speed within noise, same quality)"
+            out[r["candidate_id"]] = ("same_as", f"same as {twin['name']} (speed within noise, same quality)")
         else:
             kept.append(r)
     for r in kept:
@@ -1524,7 +1504,7 @@ def race_out(rows, objective=None) -> dict:
             continue
         by = beaten_by(r, kept)
         if by:
-            out[r["candidate_id"]] = f"beaten by {by['name']} ({versus(by, r)})"
+            out[r["candidate_id"]] = ("beaten_by", f"beaten by {by['name']} ({versus(by, r)})")
     return out
 
 
@@ -1536,9 +1516,9 @@ def eliminate(con, run_id: int, after_round: int):
     for g, gs in s["groups"].items():
         rows = [r for r in gs["rows"] if r["out_after_round"] is None]
         out = race_out(rows, rspec.get("objective"))
-        for cid, why in out.items():
-            con.execute("UPDATE explore_candidate SET out_after_round=?, out_reason=? WHERE id=? AND out_after_round IS NULL",
-                        (after_round, why, cid))
+        for cid, (code, why) in out.items():
+            con.execute("UPDATE explore_candidate SET out_after_round=?, out_code=?, out_reason=? WHERE id=? AND out_after_round IS NULL",
+                        (after_round, code, why, cid))
         left = [r["name"] for r in rows if r["candidate_id"] not in out]
         if out:
             print(f"race after round {after_round}, {g}: {len(out)} out, still running: {', '.join(left)}", flush=True)
@@ -1549,12 +1529,12 @@ def eliminate(con, run_id: int, after_round: int):
 
 def decisions(rows, race=True, one_at_a_time=False, pick_of=None) -> tuple:
     """What a group's measurements decide, as one comparable value: with `race`, who the race stops (`race_out`); for
-    stage 1 of a planned study, the options that helped on their own (explore_plan.helped_options, what stage 2
+    stage 1 of a planned study, the options that helped on their own (explore_race.helped_options, what stage 2
     combines); with `pick_of` (the study's run spec), the candidate the pick prefers before quality is known
     (`ranking`), last."""
     out = [frozenset(race_out(rows, (pick_of or {}).get("objective")))] if race else []
     if one_at_a_time:
-        out.append(frozenset((o, lv) for o, lvs in explore_plan.helped_options(
+        out.append(frozenset((o, lv) for o, lvs in explore_race.helped_options(
             rows, (pick_of or {}).get("objective")).items() for lv, _ in lvs))
     if pick_of is not None:
         top = ranking([r for r in rows if r["out_after_round"] is None], pick_of.get("min_context"),
@@ -1600,7 +1580,7 @@ def _scaled(r, f) -> dict:
 
 def near_boundary(r, rows, noise, **how) -> bool:
     """Whether one more pass-1 round of r can change a decision (`decisions`): moving its speeds by the engine's
-    noise (explore_plan.value_noise) either way changes what the race, stage 2 or the pick would decide. The rules
+    noise (explore_race.value_noise) either way changes what the race, stage 2 or the pick would decide. The rules
     are the race's own: nothing here compares values."""
     if not _valued(r):
         return True
@@ -1612,11 +1592,11 @@ def near_boundary(r, rows, noise, **how) -> bool:
 
 
 def reference_moved(con, ref_id: int, rnd: int, noise: dict, keys) -> str | None:
-    """How the reference's speeds the objective reads (explore_plan.objective_speeds) changed between its round 1 and
+    """How the reference's speeds the objective reads (explore_race.objective_speeds) changed between its round 1 and
     round rnd, in words, when one moved more than the engine's noise for it (`noise`: one engine's entry of
-    explore_plan.engine_noise), or when one is missing; None when none did. The protection interleaving gave against
+    explore_race.engine_noise), or when one is missing; None when none did. The protection interleaving gave against
     drift (heat, other load), now that most candidates run one round."""
-    per = explore_plan.round_speeds(con, [ref_id])[ref_id]
+    per = explore_race.round_speeds(con, [ref_id])[ref_id]
     a, b = per.get(1) or {}, per.get(rnd) or {}
     for k in keys:
         if not a.get(k) or not b.get(k):
@@ -1628,12 +1608,12 @@ def reference_moved(con, ref_id: int, rnd: int, noise: dict, keys) -> str | None
 
 
 def group_noise(rspec: dict, engine: str) -> float | None:
-    """The noise a study's group uses to skip a later pass-1 round (explore_plan.value_noise), or None: every
+    """The noise a study's group uses to skip a later pass-1 round (explore_race.value_noise), or None: every
     candidate still in the race runs every round. Only with racing, and only for a run whose spec stored the
     history (`noise`) when it started."""
     if not rspec.get("race", True):
         return None
-    return explore_plan.value_noise(rspec.get("noise"), engine, rspec.get("objective"))
+    return explore_race.value_noise(rspec.get("noise"), engine, rspec.get("objective"))
 
 
 def rounds_note(rspec: dict, engine: str) -> str:
@@ -1646,9 +1626,9 @@ def rounds_note(rspec: dict, engine: str) -> str:
     if n is None:
         per = ((rspec["noise"].get("engines") or {}).get(engine)) or {}
         seen = min((per.get(k) or {"candidates": 0})["candidates"]
-                   for k in explore_plan.objective_speeds(rspec.get("objective")))
+                   for k in explore_race.objective_speeds(rspec.get("objective")))
         return (f"every candidate still in the race ({engine}: {seen} earlier candidate(s) with two rounds on this GPU,"
-                f" fewer than the {rspec['noise'].get('min_candidates', explore_plan.NOISE_MIN)} its noise needs)")
+                f" fewer than the {rspec['noise'].get('min_candidates', explore_race.NOISE_MIN)} its noise needs)")
     return (f"only those one more round could move across a decision ({engine} moved at most {n:.1%} between two"
             f" rounds on this GPU), and the reference")
 
@@ -1744,7 +1724,7 @@ def summary(con, run_id: int, max_round=None) -> dict:
                "rationale": c["rationale"], "hash": c["hash"],
                "context": engines.of(spec).settings(spec).get("context") if spec else None,
                "can_score": bool(spec) and engines.of(spec).scores, "weights": _weights(spec),
-               "out_after_round": c["out_after_round"], "out_reason": c["out_reason"],
+               "out_after_round": c["out_after_round"], "out_code": c["out_code"], "out_reason": c["out_reason"],
                "errors": [m["error"] for m in ms if m["status"] == "error"],
                "load_s": _med([m["load_s"] for m in loads]),
                "first_tps": _med([m["gen_tps"] for m in ok if m["probe"] == "first"]),
@@ -1899,7 +1879,6 @@ def anchor(groups: dict, name: str, scores: "_Scores", objective=None) -> dict:
                             "ram_held_mib": ra - rb, "same_weights": bool(r["weights"]) and r["weights"] == arow["weights"]}
     return out
 
-
 def _depth_label(rows, d):
     """Column name of a prefill depth: the prompt length the server measured (the document is cut to the named
     token count; the chat template and the question add a little)."""
@@ -1976,7 +1955,7 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
                         f"{k['top1_same']:.1%}" if k else "-",
                         "reference" if x["is_reference"] else (f"{sa[0]}/{sa[1]}" if sa else "-"),
                         _quality_cell(x),
-                        "dropped" if (x["out_reason"] or "").startswith("dropped") else
+                        "dropped" if x.get("out_code") == "dropped" else
                         f"out after r{x['out_after_round']}" if x["out_after_round"] else "in"])
         w = [max(len(r[i]) for r in out) for i in range(len(hdr))]
         for i, r in enumerate(out):

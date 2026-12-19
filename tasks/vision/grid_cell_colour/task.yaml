@@ -10,4 +10,3 @@ expected: green
 grader:
   type: exact
   field: answer
-aka: r1_v_cell

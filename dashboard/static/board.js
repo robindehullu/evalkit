@@ -65,7 +65,7 @@ function draw() {
   const R = sortRows(vs, COLS, sort), heads = vs.map(v => v.head);
   const dag = r => Object.keys(d.na[r.config] || {}).length ? DAG : "";
   const naNote = dagNote(R.filter(v => dag(v.head)).map(v => `${v.label} (${[...new Set(Object.values(d.na[v.head.config]))].join(", ")})`));
-  const scatterPts = heads.filter(r => r.score != null).map(r => ({k: r.label, y: r.score, x: {time: r.wall, solved: r.score ? r.wall / r.score : null, tokens: r.tokens, tps: r.tps}[state.xmetric]}));
+  const scatterPts = heads.filter(r => r.score != null).map(r => ({k: r.label, y: r.score, x: {time: r.wall, solved: r.solved, tokens: r.tokens, tps: r.tps}[state.xmetric]}));
   const unit = XMETRIC[state.xmetric].unit;
   let h = `<div style="display:flex;gap:12px;align-items:center;margin-bottom:14px;flex-wrap:wrap">${head}<span class="muted">${esc(desc)}</span>${nArch ? `<button id="arch" class="pill done" type="button" style="border:0;cursor:pointer;padding:6px 12px">${state.showArchived ? "Hide" : "Show"} ${nArch} archived config${nArch > 1 ? "s" : ""}</button>` : ""}</div>
     ${d.cannot_take.length ? `<p class="muted" style="margin:-4px 0 14px">Not listed, cannot take this suite: ${d.cannot_take.map(c => `<span title="config ${esc(c.config)}">${esc(c.label)}</span> (${esc(c.why)})`).join(" · ")}</p>` : ""}

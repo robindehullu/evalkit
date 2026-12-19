@@ -29,8 +29,8 @@ The examples below leave out `ssh desktop 'cd ~/bench/evalkit && …'` and write
 
 | | Commands |
 |---|---|
-| **Freely**: these change nothing | `list`, `report`, `show`, `corrections`, `lint`, `judge status`, `migrate --status`, `run … --dry-run`, `explore <study> --report`, `explore <study> --adopt <group>` (without `--write`), the queue's `list`, `sqlite3 -readonly` |
-| **When Robin asked for it** | adding, pausing, resuming or cancelling a queue item; grading; editing tasks, suites or configs (`explore <study> --adopt <group> --write` too) |
+| **Freely**: these change nothing | `list`, `report`, `show`, `corrections`, `lint`, `judge status`, `migrate --status`, `run … --dry-run`, `explore <study> --report`, `explore <study> --adopt <group>`, the queue's `list`, `sqlite3 -readonly` |
+| **When Robin asked for it** | adding, pausing, resuming or cancelling a queue item; grading; editing tasks, suites or configs |
 | **Ask first, every time** | `queue start`, or releasing a paused queue (the waiting items then take the GPU); starting or stopping a model server; `explore --survey`; `migrate` |
 | **Never** | `evalkit run` by hand for a real run (use the queue); changing the database with SQL; copying the live database file; making the dashboard reachable on the network |
 
@@ -42,7 +42,7 @@ propose a run.
 ```bash
 evalkit list suites                      # what is measured; collections are at the end
 evalkit list configs                     # the models, each as a named way to run it
-evalkit report -s core-skills-text       # one suite or collection; --by task | category | suite | label
+evalkit report -s core-skills            # one suite or collection; --by task | category | suite | label
 evalkit show <answer id>                 # one answer in full, with its grades
 ```
 
@@ -51,7 +51,7 @@ For a ranking, ask the `leaderboard` view. Send SQL through stdin, so that it ne
 ```bash
 ssh desktop 'sqlite3 -readonly -box ~/bench/evalkit/data/evalkit.sqlite' <<'SQL'
 SELECT config, answers, expected, ROUND(score, 3) AS score, ROUND(pass, 3) AS pass
-FROM leaderboard WHERE scope = 'core-skills-text' ORDER BY score DESC;
+FROM leaderboard WHERE scope = 'core-skills' ORDER BY score DESC;
 SQL
 ```
 
@@ -63,13 +63,12 @@ Before you draw a conclusion:
 
 - **Compare the same questions.** In `leaderboard`, `expected` is how many answers the config should have. When it
   differs between two configs, some questions are n/a for one of them (no vision, too little context), so their
-  scores are over different questions. Pick a scope that both can take, such as `core-skills-text`.
+  scores are over different questions. Compare on a suite both can take, or read `expected` before ranking.
 - **Look for missing answers.** `answers` below `expected` means the suite is not finished for that config.
 - **Don't add up `--by label` rows.** A task has several labels, so its answers appear in several rows.
 - **Small differences mean little.** Most suites ask each question 2 or 3 times. Give the number of answers with the
   score.
-- **Some suites don't measure quality.** `pipeline-check` and `harness-check` test evalkit itself. `speed-memory`
-  measures speed and memory, and has no grades.
+- **Some suites don't measure quality.** `speed-memory` measures speed and memory, and has no grades.
 
 ## The queue
 
@@ -109,7 +108,7 @@ If the tunnel works but the page doesn't load, the dashboard is not running. Off
 so that it keeps running after you disconnect:
 
 ```bash
-ssh desktop 'tmux new-session -d -s evalkit-dashboard -c ~/bench/evalkit ".venv/bin/python dashboard/server.py"'
+ssh desktop 'tmux new-session -d -s evalkit-dashboard -c ~/bench/evalkit ".venv/bin/evalkit dashboard"'
 ```
 
 Reading needs no login. The queue buttons ask for the token in `data/dashboard-token` on the desktop. Let Robin read it

@@ -12,4 +12,3 @@ prompt: 'Write a function longest_valid_parens(s) that returns a tuple (start, l
 grader:
   type: python_tests
   tests: tests.py
-aka: r1_c_parens

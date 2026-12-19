@@ -37,8 +37,8 @@ def running(dash, monkeypatch):
                    " WHERE c.name = 'alpha' AND cv.is_current = 1").fetchone()[0]
     sv, ph, env = c.execute("SELECT id, params_hash, (SELECT MIN(id) FROM environment) FROM suite_version"
                             " WHERE suite = 'core'").fetchone()
-    rid = c.execute("INSERT INTO run (suite, suite_spec, config_version_id, environment_id, params_hash, started_at,"
-                    " status, suite_version_id) VALUES ('core', '{}', ?, ?, ?, ?, 'running', ?)",
+    rid = c.execute("INSERT INTO run (suite, config_version_id, environment_id, params_hash, started_at,"
+                    " status, suite_version_id) VALUES ('core', ?, ?, ?, ?, 'running', ?)",
                     (cv, env, ph, now, sv)).lastrowid
     c.commit()
     c.close()

@@ -30,23 +30,23 @@ if os.environ.get("LOSE_CTRL_C"):   # the queue's Ctrl-C never arrives (CPython 
 from evalkit.cli import main
 sys.exit(main())
 """
-SUITE, STUB = "pipeline-check", "stub-openai"
+SUITE, STUB = "queue-check", "stub-openai"
+QUEUE_SUITE = Path(__file__).resolve().parent / "suites" / "queue-check.yaml"
 
 
 @pytest.fixture
 def run_root(queue_worker, monkeypatch, tmp_path):
-    """queue_root made runnable: real tasks and the pipeline-check suites, `evalkit` run from this checkout on the
-    throwaway root, and no way to reach the machine's llama-swap."""
+    """queue_root made runnable: real tasks and the queue-check suite under tests/, `evalkit` run from this checkout
+    on the throwaway root, and no way to reach the machine's llama-swap."""
     rq, d = queue_worker.rq, tmp_path
     for n in ("tasks", "harnesses", "judging", "models.yaml", "pyproject.toml"):
         if (REPO / n).exists():
             (d / n).symlink_to(REPO / n)
-    base = yaml.safe_load((REPO / "suites" / f"{SUITE}.yaml").read_text())
-    base.pop("aka", None)
+    base = yaml.safe_load(QUEUE_SUITE.read_text())
     write_yaml(d / "suites" / f"{SUITE}.yaml", base)
     write_yaml(d / "suites" / f"{SUITE}-seed43.yaml", {**base, "params": {**base["params"], "seed": 43}})
-    write_yaml(d / "suites" / "pipeline-pair.yaml", {"description": "a collection of two suites",
-                                                     "collection": [SUITE, f"{SUITE}-seed43"]})
+    write_yaml(d / "suites" / "queue-pair.yaml", {"description": "a collection of two suites",
+                                                  "collection": [SUITE, f"{SUITE}-seed43"]})
     wrapper = d / "data" / "cli-under-test"   # `evalkit` from this checkout
     wrapper.write_text(WRAPPER)
     wrapper.chmod(0o755)
@@ -219,7 +219,7 @@ def test_items_that_need_the_same_model_server_load_it_once(run_root, tmp_path):
     managed_config(tmp_path, "stub-other", po, 0.1)
     assert rq.server_key("stub-a") == rq.server_key("stub-b") != rq.server_key("stub-other")
 
-    i1 = rq.add("pipeline-pair", "stub-a")["id"]           # a collection: two suites, one server
+    i1 = rq.add("queue-pair", "stub-a")["id"]           # a collection: two suites, one server
     i3 = rq.add(SUITE, "stub-other")["id"]                  # another server
     i2 = rq.add(SUITE, "stub-b", reps=2)["id"]              # added last: nothing is kept across items
     assert [x["id"] for x in rq.read()["items"]] == [i1, i3, i2]
@@ -282,25 +282,22 @@ def test_a_paused_run_whose_ctrl_c_is_lost_still_stops_at_its_next_answer(run_ro
 
 # ---------- hold between the suites of a collection ----------
 
-def test_the_hold_stops_a_collection_between_its_suites_and_it_continues_when_released(run_root, tmp_path, monkeypatch):
+def test_the_hold_lets_the_running_collection_finish_and_starts_nothing_new(run_root, tmp_path, monkeypatch):
     w, rq = run_root, run_root.rq
     monkeypatch.setenv("FAKE_SERVER_DELAY", "0.3")
     port = free_port()
     managed_config(tmp_path, "stub-a", port)
-    i = rq.add("pipeline-pair", "stub-a", reps=4)["id"]      # 12 answers per suite, ~4 s
+    i = rq.add("queue-pair", "stub-a", reps=4)["id"]      # 12 answers per suite, ~4 s
+    nxt = rq.add("s1", "stub-a")["id"]
     w.start()
     w.wait(i, "running")
     w.wait_until("the first answers", lambda: answers(tmp_path), limit=120)
-    rq.set_paused(True)
-    x = w.wait(i, "waiting", "done", "failed", "cancelled", limit=120)
-    assert x["state"] == "waiting" and "held_at" in x          # back in line at its place, not failed
-    assert len(answers(tmp_path)) == 12                        # the suite in progress finished, the next did not start
-    time.sleep(1)                                              # 20 polls of the test worker
-    assert w.item(i)["state"] == "waiting" and not listening(port) and not kept_row(tmp_path)
-
-    first = answers(tmp_path)
-    rq.set_paused(False)
+    rq.hold()
     x = w.wait(i, "done", "failed", "cancelled", limit=180)
-    assert x["state"] == "done" and x["starts"] == 2
-    final = answers(tmp_path)
-    assert len(final) == 24 and first <= final                  # the first suite was reused, the second made
+    assert x["state"] == "done"
+    assert len(answers(tmp_path)) == 24                        # both suites of the collection finished
+    time.sleep(1)
+    assert w.item(nxt)["state"] == "waiting"                   # nothing new starts
+    rq.release()
+    y = w.wait(nxt, "done", "failed", "cancelled", limit=180)
+    assert y["state"] == "done"

@@ -13,4 +13,3 @@ prompt: 'Write a function eval_expr(s) that evaluates an integer arithmetic expr
 grader:
   type: python_tests
   tests: tests.py
-aka: r1_c_expr

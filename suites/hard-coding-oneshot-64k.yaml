@@ -1,5 +1,4 @@
-description: The 3 single-shot tasks of hard-coding-32k with 64K-token replies (the November round 2 rerun)
-aka: round2-single64k
+description: The 3 single-shot tasks of November round 2, asked at 64K-token replies (the November rerun)
 tasks:
 - hard_coding.domino_tilings_huge_n
 - hard_coding.regex_engine_without_re

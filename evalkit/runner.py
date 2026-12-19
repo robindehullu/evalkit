@@ -655,18 +655,16 @@ def _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_na
         print(f"warning: evalkit's code has uncommitted changes; this run records commit {code['commit']}"
               f" + changes {code['diff_sha'][:12]}", flush=True)
     run_id = con.execute(
-        "INSERT INTO run(suite, suite_spec, suite_version_id, collection, config_version_id, environment_id, params_hash,"
+        "INSERT INTO run(suite, suite_version_id, collection, config_version_id, environment_id, params_hash,"
         " argv, evalkit_commit, evalkit_dirty, evalkit_diff_sha, started_at, notes, queue_item_id, engine_build)"
-        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        (suite_name, db.jdump({**suite, "reps": reps, **({"skipped": skipped} if skipped else {})}), suite_version_id,
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (suite_name, suite_version_id,
          collection, config_version_id, env_id, ph, db.jdump(sys.argv), code["commit"], code["dirty"],
          code["diff_sha"], time.time(), notes, lease.queue_item_id,
          db.jdump(spec["build"]) if spec.get("build") else None)).lastrowid
     con.commit()
     lease.attach(run_id=run_id)
     foreign, holders = foreign_vram(root / "data")
-    con.execute("UPDATE run SET foreign_vram_mib=? WHERE id=?", (foreign, run_id))
-    con.commit()
     if foreign is not None and foreign > FOREIGN_VRAM_WARN:
         who = ", ".join(f"{n} {m}" for n, m in holders[:6]) or "driver/graphics"
         print(f"warning: {foreign} MiB of VRAM held outside the model servers ({who} MiB): a large model may not fit,"

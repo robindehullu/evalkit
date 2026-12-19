@@ -37,9 +37,16 @@ HIST = """SELECT a.run_id, a.task_id, a.params_hash, a.config, s.started_at, s.w
 
 
 def connect():
-    """The database, read-only (db.connect: refuses one behind this code's schema), with config_support as the config
-    yamls say now (views.with_yaml_support)."""
-    return views.with_yaml_support(db.connect(DB, readonly=True), ROOT)
+    """The database, read-only (db.connect: refuses one behind this code's schema). n/a is as of the last sync."""
+    return db.connect(DB, readonly=True)
+
+
+def fallback(left: int, walls) -> float | None:
+    """Seconds left when plan() cannot run: answers left times the mean wall time of this run's recent answers."""
+    xs = [w for w in walls if w is not None]
+    if not left or not xs:
+        return None
+    return left * (sum(xs) / len(xs))
 
 
 class Times:

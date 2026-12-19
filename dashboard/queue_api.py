@@ -3,9 +3,9 @@
 GET  /api/queue                          queue, worker state, suites and configs to choose from
 GET  /api/queue/preview?suite=&config=   how many answers a run would add (the to_run view) and how long they take
                                          (evalkit/estimate.py); nothing is started or written
-POST /api/queue/{add,remove,move,cancel,retry,clear,pause,resume,start,hold,release,stop}   JSON body
+POST /api/queue/{add,move,cancel,retry,pause,resume,start,hold,release,stop}   JSON body
      pause / resume {"id": N} hold or continue one item. The queue-wide actions are named (runqueue.py's docstring):
-     hold (the running item stops at its next clean boundary, nothing new starts), release (ends the hold) and stop
+     hold (nothing new starts; the running item finishes), release (ends the hold) and stop
      (hold, and pause the running item now; the result is the item's id, or null when none was running)
 
 POSTs are checked in server.py (header, token, origin). The queue's rules are runqueue.py's; this file validates
@@ -20,7 +20,7 @@ from evalkit import estimate as est  # noqa: E402
 from evalkit import sync  # noqa: E402
 from evalkit import runqueue as rq  # noqa: E402
 
-from errors import BadRequest, HttpError, NotFound, is_busy  # noqa: E402
+from .errors import BadRequest, HttpError, NotFound, is_busy
 
 RUNNING_TTL_S = 15   # a running item's estimate counts down with the clock; the others change only with the data
 
@@ -124,8 +124,8 @@ def queue(con, fp, root):
 INT, STR, BOOL = int, str, bool
 BODIES = {"add": {"suite": (STR, True), "config": (STR, True), "reps": (INT, False), "notes": (STR, False),
                   "front": (BOOL, False)},
-          "remove": {"id": (INT, True)}, "move": {"id": (INT, True), "step": (INT, True)},
-          "cancel": {"id": (INT, True)}, "retry": {"id": (INT, True)}, "clear": {},
+          "move": {"id": (INT, True), "step": (INT, True)},
+          "cancel": {"id": (INT, True)}, "retry": {"id": (INT, True)},
           "pause": {"id": (INT, True)}, "resume": {"id": (INT, True)}, "start": {}, "hold": {}, "release": {},
           "stop": {}}
 
@@ -178,9 +178,9 @@ def act(con, action, body):
         return rq.resume(body["id"], None if x.get("kind") == "explore" else counts(con, x["suite"], x["config"]))
     if action == "start":
         return {"worker": rq.start_worker()}
-    fn = {"remove": rq.remove, "cancel": rq.cancel, "retry": rq.retry, "pause": rq.pause}.get(action)
+    fn = {"cancel": rq.cancel, "retry": rq.retry, "pause": rq.pause}.get(action)
     if fn:
         return fn(body["id"])
     if action == "move":
         return rq.move(body["id"], body["step"])
-    return rq.clear_finished()   # clear
+    raise NotFound(f"unknown action {action}")

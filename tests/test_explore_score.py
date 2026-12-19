@@ -389,7 +389,7 @@ def root(tmp_path):
 
 def study(root, **keys):
     (root / "explore" / "s.yaml").write_text(yaml.safe_dump({"description": "d", "groups": {"g": {"base": "base"}},
-                                                             "axes": {"kv": {"f16": None}}, **keys}))
+                                                             **keys}))
 
 
 def test_a_base_under_min_context_fails_the_dry_run_and_starts_nothing(root, monkeypatch):
@@ -418,39 +418,15 @@ def test_the_dry_run_writes_nothing(root, capsys):
     assert "scored setups" in capsys.readouterr().out
 
 
-# ---------- group axes ----------
-
-def test_a_groups_own_axes_apply_to_it_alone_with_the_reference_at_their_first_level():
-    cfgs = {"base": SPEC}
-    st = {"name": "s", "groups": {"one": {"base": "base", "axes": {"drafter": {"configured": None,
-                                                                               "none": {"settings": {"drafter": None}}}}},
-                                  "two": {"base": "base"}},
-          "axes": {"kv": {"f16": None, "q8": {"settings": {"kv": "q8_0"}}}}, "reference": {"kv": "f16"}}
-    cands = {(c["group"], c["name"]): c["is_reference"] for c in explore.candidates(st, cfgs)}
-    assert cands == {("one", "f16-configured"): 1, ("one", "f16-none"): 0, ("one", "q8-configured"): 0,
-                     ("one", "q8-none"): 0, ("two", "f16"): 1, ("two", "q8"): 0}
-
-
-def test_a_grid_may_have_axes_in_its_groups_only(root):
-    (root / "explore" / "s.yaml").write_text(yaml.safe_dump(
-        {"description": "d", "reference": {"x": "a"},
-         "groups": {"g": {"base": "base", "axes": {"x": {"a": None, "b": {"settings": {"kv": "q8_0"}}}}},
-                    "h": {"base": "base"}}}))
-    s = explore.load_all(root)["s"]
-    import evalkit.configs as configs
-    names = [(c["group"], c["name"], c["is_reference"]) for c in explore.candidates(s, configs.load_all(root))]
-    assert names == [("g", "a", 1), ("g", "b", 0), ("h", "base", 1)]
-
-
 # ---------- the estimate ----------
 
 def test_the_estimate_counts_the_scored_setups(root):
     import evalkit.configs as configs
-    study(root, axes={"kv": {"f16": None, "q8": {"settings": {"kv": "q8_0"}}, "q4": {"settings": {"kv": "q4_0"}}}})
+    study(root)
     e = explore.estimate(explore.load_all(root)["s"], configs.load_all(root), root)
-    assert e == {"starts": 6, "scored": 2, "eta_s": 6 * 240 + 2 * explore.SCORE_S}
-    study(root)   # the reference alone: nothing to score, unless an anchor compares its pick
-    assert explore.estimate(explore.load_all(root)["s"], configs.load_all(root), root)["scored"] == 0
+    assert e["starts"] == 2 and e["scored"] == 0   # one group, two rounds, the reference alone
+    study(root, groups={"g": {"base": "base"}, "h": {"base": "base"}}, anchor="g")
+    assert explore.estimate(explore.load_all(root)["s"], configs.load_all(root), root)["scored"] == 2
     assert explore.scored_estimate({"a": 1, "b": 3}, anchor=True) == 3
 
 

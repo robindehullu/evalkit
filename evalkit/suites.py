@@ -21,7 +21,7 @@ Collections combine suites without changing them:
 
 suites/<name>.yaml
   description: ...
-  collection: [core-skills-text, quality-all, hard-coding]   # suites or other collections
+  collection: [core-skills, quality-all, hard-coding]   # suites or other collections
 
 Each member runs with its own reps and params, so its answers are shared with every other suite or collection
 that contains it.

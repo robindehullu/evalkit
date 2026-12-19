@@ -1,5 +1,5 @@
 """The 2026-12-13 rename to descriptive names (see NAMING.md). Old name -> (new name, title or description).
-Kept as the record of what the old names meant; tasks also carry their old id as `aka`."""
+Kept as the record of what the old names meant."""
 
 TASKS = {
     # core-skills (was "round 1", ~/bench/llm-eval/h2h.py, 2026-11-06)

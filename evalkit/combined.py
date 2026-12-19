@@ -193,6 +193,7 @@ def board(con, suites=None, configs=None, view="all", weight="category", archive
         models.append({
             "config": c, "name": name_of(c), "score": score, "categories": catm, "na_categories": na_cat,
             "wall": _total(i["wall"].get(c) or 0 for i in mine) / n, "tokens": _total(i["tokens"].get(c) or 0 for i in mine) / n,
+            "solved": ((_total(i["wall"].get(c) or 0 for i in mine) / n) / score) if score else None,
             "tps": d.configs[c]["tps"], "n": len(mine), "of": len(own), "need_all": _total(need(i) for i in own),
             "done": sum(1 for i in own if got(i, c) >= need(i)), "reps": _total(got(i, c) for i in own),
             "na_reasons": list(dict.fromkeys(i["na"][c] for i in common if not can(i, c)))})

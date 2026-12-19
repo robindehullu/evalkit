@@ -15,4 +15,3 @@ prompt: 'Write a class TTLLRU with constructor TTLLRU(capacity), put(key, value,
 grader:
   type: python_tests
   tests: tests.py
-aka: r1_c_lru

@@ -1,4 +1,4 @@
-"""Dimension tables (model, developer, category, task, task_label, suite, suite_version, suite_version_task,
+"""Dimension tables (model, developer, category, task, suite, suite_version, suite_version_task,
 config_version_info), filled from the repo by `evalkit sync` (evalkit/sync.py). See SCHEMA.md.
 
 They describe things; the facts (sample, grade, run) stay in their own append-only tables.
@@ -22,6 +22,8 @@ CATEGORY_TEXT = {
     "agent": "Multi-turn work in a scratch project with tools; hidden tests",
     "hard_coding": "Large single-shot programs; hidden tests", "long_context": "Answering from a long document",
 }
+# Task folders use these names. `speed` is a category row for ungraded probes, not a task folder.
+CATEGORIES = frozenset(CATEGORY_TEXT) - {"speed"}
 
 
 class Retired(RuntimeError):
@@ -94,34 +96,27 @@ def set_config_info(con, config_version_id, info: dict, spec: dict | None, model
     sampling = (spec or {}).get("sampling") or info.get("sampling")
     ctx = support.context({"info": info, "settings": (spec or {}).get("settings")}, models.get(info.get("model")) or {})
     con.execute("INSERT INTO config_version_info(config_version_id, model_id, quant, variant, engine, engine_build, context,"
-                " sampling, imported) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(config_version_id) DO UPDATE SET"
+                " sampling) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(config_version_id) DO UPDATE SET"
                 " model_id=excluded.model_id, quant=excluded.quant, variant=excluded.variant, engine=excluded.engine,"
                 " engine_build=COALESCE(excluded.engine_build, config_version_info.engine_build),"
-                " context=COALESCE(excluded.context, config_version_info.context), sampling=excluded.sampling,"
-                " imported=excluded.imported",
+                " context=COALESCE(excluded.context, config_version_info.context), sampling=excluded.sampling",
                 (config_version_id, m["id"] if m else None, info.get("quant"), info.get("variant"), engine, build,
-                 ctx, jdump(sampling) if sampling or spec else None, int(imported(con, config_version_id))))
-
-
-def imported(con, config_version_id) -> bool:
-    """Were this config version's answers imported from elsewhere (config_version.provenance)?"""
-    row = con.execute("SELECT provenance FROM main.config_version WHERE id = ?", (config_version_id,)).fetchone()
-    return bool(row) and row[0] != db.NATIVE
+                 ctx, jdump(sampling) if sampling or spec else None))
 
 
 def set_config_support(con, name: str, cfg: dict, models: dict):
-    """config_support of one config yaml: whether it takes images, and its context (evalkit/support.py)."""
+    """vision and context of one config yaml (evalkit/support.py), stored on its config row."""
     sup = support.config_support(cfg, models)
-    con.execute("INSERT INTO main.config_support(name, vision, context) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET"
-                " vision=excluded.vision, context=excluded.context", (name, int(sup["vision"]), sup["context"]))
+    con.execute("UPDATE config SET vision=?, context=? WHERE name=?",
+                (int(sup["vision"]), sup["context"], name))
 
 
 def sync_configs(con, root: Path, log=print):
-    """For every config yaml: what it can take (config_support), which of its versions is current, and
-    config_version_info for each version (a config and its versions get their rows when they first run). A config
-    whose yaml is gone is retired (config.retired = 1): it cannot run again, and everything else stays as it was (its
-    current version, so its answers' state, and its config_support, so its n/a and coverage). Restoring the yaml
-    brings it back once the yaml resolves.
+    """For every config yaml: a config row (created here when the yaml is new), what it can take (vision, context),
+    which of its versions is current, and config_version_info for each version. A config whose yaml is gone is
+    retired (config.retired = 1): it cannot run again, and everything else stays as it was (its current version, so
+    its answers' state, and its vision and context, so its n/a and coverage). Restoring the yaml brings it back once
+    the yaml resolves.
 
     Answers imported from elsewhere are filed under the config that reproduces their setup: their versions belong
     to that config, keep their own spec and provenance `imported:<source>`, and get the yaml's `info`, overridden by
@@ -142,12 +137,15 @@ def sync_configs(con, root: Path, log=print):
         if not h and name in retired:
             stays_retired.append(name)
             continue
+        label = configs.display_name(c, models)
+        con.execute("INSERT INTO config(name, created_at, label) VALUES (?,?,?) ON CONFLICT(name) DO NOTHING",
+                    (name, time.time(), label))
         set_config_support(con, name, c, models)
         if h:
             db.set_current(con, name, h)
         con.execute("UPDATE config SET status=?, status_note=?, label=?, retired=0 WHERE name=?",
                     (c["status"], c.get("preferred") or c.get("archived") or c.get("test"),
-                     configs.display_name(c, models), name))
+                     label, name))
         for r in con.execute("SELECT cv.id, cv.spec, cv.provenance FROM config_version cv JOIN config c"
                              " ON c.id = cv.config_id WHERE c.name=?", (name,)).fetchall():
             if r["provenance"] != db.NATIVE:
@@ -159,14 +157,12 @@ def sync_configs(con, root: Path, log=print):
 
 def retire_configs(con, active: list[str], log=print):
     """Retire every config not in `active` (its yaml is gone, or is back but does not resolve yet): config.retired =
-    1. Nothing else changes and no row is deleted; config_support keeps the rows of retired configs and drops those of
-    yamls that are gone and never ran."""
+    1. Nothing else changes and no row is deleted; a retired config keeps its vision and context, so its n/a and
+    coverage stay."""
     marks = ",".join("?" * len(active))
     new = [r[0] for r in con.execute(f"SELECT name FROM config WHERE retired = 0 AND name NOT IN ({marks})"
                                      " ORDER BY name", active)]
     con.execute(f"UPDATE config SET retired = 1 WHERE name NOT IN ({marks})", active)
-    con.execute(f"DELETE FROM main.config_support WHERE name NOT IN ({marks}) AND name NOT IN (SELECT name FROM config)",
-                active)
     if new:
         log(f"sync: retired (yaml deleted): {', '.join(new)}")
 
@@ -178,15 +174,10 @@ def sync_tasks(con, root: Path, all_tasks: list[dict]):
     for t in all_tasks:
         tv = con.execute("SELECT id FROM task_version WHERE hash=?", (t["hash"],)).fetchone()
         cat = t["task_id"].split(".", 1)[0] if "." in t["task_id"] else None
-        con.execute("INSERT INTO task(id, category, title, aka, path, current_version_id) VALUES (?,?,?,?,?,?)"
+        con.execute("INSERT INTO task(id, category, title, aka, path) VALUES (?,?,?,?,?)"
                     " ON CONFLICT(id) DO UPDATE SET category=excluded.category, title=excluded.title,"
-                    " aka=excluded.aka, path=excluded.path, current_version_id=excluded.current_version_id",
-                    (t["task_id"], cat, t["title"], t["spec"].get("aka"), t["path"], tv["id"] if tv else None))
-    on_disk = [t["task_id"] for t in all_tasks]   # a deleted task is retired: it has no current version
-    con.execute(f"UPDATE task SET current_version_id = NULL WHERE id NOT IN ({','.join('?' * len(on_disk))})", on_disk)
-    con.execute("DELETE FROM task_label")
-    con.execute("INSERT INTO task_label(task_version_id, label) SELECT tv.id, j.value FROM task_version tv,"
-                " json_each(tv.labels) j")
+                    " aka=excluded.aka, path=excluded.path",
+                    (t["task_id"], cat, t["title"], t["spec"].get("aka"), t["path"]))
 
 
 def _suite_hash(s: dict, tv_ids: list[int]) -> str:

@@ -7,4 +7,3 @@ prompt: Write one paragraph about the ocean. It must have exactly 3 sentences, m
 grader:
   type: check
   file: check.py
-aka: r1_i_ocean

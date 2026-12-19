@@ -37,8 +37,7 @@ def frozen(tmp_path_factory):
         shutil.copy(Path(__file__).parents[1] / "judging" / name, root / "judging" / name)
     (root / "explore").mkdir()
     (root / "explore" / "grid.yaml").write_text(yaml.safe_dump(
-        {"description": "a grid", "groups": {"g": {"base": "base"}},
-         "axes": {"kv": {"f16": None, "q8": {"settings": {"kv": "q8_0"}}}}}))
+        {"description": "the base setup", "groups": {"g": {"base": "base"}}}))
     con = migrations.migrated(path)
     sync.run(con, root, log=lambda *a: None)
     con.execute("PRAGMA journal_mode=DELETE")
@@ -83,11 +82,16 @@ def test_a_dry_run_works_while_a_sync_is_due_and_changes_nothing(frozen, monkeyp
 
 
 def test_a_read_only_command_on_a_database_behind_the_code_says_to_migrate(tmp_path, monkeypatch):
-    root, path = build(tmp_path)   # schema 4, as the live database was
+    root, path = build(tmp_path)
+    raw = __import__("sqlite3").connect(path)
+    raw.execute("PRAGMA journal_mode=DELETE")
+    raw.execute("UPDATE meta SET value = '11' WHERE key = 'schema_version'")
+    raw.commit()
+    raw.close()
     monkeypatch.setenv("EVALKIT_ROOT", str(root))
     before = digest(path)
-    with pytest.raises(SystemExit, match="schema 4.*evalkit migrate"):
+    with pytest.raises(SystemExit, match="schema 11.*evalkit migrate"):
         cli.main(["report", "-s", "core"])
-    with pytest.raises(SystemExit, match="schema 4.*evalkit migrate"):
+    with pytest.raises(SystemExit, match="schema 11.*evalkit migrate"):
         cli.main(["run", "-s", "core", "-c", "alpha", "--dry-run"])
     assert digest(path) == before

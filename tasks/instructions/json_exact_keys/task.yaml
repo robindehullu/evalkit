@@ -7,4 +7,3 @@ prompt: Output only a JSON object with exactly the keys name, age and tags. age 
 grader:
   type: check
   file: check.py
-aka: r1_i_json

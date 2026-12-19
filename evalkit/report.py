@@ -18,13 +18,15 @@ def fmt(x, nd=2):
 
 
 def report(con, suite, config_names=None, by=None, all_versions=False, title=None, root=None):
-    """suite: one resolved suite, or a list of them (a collection's parts; title = the collection). The suites are
-    those the database last synced (`evalkit sync`); what each config can take is read from the config yamls under
-    root (default: evalkit's root, paths.root) as they are now."""
+    """suite: one resolved suite, or a list of them (a collection's parts; title = the collection). The suites and
+    what each config can take are those the database last synced (`evalkit sync`)."""
     if root is None:
         from .paths import root as evalkit_root
         root = evalkit_root()
-    views.with_yaml_support(con, root)
+    from . import sync
+    due = sync.due(con, root)
+    if due:
+        print(f"note: a sync is due ({', '.join(due)} changed): the numbers below are as of the last sync")
     ps = suite if isinstance(suite, list) else [suite]
     scope = title or ps[0]["name"]
     want = (lambda c: c in config_names) if config_names else (lambda c: True)

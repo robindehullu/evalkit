@@ -12,7 +12,7 @@ uv sync --extra judge --extra ui        # once
 .venv/bin/evalkit migrate                              # after pulling new code: bring the database to its schema
 .venv/bin/evalkit sync                                 # after editing tasks, suites, configs or models.yaml
 .venv/bin/evalkit list suites
-.venv/bin/evalkit queue add -s quality-easy -c qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram    # every real run goes through the queue
+.venv/bin/evalkit queue add -s quality-all -c qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram    # every real run goes through the queue
 .venv/bin/evalkit queue list                           # the items, the worker and who holds the GPU
 .venv/bin/evalkit run -s speed-memory -c qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram   # by hand: refuses while the GPU is in use
 .venv/bin/evalkit grade                                # grade answers that lack a grade at the grader's current version
@@ -20,7 +20,7 @@ uv sync --extra judge --extra ui        # once
 .venv/bin/evalkit judge export [-s SUITE]              # blind batch -> data/judge/<batch>/items.md (graded in Claude Code)
 .venv/bin/evalkit judge import data/judge/<batch> --model claude-opus-5-5
 .venv/bin/evalkit override <answer id> --score 0.4 --passed no --reason "..."   # correct one grade
-.venv/bin/evalkit report -s quality-easy --by label
+.venv/bin/evalkit report -s quality-all --by label
 .venv/bin/evalkit ui                                   # Datasette on 127.0.0.1:8001
 ```
 
@@ -41,7 +41,7 @@ Three steps, each explicit:
   command refuses a database whose schema is behind the code (and says to run `evalkit migrate`); a new database is
   made by `evalkit migrate` too. `migrate` refuses a database newer than the code (update evalkit instead).
 - **`evalkit sync`** reads the repo (tasks, suites, configs, `models.yaml`, harnesses, the model files' and server
-  binaries' dates) into the database: new task and suite versions, config info, answer-format states. It checks
+  binaries' dates) into the database: new task and suite versions, a config row per yaml, config info. It checks
   every file against its schema first (`evalkit/specs.py`) and writes nothing when one is broken. It remembers a
   fingerprint of what it read and does nothing when nothing changed; `--force` syncs anyway. `evalkit run` refuses
   to start while a sync is due; `evalkit run --sync` syncs first, and the run queue always runs items that way, so
@@ -67,9 +67,8 @@ worker: it starts itself and stops when it is done (see below).
 .venv/bin/evalkit queue add -e <study>              # a study (explore/<study>.yaml)
 .venv/bin/evalkit queue list                        # items, worker, who holds the GPU
 .venv/bin/evalkit queue list --json                 # the same as one JSON object, for programs such as desk (reads only)
-.venv/bin/evalkit queue pause ID | resume ID | cancel ID | retry ID | remove ID | move ID -1|+1
-.venv/bin/evalkit queue clear                       # finished items off the list
-.venv/bin/evalkit queue hold                        # the running item stops at its next boundary; nothing new starts
+.venv/bin/evalkit queue pause ID | resume ID | cancel ID | retry ID | move ID -1|+1
+.venv/bin/evalkit queue hold                        # nothing new starts; the running item finishes
 .venv/bin/evalkit queue stop                        # hold, and pause the running item now
 .venv/bin/evalkit queue release                     # end the hold
 .venv/bin/evalkit queue start                       # start a worker when one is needed (after a reboot or a crash)
@@ -86,9 +85,8 @@ tail -f data/logs/queue-worker.log                  # what the worker does
 - **Pause, resume, cancel.** Pausing a running item stops it with Ctrl-C (or, if that signal is lost, at its next
   answer): the run is marked interrupted, its server stops, and every answer made so far is kept. Resuming puts it back at its place, and its next run reuses those
   answers. Cancel stops it for good the same way.
-- **Hold and stop.** `hold` lets the running item finish its current suite (a collection then waits before its next
-  suite, a study before its next candidate) and goes back in line; `stop` also pauses the running item at once.
-  `release` ends either.
+- **Hold and stop.** `hold` starts nothing new; the running item finishes. `stop` holds and pauses the running item
+  at once. `release` ends either. `cancel` stops an item for good, or takes a finished one off the list.
 - **One model load per collection.** The members of a collection share one server inside that item. The next item
   starts its own server.
 - **The GPU lease.** Whoever runs models holds the GPU lease: the queue's item, or an `evalkit run`, `evalkit
@@ -123,7 +121,7 @@ with an edited `site.toml` is recorded as dirty.
 ## The dashboard
 
 ```bash
-.venv/bin/python dashboard/server.py --port 8002
+.venv/bin/evalkit dashboard --port 8002
 ```
 
 It listens on 127.0.0.1 only; reach it from another device through an SSH tunnel. It opens the database read-only
@@ -140,9 +138,10 @@ say, not the server's: a run whose
 row says running is shown running while the lease is held for it (`fact_run.live`, `study_run.live`) and stalled
 otherwise (it crashed, or its lease has expired: a run killed outright shows stalled within a minute). `/api/queue`
 also says who holds the GPU (`gpu`: what for, which queue item, run or study run, which process, since when). The Runs
-tab has the two queue-wide actions, **Hold queue** (the running item stops at its next clean boundary and nothing new
-starts; **Release hold** ends it) and **Stop now** (hold, and pause the running item now); they are `evalkit queue
-hold | release | stop`. What the server still decides itself: which task of a running run is next, the order of the
+tab has the two queue-wide actions, **Hold queue** (nothing new starts; the running item finishes; **Release hold**
+ends it) and **Stop now** (hold, and pause the running item now); they are `evalkit queue hold | release | stop`.
+The page can queue a suite. Studies are queued with `evalkit queue add -e`; the Studies tab is for reading.
+What the server still decides itself: which task of a running run is next, the order of the
 leaderboard rows (by score) and VRAM in GiB. Why the rules live there: DESIGN.md.
 
 ## Adding a task
@@ -229,9 +228,9 @@ did; putting the file back brings it back.
    `not measured`, with the numbers behind it (below). Only `same` and `holds` can be picked or combined (so can a
    `not measured` one whose options only move data). `differs` and `not measured` need a quality suite before they
    can be chosen. A `pending` one has not been scored yet: scoring comes after the last stage.
-5. **Write the pick into the base config**, with a `preferred: "<why, and the evidence>"` note: by hand, or with
-   `--adopt` (below). Don't make a config per candidate: results stay in the `explore_*` tables. Add what the study
-   taught to `explore/LEARNINGS.md`.
+5. **Write the pick into the base config**, with a `preferred: "<why, and the evidence>"` note. `--adopt` prints the
+   change; you edit the yaml. Don't make a config per candidate: results stay in the `explore_*` tables. Add what the
+   study taught to `explore/LEARNINGS.md`.
 
 How studies work: DESIGN.md, "Exploration studies".
 
@@ -284,16 +283,13 @@ probe: {score_text: v1, score_positions: 2256, loss_max: 0.05}
 `--new` starts a new run, and scores again: scores from before it do not count, also when the run is resumed. Without
 it, a setup with a stored score on this text, from any earlier study, is not scored again.
 
-`evalkit explore <study> --adopt <group> [--run N] [--write]` prints the config change for the group's pick, as the
-lines of `configs/<base>.yaml` that change, with its evidence (the numbers above), and says first that writing it
-makes a new config version, so the config's earlier answers go out of date. The change is the whole difference
-between the base config and the setup the pick ran, the group's own `change` included. It changes nothing when the
-pick is the reference or the config already is the pick's setup, and refuses a pick whose quality is not trusted, or
-whose setup, rebuilt from today's configs, is no longer the one the run measured (run the study again). `--write`
-applies it, keeping the file's comments; it refuses a run that is not done, a file that is untracked or has
-uncommitted changes, and a change the file's text can't take (then it says what to change by hand). A config's
-`preferred:` note, if it has one, is replaced by the new evidence. Then commit the config and `evalkit sync`; full
-suites for it are queued separately.
+`evalkit explore <study> --adopt <group> [--run N]` prints the config change for the group's pick as `key: old → new`,
+with the `preferred:` text and the evidence (the numbers above), and says first that writing it makes a new config
+version, so the config's earlier answers go out of date. The change is the whole difference between the base config
+and the setup the pick ran, the group's own `change` included. It prints nothing to change when the pick is the
+reference or the config already is the pick's setup, and refuses a pick whose quality is not trusted, or whose setup,
+rebuilt from today's configs, is no longer the one the run measured (run the study again). Edit the yaml by hand,
+then commit the config and `evalkit sync`; full suites for it are queued separately.
 
 ### A new build of the engine
 
@@ -351,7 +347,7 @@ says that the engine ended. A run config of your own is never read.
 
 ### Part 2: benchmark
 
-1. Run `evalkit lint`, then `evalkit run -s everything -c <name> --dry-run` (text-only models: `everything-text`).
+1. Run `evalkit lint`, then `evalkit run -s everything -c <name> --dry-run`. Vision questions are n/a for a text-only model.
 2. Queue it: `evalkit queue add -s everything -c <name>`. Check the first answers in
    `data/logs/queue-item-<id>.log`, then VRAM with `nvidia-smi`.
 3. Grade the answers that wait for a judge (`evalkit judge status`).
@@ -367,10 +363,10 @@ problem at once:
 - **Types are checked.** yaml reads `off`, `on`, `yes`, `no` as true/false and `4g` next to `4` as text next to a
   number: a flag value must be quoted (`--lazy-mode: "off"`) and an axis level named `on` too.
 - **Grader options** are checked per grader type: `regex` needs one valid `pattern` or `patterns`, and so on.
-- **A study** lists `axes` (a grid) or `consider` (planned), never both. Its `reference`, `exclude` and groups must
-  name axes, levels, groups and base configs that exist (a base config's engine must be one studies can change:
-  `llama-server`), and every change must give a config its engine accepts. A planned
-  study may only `consider` options that are in the catalogue or in its own `options:`.
+- **A study** names `groups` and may list `consider`. Its groups must name base configs that exist (a base config's
+  engine must be one studies can change), and every change must give a config its engine accepts. A study may only
+  `consider` options that are in the catalogue or in its own `options:`. Without `consider`, each group's base is
+  measured as it is.
 - **An option's `when`** is a named condition (`has_table`, `has_drafter`, `spills`, `spills_experts`,
   `mmproj_spills`, `kv_q8_helps`, `can_shorten_context`). An unknown name is an error in lint and when the plan is
   made; the option is never silently skipped as "its condition does not hold". When a fact the condition needs is
@@ -381,7 +377,7 @@ that is due a sync refuses to start, so it cannot run on a broken file either).
 
 ## Rules
 
-- Keep generation `params` identical across a suite family (pipeline-check < quality-easy < quality-all) so larger suites reuse samples.
+- Keep generation `params` identical across suites that ask the same questions so later runs reuse the answers already stored.
 - Never edit results by hand. A grader fix = new grader version = `evalkit grade` adds new grade rows; a wrong grade
   is corrected with `evalkit override` (see Grading).
 - One GPU job at a time: check `tmux ls` / `nvidia-smi` before a run.
@@ -435,9 +431,9 @@ decode probes, so changing its list starts a new run of a study that was not fin
 them:
 
 ```yaml
-# suites/everything-text.yaml
-description: Every graded suite a text-only model can run
-collection: [core-skills-text, quality-all, hard-coding]   # suites or other collections
+# suites/everything.yaml
+description: Every suite
+collection: [core-skills, quality-all, speed-memory, hard-coding]   # suites or other collections
 ```
 
 `evalkit run -s <collection> -c <config>` runs each member with its own settings (one run row per member, tagged
@@ -450,7 +446,7 @@ collection costs nothing to report on and only runs what is missing. `evalkit li
 Some setups have no vision or too little context. Those questions are **n/a** for them: left out of their score,
 pass rate and answer count in the dashboard and `evalkit report`, and still counted for every model that can take them
 (`evalkit/support.py`). `evalkit run` does not ask them: it lists them in its log as "not asked" and keeps them in the
-run's `suite_spec.skipped`. Worked out from the repo, nothing to set per task:
+questions the config cannot take (`config_task_na`). Worked out from the repo, nothing to set per task:
 
 - vision: the task has an `image:`; the model needs `modalities: [text, image]` in `models.yaml`, and a `llama-server`
   config `model.vision` (and not `settings: {vision: off}`). For an `external` server without a projector while the
@@ -480,9 +476,13 @@ can opt out with `structured_output: false`. Details: `evalkit/structured.py`.
 
 - `core-skills` (was round 1): 34 tasks generated from `~/bench/llm-eval/h2h.py` by `tools/history/h2h_round1.py`.
   `tests/test_core_skills_graders.py` checks the graders; `tools/agreement.py` compares evalkit's grades with the
-  original ones. Text-only models run `core-skills-text`.
+  original ones. A text-only model is not asked the vision block: those questions are n/a.
 - `hard-coding-32k`, `hard-coding-oneshot-64k`, `hard-coding-64k` (were rounds 2 and 3): harness tasks that run the
   original scripts in `harnesses/h2h/` (patches in `PATCHES.md`), ported by `tools/history/port_hard_coding.py`.
+  The 3 single-shot tasks of round 2 are asked at 64k only. The harness files set the reply budget that counts:
+  h2h2 `MAX_TOKENS` (32768, or 64000 when `hard-coding-oneshot-64k` overrides it), h2h3 `SINGLE_TOKENS` 64000 for a
+  single-shot reply and `AGENT_REPLY` 48000 for an agent reply. Suite `max_tokens` is part of the answer key; it is
+  not passed into the harness.
 - The original answers live under the archived llama-swap configs that reproduce their setup (`gemma-4-26b-a4b-q4km-mtp-llamaswap`,
   `qwen3.8-27b-q4km-mtp-llamaswap`, `nemotron-3.5-bolt-74b-a9b-24gb-dflash-llamaswap`,
   `qwen3.8-flash-next-gsq-rco-q2-llamaswap`) as separate versions with provenance `imported:h2h-round-1` or
