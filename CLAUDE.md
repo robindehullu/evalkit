@@ -67,6 +67,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | Where the repo root and the running checkout are | `evalkit/paths.py` (`root()`, `CHECKOUT`, `PACKAGE`) |
 | This machine's values (default port and host, llama-swap URL, dashboard port and disks, hwmon chips, model hash lists) | `site.toml`, read only by `evalkit/site_config.py` |
 | Hardware readings (`nvidia-smi`, `/proc/meminfo`, `/sys/class/hwmon`) | `evalkit/hw.py` |
+| What earlier studies say about a study's options and engines: history priors (which earlier candidates match), engine noise between rounds; what upstream sources say (online priors: whether the facts they were seen under hold here) | `evalkit/explore_plan.py` (`history_priors`, `matches`, `engine_noise`, `online_priors`) |
 | Which task.yaml answer key a grader reads (`expected`, `reference`) | `graders.TASK_KEYS` |
 
 No known duplicates exist today. Don't add one. When you find a second copy of an owner's rule, move it onto the

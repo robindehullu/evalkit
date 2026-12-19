@@ -20,6 +20,12 @@ An option's `when` is an expression over the facts (FACTS, plus what `_vars` der
 (no -c in the base config) skips the option with that said. `evalkit lint` checks every study and the catalogue
 (evalkit/specs.py).
 
+History priors (`history_priors`): what each option did in earlier planned runs on this GPU and engine whose facts
+match (`matches`). They order the options and are shown with the plan; they never skip one. Online priors
+(`online_priors`): what upstream sources say about an option, the catalogue's `prior:` entries, which a person
+collected and reviewed. They are shown apart, with whether the facts they were seen under hold here; they decide
+nothing.
+
 Racing (explore.eliminate) prunes within each stage as in grid studies. The facts and the plan are stored with the
 run (explore_run.spec), so a resumed study keeps its plan; `evalkit explore NAME --dry-run` shows it.
 
@@ -289,8 +295,10 @@ def option_levels(name, opt, v) -> dict:
     return levels
 
 
-def plan(study: dict, cfgs: dict, facts: dict, root: Path) -> dict:
-    """Stage-1 candidates and, per group, a note for every option considered: kept (with why) or skipped."""
+def plan(study: dict, cfgs: dict, facts: dict, root: Path, priors: dict | None = None) -> dict:
+    """Stage-1 candidates and, per group, a note for every option considered: kept (with why) or skipped. With
+    `priors` (`history_priors`) the options run in the order of what they did before, the best first and those
+    without history in between; every option whose `when` holds is still tried."""
     from . import explore
     cats = catalogues(root)
     cands, notes, used = [], {}, {}
@@ -298,6 +306,8 @@ def plan(study: dict, cfgs: dict, facts: dict, root: Path) -> dict:
         base = explore.group_base(study, cfgs, group)
         opts = specs.merged_options(cats.get(base["engine"]), study)
         consider = specs.considered(study, opts)
+        mine = (priors or {}).get(group) or {}
+        consider.sort(key=lambda k: -expected_effect(mine.get(k) or []))
         used[group] = {k: opts[k] for k in consider if k in opts}
         v = _vars(study, facts[group])
         gnotes = notes.setdefault(group, [])
@@ -489,8 +499,175 @@ def value_noise(noise: dict | None, engine: str, objective) -> float | None:
     return max(x["max"] for x in xs)
 
 
-def describe(facts: dict, notes: dict) -> list[str]:
-    """The plan in words, per group: the facts that decided it and every option kept or skipped."""
+# ---------- history priors: what an option did in earlier planned studies here ----------
+
+MOMENT_FACTS = frozenset({"ram_available_mib", "gpu_other_mib", "gpu_servers_ignored_mib", "estimate"})   # the
+# moment's, not the model's or the machine's: never part of a match
+PRIORS_SHOWN = 3   # evidence lines per option in the plan's words
+SIZE_BAND = 2.0   # a size fact an option reads matches within this factor (PLAN-explore-shorter.md, decision 8.3)
+
+
+def _plain(x):
+    return None if isinstance(x, _Unknown) else x
+
+
+def _answer(expr, v):
+    """What a `when` says for the vars `v`: True, False, or None when it needs a fact that is not known."""
+    try:
+        return bool(_eval(expr, v))
+    except UnknownFact:
+        return None
+
+
+def _read(opt) -> set:
+    """The vars an option's `when` and `sizes` read."""
+    return {n for expr in [opt.get("when", "True"), *(opt.get("sizes") or [])]
+            for n in specs.expression(expr, VARS).co_names} - specs.FUNCTIONS
+
+
+def _spills(facts):
+    return None if facts.get("spill_mib") is None else facts["spill_mib"] > 0
+
+
+def _within_band(a, b) -> bool:
+    if a is None or b is None:
+        return False   # not known on one side: nothing shows they match
+    if a <= 0 or b <= 0:
+        return a == b
+    return max(a, b) / min(a, b) <= SIZE_BAND
+
+
+def matches(opt: dict, study: dict, then: dict, now: dict) -> bool:
+    """Does what an option did on an earlier group's facts (`then`) say something about it on today's (`now`)? The
+    model spills on both or on neither (whatever the option reads: a drafter's loss where nothing spills says nothing
+    where something does), its `when` gives the same answer, and each size fact its `when` and `sizes` read is within
+    SIZE_BAND. Facts of the moment (MOMENT_FACTS) take no part. What is not known on either side does not match: an
+    engine without a memory estimate (Strata, QEngine) cannot tell whether a model spills, so it has no history priors.
+    The same engine and GPU are the caller's part."""
+    if _spills(then) is None or _spills(then) != _spills(now):
+        return False
+    vt, vn = _vars(study, then), _vars(study, now)
+    if _answer(opt.get("when", "True"), vt) != _answer(opt.get("when", "True"), vn):
+        return False
+    for name in _read(opt) - MOMENT_FACTS:
+        a, b = _plain(vt.get(name)), _plain(vn.get(name))
+        if isinstance(a, bool) or isinstance(b, bool) or not isinstance(a or 0, (int, float)) \
+                or not isinstance(b or 0, (int, float)):
+            continue   # not a size: the `when` answer covers it
+        if not _within_band(a, b):
+            return False
+    return True
+
+
+def history_priors(con, study: dict, cfgs: dict, facts: dict, root: Path, gpus: list, exclude=None) -> dict:
+    """{group: {option: [evidence]}}: per option this study considers, every stage-1 candidate of an earlier planned
+    run (one with `facts`, other than `exclude`) that changed only that option, on the same GPUs, the same engine,
+    and facts that `matches`. Evidence: the run, its study and start, the level, the engine build, the architecture
+    then, the effect on this study's objective against that run's reference (explore.merit; None when that run did
+    not measure a speed it reads), the quality (explore.judge) and the score difference with its margin. The same
+    architecture first, then the newest. Stored in the run's spec (`priors`), so a resumed run keeps its plan.
+    A prior orders the plan and explains it (`plan`, `describe`, the report); it never skips an option or stands in
+    for a measurement."""
+    from . import explore
+    out = {g: {} for g in study["groups"]}
+    if not gpus:
+        return out
+    cats = catalogues(root)
+    today = {}
+    for g in study["groups"]:
+        base = explore.group_base(study, cfgs, g)
+        opts = specs.merged_options(cats.get(base["engine"]), study)
+        today[g] = (base["engine"], {k: opts[k] for k in specs.considered(study, opts) if k in opts})
+    objective = study.get("objective") or {"decode": 1.0}
+    runs = con.execute("SELECT r.id, r.study, r.started_at, r.spec, e.spec AS env FROM explore_run r JOIN environment e"
+                       " ON e.id = r.environment_id WHERE json_extract(r.spec, '$.facts') IS NOT NULL"
+                       " ORDER BY r.id").fetchall()
+    for run in runs:
+        if run["id"] == exclude or gpu_names(json.loads(run["env"])) != list(gpus):
+            continue
+        then = json.loads(run["spec"])["facts"]
+        made = {r[0]: (r[1], json.loads(r[2]) if r[2] else {}) for r in con.execute(
+            "SELECT id, json_extract(spec, '$.engine'), json_extract(spec, '$.build') FROM explore_candidate"
+            " WHERE explore_run_id=?", (run["id"],))}
+        for g_then, gs in explore.summary(con, run["id"])["groups"].items():
+            ref = next((r for r in gs["rows"] if r["is_reference"]), None)
+            if not ref or not then.get(g_then):
+                continue
+            for r in gs["rows"]:
+                if r is ref or r["stage"] != 1 or len(r["axes"]) != 1 or not r["rounds"]:
+                    continue
+                (opt, level), = r["axes"].items()
+                engine, build = made[r["candidate_id"]]
+                for g, (eng, opts) in today.items():
+                    if eng != engine or opt not in opts or not matches(opts[opt], study, then[g_then], facts[g]):
+                        continue
+                    arch, c = then[g_then].get("architecture"), r["score"]
+                    effect = explore.merit(r, ref, objective)
+                    out[g].setdefault(opt, []).append({
+                        "run": run["id"], "study": run["study"], "started_at": run["started_at"], "group": g_then,
+                        "level": level, "build": (build.get("commit") or "")[:12] or None, "architecture": arch,
+                        "same_architecture": bool(arch) and arch == facts[g].get("architecture"),
+                        "effect": None if effect is None else round(effect, 4), "quality": r["quality"],
+                        "score": {"difference": c["difference"], "margin": c["margin"]} if c else None})
+    for opts in out.values():
+        for evidence in opts.values():
+            evidence.sort(key=lambda e: (not e["same_architecture"], -e["started_at"], -e["run"]))
+    return out
+
+
+def expected_effect(evidence: list) -> float:
+    """What the evidence of one option says it will do, for ordering a plan: the best effect among the earlier
+    candidates whose quality did not differ; 1.0 (no change) without one."""
+    from . import explore
+    xs = [e["effect"] for e in evidence if e["effect"] is not None and e["quality"] != explore.DIFFERS]
+    return max(xs, default=1.0)
+
+
+def prior_text(e: dict) -> str:
+    """One piece of evidence in words."""
+    import time
+    when = time.strftime("%F", time.localtime(e["started_at"]))
+    effect = "not measured on this objective" if e["effect"] is None else f"{e['effect'] - 1:+.1%}"
+    score = f", score {e['score']['difference']:+.3f} ± {e['score']['margin']:.3f}" if e.get("score") else ""
+    arch = "" if e["same_architecture"] else f", {e['architecture'] or 'architecture not recorded'}"
+    build = f", build {e['build'][:9]}" if e.get("build") else ""
+    return (f"run {e['run']} ({e['study']} {e['group']}, {when}{build}{arch}): {e['level']} {effect},"
+            f" {e['quality']}{score}")
+
+
+# ---------- online priors: what upstream sources say about an option ----------
+
+CONFIDENCE = ("high", "medium", "low")
+
+
+def online_priors(opts: dict, study: dict, facts: dict) -> dict:
+    """{option: [entry]} for one group: the `prior:` entries of the options it can use (`opts`, the catalogue with the
+    study's additions), each with `holds`: what its `when` (the facts the source's claim depends on) says on this
+    group's facts: True, False, or None when it needs a fact not known here; True without a `when`. Those that hold
+    first, then by confidence. A claim measured elsewhere, on other hardware and builds: it explains a plan and
+    never orders, skips or decides anything."""
+    out = {}
+    for name, opt in opts.items():
+        if not opt.get("prior"):
+            continue
+        v = _vars(study, facts)
+        entries = [{**e, "date": str(e["date"]), "holds": _answer(e.get("when", "True"), v)} for e in opt["prior"]]
+        out[name] = sorted(entries, key=lambda e: (e["holds"] is not True, CONFIDENCE.index(e["confidence"])))
+    return out
+
+
+def online_text(e: dict) -> str:
+    """One online prior in words."""
+    seen = ", ".join(x for x in (e.get("hardware"), e.get("version")) if x)
+    where = "" if "when" not in e else f"; seen where {e['when']}: " + {
+        True: "holds here", False: "does not hold here", None: "not known here"}[e["holds"]]
+    return f"{e['confidence']} confidence: {e['claim']} ({seen + '; ' if seen else ''}{e['source']}, {e['date']}){where}"
+
+
+def describe(facts: dict, notes: dict, priors: dict | None = None, online: dict | None = None) -> list[str]:
+    """The plan in words, per group: the facts that decided it, every option kept or skipped, with `priors`
+    (`history_priors`) what each option did in matching earlier studies, and with `online` ({group:
+    `online_priors`}) what upstream sources say about it."""
     lines = []
     for group, f in facts.items():
         head = f"{group} ({f['architecture']})" if f.get("architecture") else group
@@ -510,4 +687,9 @@ def describe(facts: dict, notes: dict) -> list[str]:
                 lines.append(f"  + {n['option']} ({', '.join(n['levels'])}; {n.get('kind')}): {n['why']}")
             else:
                 lines.append(f"  - {n['option']}: skipped, {n['why']}")
+            evidence = ((priors or {}).get(group) or {}).get(n["option"]) or []
+            lines += [f"      earlier: {prior_text(e)}" for e in evidence[:PRIORS_SHOWN]]
+            if len(evidence) > PRIORS_SHOWN:
+                lines.append(f"      earlier: {len(evidence) - PRIORS_SHOWN} more (--report --json)")
+            lines += [f"      upstream, {online_text(e)}" for e in ((online or {}).get(group) or {}).get(n["option"]) or []]
     return lines

@@ -20,6 +20,17 @@
 # identical: KL 0), `numerics` changes rounding (KL small, judged by kl_max), `weights` changes the model (a
 # quality question: only tried when a study lists it), `capability` gives up something the model could do (only
 # with a study setting that allows it).
+#
+# prior (optional): what upstream sources (release notes, issues, discussions) say about the option, collected and
+# reviewed by a person (README.md, "Online priors"). Shown beside the plan; it never orders, skips or decides anything.
+#   prior:
+#     - source: https://...        # the page
+#       date: 2026-11-02           # the page's date
+#       claim: "+12% decode when the model spills"   # what it says, in its own terms
+#       hardware: "RTX 4090 24 GB" # optional: what it was seen on
+#       version: b6500             # optional: the engine version
+#       when: spill_mib > 0        # optional: the facts the claim depends on, as in `when`
+#       confidence: low            # low, medium or high: how far a person trusts it here
 
 survey:
   # The fit estimate leaves out the CUDA context, the MTP draft context and allocator slack, and counts the vision

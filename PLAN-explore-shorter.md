@@ -1,10 +1,12 @@
 # Plan: shorter studies
 
 Written 2026-12-19, rewritten the same day after replaying study run 10 (`qwen4-35b-a3b-llamacpp-tune`) against
-it. Status: **steps 1 to 5 built** (section 3: `explore.cut`, checks in `tests/test_explore_cut.py`; section 4:
+it. Status: **steps 1 to 7 built** (section 3: `explore.cut`, checks in `tests/test_explore_cut.py`; section 4:
 `explore.near_boundary`, `explore_plan.engine_noise`, checks in `tests/test_explore_rounds.py`; section 5:
 `explore.deep_depths`, checks in `tests/test_explore_depths.py`; step 4: the docs; step 5: `Engine.architecture`,
-checks in `tests/test_explore_architecture.py`); the rest is direction. Section 8 lists the
+checks in `tests/test_explore_architecture.py`; step 6: `explore_plan.history_priors`, checks in
+`tests/test_explore_priors.py`; step 7: `explore_plan.online_priors`, checks in
+`tests/test_explore_online_priors.py`); the rest is direction. Section 8 lists the
 decisions still open; step 2 took the proposals of 8.2 (the largest change, 10 candidates), step 3 the proposal of
 8.1 (the reference and the pick).
 Section 9 proposes seconds per agent turn in place of the weighted objective.
@@ -181,7 +183,8 @@ quote are anecdotal, unversioned and measured on other hardware.
   the facts it depends on), and a confidence (`low`, `medium`, `high`). `evalkit lint` checks the format, and git
   keeps the history.
 
-Online priors only order options and explain them. They are shown apart from history priors.
+Online priors only explain options (as built, step 7: they do not order them either). They are shown apart from
+history priors.
 
 ### 6.4 Reproducible plans, no automatic weighting
 
@@ -248,11 +251,39 @@ Steps 1-3 are independent of priors and give most of the saving. Do them first.
      same model. History priors match within one engine (6.2), so they never compare across engines.
    - It is one of `explore_plan.FACTS`, so a `when` may read it. Facts stored before it existed read it as unknown.
    - `--survey` and the start of a planned run show it beside the group's name.
-6. **History priors** (section 6.2): the query over `explore_run`, `explore_candidate` and `explore_measure`, the
-   matching rule, ordering and sizing, shown in `--survey`, `--dry-run` and `--report`. The run's spec stores them
-   under `priors`, listed in SCHEMA.md.
-7. **Online priors** (section 6.3): the `prior:` format, its lint check, shown beside the history priors. README.md
-   says how to add a `prior:` entry.
+6. **History priors** (section 6.2), built: the query over `explore_run`, `explore_candidate` and
+   `explore_measure`, the matching rule and the ordering, shown in `--survey`, `--dry-run` and `--report`. The run's
+   spec stores them under `priors`, listed in SCHEMA.md. As built:
+   - The evidence is every stage-1 candidate of an earlier **planned** run that changed one option, read through
+     `explore.summary` (no second copy of the race's or the judge's rules). Grid runs have no facts to match, so
+     they give none: run 5's drafter axis is not evidence for run 7, as section 6.2 assumed.
+   - The effect is read on **this** study's objective (`explore.merit` against that run's reference), so evidence
+     from a study with another objective compares; it is null where that run did not measure a speed this one reads.
+   - The match is section 6.2's rule with a factor of two (decision 8.3). A fact not known on either side does not
+     match. Strata and QEngine cannot tell whether a model spills, so they get no priors: on run 9's data, Strata's
+     IQ4_XS and Q4_K_XL groups would otherwise be evidence for each other.
+   - Ordering: per group the options run by the best effect their evidence shows (quality not `differs`), those
+     without evidence as no change. Nothing is skipped.
+   - **Sizing from priors is not built.** A level is sized from today's facts (`sizes:`), and a match already needs
+     the facts a size reads within a factor of two, so an earlier level would be a level sized on other facts. With
+     the cut, a level costs one partial round. Open if a study shows it would save one.
+   - A resumed run keeps the priors it stored; a run from before step 6 keeps its order (no priors).
+   - Tried read-only on the database: for run 10's study, `drafter_type=none` gives −18.1% where nothing spills
+     (IQ4_XS) and +5.1% where 3.9 GiB spills (Q4_K_XL), each only for its own group.
+7. **Online priors** (section 6.3), built: the `prior:` format, its lint check, shown beside the history priors.
+   README.md says how to add a `prior:` entry. As built:
+   - An option's `prior:` is a list. Each entry: `source` (a URL), `date` (not after today), `claim` (what the source
+     says, in its own terms), `confidence` (`low`, `medium`, `high`); optional `hardware`, `version` and `when` (the
+     facts the claim depends on, an expression as in an option's `when`). The schema is `specs.PRIOR`; a study's
+     `options:` block cannot add one.
+   - `explore_plan.online_priors` gives, per option a group can use, its entries with `holds`: what their `when`
+     says on the group's facts (true, false, not known). `--survey` and `--dry-run` show them as "upstream:" lines
+     under the option, after its "earlier:" lines; the report under its plan lines.
+   - **They do not order the plan.** A claim measured on other hardware and builds does not rank against an effect
+     measured here, and the order is history's. Open if a study shows that it would help.
+   - They are not stored in the run's spec: no decision reads them, so a resumed run has nothing to keep. The report
+     reads the catalogue as it is now, so a corrected entry shows corrected.
+   - No catalogue has an entry yet: collecting them is a person's step (section 6.3).
 8. **Seconds per agent turn** (section 9), after the decode prompts run again: the turn mix from real sessions, a
    prefill probe on a cached prefix at agent depth, code-like decode prompts at depth, the objective in
    `explore.merit`. Checks: a candidate faster on prefill wins an input-heavy mix and loses an output-heavy one; a
@@ -267,7 +298,8 @@ decisions. Scoring time is not counted.
    objective.~~ Settled: the reference and the pick (step 3).
 2. Engine noise: the largest change seen (proposed) or a multiple of the average. How many earlier candidates
    with two rounds an engine needs before its noise is trusted (proposed: 10; llama.cpp has 22, Strata 5, QEngine 4).
-3. The size band for a history match: a factor of two, or a band from the option's `sizes:` levels.
+3. The size band for a history match: a factor of two (built, `explore_plan.SIZE_BAND`), or a band from the
+   option's `sizes:` levels.
 4. The turn mix of section 9: where it comes from (server logs of real agent sessions, proposed), and whether one
    mix serves every study or each study names its own.
 5. Whether section 9 replaces the weighted objective, or is one more objective a study may name.

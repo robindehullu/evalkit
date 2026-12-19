@@ -120,6 +120,12 @@ once when it starts, so a resumed run decides as it did even after later studies
 - `facts` and `plan` (a planned study): the survey's facts per group (`explore_plan.survey`; `architecture`, the
   model's as its engine names it, is absent in runs surveyed before it was a fact) and per group every option kept
   or skipped and why (`explore_plan.plan`);
+- `priors` (a planned study): what the plan read about each option from earlier planned runs
+  (`explore_plan.history_priors`): per group and option a list of evidence, each with `run`, `study`, `started_at`,
+  `group` (the earlier run's), `level`, `build` (the engine commit, 12 characters), `architecture` and
+  `same_architecture`, `effect` (this study's objective against that run's reference, `explore.merit`; null when that
+  run did not measure a speed it reads), `quality` (`explore.judge`) and `score` (`difference`, `margin`) or null.
+  Absent in runs from before priors; a resumed run keeps what it stored;
 - `noise`: the history adaptive rounds read (`explore_plan.engine_noise`): `gpus` (the GPUs it was taken on),
   `min_candidates` (how many candidates with two complete rounds an engine needs before its noise is used) and
   `engines`, per engine and speed (`decode`, `long`, `prefill:<depth>`) `max`, the largest relative change between

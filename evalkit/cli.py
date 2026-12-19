@@ -452,15 +452,15 @@ def command(a):
             return
         con = con_(write=not (a.report or a.dry_run or a.survey))
         if a.report:
-            explore.report(con, a.study, a.run, a.json)
+            explore.report(con, a.study, a.run, a.json, root=R)
             return
         if a.quality:
-            explore.report(con, a.study, explore.quality(con, R, a.study, a.run))
+            explore.report(con, a.study, explore.quality(con, R, a.study, a.run), root=R)
             return
         explore.run(con, R, a.study, rounds=a.rounds, only=a.only, new=a.new, dry_run=a.dry_run or a.survey,
                     survey=a.survey, notes=a.notes)
         if not (a.dry_run or a.survey):
-            explore.report(con, a.study)
+            explore.report(con, a.study, root=R)
     elif a.cmd == "corrections":
         con = con_()
         if a.stranded:

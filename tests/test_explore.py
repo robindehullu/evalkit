@@ -32,8 +32,11 @@ def test_survey_shows_the_plan_and_writes_nothing(planned_root, monkeypatch):
     stopped = []
     monkeypatch.setattr(runner, "stop_kept", stopped.append)
     monkeypatch.setattr(explore_plan, "survey", lambda study, cfgs, root: {"g": {}})
-    monkeypatch.setattr(explore_plan, "plan", lambda study, cfgs, facts, root: {"candidates": [], "notes": {}})
-    monkeypatch.setattr(explore_plan, "describe", lambda facts, notes: [])
+    monkeypatch.setattr(explore_plan, "history_priors", lambda *a, **k: {})
+    monkeypatch.setattr(explore_plan, "plan",
+                        lambda study, cfgs, facts, root, priors=None: {"candidates": [], "notes": {},
+                                                                       "options": {"g": {}}})
+    monkeypatch.setattr(explore_plan, "describe", lambda facts, notes, priors=None, online=None: [])
     con = migrations.migrated(planned_root / "data" / "e.sqlite")
     assert explore.run(con, planned_root, "plan", dry_run=True, survey=True) is None
     assert stopped == [planned_root / "data"]

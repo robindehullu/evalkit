@@ -702,9 +702,10 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
                 con.execute("UPDATE explore_run SET study_hash=? WHERE id=?", (h, r["id"]))
                 prev = r
                 break
-    facts = plan_notes = None
+    facts = plan_notes = priors = None
     if planned:   # decide what to try from the facts, measured once per run (a resumed run keeps its plan)
-        facts = json.loads(prev["spec"]).get("facts") if prev else None
+        prev_spec = json.loads(prev["spec"]) if prev else {}
+        facts = prev_spec.get("facts")
         if facts is None and dry_run and not survey:   # the survey needs the GPU to itself
             consider = study["consider"] if isinstance(study["consider"], str) else ", ".join(study["consider"])
             print(f"study {name}: planned (considers {consider}) in groups {', '.join(study['groups'])}; the"
@@ -716,9 +717,15 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
             runner.stop_kept(root / "data")   # a kept server holds VRAM the survey would count
             facts = explore_plan.survey(study, cfgs, root)
             lease.check()   # the survey has no boundary inside: another process took the GPU meanwhile, stop here
-        p = explore_plan.plan(study, cfgs, facts, root)
+        if prev_spec.get("facts") is not None:   # a resumed run: the priors it started with (none in older runs)
+            priors = prev_spec.get("priors") or {}
+        else:   # what the matching earlier studies on this GPU did with each option (read only)
+            priors = explore_plan.history_priors(con, study, cfgs, facts, root,
+                                                 explore_plan.gpu_names(configs.environment()))
+        p = explore_plan.plan(study, cfgs, facts, root, priors)
         cands, plan_notes = p["candidates"], p["notes"]
-        for line in explore_plan.describe(facts, plan_notes):
+        online = {g: explore_plan.online_priors(p["options"][g], study, facts[g]) for g in facts}
+        for line in explore_plan.describe(facts, plan_notes, priors, online):
             print(line, flush=True)
     else:
         cands = candidates(study, cfgs)
@@ -756,7 +763,7 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         gpus = explore_plan.gpu_names(json.loads(con.execute("SELECT spec FROM environment WHERE id=?",
                                                              (env_id,)).fetchone()[0]))
         spec = {**study, "probe": params, "variant": next(iter(variants(study, cfgs)), None),
-                **({"facts": facts, "plan": plan_notes} if planned else {}),
+                **({"facts": facts, "plan": plan_notes, "priors": priors} if planned else {}),
                 # the history adaptive rounds read, as it stood when the run started (explore_plan.engine_noise)
                 "noise": {"gpus": gpus, "min_candidates": explore_plan.NOISE_MIN,
                           "engines": explore_plan.engine_noise(con, gpus)},
@@ -1900,7 +1907,21 @@ def _quality_cell(x) -> str:
     return {HOLDS: "holds", DIFFERS: "DIFFERS"}[q] + num
 
 
-def report(con, name: str, run_id=None, as_json=False):
+def _group_options(con, run_id: int, group: str, rspec: dict, root: Path | None) -> dict:
+    """The options a planned run's group considered, as the catalogue of its engine (explore/options/<engine>.yaml)
+    and the run's study describe them now."""
+    from . import paths
+    engine = con.execute("SELECT json_extract(spec, '$.engine') FROM explore_candidate WHERE explore_run_id=?"
+                         " AND grp=? AND is_reference=1", (run_id, group)).fetchone()
+    if not engine:
+        return {}
+    opts = specs.merged_options(explore_plan.catalogues(root or paths.root()).get(engine[0]), rspec)
+    return {k: opts[k] for k in specs.considered(rspec, opts) if k in opts}
+
+
+def report(con, name: str, run_id=None, as_json=False, root: Path | None = None):
+    """A study run's tables per group. `root` (paths.root() when not given) gives the catalogues the plan's online
+    priors are read from: as they are now, since they decided nothing in the run."""
     q = "SELECT id FROM explore_run WHERE study=?" + (" AND id=?" if run_id else "") + " ORDER BY id DESC LIMIT 1"
     row = con.execute(q, (name, run_id) if run_id else (name,)).fetchone()
     if not row:
@@ -1921,7 +1942,9 @@ def report(con, name: str, run_id=None, as_json=False):
         depths = sorted({d for x in rows for d in x["prefill"]})
         print(f"\n== {g}")
         if rspec.get("facts", {}).get(g):   # a planned study: what the plan was based on
-            for line in explore_plan.describe({g: rspec["facts"][g]}, rspec.get("plan") or {}):
+            online = {g: explore_plan.online_priors(_group_options(con, s["run"]["id"], g, rspec, root), rspec,
+                                                    rspec["facts"][g])}
+            for line in explore_plan.describe({g: rspec["facts"][g]}, rspec.get("plan") or {}, online=online):
                 print("plan: " + line.removeprefix(f"{g}: "))
             st2 = (rspec.get("stage2") or {}).get(g)
             if st2:
@@ -1953,6 +1976,15 @@ def report(con, name: str, run_id=None, as_json=False):
         if any(d not in x["prefill"] for x in rows if x["rounds"] for d in deep):   # older runs measured them all
             print(f"  prefill at {', '.join(map(str, deep))}: measured for the reference and in a candidate's rounds"
                   " after its first (the pick's second round): no decision reads it")
+        ref = _reference(rows)
+        for x in rows:   # what each option did here, beside what it did in the earlier studies the plan read
+            evidence = ((rspec.get("priors") or {}).get(g) or {}).get(next(iter(x["axes"]), None)) or []
+            if x["stage"] != 1 or len(x["axes"]) != 1 or not evidence:
+                continue
+            here = merit(x, ref, objective or {"decode": 1.0}) if ref and x["rounds"] else None
+            shown, more = evidence[:explore_plan.PRIORS_SHOWN], len(evidence) - explore_plan.PRIORS_SHOWN
+            print(f"  {x['name']}: " + ("not measured here" if here is None else f"{here - 1:+.1%} here")
+                  + "; earlier: " + "; ".join(map(explore_plan.prior_text, shown)) + (f"; {more} more" if more > 0 else ""))
         for x in rows:
             for e in dict.fromkeys(x["errors"]):
                 print(f"  {x['name']}: error: {e[:200]}")

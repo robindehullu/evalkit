@@ -13,6 +13,7 @@ suites.load_all every suite, configs.load_all every config, explore.load_all eve
 sync` loads all four, so a broken file stops the sync (and with it the queue's next run) before anything is written.
 """
 import ast
+import datetime
 import difflib
 import re
 import string
@@ -80,6 +81,22 @@ class Enum(Node):
     def check(self, v, where, errs):
         if not any(v == x and type(v) is type(x) for x in self.values):
             errs.append(f"{where}: must be one of {', '.join(map(str, self.values))}; is {v!r}")
+
+
+class Date(Node):
+    """A day, `2026-11-30` (yaml reads it as a date; quoted, as text), not after today."""
+
+    def check(self, v, where, errs):
+        if isinstance(v, str):
+            try:
+                v = datetime.date.fromisoformat(v)
+            except ValueError:
+                errs.append(f"{where}: {v!r} is not a day like 2026-11-30")
+                return
+        if not isinstance(v, datetime.date) or isinstance(v, datetime.datetime):
+            errs.append(f"{where}: must be a day like 2026-11-30, is {_kind(v)}")
+        elif v > datetime.date.today():
+            errs.append(f"{where}: {v} is after today")
 
 
 class Null(Node):
@@ -431,7 +448,12 @@ OPTION_FIELDS = {
     "round_down": Bool(), "name": Str(), "change": CHANGE,
 }
 OPTION_PATCH = Obj(OPTION_FIELDS)   # a study's `options:` entry adds to or overrides the catalogue's option of that name
-OPTION = Obj(OPTION_FIELDS, required=("does", "kind"),
+# An online prior (explore_plan.online_priors): what an upstream source says about an option, reviewed by a person
+# before it goes into the engine's catalogue. It explains a plan and never decides one, so a study cannot add one.
+PRIOR = Obj({"source": Str(pattern=r"https?://\S+"), "date": Date(), "claim": Str(), "hardware": Str(),
+             "version": Str(), "when": Str(), "confidence": Enum("low", "medium", "high")},
+            required=("source", "date", "claim", "confidence"))
+OPTION = Obj({**OPTION_FIELDS, "prior": List(PRIOR, min=1)}, required=("does", "kind"),
              extra_check=lambda v, where, errs: ("sizes" in v and "change" not in v) and errs.append(
                  f"{where}: `sizes` needs `change` (the change of one size, with {{value}}, {{gib}} or {{k}} in it)"))
 LEVEL_VARS = {"value", "gib", "k"}   # what a sized level's name and change can use (explore_plan.option_levels)
@@ -502,6 +524,8 @@ def _check_option(opt, names, where) -> list[str]:
     errs: list[str] = []
     _dynamic([("expr", opt.get("when")), *(("expr", s) for s in opt.get("sizes") or []),
               *(("text", opt.get(k)) for k in ("why", "why_not", "trades"))], names, where, errs)
+    for i, p in enumerate(opt.get("prior") or []):
+        _dynamic([("expr", p.get("when"))], names, f"{where}.prior[{i}]", errs)
     _dynamic([("text", opt.get("name")), *(("text", t) for t in _strings(opt.get("change")))], LEVEL_VARS, where, errs)
     return errs
 

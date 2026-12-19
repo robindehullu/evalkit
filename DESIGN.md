@@ -344,9 +344,29 @@ helped even when their quality is still pending. After the last stage the candid
 the best first, stopping at the first that holds, and a combination that fails gets its single options scored so the
 report names the one that costs quality.
 
+A plan also reads what earlier planned studies on this machine measured (history priors,
+`explore_plan.history_priors`): per option, every stage-1 candidate that changed only it, on the same GPU and engine,
+whose facts match today's (the model spills on both or neither, whatever the option reads, since that flips results;
+its condition gives the same answer; each size fact it reads is within a factor of two; facts of the moment, such as
+the RAM free, take no part). A fact unknown on either side does not match, so engines without a memory estimate have
+none. Priors are evidence for people, not measurements: they order the options (the ones that helped first) and are
+shown in the plan and the report with their run, build and quality, but never skip an option, stand in for a
+measurement or make a candidate trusted. Results flip on facts, and with the cut a known loser costs one partial
+round. Dropping an option is a person's edit to `consider:`. A run stores the priors it read, so a resumed run keeps
+its order after later studies add history.
+
+What upstream sources say about an option (online priors, `explore_plan.online_priors`) is a `prior:` entry on the
+option in the engine's catalogue: the source and its date, the claim, the hardware and version it was seen on, the
+facts it depends on (a `when`) and a confidence. A person collects them, never the planner: their numbers are
+anecdotal, unversioned and measured on other hardware, and a search made while planning would send what is being
+planned to an outside service. They are shown apart from the history priors, with whether their `when` holds on this
+group's facts, and they decide nothing, not even the order: a claim measured elsewhere does not rank against a
+measurement made here. They live in git, not in the run's spec, since no decision depends on them; the report shows
+the catalogue as it is now.
+
 Shorter studies are a direction, partly built: `PLAN-explore-shorter.md`. A losing candidate is cut within its round,
-a second round runs only where it can change a decision, and deep prefill is measured only where it is read (above);
-still to come is using what earlier studies and upstream sources say about an option (priors) to shape a plan.
+a second round runs only where it can change a decision, deep prefill is measured only where it is read, and plans
+read history priors and show online priors (above); still to come is ranking on seconds per agent turn.
 
 ## Paths, the site and the hardware
 Three things about "where" and "on what" each have one owner, because every copy of such a fact is one that gets

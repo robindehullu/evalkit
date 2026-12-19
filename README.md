@@ -224,6 +224,33 @@ did; putting the file back brings it back.
      study if no group is left.
    - **Model-specific options** that are not in the engine's `explore/options/<engine>.yaml` (another table file, a
      draft model) go in the study's `options:` block, or in the catalogue when other models can use them too.
+   - **"earlier:" lines** under an option say what it did in earlier planned studies on this GPU and engine whose
+     facts match (the model spills or not alike, sizes within a factor of two): the effect on this study's objective
+     and the quality. They put the options that helped before first, and never leave one out: to drop an option,
+     edit `consider:`. Studies on Strata and QEngine get none (nothing tells whether their model spills). The report
+     shows them again beside what each option did in this run.
+   - **"upstream:" lines** say what a release note, an issue or a discussion claims about the option, with whether
+     the facts it was seen under hold here. They come from the catalogue (below) and change nothing in the plan.
+
+   **Online priors.** To record what an upstream source says about an option, search for it yourself (or ask Claude
+   to): name only public things in the query, the engine, the option and the model family, never this machine or
+   this project. Read the source, and if it holds up, add it under the option in `explore/options/<engine>.yaml`:
+
+   ```yaml
+   kv_q8:
+     ...
+     prior:
+       - source: https://github.com/ggml-org/llama.cpp/discussions/...
+         date: 2026-11-02            # the source's date
+         claim: "+12% decode with q8_0 KV when the model spills"
+         hardware: "RTX 4090 24 GB"  # optional
+         version: b6500              # optional: the engine version
+         when: spill_mib > 0         # optional: the facts the claim depends on, as in an option's `when`
+         confidence: low             # low, medium or high
+   ```
+
+   `evalkit lint` checks the entry. Correct or remove it by editing the file; git keeps the history. A study's
+   `options:` block cannot add one.
 4. **Run it and read the report.** `evalkit queue add -e <model>`, later
    `evalkit explore <model> --report`. Each server start takes about 4 minutes. The report gives a pick per group: the
    fastest, or within 3% the one holding the least RAM (with `ignore_ram`, the one changing the fewest options). Each candidate's quality is `same`, `holds`, `differs` or
@@ -410,6 +437,8 @@ problem at once:
   `ceil`, `floor`, `min`, `max`. A name that is not a fact is an error in lint and when the plan is made; the option
   is never silently skipped as "its condition does not hold". When a fact is not known for a setup (no `-c` in the
   base config, so no `context`), the plan says so for that option.
+- **An option's `prior:` entries** need `source` (a URL), `date` (not after today), `claim` and `confidence` (`low`,
+  `medium` or `high`); their `when` is checked as an option's is.
 
 `evalkit sync` loads every file through the same check, so a broken file stops it with its problems listed (a run
 that is due a sync refuses to start, so it cannot run on a broken file either).
