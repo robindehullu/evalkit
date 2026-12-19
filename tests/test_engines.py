@@ -1,5 +1,6 @@
 """The engine adapters (evalkit/engines/): what every one of them owes the rest of evalkit, what makes two setups the
-same, and how evalkit starts their servers. A new engine goes into SETUPS and has to pass the same checks."""
+same, and how evalkit starts their servers. A new engine gets a full config in `setups` and has to pass the same
+checks."""
 import contextlib
 import copy
 import json

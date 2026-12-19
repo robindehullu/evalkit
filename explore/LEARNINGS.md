@@ -61,6 +61,9 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
 - **"RAM held" is the server's resident memory after the probes:** its own memory plus mapped model files it keeps
   in RAM. The n-gram table loaded into RAM counts here; read from SSD on demand it does not. "Files in RAM" is the
   page cache (reclaimable, shared with the rest of the system).
+- **RAM held changes between rounds of the same setup.** QEngine held 33 GiB in one round and 38 GiB in another.
+  evalkit therefore compares two candidates' RAM over the rounds both ran: the most over two rounds would lose to the
+  most over one.
 - **Prefill depths are approximate.** The long-context text is cut at 3.6 characters a token, but the contract
   text has ~2.4: the nominal 4k/16k/32k/64k depths were really 6k/24k/48k/96k tokens. The report labels columns by
   the measured prompt length. Keep the largest depth well under the context size (`-c`), or cut by tokens instead
