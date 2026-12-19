@@ -231,7 +231,7 @@ candidates' RAM is compared over the rounds both ran (in the race, the pick and 
 differ by GiBs between rounds (`explore/LEARNINGS.md`), so the most over two rounds would lose to the most over one.
 
 With `ignore_ram: true` a losing candidate also stops within its round. A round measures first what the objective
-reads (decode, the long answer, the objective's prefill depths) and then checks the candidate, with the race's own
+reads (decode, the long answer, the objective's prefill depths; the turn probe for a turn objective) and then checks the candidate, with the race's own
 rules (`explore.cut`): in stage 1 of a planned study it stops when it is not clearly faster than the reference, as it
 can then neither win (within the tie margin the reference changes fewer options) nor be combined; otherwise it stops
 when a trusted candidate beats it. It keeps its end snapshot, so the round counts, and skips what only matters for a
@@ -307,12 +307,27 @@ Only trusted candidates may win, push another out or be combined; so may a `not 
 move data (kind `data`). A candidate whose quality differs, or was not measured, is never picked on speed alone.
 
 The winner is the best by the study's `objective` (a weighted geometric mean of speeds against the reference; by
-default the decode speed), within 3% (`explore.TIE`) the one holding the least RAM, within `ram_budget_gib` and
+default the decode speed; or the time of an agent turn, below), within 3% (`explore.TIE`) the one holding the least RAM, within `ram_budget_gib` and
 `min_context`. With `ignore_ram` RAM does not count: within 3% the candidate changing the fewest options wins, since
 a smaller change is less to trust and RAM is not scarce for that study. The score never breaks a tie: it is not
 precise enough. `anchor` compares each group's pick with one group's by score, so the engines of a variant are tuned
 first and then compared, reusing the scores; the report says when the weight files differ too. `evalkit explore
 <name> --report` shows the table, the pick per group and the trade-offs against it.
+
+A weighted geometric mean values a 1% prefill gain at a fixed share of a 1% decode gain, whatever a turn looks like.
+For agentic coding, what a gain is worth depends on the share of a turn's time it takes, so a study may rank on
+seconds per agent turn instead (`objective: {turn: ...}`, `explore.merit`): the turn's new input over the speed of
+prompt processing on a cached prefix, plus its output over the decode speed at that depth. Both speeds come from one
+probe (`turn`): a code prefix at agent depth is read into the prompt cache, then sent again with new code and a
+request for code back, so the prefill is what an agent sees (a few thousand new tokens on a cached prefix, not a
+cold prompt) and the decode runs at depth on code, where a drafter's gain differs from prose. A server that did not
+reuse the prefix makes it an error, as it measured a cold prompt. The turn mix (new input and output tokens per
+turn) comes from the agent tasks' answers (`explore_plan.turn_mix`): every valid answer of a harness task that took
+more than one turn, totals over the turns. Their new input counts what the server computed, so a prompt cache miss
+counts in full; it is modelled at the cached-prefix speed, a simplification while misses are a small share. On this
+machine's answers a turn writes about twice what it newly reads, so decode takes most of a turn and a prefill gain
+weighs little. The mix is stored with the run (`objective` in its spec), so a resumed run decides as it did. A turn
+objective stands alone; the weighted one stays for the studies that name it.
 
 Full suites remain the judgement of the chosen config, queued separately and never used to choose between setups.
 
@@ -366,7 +381,7 @@ the catalogue as it is now.
 
 Shorter studies are a direction, partly built: `PLAN-explore-shorter.md`. A losing candidate is cut within its round,
 a second round runs only where it can change a decision, deep prefill is measured only where it is read, and plans
-read history priors and show online priors (above); still to come is ranking on seconds per agent turn.
+read history priors and show online priors, and a study may rank on seconds per agent turn (above).
 
 ## Paths, the site and the hardware
 Three things about "where" and "on what" each have one owner, because every copy of such a fact is one that gets

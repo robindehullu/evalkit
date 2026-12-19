@@ -277,6 +277,7 @@ Keys a study may add (all optional; `evalkit lint` and `--dry-run` check them):
 
 ```yaml
 objective: {decode: 1.0, prefill: {16384: 0.5}}   # what "fastest" means: weights of the speeds
+objective: {turn: agent}                           # or: seconds per agent turn (below)
 anchor: llamacpp                                   # a group to compare every group's pick with
 min_context: 110592                                # a base config with less context is an error
 ram_budget_gib: 40                                 # a candidate holding more RAM cannot be the pick
@@ -295,6 +296,15 @@ probe: {score_text: v1, score_positions: 2256, loss_max: 0.05}
   decide nothing: in a study that races, the reference measures them in every round and a candidate only in its
   rounds after the first, which is the pick's second round. The report notes it under the table, where the other
   candidates show `-` in those columns.
+- `objective: {turn: agent}`: the pick is the setup with the shortest agent turn instead: the new input of a turn at
+  the speed of prompt processing on a cached prefix, plus its output at the decode speed at that depth, against the
+  reference's. `agent` takes the turn mix (new input and output tokens per turn) from the agent tasks' answers in
+  the database; `{turn: {new_tokens: 1100, out_tokens: 2200}}` names a mix of the study's own. The run prints the
+  mix and keeps it when resumed; `--new` starts a run with today's. A turn study runs one more probe, `turn`: a code
+  prefix of about `probe.turn.depth` tokens (default 32768) is read once, then sent again with `new_tokens` (2048)
+  of new code, and the answer runs up to `out_tokens` (512). It comes right after `first`, so a loser is cut before
+  the decode probes. The base config's context must hold it. `turn` goes without `decode` and `prefill`, and old
+  studies keep the weighted objective.
 - `ignore_ram: true`: only speed and quality count. In the race a candidate stops only when another is clearly
   faster, or as a duplicate on speed alone; a loser stops within its round, right after the probes the objective
   reads (its reason starts with "cut after"); within 3% the pick is the candidate changing the fewest options from the

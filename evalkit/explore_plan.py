@@ -423,8 +423,9 @@ def gpu_names(environment_spec: dict) -> list:
 def round_speeds(con, cand_ids) -> dict:
     """{candidate id: {round: {speed: tok/s}}}, per complete round (one with its `end` snapshot), for the speeds an
     objective reads: `decode` (the median of the round's decode probes), `long` and `prefill:<depth>` (prompt
-    processing). What a round-to-round change is measured on, in history (`engine_noise`) and for the reference
-    within a study (explore.reference_moved)."""
+    processing), `turn:prefill` and `turn:decode` (the turn probe's new input and its answer). What a round-to-round
+    change is measured on, in history (`engine_noise`) and for the reference within a study
+    (explore.reference_moved)."""
     cand_ids = list(cand_ids)
     out = {cid: {} for cid in cand_ids}
     if not cand_ids:
@@ -436,9 +437,14 @@ def round_speeds(con, cand_ids) -> dict:
     decode = {}
     for cid, rnd, probe, gen, prompt in con.execute(
             f"SELECT candidate_id, round, probe, gen_tps, prompt_tps FROM explore_measure WHERE candidate_id IN"
-            f" ({marks}) AND status='ok' AND (probe LIKE 'decode:%' OR probe='long' OR probe LIKE 'prefill:%')",
-            cand_ids):
+            f" ({marks}) AND status='ok' AND (probe LIKE 'decode:%' OR probe IN ('long', 'turn')"
+            " OR probe LIKE 'prefill:%')", cand_ids):
         if (cid, rnd) not in done:
+            continue
+        if probe == "turn":
+            for key, v in (("turn:prefill", prompt), ("turn:decode", gen)):
+                if v:
+                    out[cid].setdefault(rnd, {})[key] = v
             continue
         if probe.startswith("decode:"):
             if gen:
@@ -479,8 +485,11 @@ def engine_noise(con, gpus: list) -> dict:
 
 def objective_speeds(objective) -> list:
     """The speeds (`round_speeds`) an objective reads: `decode` and `long` for its decode part (explore.speed is their
-    median), `prefill:<depth>` for each depth. Without an objective, the decode speed alone."""
+    median), `prefill:<depth>` for each depth; `turn:prefill` and `turn:decode` for a turn objective. Without an
+    objective, the decode speed alone."""
     objective = objective or {"decode": 1.0}
+    if objective.get("turn"):
+        return ["turn:prefill", "turn:decode"]
     return ((["decode", "long"] if objective.get("decode") else [])
             + [f"prefill:{int(d)}" for d in sorted(int(d) for d in objective.get("prefill") or {})])
 
@@ -489,7 +498,7 @@ def value_noise(noise: dict | None, engine: str, objective) -> float | None:
     """How far one more round can move a candidate's value (explore.value) for this engine, or None when the history
     in `noise` (a run's spec, from `engine_noise`) is not enough: fewer than NOISE_MIN candidates for one of the speeds
     the objective reads. The largest of those speeds' noise: the value is a weighted geometric mean of them, against
-    the reference's. With two rounds a median moves by half of a round's change, the candidate's and the
+    the reference's (a turn's time is a sum of its parts' times, so it moves by at most the largest). With two rounds a median moves by half of a round's change, the candidate's and the
     reference's together by at most the change itself."""
     per = ((noise or {}).get("engines") or {}).get(engine) or {}
     need = (noise or {}).get("min_candidates", NOISE_MIN)
@@ -497,6 +506,50 @@ def value_noise(noise: dict | None, engine: str, objective) -> float | None:
     if not xs or any(x is None or x["candidates"] < need for x in xs):
         return None
     return max(x["max"] for x in xs)
+
+
+# ---------- the turn mix: what an agent turn reads and writes ----------
+
+def turn_mix(con) -> dict:
+    """The turn mix of the agent tasks' answers: new (uncached) input and output tokens per turn, over every valid
+    answer (answer_state.valid) of a task run through a harness that took more than one turn: an agent session, the
+    model calling tools and reading what they return. The harness counts per session what the server reports: new
+    input (`prompt_tokens`, timings.prompt_n: a prompt cache miss counts in full) and output (`tokens`, thinking
+    included). Per turn: the totals over the turns, so a long session weighs by its turns. With `sessions`, `turns`
+    and `configs` (how many config versions answered). ValueError when there is none: the study names a mix of its own
+    (`objective: {turn: {new_tokens, out_tokens}}`)."""
+    rec = "json_extract(s.extra, '$.harness_record.{}')".format
+    row = con.execute(
+        f"SELECT COUNT(*), SUM({rec('turns')}), SUM({rec('prompt_tokens')}), SUM({rec('tokens')}),"
+        " COUNT(DISTINCT s.config_version_id) FROM sample s JOIN answer_state a ON a.sample_id = s.id AND a.valid"
+        " JOIN task_version tv ON tv.id = s.task_version_id"
+        f" WHERE json_extract(tv.spec, '$.harness') IS NOT NULL AND {rec('turns')} > 1").fetchone()
+    sessions, turns, new, out, cfgs = row
+    if not sessions or not new or not out:
+        raise ValueError("no agent sessions to take the turn mix from (answers of harness tasks with more than one"
+                         " turn): name one in the study, `objective: {turn: {new_tokens: N, out_tokens: M}}`")
+    return {"new_tokens": round(new / turns), "out_tokens": round(out / turns), "sessions": sessions, "turns": turns,
+            "configs": cfgs}
+
+
+def run_objective(con, study: dict):
+    """The study's objective as a run uses it: `turn: agent` becomes the agent tasks' mix now (`turn_mix`), and a mix
+    the study names gets `from: study`. Stored in the run's spec (`objective`), so a resumed run keeps its mix after
+    later answers change it."""
+    objective = study.get("objective")
+    turn = (objective or {}).get("turn")
+    if not turn:
+        return objective
+    mix = turn_mix(con) if turn == "agent" else {**turn, "from": "study"}
+    return {**objective, "turn": mix}
+
+
+def turn_text(mix: dict) -> str:
+    """A run's turn mix in words."""
+    whence = ("the study's own mix" if mix.get("from") == "study" else
+              f"from {mix['sessions']} agent sessions ({mix['turns']} turns, {mix['configs']} config versions)")
+    return (f"seconds per agent turn: {mix['new_tokens']:g} new input and {mix['out_tokens']:g} output tokens per"
+            f" turn, {whence}")
 
 
 # ---------- history priors: what an option did in earlier planned studies here ----------

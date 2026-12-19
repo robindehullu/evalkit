@@ -8,7 +8,9 @@ round:
 
   1. the page cache of its model files is emptied (cold start, no root needed: posix_fadvise DONTNEED), then its
      server is started: load time, idle memory, how much of each model file sits in RAM, the GPU/CPU split
-  2. one short first answer (the cost of a cold start on the first request)
+  2. one short first answer (the cost of a cold start on the first request); in a study whose objective is `turn`,
+     then the turn probe (`turn_probe`: new code on a cached code prefix at agent depth, and code back), and steps
+     3 and 4 come after step 6
   3. decode probes: the questions of suite SPEED_SUITE (speed-memory), greedy (temperature 0), `decode_tokens`
      each, `reps` times. They are part of the run's probe settings (`speed_prompts`), so of the study's hash
   4. one long answer of `long_tokens`
@@ -50,7 +52,8 @@ the one that costs quality. A score is kept per setup and text, so the reference
 studies (`--new` scores again).
 
 The pick per group: the best by the study's `objective` (the weighted geometric mean of its speeds against the
-reference's: `{decode: 1.0, prefill: {16384: 0.5}}`; without one, the decode speed), within TIE the one holding the
+reference's: `{decode: 1.0, prefill: {16384: 0.5}}`; or `{turn: ...}`, the time of an agent turn, `merit`; without
+one, the decode speed), within TIE the one holding the
 least RAM (with `ignore_ram`, the one changing the fewest options), within `ram_budget_gib` and at least
 `min_context`. With `anchor: <group>`, every group's pick is compared with that group's pick on the score: the
 engines of one variant, after each is tuned.
@@ -144,19 +147,27 @@ def spec_errors(root: Path, studies: dict, cfgs: dict | None) -> list[str]:
 
 def _limit_errors(study: dict, cfgs: dict | None) -> list[str]:
     """What the study schema cannot check, as it needs PROBE and the base configs: the objective's prefill depths
-    are depths the study measures, and no group's base setup has less context than `min_context`."""
+    are depths the study measures, probe settings `turn` go with a `turn` objective, and no group's base setup has
+    less context than `min_context` or than the turn probe needs."""
     where, errs = f"study {study.get('name')}", []
-    depths = {**PROBE, **(study.get("probe") or {})}["depths"]
+    params = probe_params(study)
+    depths = params["depths"]
+    if (study.get("probe") or {}).get("turn") and "turn" not in params:
+        errs.append(f"{where}.probe.turn: only a study whose objective is `turn` runs the turn probe")
     for d in ((study.get("objective") or {}).get("prefill") or {}):
         if d not in depths:
             errs.append(f"{where}.objective.prefill: depth {d} is not one the study measures ({', '.join(map(str, depths))})")
-    if study.get("min_context") and cfgs is not None:
+    t = params.get("turn")
+    if (study.get("min_context") or t) and cfgs is not None:
         for g, grp in study["groups"].items():
             if grp["base"] not in cfgs:
                 continue
             base = apply_change(cfgs[grp["base"]], grp.get("change"))
             ctx = engines.of(base).settings(base).get("context")
-            if ctx is not None and ctx < study["min_context"]:
+            if t and ctx and t["depth"] + t["new_tokens"] + t["out_tokens"] + 512 > ctx:
+                errs.append(f"{where}.groups.{g}: base {grp['base']} has {ctx} tokens of context, too few for the"
+                            f" turn probe ({t['depth']} + {t['new_tokens']} + {t['out_tokens']} tokens and 512 spare)")
+            if study.get("min_context") and ctx is not None and ctx < study["min_context"]:
                 errs.append(f"{where}.groups.{g}: base {study['groups'][g]['base']} has {ctx} tokens of context, less"
                             f" than min_context {study['min_context']}")
     return errs
@@ -168,6 +179,21 @@ PROBE = {"kl_positions": 256, "kl_top": 20, "kl_max": 0.003, "decode_tokens": 10
 # study whose quality settings change continues its run. (score_positions: a cap on the positions scored.)
 JUDGING = ("kl_", "score_", "loss_max")
 FIRST_TOKENS = PREFILL_TOKENS = 64   # max_tokens of the first answer and of the answer at each prefill depth
+# The turn probe of a study whose objective is `turn` (probe settings `turn`): a code prefix of about `depth` tokens
+# read once and kept in the prompt cache, then `new_tokens` of new code on top of it and an answer of up to
+# `out_tokens`. Part of the probe settings, and so of the study's hash, only in such a study.
+TURN = {"depth": 32768, "new_tokens": 2048, "out_tokens": 512}
+CODE_CHARS_PER_TOKEN = 3.0   # how much code text one token is, roughly: what sizes the turn probe's prefix
+
+
+def probe_params(study: dict) -> dict:
+    """A study's probe settings: PROBE with the study's `probe` over it, and `turn` (TURN with the study's over it)
+    when its objective is `turn`, else none."""
+    params = {**PROBE, **(study.get("probe") or {})}
+    params.pop("turn", None)
+    if ((study.get("objective") or {}).get("turn")):
+        params["turn"] = {**TURN, **((study.get("probe") or {}).get("turn") or {})}
+    return params
 # Another build counts as the same setup (evalkit/builds.py) only with predictions within PROBE's kl_max **and** the
 # same most likely token at this share of the positions. Stricter than a study's SAME: there a candidate becomes a
 # config version of its own, here the new build's answers join the old build's under one version.
@@ -359,6 +385,13 @@ def speed_prompts(root: Path) -> list[list[str]]:
 
 LONG_PROMPT = ("Write a detailed history of computing, from mechanical calculators to today's GPUs, in clear "
                "sections with headings. Be thorough.")
+
+
+def code_text(root: Path) -> str:
+    """Code for the turn probe: the agent harness's files (harnesses/h2h), one after another with their names, as an
+    agent reads a project. They change only with a new version of the agent tasks."""
+    parts = [f"### {f.name}\n{f.read_text()}" for f in sorted((root / "harnesses" / "h2h").glob("*.py"))]
+    return "\n\n".join(parts) or "\n\n".join(f"def f{i}(x):\n    return x * {i} + {i % 7}\n" for i in range(4000))
 
 
 def long_text(root: Path) -> str:
@@ -602,13 +635,20 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False, le
                     raise runner.ServerDown(f"two probes in a row failed, last: {r['error'][:300]}")
                 return r
 
-            ask("first", "Say hello in one short sentence.", FIRST_TOKENS)
-            for rep in range(1, params["reps"] + 1):
-                for name, prompt in params["speed_prompts"]:
-                    ask(f"decode:{name}", prompt, params["decode_tokens"], rep)
-            ask("long", LONG_PROMPT, params["long_tokens"])
-            text = long_text(root)
             ctx = _ctx(spec)
+
+            def decode():
+                for rep in range(1, params["reps"] + 1):
+                    for name, prompt in params["speed_prompts"]:
+                        ask(f"decode:{name}", prompt, params["decode_tokens"], rep)
+                ask("long", LONG_PROMPT, params["long_tokens"])
+
+            ask("first", "Say hello in one short sentence.", FIRST_TOKENS)
+            if params.get("turn"):   # the objective reads only the turn: the decode probes come after the check
+                turn_probe(pr, ask, params["turn"], code_text(root), ctx)
+            else:
+                decode()
+            text = long_text(root)
 
             def prefill(depth):
                 if ctx and depth + 512 > ctx:
@@ -628,6 +668,8 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False, le
                 prefill(depth)
             why = check() if check else None
             if why is None:
+                if params.get("turn"):
+                    decode()
                 if params.get("kl_positions") and srv.engine.distributions:
                     measure_dist(pr, srv, root, params)
                 for depth in params["depths"]:
@@ -653,6 +695,40 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False, le
             {"probe": "load" if pr is None else "abort", "rep": 1, "status": "error", "started_at": t0,
              "error": f"{type(e).__name__}: {e}"[:2000], "wall_s": round(time.time() - t0, 1)})
         return "blocked" if isinstance(e, runner.PortBusy) else "error"
+
+
+TURN_ASK = ("\n\nAbove are the files of a project and, last, a new file. Rewrite the new file's longest function"
+            " with type hints and a docstring, and show the full new function.")
+
+
+def turn_probe(pr, ask, turn, code, ctx):
+    """An agent turn: `turn:prefix` reads a code prefix of about turn["depth"] tokens with the prompt cache on (its
+    first line is new, so nothing of it is cached before), then `turn` sends that prefix again with about
+    turn["new_tokens"] of new code and asks for code back, up to turn["out_tokens"]. Its prompt speed is the new
+    input's on top of the cached prefix, its decode speed the answer's at that depth (explore.merit). Skipped when
+    the context cannot hold it; an error when the server did not reuse the prefix (it computed more than twice the
+    new tokens), since that measures a cold prompt instead."""
+    if ctx and turn["depth"] + turn["new_tokens"] + turn["out_tokens"] + 512 > ctx:
+        print(f"    turn: skipped, context is {ctx}", flush=True)
+        return
+    size = lambda tokens: int(tokens * CODE_CHARS_PER_TOKEN)
+    need = size(turn["depth"]) + size(turn["new_tokens"])
+    text = code
+    while len(text) < need:
+        text += "\n\n" + code
+    prefix = f"Session {uuid.uuid4().hex}: the project's files.\n\n" + text[:size(turn["depth"])]
+    new = text[size(turn["depth"]):need]
+    r = ask("turn:prefix", prefix, 1)
+    if r["status"] != "ok":
+        return
+    r = ask("turn", prefix + "\n\n### new_file.py\n" + new + TURN_ASK, turn["out_tokens"])
+    if r["status"] == "ok" and r["prompt_tokens"] and r["prompt_tokens"] > 2 * turn["new_tokens"]:
+        pr.con.execute("UPDATE explore_measure SET status='error', error=? WHERE candidate_id=? AND round=?"
+                       " AND probe='turn' AND rep=1",
+                       (f"the server computed {r['prompt_tokens']} prompt tokens for {turn['new_tokens']} new ones:"
+                        " it did not reuse the cached prefix", pr.cand_id, pr.rnd))
+        pr.con.commit()
+        print("    turn: the cached prefix was not reused, so this is no agent turn", flush=True)
 
 
 def _ctx(spec):
@@ -686,7 +762,7 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     if name not in studies:
         raise KeyError(f"unknown study {name}; known: {', '.join(studies) or 'none (explore/*.yaml)'}")
     study = studies[name]
-    params = {**PROBE, **(study.get("probe") or {}), "speed_prompts": speed_prompts(root)}
+    params = {**probe_params(study), "speed_prompts": speed_prompts(root)}
     rounds = rounds or study.get("rounds", 2)
     cfgs = configs.load_all(root)
     planned = explore_plan.is_planned(study)
@@ -702,6 +778,11 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
                 con.execute("UPDATE explore_run SET study_hash=? WHERE id=?", (h, r["id"]))
                 prev = r
                 break
+    # the objective as this run uses it: a turn objective's mix is read once and kept (explore_plan.run_objective)
+    study = {**study, "objective": json.loads(prev["spec"]).get("objective") if prev else
+             explore_plan.run_objective(con, study)}
+    if (study["objective"] or {}).get("turn"):
+        print(f"study {name}: objective: {explore_plan.turn_text(study['objective']['turn'])}", flush=True)
     facts = plan_notes = priors = None
     if planned:   # decide what to try from the facts, measured once per run (a resumed run keeps its plan)
         prev_spec = json.loads(prev["spec"]) if prev else {}
@@ -1198,7 +1279,7 @@ def quality(con, root: Path, name: str, run_id=None):
 
 def _quality(con, root: Path, name: str, run_id=None, lease=None):
     study = load_all(root)[name]
-    params = {**PROBE, **(study.get("probe") or {})}
+    params = probe_params(study)
     q = "SELECT id FROM explore_run WHERE study=?" + (" AND id=?" if run_id else "") + " ORDER BY id DESC LIMIT 1"
     run_id = con.execute(q, (name, run_id) if run_id else (name,)).fetchone()["id"]
     cands = con.execute("SELECT * FROM explore_candidate WHERE explore_run_id=? AND COALESCE(out_reason,'') NOT LIKE"
@@ -1263,12 +1344,25 @@ def value(r):
     return r["merit"] if "merit" in r else speed(r)
 
 
+def turn_seconds(r, mix) -> float | None:
+    """A candidate's modelled agent turn: the mix's new input at the turn probe's prompt speed (on a cached prefix)
+    plus its output at the turn probe's decode speed. None when the turn was not measured."""
+    t = r and r.get("turn")
+    if not t or not t["prompt_tps"] or not t["gen_tps"]:
+        return None
+    return mix["new_tokens"] / t["prompt_tps"] + mix["out_tokens"] / t["gen_tps"]
+
+
 def merit(r, ref, objective) -> float | None:
     """The weighted geometric mean of a candidate's speeds against its reference's: `decode` weighs speed(), and
-    `prefill: {depth: weight}` the prompt processing at that depth. None when one of them was not measured. Without
-    an objective, the speed itself."""
+    `prefill: {depth: weight}` the prompt processing at that depth. With `turn` (a run's mix, explore_plan.run_objective)
+    the reference's seconds per agent turn over the candidate's (`turn_seconds`): higher is better, as for the
+    speeds. None when one of them was not measured. Without an objective, the speed itself."""
     if not objective:
         return speed(r)
+    if objective.get("turn"):
+        a, b = turn_seconds(r, objective["turn"]), turn_seconds(ref, objective["turn"])
+        return b / a if a and b else None
     parts = []
     if objective.get("decode"):
         parts.append((objective["decode"], speed(r), ref and speed(ref)))
@@ -1471,15 +1565,20 @@ def deep_depths(depths, objective) -> list[int]:
 
 def _objective_probes(objective) -> str:
     """The probes a candidate is cut after (`cut`), in words."""
+    if (objective or {}).get("turn"):
+        return "turn"
     return ", ".join(["decode", "long", *(f"prefill:{d}" for d in objective_depths(objective))])
 
 
 def _objective_failed(con, cand_ids, rnd, objective) -> bool:
     """Whether a probe the objective reads failed for one of these candidates, in a round up to rnd."""
-    probes = ["long", *(f"prefill:{d}" for d in objective_depths(objective))]
+    if (objective or {}).get("turn"):
+        probes, decode = ["turn:prefix", "turn"], "0"
+    else:
+        probes, decode = ["long", *(f"prefill:{d}" for d in objective_depths(objective))], "probe LIKE 'decode:%'"
     return bool(con.execute(
         f"SELECT 1 FROM explore_measure WHERE candidate_id IN ({','.join('?' * len(cand_ids))}) AND round<=?"
-        f" AND status='error' AND (probe LIKE 'decode:%' OR probe IN ({','.join('?' * len(probes))})) LIMIT 1",
+        f" AND status='error' AND ({decode} OR probe IN ({','.join('?' * len(probes))})) LIMIT 1",
         (*cand_ids, rnd, *probes)).fetchone())
 
 
@@ -1712,6 +1811,7 @@ def summary(con, run_id: int, max_round=None) -> dict:
         per_round = {}
         for m in dec:
             per_round.setdefault(m["round"], []).append(m["gen_tps"])
+        turns = [m for m in ok if m["probe"] == "turn"]
         depths = {}
         for m in ok:
             if m["probe"].startswith("prefill:"):
@@ -1735,6 +1835,8 @@ def summary(con, run_id: int, max_round=None) -> dict:
                "long_tps": _med([m["gen_tps"] for m in ok if m["probe"] == "long"]),
                "prefill": {d: {"prompt_tps": _med([m["prompt_tps"] for m in v]), "gen_tps": _med([m["gen_tps"] for m in v]),
                                "prompt_tokens": _med([m["prompt_tokens"] for m in v])} for d, v in sorted(depths.items())},
+               "turn": {"prompt_tps": _med([m["prompt_tps"] for m in turns]), "gen_tps": _med([m["gen_tps"] for m in turns]),
+                        "seconds": None} if turns else None,
                "rss_anon_mib": max((m["rss_anon_mib"] or 0 for m in ends), default=None),
                "rss_file_mib": max((m["rss_file_mib"] or 0 for m in ends), default=None),
                "rss_peak_mib": max((m["rss_mib"] or 0 for m in ok), default=None),
@@ -1789,6 +1891,8 @@ def summary(con, run_id: int, max_round=None) -> dict:
                 and ref["can_score"]
             r["moves_data"] = bool(r["axes"]) and all(kinds.get(g, {}).get(o) == "data" for o in r["axes"])
             r["merit"] = merit(r, ref, objective)
+            if r["turn"] and (objective or {}).get("turn"):
+                r["turn"]["seconds"] = turn_seconds(r, objective["turn"])
         for r in rows:
             for k in ("texts", "dists", "checks", "_spec"):
                 del r[k]
@@ -1937,9 +2041,14 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
     f = lambda x, nd=1: "-" if x is None else (f"{x:.{nd}f}" if isinstance(x, float) else str(x))
     rspec = json.loads(r["spec"] or "{}")
     objective = rspec.get("objective")
+    if (objective or {}).get("turn"):
+        t = {**TURN, **((rspec.get("probe") or {}).get("turn") or {})}
+        print(f"objective: {explore_plan.turn_text(objective['turn'])}; the turn probe adds {t['new_tokens']} tokens"
+              f" of code to a cached prefix of ~{t['depth']} and answers up to {t['out_tokens']}")
     for g, gs in s["groups"].items():
         rows = gs["rows"]
         depths = sorted({d for x in rows for d in x["prefill"]})
+        turned = any(x["turn"] for x in rows)
         print(f"\n== {g}")
         if rspec.get("facts", {}).get(g):   # a planned study: what the plan was based on
             online = {g: explore_plan.online_priors(_group_options(con, s["run"]["id"], g, rspec, root), rspec,
@@ -1951,7 +2060,9 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
                 helped = ", ".join(f"{o} ({', '.join(l)})" for o, l in st2["helped"].items()) or "none"
                 print(f"plan: stage 2 combined what helped on its own: {helped}; {st2['combinations']} combination(s)")
         hdr = ["candidate", "rounds", "load s", "decode tok/s", "per round", "long tok/s", "first tok/s",
-               *[_depth_label(rows, d) for d in depths], *(["objective"] if objective else []), "RAM held MiB",
+               *[_depth_label(rows, d) for d in depths],
+               *(["turn prompt tok/s", "turn decode tok/s", "turn s"] if turned else []),
+               *(["objective"] if objective else []), "RAM held MiB",
                "own MiB", "files in RAM MiB", "VRAM MiB", "KL", "top-1 same", "greedy same", "quality", "race"]
         out = [hdr]
         for x in rows:
@@ -1959,6 +2070,8 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
             out.append([x["name"], str(x["rounds"]), f(x["load_s"], 0), f(x["decode_tps"]),
                         "/".join(map(str, x["decode_rounds"])) or "-", f(x["long_tps"]), f(x["first_tps"]),
                         *[f((x["prefill"].get(d) or {}).get("prompt_tps"), 0) for d in depths],
+                        *([f((x["turn"] or {}).get("prompt_tps"), 0), f((x["turn"] or {}).get("gen_tps")),
+                           f((x["turn"] or {}).get("seconds"), 2)] if turned else []),
                         *([f(x["merit"], 3)] if objective else []),
                         f(x["ram_held_mib"]), f(x["rss_anon_mib"]), f(x["resident_end_mib"], 0), f(x["vram_mib"]),
                         "reference" if x["is_reference"] else (f"{k['kl']:.5f}" if k else "-"),

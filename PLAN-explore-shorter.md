@@ -1,12 +1,13 @@
 # Plan: shorter studies
 
 Written 2026-12-19, rewritten the same day after replaying study run 10 (`qwen4-35b-a3b-llamacpp-tune`) against
-it. Status: **steps 1 to 7 built** (section 3: `explore.cut`, checks in `tests/test_explore_cut.py`; section 4:
+it. Status: **steps 1 to 8 built** (section 3: `explore.cut`, checks in `tests/test_explore_cut.py`; section 4:
 `explore.near_boundary`, `explore_plan.engine_noise`, checks in `tests/test_explore_rounds.py`; section 5:
 `explore.deep_depths`, checks in `tests/test_explore_depths.py`; step 4: the docs; step 5: `Engine.architecture`,
 checks in `tests/test_explore_architecture.py`; step 6: `explore_plan.history_priors`, checks in
 `tests/test_explore_priors.py`; step 7: `explore_plan.online_priors`, checks in
-`tests/test_explore_online_priors.py`); the rest is direction. Section 8 lists the
+`tests/test_explore_online_priors.py`; step 8: `objective: {turn: ...}`, `explore_plan.turn_mix`,
+`explore.turn_probe`, checks in `tests/test_explore_turn.py`); the rest is direction. Section 8 lists the
 decisions still open; step 2 took the proposals of 8.2 (the largest change, 10 candidates), step 3 the proposal of
 8.1 (the reference and the pick).
 Section 9 proposes seconds per agent turn in place of the weighted objective.
@@ -284,10 +285,32 @@ Steps 1-3 are independent of priors and give most of the saving. Do them first.
    - They are not stored in the run's spec: no decision reads them, so a resumed run has nothing to keep. The report
      reads the catalogue as it is now, so a corrected entry shows corrected.
    - No catalogue has an entry yet: collecting them is a person's step (section 6.3).
-8. **Seconds per agent turn** (section 9), after the decode prompts run again: the turn mix from real sessions, a
-   prefill probe on a cached prefix at agent depth, code-like decode prompts at depth, the objective in
-   `explore.merit`. Checks: a candidate faster on prefill wins an input-heavy mix and loses an output-heavy one; a
-   resumed run keeps its mix.
+8. **Seconds per agent turn** (section 9), built, with decisions 8.4 and 8.5 settled (below). As built:
+   - A study names `objective: {turn: agent}` (the mix of the agent tasks' answers) or `{turn: {new_tokens: N,
+     out_tokens: M}}` (its own). It stands alone: no `decode` or `prefill` beside it.
+   - **The mix** (`explore_plan.turn_mix`): every valid answer of a harness task that took more than one turn,
+     totals of new input (the server's `prompt_n`, so a cache miss counts in full) and output (thinking included)
+     over the turns. On today's database: 72 sessions, 1423 turns, 6 config versions; **1082 new input and 2190
+     output tokens per turn**. No llama-swap or server logs of real agent sessions exist on this machine, so the
+     agent tasks are the source. `explore_plan.run_objective` writes the mix into the run's `objective` when it
+     starts; a resumed run keeps it.
+   - **One probe for both speeds** (`explore.turn_probe`): `turn:prefix` reads a code prefix of about
+     `probe.turn.depth` tokens (default 32768; the agent harness's files, `explore.code_text`) into the prompt cache,
+     then `turn` sends it again with `new_tokens` (2048) of new code and asks for a rewritten function, up to
+     `out_tokens` (512). Its prompt tok/s is the new input's on the cached prefix; its decode tok/s is code at depth.
+     A server that computed more than twice the new tokens did not reuse the prefix: the probe is an error.
+   - It runs right after `first`; the check (section 3) reads it, then the decode probes run. A loser skips them.
+   - The turn settings are part of the probe settings (and the hash) only in a turn study, so other studies keep
+     their runs. Lint: `probe.turn` needs a turn objective, and the base context must hold the probe.
+   - Engine noise has two more speeds, `turn:prefill` and `turn:decode`. No engine has history of them yet, so turn
+     studies run every round until ten candidates have two.
+   - The report prints the mix and three columns: the turn's prompt and decode tok/s and its seconds.
+   - A cache miss is modelled at the cached-prefix speed. The harness's sessions are short (median deepest prompt
+     ~26k tokens) and their tool output is small, so a heavier agent would read more per turn. Both are open
+     when real session logs exist.
+   - On this mix, run 10's Q4_K_XL pick (`drafter_type=none`: prefill 33% faster, decode 6% slower) would lose:
+     from section 9's numbers, ~3.3 new tokens per output token is its break-even, and the mix has ~0.5. Not
+     measured: no turn study has run.
 
 **Run 10 with steps 1-3:** about 20 of its ~49 minutes of speed rounds saved (9.6 + 7.6 + ~3), with the same
 decisions. Scoring time is not counted.
@@ -300,9 +323,11 @@ decisions. Scoring time is not counted.
    with two rounds an engine needs before its noise is trusted (proposed: 10; llama.cpp has 22, Strata 5, QEngine 4).
 3. The size band for a history match: a factor of two (built, `explore_plan.SIZE_BAND`), or a band from the
    option's `sizes:` levels.
-4. The turn mix of section 9: where it comes from (server logs of real agent sessions, proposed), and whether one
-   mix serves every study or each study names its own.
-5. Whether section 9 replaces the weighted objective, or is one more objective a study may name.
+4. ~~The turn mix of section 9: where it comes from, and whether one mix serves every study or each study names
+   its own.~~ Settled: the agent tasks' answers (no logs of real sessions exist), and a study may name its own
+   (step 8).
+5. ~~Whether section 9 replaces the weighted objective, or is one more objective a study may name.~~ Settled: one
+   more objective; studies switch by editing their `objective` (step 8).
 
 ## 9. Objective: seconds per agent turn
 
@@ -338,8 +363,8 @@ measured:
 - **Decode at agent depth, on code-like text.** The `long` probe decodes a prose essay at ~34 tokens of context;
   without a drafter, decode falls ~12% by 98k. A drafter's gain depends on the text, so prose may undervalue it for
   code.
-- **The decode prompts must run.** Since commit `638942f` removed `tasks/speed/`, `explore.speed_prompts` returns
-  nothing and studies 5 on measured no `decode:*` probe. That fix comes first.
+- **The decode prompts must run.** Since commit `638942f` removed `tasks/speed/`, `explore.speed_prompts` returned
+  nothing and studies 5 on measured no `decode:*` probe. Fixed in `80ed812`.
 
 **Effect on sections 3 to 5.** The cut reads whatever probes this objective uses. Decision 8.1 becomes: measure
 prefill at agent depth, and keep the cold deep depths for the reference and the pick. Run 10's savings and pick in

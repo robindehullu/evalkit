@@ -468,7 +468,9 @@ PROBE = Obj({"kl_positions": Int(min=0), "kl_top": Int(min=1), "kl_max": Num(min
              "decode_tokens": Int(min=1), "long_tokens": Int(min=1), "reps": Int(min=1), "depths": List(Int(min=1)),
              "cold": Bool(), "reasoning_effort": Either(Null(), Str(), expected="text or empty"), "seed": Int(),
              "score_text": Str(pattern=r"[A-Za-z0-9][A-Za-z0-9._-]*"),   # a directory name under explore/text/
-             "score_positions": Int(min=1), "loss_max": Num(min=0, min_open=True)})
+             "score_positions": Int(min=1), "loss_max": Num(min=0, min_open=True),
+             # the turn probe of a study whose objective is `turn` (explore.TURN has the defaults)
+             "turn": Obj({"depth": Int(min=1), "new_tokens": Int(min=1), "out_tokens": Int(min=1)})})
 
 
 class DepthWeights(Node):
@@ -485,11 +487,20 @@ class DepthWeights(Node):
 
 
 def _needs_a_weight(v, where, errs):
-    if not any(k in v for k in ("decode", "prefill")):
-        errs.append(f"{where}: needs at least one weight: `decode` and/or `prefill`")
+    if "turn" in v:
+        if any(k in v for k in ("decode", "prefill")):
+            errs.append(f"{where}: `turn` is the whole objective: it goes without `decode` and `prefill`")
+    elif not any(k in v for k in ("decode", "prefill")):
+        errs.append(f"{where}: needs at least one weight: `decode` and/or `prefill`, or `turn`")
 
 
-OBJECTIVE = Obj({"decode": Num(min=0, min_open=True), "prefill": DepthWeights()}, extra_check=_needs_a_weight)
+# `turn`: seconds per agent turn (explore.merit), with the turn mix of the agent tasks' answers (`agent`,
+# explore_plan.turn_mix) or the study's own: new (uncached) input and output tokens per turn.
+TURN_MIX = Obj({"new_tokens": Num(min=0, min_open=True), "out_tokens": Num(min=0, min_open=True)},
+               required=("new_tokens", "out_tokens"))
+OBJECTIVE = Obj({"decode": Num(min=0, min_open=True), "prefill": DepthWeights(),
+                 "turn": Either(Enum("agent"), TURN_MIX, expected="`agent` or {new_tokens, out_tokens}")},
+                extra_check=_needs_a_weight)
 AXES = Map(Map(Either(CHANGE, Null(), expected="a change"), min=1), min=1)
 STUDY = Obj({
     "name": Str(), "description": Str(), "rounds": Int(min=1), "race": Bool(), "probe": PROBE,

@@ -111,11 +111,15 @@ Exploration studies (`evalkit/explore.py`) have tables of their own, outside the
 |---|---|---|
 | `explore_run` | one run of a study (`explore/<name>.yaml`) | study, hash of its candidates, spec (below), rounds, environment, git commit with `evalkit_dirty` and `evalkit_diff_sha` (as in `run`), status (running / done / interrupted / failed), `queue_item_id` (the queue item that started it; a resumed study keeps its row). View `study_run`: every column of `explore_run` and `live` (running, and the GPU lease is held for it, as in `fact_run`) |
 | `explore_candidate` | one combination of the study's options in one group | group (`grp`), name, axes, `is_reference`, base config, config hash (`db.setup_hash`) and resolved spec, as in `config_version` |
-| `explore_measure` | one probe of one candidate in one round | probe (`load`, `first`, `decode:<question>` (the last part of a `speed-memory` task id), `long`, `prefill:<tokens>`, `end`, `abort`, and the quality probes below), status/error, load time, prompt/gen tokens and tok/s, draft counts, VRAM, RSS (`rss_anon_mib` own memory, `rss_file_mib` mapped files), system RAM in use, model files in the page cache (`resident_mib`, per file in `extra`), GPU power, the greedy answer text (`text`), and in `extra` the server's weight/KV buffer split |
+| `explore_measure` | one probe of one candidate in one round | probe (`load`, `first`, `decode:<question>` (the last part of a `speed-memory` task id), `long`, `prefill:<tokens>`, `turn:prefix` and `turn` (a study whose objective is `turn`: the code prefix read into the prompt cache, then the turn on top of it, whose prompt tokens and tok/s are the new input's), `end`, `abort`, and the quality probes below), status/error, load time, prompt/gen tokens and tok/s, draft counts, VRAM, RSS (`rss_anon_mib` own memory, `rss_file_mib` mapped files), system RAM in use, model files in the page cache (`resident_mib`, per file in `extra`), GPU power, the greedy answer text (`text`), and in `extra` the server's weight/KV buffer split |
 
 An `explore_run`'s spec is the study's yaml as it stood when the run started, plus what the run decided with, written
 once when it starts, so a resumed run decides as it did even after later studies add history:
-- `probe`: the probe settings (depths, decode questions, score text), part of the run's hash (`study_hash`);
+- `probe`: the probe settings (depths, decode questions, score text; `turn` in a turn study), part of the run's
+  hash (`study_hash`);
+- `objective`: the study's, as the run uses it: a turn objective holds the mix it ranks on (`new_tokens`,
+  `out_tokens` per turn, with `sessions`, `turns` and `configs` when taken from the agent tasks' answers,
+  `explore_plan.turn_mix`, or `from: study`);
 - `variant`: the model variant the study covers (`explore.variants`); absent in runs from before a study covered one;
 - `facts` and `plan` (a planned study): the survey's facts per group (`explore_plan.survey`; `architecture`, the
   model's as its engine names it, is absent in runs surveyed before it was a fact) and per group every option kept
@@ -128,7 +132,7 @@ once when it starts, so a resumed run decides as it did even after later studies
   Absent in runs from before priors; a resumed run keeps what it stored;
 - `noise`: the history adaptive rounds read (`explore_plan.engine_noise`): `gpus` (the GPUs it was taken on),
   `min_candidates` (how many candidates with two complete rounds an engine needs before its noise is used) and
-  `engines`, per engine and speed (`decode`, `long`, `prefill:<depth>`) `max`, the largest relative change between
+  `engines`, per engine and speed (`decode`, `long`, `prefill:<depth>`, `turn:prefill`, `turn:decode`) `max`, the largest relative change between
   rounds 1 and 2 of one candidate in the study runs stored on the same GPUs, and `candidates`, how many it was seen
   over. Absent in runs from before adaptive rounds, which run every round;
 - `score_fresh` (`--new`): only scores made in this run count.
