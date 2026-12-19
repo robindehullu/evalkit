@@ -367,7 +367,8 @@ def combine(study: dict, cfgs: dict, facts: dict, root: Path, stage1: list, summ
     for group in study["groups"]:
         names = {c["name"] for c in stage1 if c["group"] == group and len(c["axes"]) == 1}
         rows = (summ["groups"].get(group) or {}).get("rows", [])
-        helped = helped_options([r for r in rows if r["name"] in names or r["is_reference"]], ex.ram_counts(study))
+        helped = helped_options([r for r in rows if r["name"] in names or r["is_reference"]], ex.ram_counts(study),
+                               study.get("objective"))
         opts = sorted(helped)
         base = ex.group_base(study, cfgs, group)
         levels = {o: option_levels(o, p["options"][group][o], _vars(study, facts[group])) for o in opts}
@@ -384,13 +385,14 @@ def combine(study: dict, cfgs: dict, facts: dict, root: Path, stage1: list, summ
     return out, notes
 
 
-def helped_options(rows: list, ram=True) -> dict:
+def helped_options(rows: list, ram=True, objective=None) -> dict:
     """{option: [(level, row)]}: the options that helped on their own, among a group's summary rows (explore.summary)
     of stage 1: faster than the reference (or with `ram`, holding clearly less RAM) as explore.improves says, whose
     quality is not known to differ (a candidate whose quality is still pending counts: the scoring after the last
     stage judges it), and without another level of the same option beating it. What stage 2 combines (`combine`),
     and one of the decisions a second round can change (explore.decisions)."""
     from . import explore as ex
+    rows = ex.comparable(rows, objective)
     ref = next((r for r in rows if r["is_reference"]), None)
     helped = {}
     if not (ref and ref["rounds"] and ex.speed(ref)):

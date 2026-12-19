@@ -124,6 +124,27 @@ def load_all(root: Path, archived: bool = True) -> dict:
     return out
 
 
+class CannotRun(ValueError):
+    """This config may not be run: it is archived, or the name is unknown."""
+
+
+def may_run(cfg: dict) -> bool:
+    """Whether a config may be run: every status `load_all` gives except archived. Test configs run; they stay off
+    the leaderboards. The queue, `evalkit run` and the dashboard all ask this."""
+    return cfg.get("status") != "archived"
+
+
+def runnable(root: Path, name: str) -> dict:
+    """The config `name` if it may run; CannotRun otherwise (unknown, or archived)."""
+    cfgs = load_all(root)
+    if name not in cfgs:
+        raise CannotRun(f"unknown config {name!r}; known: {', '.join(n for n, c in cfgs.items() if may_run(c))}")
+    if not may_run(cfgs[name]):
+        raise CannotRun(f"config {name!r} is archived (configs/archive/): kept for reference only;"
+                        " move it back to configs/ to run it again")
+    return cfgs[name]
+
+
 # ---------- file hashes (cached; hashes known from the model lists in site.toml are trusted: verified at download) ----------
 
 def _known_hashes() -> dict:

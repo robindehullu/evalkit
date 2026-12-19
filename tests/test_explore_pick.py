@@ -7,11 +7,14 @@ import pytest
 from evalkit import explore
 
 
-def cand(name="c", decode=100.0, long=None, ram=10_000, rounds=2, changes=False, out_reason=None, axes=None, ref=0):
+def cand(name="c", decode=100.0, long=None, ram=10_000, rounds=2, changes=False, out_reason=None, axes=None, ref=0,
+         out_after_round=None):
     """A candidate's summary row (what explore.summary returns per candidate), with the keys the comparisons read."""
+    if out_reason and out_after_round is None:
+        out_after_round = 1
     return {"name": name, "decode_tps": decode, "long_tps": decode if long is None else long, "ram_held_mib": ram,
-            "rounds": rounds, "quality": explore.DIFFERS if changes else explore.SAME, "out_reason": out_reason, "axes": axes or {},
-            "is_reference": ref}
+            "rounds": rounds, "quality": explore.DIFFERS if changes else explore.SAME, "out_reason": out_reason,
+            "out_after_round": out_after_round, "axes": axes or {}, "is_reference": ref}
 
 
 # ---------- speed ----------
@@ -112,9 +115,11 @@ def test_duplicates_and_dropped_candidates_are_not_picked(reason):
     assert explore.pick([cand("gone", 200, out_reason=reason), cand("here", 100)])["name"] == "here"
 
 
-def test_candidates_that_lost_a_race_for_other_reasons_can_still_be_picked():
-    p = explore.pick([cand("beaten", 200, out_reason="beaten by x (10% slower)")])
-    assert p and p["name"] == "beaten"
+def test_candidates_that_lost_the_race_are_not_picked():
+    rows = [cand("reference", 100, ref=1),
+            cand("beaten", 200, out_reason="beaten by reference (as fast within noise, 5.3 GiB less RAM held)")]
+    assert explore.pick(rows)["name"] == "reference"
+    assert explore.pick([cand("beaten", 200, out_reason="beaten by x (10% slower)")]) is None
 
 
 def test_candidates_without_a_complete_round_or_a_speed_are_not_picked():
@@ -319,6 +324,29 @@ def test_a_candidate_stopped_after_one_round_does_not_win_the_ram_tie_on_fewer_r
 
 def test_rows_without_rounds_compare_on_ram_held():
     assert explore.dominates(cand(ram=8_000), cand(ram=12_000) | {"ram_rounds": {1: 12_000}})
+
+
+def by_speed_round(name, speeds, ram=10_000, ref=0):
+    """A candidate with decode and long speeds per round (summary's `speed_rounds`). The row's decode_tps and
+    long_tps are the medians over every round, as summary stores them."""
+    import statistics
+    decode = [s[0] for _, s in sorted(speeds.items())]
+    long = [s[1] for _, s in sorted(speeds.items())]
+    row = cand(name, decode=statistics.median(decode), long=statistics.median(long), ram=ram, rounds=len(speeds), ref=ref)
+    row["speed_rounds"] = {rd: {"decode_tps": d, "long_tps": lg, "prefill": {}, "turn": None}
+                           for rd, (d, lg) in speeds.items()}
+    return row
+
+
+def test_speeds_are_compared_over_the_rounds_both_ran():
+    """Run 9, Strata Q4_K_XL: the race stopped g16 after round 1; the reference's round 2 was slower, so the
+    all-round median made g16 look 3.2% faster. Over the shared round they are a tie."""
+    ref = by_speed_round("reference", {1: (229.6, 229.6), 2: (211.9, 211.9)}, ram=37_836, ref=1)
+    g16 = by_speed_round("resident_budget=g16", {1: (227.7, 227.7)}, ram=43_228)
+    g16["out_after_round"] = None   # still in the race: the shared-round rule alone has to keep the reference
+    g16["quality"] = explore.SAME
+    ref["quality"] = explore.SAME
+    assert explore.pick([ref, g16])["name"] == "reference"
 
 
 # ---------- ignore_ram: only speed and quality count ----------

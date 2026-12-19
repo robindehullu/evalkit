@@ -306,7 +306,8 @@ floor.
 Only trusted candidates may win, push another out or be combined; so may a `not measured` one whose options only
 move data (kind `data`). A candidate whose quality differs, or was not measured, is never picked on speed alone.
 
-The winner is the best by the study's `objective` (a weighted geometric mean of speeds against the reference; by
+The winner is chosen among the candidates still in the race, comparing speeds over the rounds those candidates
+both ran (as RAM already is). It is the best by the study's `objective` (a weighted geometric mean of speeds against the reference; by
 default the decode speed; or the time of an agent turn, below), within 3% (`explore.TIE`) the one holding the least RAM, within `ram_budget_gib` and
 `min_context`. With `ignore_ram` RAM does not count: within 3% the candidate changing the fewest options wins, since
 a smaller change is less to trust and RAM is not scarce for that study. The score never breaks a tie: it is not

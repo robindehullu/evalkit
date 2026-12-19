@@ -12,9 +12,9 @@ uv sync --extra judge --extra ui        # once
 .venv/bin/evalkit migrate                              # after pulling new code: bring the database to its schema
 .venv/bin/evalkit sync                                 # after editing tasks, suites, configs or models.yaml
 .venv/bin/evalkit list suites
-.venv/bin/evalkit queue add -s quality-easy -c gemma-4-26b    # every real run goes through the queue
+.venv/bin/evalkit queue add -s quality-easy -c qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram    # every real run goes through the queue
 .venv/bin/evalkit queue list                           # the items, the worker and who holds the GPU
-.venv/bin/evalkit run -s speed-memory -c qwen4-35b-a3b-q4kxl-ngram-iq4nl-ssd   # by hand: refuses while the GPU is in use
+.venv/bin/evalkit run -s speed-memory -c qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram   # by hand: refuses while the GPU is in use
 .venv/bin/evalkit grade                                # grade answers that lack a grade at the grader's current version
 .venv/bin/evalkit judge status                         # answers waiting for an LLM judge
 .venv/bin/evalkit judge export [-s SUITE]              # blind batch -> data/judge/<batch>/items.md (graded in Claude Code)

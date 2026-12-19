@@ -15,6 +15,7 @@ import threading
 import time
 from pathlib import Path
 
+from evalkit import configs  # noqa: E402
 from evalkit import estimate as est  # noqa: E402
 from evalkit import sync  # noqa: E402
 from evalkit import runqueue as rq  # noqa: E402
@@ -71,8 +72,10 @@ def check_names(suite, config, missing=NotFound):
         raise BadRequest("suite and config are needed")
     if suite not in rq.names("suites"):
         raise missing(f"unknown suite {suite}")
-    if config not in rq.names("configs"):
-        raise missing(f"unknown config {config}")
+    try:
+        configs.runnable(rq.ROOT, config)
+    except configs.CannotRun as e:
+        raise missing(str(e))
 
 
 def preview(con, suite, config, root):

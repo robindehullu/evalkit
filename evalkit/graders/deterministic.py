@@ -52,12 +52,12 @@ def norm(x) -> str:
 
 
 def to_num(x):
+    """The whole normalised value as a number, or None: `42.0` is 42, `42 or 43` is not a number."""
     s = norm(x).replace(",", "").replace(" ", "")
     try:
         return float(Fraction(s))
     except (ValueError, ZeroDivisionError):
-        m = re.search(r"-?\d+(?:\.\d+)?(?:e-?\d+)?", s)
-        return float(m.group()) if m else None
+        return None
 
 
 def _missing(ans):

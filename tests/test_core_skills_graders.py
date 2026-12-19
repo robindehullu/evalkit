@@ -56,3 +56,10 @@ def test_an_instruction_check_accepts_a_good_reply_and_rejects_a_bad_one(task_id
     g = json.loads(tv["spec"])["grader"]
     assert passed(checkfn.check({"content": GOOD[task_id]}, tv, g))
     assert not passed(checkfn.check({"content": "Nope, NO"}, tv, g))
+
+
+def test_a_bug_in_a_tasks_check_py_crashes():
+    tv = {"task_id": "instructions.broken", "spec": jdump({"grader": {"type": "check"}}),
+          "files": jdump({"check.py": "def check(text):\n    raise RuntimeError('bug in the check')\n"})}
+    with pytest.raises(RuntimeError, match="bug in the check"):
+        checkfn.check({"content": "anything"}, tv, {"type": "check"})

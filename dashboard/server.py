@@ -211,16 +211,13 @@ def explorations():
     Running = study_run.live: marked running, and the GPU lease is held for the study run."""
     res = []
     for r in rows("SELECT id, study, rounds, notes, started_at FROM study_run WHERE live = 1 ORDER BY id DESC LIMIT 3"):
-        c = rows("SELECT COUNT(*) AS n, SUM(out_after_round IS NOT NULL) AS out FROM explore_candidate"
-                 " WHERE explore_run_id=?", (r["id"],))[0]
-        done = rows("SELECT COUNT(*) AS n FROM (SELECT DISTINCT m.candidate_id, m.round FROM explore_measure m"
-                    " JOIN explore_candidate c ON c.id = m.candidate_id WHERE c.explore_run_id=? AND m.probe='end')",
-                    (r["id"],))[0]["n"]
+        with reading() as c:
+            p = explore.progress(c, r["id"])
         last = rows("SELECT c.grp, c.name, m.round, m.probe, m.started_at, m.gen_tps FROM explore_measure m"
                     " JOIN explore_candidate c ON c.id = m.candidate_id WHERE c.explore_run_id=?"
                     " ORDER BY m.started_at DESC LIMIT 1", (r["id"],))
-        r.update(candidates=c["n"], dropped=c["out"] or 0, starts_done=done,
-                 starts_total=c["n"] * (r["rounds"] or 1), last=last[0] if last else None)
+        r.update(candidates=p["candidates"], dropped=p["dropped"], starts_done=p["starts_done"],
+                 starts_total=p["starts_total"], last=last[0] if last else None)
         res.append(r)
     return res
 

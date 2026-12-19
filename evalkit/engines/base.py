@@ -127,6 +127,21 @@ class Engine:
         out (<|im_start|>) is that token. base: the running server, for an engine that tokenizes there."""
         raise NotImplementedError
 
+    def prefix_by_tokens(self, cfg: dict, text: str, n: int, base: str | None = None) -> str:
+        """The longest prefix of `text` that is at most `n` tokens, by this engine's tokenizer."""
+        if n <= 0 or not text:
+            return ""
+        if len(self.tokenize(cfg, [text], base)[0]) <= n:
+            return text
+        lo, hi = 0, len(text)
+        while lo < hi:
+            mid = (lo + hi + 1) // 2
+            if len(self.tokenize(cfg, [text[:mid]], base)[0]) <= n:
+                lo = mid
+            else:
+                hi = mid - 1
+        return text[:lo]
+
     def logprobs(self, cfg: dict, seqs: list, top: int, base: str | None = None, launch=None) -> list[list[Position]]:
         """For each (ids, first, n) of seqs, at the context lengths k = first ... first + n - 1: the log probability
         of the real next token ids[k] and of at least the `top` most likely tokens, one Position per k. Every position

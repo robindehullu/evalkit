@@ -1,4 +1,4 @@
-description: 'quality block: the math questions of quality-all, with its params (so answers are shared)'
+description: 'quality block: three math questions at quality-all''s params (core-math asks them at another budget)'
 tasks:
 - math.banana_no_adjacent_a
 - math.chinese_remainder

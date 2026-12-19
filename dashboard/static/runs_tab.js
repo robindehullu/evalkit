@@ -26,7 +26,7 @@ async function act(action, body, message) {
 }
 
 function initForm(q) {
-  const picks = q.configs.filter(c => !c.startsWith("stub") && !["test", "archived"].includes(cfgStatus(c)));
+  const picks = q.configs.filter(c => !["test", "archived"].includes(cfgStatus(c)));
   const dup = new Set(picks.map(cfgLabel).filter((l, i, a) => a.indexOf(l) !== i));
   $("#qsuite").insertAdjacentHTML("beforeend", q.suites.map(s => `<option value="${esc(s)}" title="suite ${esc(s)}">${esc(suiteName(s))}</option>`).join(""));
   $("#qconfig").insertAdjacentHTML("beforeend", picks.sort((a, b) => cfgLabel(a).localeCompare(cfgLabel(b))).map(c =>

@@ -23,6 +23,16 @@ def test_exact_and_numeric_compare_with_expected():
                                  **graders.task_inputs(tv, "numeric"))[:2] == (1.0, True)
 
 
+def test_exact_compares_the_whole_normalised_value_as_a_number():
+    tv = {"spec": json.dumps({"answer_format": "answer_line"})}
+    g = {"type": "exact"}
+    assert deterministic.exact({"content": "ANSWER: 42.0"}, tv, g, expected=42)[:2] == (1.0, True)
+    assert deterministic.exact({"content": "ANSWER: 42 or 43"}, tv, g, expected=42)[:2] == (0.0, False)
+    assert deterministic.exact({"content": "ANSWER: not 42, it is 17"}, tv, g, expected=42)[:2] == (0.0, False)
+    hedged = "ANSWER: 1035** " + "✅ " * 20
+    assert deterministic.exact({"content": hedged}, tv, g, expected=1035)[:2] == (0.0, False)
+
+
 @pytest.mark.parametrize("spec_type", ["regex", "contains", "check", "python_tests", "harness_cases"])
 def test_the_other_automatic_graders_get_no_answer_key(spec_type):
     assert graders.task_inputs({"expected": "4", "reference": None}, spec_type) == {}

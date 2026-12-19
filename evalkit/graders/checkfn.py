@@ -16,9 +16,6 @@ def check(sample, tv, gspec):
     ns = {"__name__": "evalkit_check"}
     exec(compile(src, f"<{tv['task_id']}/check>", "exec"), ns)
     text = answer_of(sample, tv, gspec) if gspec.get("field") == "answer" else (sample["content"] or "")
-    try:
-        r = ns["check"](text or "")
-    except Exception as e:
-        return 0.0, False, {"error": f"{type(e).__name__}: {e}"}
+    r = ns["check"](text or "")   # a bug in the task's check crashes: it is not a 0 grade
     score = float(r)
     return score, score >= 1.0, {"result": r}

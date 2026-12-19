@@ -105,7 +105,10 @@ class Srv:
     base, pid, log, load_s = "http://127.0.0.1:9", None, None, 1.0
 
     def __init__(self, **can):
-        self.engine = types.SimpleNamespace(buffers=lambda log: {}, **can)
+        self.engine = types.SimpleNamespace(
+            buffers=lambda log: {},
+            tokenize=lambda cfg, texts, base=None: [[ord(c) for c in t] for t in texts],
+            prefix_by_tokens=lambda cfg, text, n, base=None: text[:n], **can)
         self.prompts = []
 
     def __enter__(self):

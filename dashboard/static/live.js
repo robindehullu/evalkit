@@ -54,7 +54,7 @@ function machineCards(m, P, lastTps) {
 function exploration(e) {
   const f = e.starts_total ? Math.min(1, e.starts_done / e.starts_total) : 0, l = e.last;
   return liveCard(`Study ${esc(e.study)}`, `<div class="bar" style="height:14px"><i style="width:${100 * f}%;background:var(--good)"></i></div>
-    <div class="tag" style="margin-top:6px">${e.starts_done} of ${e.starts_total} server starts (${e.candidates} candidates${e.dropped ? `, ${e.dropped} dropped` : ""} × ${e.rounds} rounds; later stages may add more) · study run #${e.id} started ${ago(e.started_at)}${l ? ` · last probe ${ago(l.started_at)}` : ""}</div>
+    <div class="tag" style="margin-top:6px">${e.starts_done} of ${e.starts_total} server starts (${e.candidates} candidates${e.dropped ? `, ${e.dropped} stopped by the race` : ""}; later stages may add more) · study run #${e.id} started ${ago(e.started_at)}${l ? ` · last probe ${ago(l.started_at)}` : ""}</div>
     ${l ? `<div class="tag" style="margin-top:6px">now: ${esc(l.grp)}/${esc(l.name)}, round ${l.round}, ${esc(l.probe)}${l.gen_tps ? ` · ${fmt(l.gen_tps, 1)} ${UNIT.tps}` : ""}</div>` : ""}
     ${e.notes ? `<div class="muted" style="margin-top:6px">${esc(e.notes)}</div>` : ""}`);
 }

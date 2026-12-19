@@ -59,7 +59,6 @@ options:
     when: has_drafter
     why: "the setup drafts; Strata's measured lookup drafting at --spec 2 accepted 78 of 133 drafts"
     levels:
-      s1: {settings: {drafter: {max_tokens: 1}}}
       s2: {settings: {drafter: {max_tokens: 2}}}
       s3: {settings: {drafter: {max_tokens: 3}}}
 

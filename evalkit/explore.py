@@ -51,7 +51,8 @@ first, stopping at the first that holds; a combination that fails gets its singl
 the one that costs quality. A score is kept per setup and text, so the reference is scored once, also for later
 studies (`--new` scores again).
 
-The pick per group: the best by the study's `objective` (the weighted geometric mean of its speeds against the
+The pick per group: among the candidates still in the race, comparing speeds over the rounds they both ran, the
+best by the study's `objective` (the weighted geometric mean of its speeds against the
 reference's: `{decode: 1.0, prefill: {16384: 0.5}}`; or `{turn: ...}`, the time of an agent turn, `merit`; without
 one, the decode speed), within TIE the one holding the
 least RAM (with `ignore_ram`, the one changing the fewest options), within `ram_budget_gib` and at least
@@ -420,13 +421,8 @@ CANDIDATE_ERRORS = (runner.ServerStartError, runner.ServerDown, runner.AnswerErr
 
 
 def _post_json(url, body, timeout=120):
-    """POST body, the JSON reply. A failed request raises its runner.AnswerError (runner.answer_error)."""
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as f:
-            return json.loads(f.read())
-    except (OSError, http.client.HTTPException, ValueError) as e:
-        raise (runner.answer_error(e) or runner.RequestRefused(f"{type(e).__name__}: {e}")) from e
+    """POST body, the JSON reply. The same request path as the runner, so a full context is ContextFull."""
+    return runner._post(url, body, timeout)
 
 
 def distributions(srv, root, positions, top, seed=0) -> dict:
@@ -654,10 +650,10 @@ def run_candidate(con, root, spec, cand_id, rnd, params, label, recall=False, le
                 if ctx and depth + 512 > ctx:
                     print(f"    prefill {depth}: skipped, context is {ctx}", flush=True)
                     return
-                chunk = text[:int(depth * 3.6)]
-                while len(chunk) < depth * 3.6:
+                chunk = text
+                while len(srv.engine.tokenize(spec, [chunk], srv.base)[0]) < depth:
                     chunk += "\n\n" + text
-                chunk = chunk[:int(depth * 3.6)]
+                chunk = srv.engine.prefix_by_tokens(spec, chunk, depth, srv.base)
                 if not srv.engine.cache_control:   # a first line no prompt had: nothing of it can be in the cache
                     chunk = f"Document {uuid.uuid4().hex}\n\n{chunk}"
                 ask(f"prefill:{depth}", chunk + "\n\nIn one sentence: what kind of document is this?", PREFILL_TOKENS,
@@ -781,6 +777,8 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     # the objective as this run uses it: a turn objective's mix is read once and kept (explore_plan.run_objective)
     study = {**study, "objective": json.loads(prev["spec"]).get("objective") if prev else
              explore_plan.run_objective(con, study)}
+    if prev:
+        study = with_stored_limits(study, json.loads(prev["spec"]))
     if (study["objective"] or {}).get("turn"):
         print(f"study {name}: objective: {explore_plan.turn_text(study['objective']['turn'])}", flush=True)
     facts = plan_notes = priors = None
@@ -865,7 +863,8 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     try:
         status = _run_stage(con, root, run_id, study, cands, 1, rounds, params, drop=not only, lease=lease)
         if planned and status == "done":
-            c2, n2 = explore_plan.combine(study, cfgs, facts, root, cands, summary(con, run_id))
+            stored = json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0])
+            c2, n2 = explore_plan.combine(stored, cfgs, facts, root, cands, summary(con, run_id))
             if only:
                 c2 = [c for c in c2 if c["group"] in only]
             for g, x in n2.items():
@@ -1205,6 +1204,33 @@ def score_one(con, root: Path, cand_id: int, spec: dict, cfg: dict, text, params
     return row["status"] == "ok"
 
 
+def with_stored_limits(study: dict, stored: dict) -> dict:
+    """A resumed study keeps `ignore_ram`, `min_context` and `ram_budget_gib` as the run stored them."""
+    out = dict(study)
+    for k in ("ignore_ram", "min_context", "ram_budget_gib"):
+        if k in stored:
+            out[k] = stored[k]
+        else:
+            out.pop(k, None)
+    return out
+
+
+def progress(con, run_id: int) -> dict:
+    """Server starts of a study run: done (an `end` probe) and still to do, counting only the rounds the race
+    will still run. A candidate the race stopped after round k counts k starts, not `rounds`."""
+    run = con.execute("SELECT rounds FROM explore_run WHERE id=?", (run_id,)).fetchone()
+    rounds = (run["rounds"] if run else 1) or 1
+    cands = con.execute("SELECT id, out_after_round FROM explore_candidate WHERE explore_run_id=?", (run_id,)).fetchall()
+    done = con.execute("SELECT COUNT(*) FROM (SELECT DISTINCT m.candidate_id, m.round FROM explore_measure m"
+                       " JOIN explore_candidate c ON c.id = m.candidate_id WHERE c.explore_run_id=? AND m.probe='end')",
+                       (run_id,)).fetchone()[0]
+    total = 0
+    for c in cands:
+        total += c["out_after_round"] if c["out_after_round"] is not None else rounds
+    return {"starts_done": done, "starts_total": total, "candidates": len(cands),
+            "dropped": sum(1 for c in cands if c["out_after_round"] is not None)}
+
+
 def _score_stage(con, root, run_id, study, cands, params, lease=None) -> str:
     """After the last stage, per group: score the candidates in ranking order, the best first, until one holds (or
     the reference is next: it wins). A combination that does not hold gets its single options scored, so the report
@@ -1212,7 +1238,8 @@ def _score_stage(con, root, run_id, study, cands, params, lease=None) -> str:
     score on this text is not scored again, also from another run or study, unless the run was started with --new
     (then only its own scores count). With an `anchor`, every group's pick is scored too, and the anchor group's."""
     text = score_text(params, root)
-    own = _own_scores(json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0]), run_id)
+    stored = json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0] or "{}")
+    own = _own_scores(stored, run_id)
     cfg_of = {(c["group"], c["name"]): c["cfg"] for c in cands}
     specs_of = {r["id"]: json.loads(r["spec"]) for r in con.execute(
         "SELECT id, spec FROM explore_candidate WHERE explore_run_id=?", (run_id,))}
@@ -1240,10 +1267,10 @@ def _score_stage(con, root, run_id, study, cands, params, lease=None) -> str:
         while True:
             gs = group(g)
             ref = next((r for r in gs["rows"] if r["is_reference"]), None)
-            budget = study["ram_budget_gib"] * 1024 if study.get("ram_budget_gib") else None
+            budget = stored["ram_budget_gib"] * 1024 if stored.get("ram_budget_gib") else None
             nxt = None
-            for r in ranking(gs["rows"], budget, study.get("min_context"), ram_counts(study)):
-                if r is ref or trusted(r):
+            for r in ranking(gs["rows"], budget, stored.get("min_context"), ram_counts(stored), stored.get("objective")):
+                if (ref and r.get("candidate_id") == ref.get("candidate_id")) or trusted(r):
                     break   # the pick is settled
                 if r["pending"] and r["candidate_id"] not in tried:
                     nxt = r
@@ -1468,6 +1495,64 @@ def _ram_eq(a, b):
     return abs(a - b) <= max(RAM_TOL_MIB, RAM_TOL * max(a, b))
 
 
+def _speed_rounds(ok) -> dict:
+    """Per round: decode and long tok/s, prefill prompt tok/s by depth, and the turn probe."""
+    out = {}
+    for m in ok:
+        slot = out.setdefault(m["round"], {"decode": [], "long": [], "prefill": {}, "turn": None})
+        if m["probe"].startswith("decode:"):
+            slot["decode"].append(m["gen_tps"])
+        elif m["probe"] == "long":
+            slot["long"].append(m["gen_tps"])
+        elif m["probe"].startswith("prefill:"):
+            slot["prefill"].setdefault(int(m["probe"].split(":")[1]), []).append(m["prompt_tps"])
+        elif m["probe"] == "turn":
+            slot["turn"] = {"prompt_tps": m["prompt_tps"], "gen_tps": m["gen_tps"], "seconds": None}
+    return {rd: {"decode_tps": _med(v["decode"]), "long_tps": _med(v["long"]),
+                 "prefill": {d: {"prompt_tps": _med(ps), "gen_tps": None, "prompt_tokens": None}
+                             for d, ps in v["prefill"].items()},
+                 "turn": v["turn"]}
+            for rd, v in sorted(out.items())}
+
+
+def _from_rounds(r, rounds) -> dict:
+    """A copy of r whose speeds are the medians over `rounds`."""
+    sr = r.get("speed_rounds") or {}
+    use = [sr[k] for k in sorted(rounds) if k in sr]
+    if not use:
+        return r
+    out = dict(r)
+    out["decode_tps"] = _med([x["decode_tps"] for x in use])
+    out["long_tps"] = _med([x["long_tps"] for x in use])
+    depths = {}
+    for x in use:
+        for d, p in (x.get("prefill") or {}).items():
+            depths.setdefault(int(d), []).append((p or {}).get("prompt_tps") if isinstance(p, dict) else p)
+    if depths:
+        out["prefill"] = {d: {"prompt_tps": _med(v), "gen_tps": None, "prompt_tokens": None} for d, v in depths.items()}
+    turns = [x["turn"] for x in use if x.get("turn")]
+    if turns:
+        out["turn"] = {"prompt_tps": _med([t["prompt_tps"] for t in turns]),
+                       "gen_tps": _med([t["gen_tps"] for t in turns]), "seconds": None}
+    return out
+
+
+def comparable(rows, objective=None) -> list:
+    """The rows with speeds (and merit) over the rounds they all ran, as RAM is already compared."""
+    per = [set(r.get("speed_rounds") or {}) for r in rows]
+    if not rows or not all(per):
+        return list(rows)
+    shared = set.intersection(*per)
+    if not shared:
+        return list(rows)
+    out = [_from_rounds(r, shared) for r in rows]
+    if objective is not None:
+        ref = _reference(out)
+        for r in out:
+            r["merit"] = merit(r, ref, objective)
+    return out
+
+
 def _ram_over(rows) -> list:
     """The RAM each row held, over the rounds all of them ran: a candidate the race stopped early ran fewer rounds,
     and a server's RAM can differ by GiBs between rounds (QEngine), so a maximum over more rounds is not comparable.
@@ -1612,10 +1697,10 @@ def cut(con, run_id: int, cand_id: int, rnd: int, one_at_a_time: bool) -> str | 
     return f"{after}: beaten by {by['name']} ({_speed_versus(by, r)})" if by else None
 
 
-def race_out(rows, ram=True) -> dict:
+def race_out(rows, ram=True, objective=None) -> dict:
     """{candidate id: why} for the candidates of one group the race stops (`eliminate`): failed ones, duplicates
     (the simplest of equivalent candidates stays) and dominated ones (`beaten_by`). rows: the group's summary rows."""
-    rows = [r for r in rows if r["out_after_round"] is None]
+    rows = comparable([r for r in rows if r["out_after_round"] is None], objective)
     ref = _reference(rows)
     out = {}
     for r in rows:
@@ -1646,10 +1731,11 @@ def eliminate(con, run_id: int, after_round: int):
     """Racing, after a round: duplicates and dominated candidates stop; failed ones stop (`race_out`). Stored in
     explore_candidate.out_after_round / out_reason, so a resumed study keeps the same decisions."""
     s = summary(con, run_id, max_round=after_round)
-    ram = ram_counts(json.loads(s["run"]["spec"] or "{}"))
+    rspec = json.loads(s["run"]["spec"] or "{}")
+    ram = ram_counts(rspec)
     for g, gs in s["groups"].items():
         rows = [r for r in gs["rows"] if r["out_after_round"] is None]
-        out = race_out(rows, ram)
+        out = race_out(rows, ram, rspec.get("objective"))
         for cid, why in out.items():
             con.execute("UPDATE explore_candidate SET out_after_round=?, out_reason=? WHERE id=? AND out_after_round IS NULL",
                         (after_round, why, cid))
@@ -1666,13 +1752,14 @@ def decisions(rows, ram=True, race=True, one_at_a_time=False, pick_of=None) -> t
     stage 1 of a planned study, the options that helped on their own (explore_plan.helped_options, what stage 2
     combines); with `pick_of` (the study's run spec), the candidate the pick prefers before quality is known
     (`ranking`), last."""
-    out = [frozenset(race_out(rows, ram))] if race else []
+    out = [frozenset(race_out(rows, ram, (pick_of or {}).get("objective")))] if race else []
     if one_at_a_time:
-        out.append(frozenset((o, lv) for o, lvs in explore_plan.helped_options(rows, ram).items() for lv, _ in lvs))
+        out.append(frozenset((o, lv) for o, lvs in explore_plan.helped_options(
+            rows, ram, (pick_of or {}).get("objective")).items() for lv, _ in lvs))
     if pick_of is not None:
         budget = pick_of["ram_budget_gib"] * 1024 if pick_of.get("ram_budget_gib") else None
         top = ranking([r for r in rows if r["out_after_round"] is None], budget, pick_of.get("min_context"),
-                      ram_counts(pick_of))
+                      ram_counts(pick_of), pick_of.get("objective"))
         out.append(top[0]["candidate_id"] if top else None)
     return tuple(out)
 
@@ -1845,6 +1932,7 @@ def summary(con, run_id: int, max_round=None) -> dict:
                "ram_held_mib": max((m["rss_mib"] or 0 for m in ends), default=None),
                "ram_rounds": {rd: max(m["rss_mib"] or 0 for m in ends if m["round"] == rd)
                               for rd in sorted({m["round"] for m in ends})},
+               "speed_rounds": _speed_rounds(ok),
                "ram_used_peak_mib": max((m["ram_used_mib"] or 0 for m in ok), default=None),
                "vram_mib": max((m["vram_mib"] or 0 for m in loads), default=None),
                "resident_end_mib": _med([m["resident_mib"] for m in ends]),
@@ -1906,10 +1994,10 @@ def summary(con, run_id: int, max_round=None) -> dict:
 
 
 def _eligible(rows, budget_mib=None, min_context=None):
-    """Complete candidates that may be chosen on speed, before their quality is known: duplicates add nothing, and
-    dropped setups are no longer in question; a candidate over the RAM budget or under the minimum context is out."""
+    """Complete candidates still in the race that may be chosen on speed, before their quality is known: a candidate
+    the race stopped is out, and so is one over the RAM budget or under the minimum context."""
     return [r for r in rows if r["rounds"] and speed(r) and value(r) is not None
-            and not (r["out_reason"] or "").startswith(("same as", "dropped"))
+            and r.get("out_after_round") is None
             and not (budget_mib and (r["ram_held_mib"] or 0) > budget_mib)
             and not (min_context and r.get("context") and r["context"] < min_context)]
 
@@ -1929,9 +2017,10 @@ def _reference(rows):
     return next((r for r in rows if r["is_reference"]), None)
 
 
-def ranking(rows, budget_mib=None, min_context=None, ram=True) -> list:
+def ranking(rows, budget_mib=None, min_context=None, ram=True, objective=None) -> list:
     """The eligible candidates in the order the pick would prefer them if all had the reference's quality."""
-    left, out, ref = _eligible(rows, budget_mib, min_context), [], _reference(rows)
+    left = comparable(_eligible(rows, budget_mib, min_context), objective)
+    out, ref = [], _reference(left)
     while left:
         win, _ = _choose(left, ref, ram)
         out.append(win)
@@ -1940,10 +2029,11 @@ def ranking(rows, budget_mib=None, min_context=None, ram=True) -> list:
 
 
 def pick(rows, budget_mib=None, min_context=None, objective=None, ram=True):
-    """The best by the objective (the speed without one) among complete candidates whose quality may win (trusted);
-    within TIE, the one holding the least RAM (without `ram`: the one changing the fewest options). Also the
-    trade-offs: other candidates nobody beats on both speed and RAM (the Pareto front; on speed alone without `ram`)."""
-    ok = [r for r in _eligible(rows, budget_mib, min_context) if trusted(r)]
+    """The best by the objective (the speed without one) among complete candidates still in the race whose quality
+    may win (trusted); speeds are compared over the rounds those candidates both ran. Within TIE, the one holding
+    the least RAM (without `ram`: the one changing the fewest options). Also the trade-offs: other candidates nobody
+    beats on both speed and RAM (the Pareto front; on speed alone without `ram`)."""
+    ok = [r for r in comparable(_eligible(rows, budget_mib, min_context), objective) if trusted(r)]
     if not ok:
         return None
     win, close = _choose(ok, _reference(rows), ram)
@@ -1992,8 +2082,8 @@ def anchor(groups: dict, name: str, scores: "_Scores", objective=None) -> dict:
 
 
 def _depth_label(rows, d):
-    """Column name of a prefill depth: the prompt length the server measured (the text is cut by characters, so
-    the nominal depth is only approximate: 3.6 characters a token undercounts the contract text, ~1.5x)."""
+    """Column name of a prefill depth: the prompt length the server measured (the document is cut to the named
+    token count; the chat template and the question add a little)."""
     n = _med([(x["prefill"].get(d) or {}).get("prompt_tokens") for x in rows])
     return f"pp@{round((n or d) / 1024)}k"
 

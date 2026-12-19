@@ -212,7 +212,9 @@ def test_the_recall_task_runs_after_the_end_snapshot_in_round_1_only(con, tmp_pa
 
     class Srv:
         base, pid, log, load_s = "http://127.0.0.1:9", None, None, 1.0
-        engine = type("E", (), {"buffers": staticmethod(lambda log: {}), "distributions": False, "cache_control": True})()
+        engine = type("E", (), {"buffers": staticmethod(lambda log: {}), "distributions": False, "cache_control": True,
+                                "tokenize": staticmethod(lambda cfg, texts, base=None: [[ord(c) for c in t] for t in texts]),
+                                "prefix_by_tokens": staticmethod(lambda cfg, text, n, base=None: text[:n])})()
         __enter__ = lambda self: self
         __exit__ = lambda self, *a: None
 

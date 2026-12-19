@@ -60,9 +60,18 @@ class Sampler(threading.Thread):
                 pass
             if self.pid:
                 try:
-                    for line in open(f"/proc/{self.pid}/status"):
-                        if line.startswith("VmRSS"):
-                            self.rss = max(self.rss or 0, int(line.split()[1]) // 1024)
+                    total, found = 0, False
+                    for p in server_processes(self.pid) or [self.pid]:
+                        try:
+                            for line in open(f"/proc/{p}/status"):
+                                if line.startswith("VmRSS"):
+                                    total += int(line.split()[1]) // 1024
+                                    found = True
+                                    break
+                        except OSError:
+                            pass
+                    if found:
+                        self.rss = max(self.rss or 0, total)
                 except OSError:
                     pass
             self.stop_ev.wait(self.every)
@@ -645,8 +654,7 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     catalog.refuse_retired(con, root, suite=suite_name, config=config_name)
     suite = suites.resolve(suite_name, suites.load_all(root), tasks.index(root))
     cfgs = configs.load_all(root)
-    if config_name not in cfgs:
-        raise KeyError(f"unknown config {config_name}; known: {', '.join(cfgs)}")
+    cfg = configs.runnable(root, config_name)
     current = tasks.current_versions(con)
     unknown = [t for t in suite["task_ids"] if t not in current]
     if unknown:   # only when a sync is due (a dry run): these tasks have no version in the database yet

@@ -23,7 +23,10 @@ class Srv:
 
     def __init__(self, spec):
         self.spec = spec
-        self.engine = types.SimpleNamespace(buffers=lambda log: {}, distributions=True, cache_control=True)
+        self.engine = types.SimpleNamespace(
+            buffers=lambda log: {}, distributions=True, cache_control=True,
+            tokenize=lambda cfg, texts, base=None: [[ord(c) for c in t] for t in texts],
+            prefix_by_tokens=lambda cfg, text, n, base=None: text[:n])
 
     def __enter__(self):
         return self

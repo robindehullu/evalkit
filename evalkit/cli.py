@@ -246,7 +246,7 @@ def main(argv=None):
         command(a)
     except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns, migrations.QueueBusy,
             migrations.QueueFileUnreadable, runqueue.LeaseLost, runqueue.StopAsked, catalog.Retired,
-            specs.SpecError, graders.OverrideError, runqueue.GpuBusy) as e:
+            specs.SpecError, graders.OverrideError, runqueue.GpuBusy, configs.CannotRun) as e:
         sys.exit(f"evalkit {a.cmd}: {e}")
 
 
