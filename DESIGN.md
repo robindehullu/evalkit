@@ -332,7 +332,10 @@ definitions; the reasons:
   (`invalid_code`), and a failed request keeps `status = error` with its `error_kind`, which the runner sets where
   the request failed (a named exception), not by reading the message afterwards. A harness task that ended on an
   error (a lost server, a timeout, the harness's own error) is an error even when the model had worked: its files
-  are what was left when the request failed, not its answer.
+  are what was left when the request failed, not its answer. A server that is up but fails on one request
+  (`server_error`) is kept apart from one that is gone (`server_down`): both are run again, but only `server_down`
+  answers in a row stop a run. The usual case is llama-server failing to read the model's tool call, which is no
+  mark against the model's answer: the server should have kept the model to the tools it was given.
 - A schema change that moves data is one transaction with the version written last, and waits for unfinished runs:
   a half-done migration, or a run on older code writing into the new shape, would leave a database neither version
   of the code can read. The codes columns hold (`error_kind`, `invalid_reason`) are tables, not CHECKs, so they can

@@ -12,6 +12,8 @@ from pathlib import Path
 # them in table error_kind, which sample.error_kind references: a new kind needs a new entry here and a migrate.
 ERROR_KINDS = {
     "server_down": "the server is down, refused the connection, dropped it or answered HTTP 5xx",
+    "server_error": "the server is up, but failed on this request (HTTP 500 with its own error.type), for example "
+                    "because it could not read what the model wrote",
     "timeout": "no reply within the task's time limit",
     "token_limit": "the server refused the request: prompt and reply do not fit in its context",
     "harness": "an external harness (harnesses/) ended the task with an error of its own",

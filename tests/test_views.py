@@ -82,6 +82,27 @@ def test_a_run_classifies_errors_and_stops_when_the_server_is_down(history):
     assert "cannot load the model" in rows[-1]["error_detail"]
 
 
+def test_replies_the_server_cannot_read_do_not_stop_a_run(history):
+    """The server is up and only these answers are lost: more of them in a row than MAX_SERVER_ERRORS is no reason
+    to leave the rest of the run unasked. They stay to be run."""
+    root, con = history
+    lost = runner.MAX_SERVER_ERRORS + 1
+    httpd = stub(lambda n: (500, {"error": {"code": 500, "type": "server_error", "message": "unreadable"}})
+                 if n <= lost else reply("ANSWER: 4"))
+    point_alpha_at(root, httpd.server_port)
+    sync.run(con, root, log=lambda *a: None)
+    try:
+        runner.run(con, root, "extra", "alpha", reps=lost + 1, auto_grade=False)
+    finally:
+        httpd.shutdown()
+    run = con.execute("SELECT id, status FROM run ORDER BY id DESC LIMIT 1").fetchone()
+    assert run["status"] == "done"
+    kinds = [r["error_kind"] for r in con.execute("SELECT error_kind FROM sample WHERE run_id = ? ORDER BY id",
+                                                  (run["id"],))]
+    assert kinds[:lost] == ["server_error"] * lost
+    assert len(kinds) > lost and set(kinds[lost:]) == {None}
+
+
 def test_a_rerun_supersedes_the_answers_it_replaces(history):
     root, con = history
     httpd = stub(lambda n: reply("ANSWER: 4"))

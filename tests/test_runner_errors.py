@@ -18,6 +18,11 @@ TURN = {"choices": [{"message": {"role": "assistant", "content": "", "tool_calls
         "usage": {"prompt_tokens": 50, "completion_tokens": 9},
         "timings": {"prompt_n": 50, "predicted_n": 9, "prompt_ms": 10, "predicted_ms": 90}}
 
+# llama-server's reply when it made the whole answer and could not read it: a tool call with an undeclared parameter
+# (Muse Glimmer 1.5, 8 agent answers of 2026-12-19).
+UNREADABLE = {"error": {"code": 500, "type": "server_error", "message":
+                        "The model produced output that does not match the expected peg-native format"}}
+
 
 def stub(replies):
     """A server on a free port; replies(n) gives the n-th reply (from 1): an (HTTP code, body) pair, "drop" (close
@@ -50,6 +55,11 @@ def stub(replies):
 
 @pytest.mark.parametrize("reply, kind", [
     ((500, {"error": {"message": "model failed to load"}}), "server_down"),
+    ((500, UNREADABLE), "server_error"),
+    ((500, {"error": {"code": 500, "type": "server_error", "message": "any other words"}}), "server_error"),
+    ((500, b"Internal Server Error"), "server_down"),
+    ((500, b"[1]"), "server_down"),
+    ((503, {"error": {"code": 503, "type": "unavailable_error", "message": "Loading model"}}), "server_down"),
     ((503, b"Service Unavailable"), "server_down"),
     ("drop", "server_down"),
     ((400, {"error": {"type": "exceed_context_size_error", "message": "too long"}}), "token_limit"),
@@ -83,13 +93,13 @@ def test_the_server_error_message_keeps_the_servers_explanation():
 
 def agent_record(turns, then):
     """(record, failure) of a real agent task of hard-coding-32k when the server answers `turns` requests and then
-    fails with `then`: an HTTP code, "drop", or "down" (no server at all)."""
+    fails with `then`: an HTTP code, an (HTTP code, body) pair, "drop", or "down" (no server at all)."""
     if then == "down":
         base = f"http://127.0.0.1:{free_port()}"
         httpd = None
     else:
         httpd = stub(lambda n: (200, TURN) if n <= turns else
-                     "drop" if then == "drop" else (then, {"error": {"message": "stub"}}))
+                     then if then == "drop" or isinstance(then, tuple) else (then, {"error": {"message": "stub"}}))
         base = f"http://127.0.0.1:{httpd.server_port}"
     srv = types.SimpleNamespace(base=base, url=base + "/v1/chat/completions")
     mod = harness._module(ROOT, "h2h2")
@@ -107,7 +117,11 @@ def agent_record(turns, then):
     ("server down from the start", 0, "down", "error", "server_down"),
     ("connection dropped mid-task", 2, "drop", "error", "server_down"),
     ("HTTP 500 mid-task", 2, 500, "error", "server_down"),
+    ("the server could not read the model's first reply", 0, (500, UNREADABLE), "error", "server_error"),
+    ("the server could not read a later reply", 2, (500, UNREADABLE), "error", "server_error"),
     ("HTTP 400 on the first request", 0, 400, "error", "request"),
+    ("prompt too long on the first request", 0, (400, {"error": {"type": "exceed_context_size_error"}}), "error",
+     "token_limit"),
     ("HTTP 400 after the model worked (context full)", 2, 400, "ok", None),
 ])
 def test_an_agent_task_whose_server_fails_is_an_error(what, turns, then, status, kind):
@@ -118,6 +132,12 @@ def test_an_agent_task_whose_server_fails_is_an_error(what, turns, then, status,
     row = runner.harness_row(rec, failure)
     assert (row["status"], row["error_kind"]) == (status, kind), what
     assert (row["error_detail"] is None) == (status == "ok")
+
+
+def test_the_harness_still_reads_the_servers_explanation():
+    """Classifying an HTTP error reads its body; the harness reads it afterwards, for its record's `stop`."""
+    rec, _ = agent_record(0, (500, UNREADABLE))
+    assert rec["stop"].startswith("http 500: ") and "peg-native" in rec["stop"]
 
 
 @pytest.mark.parametrize("stop, results, status, kind", [
@@ -160,6 +180,6 @@ def test_answer_error_leaves_bugs_alone():
 
 def test_error_kinds_match_the_schema():
     from evalkit import db
-    kinds = {c.kind for c in (runner.ServerUnavailable, runner.AnswerTimeout, runner.ContextFull,
+    kinds = {c.kind for c in (runner.ServerUnavailable, runner.ServerError, runner.AnswerTimeout, runner.ContextFull,
                               runner.RequestRefused, runner.HarnessError)}
     assert kinds == set(db.ERROR_KINDS)

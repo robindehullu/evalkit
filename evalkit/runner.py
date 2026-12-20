@@ -1,6 +1,7 @@
 """Generate answers: suite x config x reps. Resumable: what is still to run comes from the to_run view."""
 import contextlib
 import http.client
+import io
 import json
 import os
 import signal
@@ -98,8 +99,15 @@ class AnswerError(Exception):
 
 
 class ServerUnavailable(AnswerError):
-    """The server is down, refused or dropped the connection, or answered HTTP 5xx."""
+    """The server is down, refused or dropped the connection, or answered HTTP 5xx without saying that it is up
+    (ServerError)."""
     kind = "server_down"
+
+
+class ServerError(AnswerError):
+    """The server is up and failed on this one request: it gives no reply, though the model may have written one
+    (llama-server cannot read a tool call that does not fit the tools it was given)."""
+    kind = "server_error"
 
 
 class AnswerTimeout(AnswerError):
@@ -122,6 +130,7 @@ class HarnessError(AnswerError):
 
 
 CONTEXT_FULL_TYPES = ("exceed_context_size_error",)   # llama-server's `error.type` for a prompt that does not fit
+SERVER_ERROR_TYPES = ("server_error",)   # llama-server's `error.type` for an error while it worked on a request
 
 
 # What a request to a model server can raise and answer_error can classify; an OSError that is none of its cases
@@ -129,12 +138,32 @@ CONTEXT_FULL_TYPES = ("exceed_context_size_error",)   # llama-server's `error.ty
 REQUEST_ERRORS = (AnswerError, OSError, http.client.HTTPException)
 
 
+def _http_error(e: urllib.error.HTTPError) -> AnswerError:
+    """The AnswerError for an HTTP error status, by the status and the `error.type` of the server's reply. The message
+    has the start of the server's own explanation (llama-swap: why a model would not start), which urllib leaves out
+    of its own. The body stays readable: a harness reads it for its record."""
+    try:
+        body = e.read()
+    except OSError:
+        body = b""
+    e.read = io.BytesIO(body).read
+    detail = " ".join(body[:300].decode(errors="replace").split())
+    msg = f"HTTP {e.code} {e.reason}" + (f": {detail}" if detail else "")
+    try:
+        kind = (json.loads(body).get("error") or {}).get("type")
+    except (ValueError, AttributeError):
+        kind = None
+    if e.code >= 500:
+        return (ServerError if e.code == 500 and kind in SERVER_ERROR_TYPES else ServerUnavailable)(msg)
+    return (ContextFull if kind in CONTEXT_FULL_TYPES else RequestRefused)(msg)
+
+
 def answer_error(e: BaseException) -> AnswerError | None:
     """The AnswerError for an exception a request to a model server raised; None when it is not one (a bug)."""
     if isinstance(e, AnswerError):
         return e
     if isinstance(e, urllib.error.HTTPError):
-        return (ServerUnavailable if e.code >= 500 else RequestRefused)(f"HTTP {e.code} {e.reason}")
+        return _http_error(e)
     if isinstance(e, urllib.error.URLError):
         return (AnswerTimeout if isinstance(e.reason, TimeoutError) else ServerUnavailable)(f"{type(e).__name__}: {e}")
     if isinstance(e, TimeoutError):
@@ -149,22 +178,6 @@ def _post(url, body, timeout):
     try:
         with urllib.request.urlopen(req, timeout=timeout) as f:
             raw = f.read()
-    except urllib.error.HTTPError as e:
-        # the start of the server's own explanation (llama-swap: why a model would not start), which urllib's
-        # HTTPError leaves out of its message
-        try:
-            text = e.read()[:2000]
-        except OSError:
-            text = b""
-        detail = " ".join(text[:300].decode(errors="replace").split())
-        msg = f"HTTP {e.code} {e.reason}" + (f": {detail}" if detail else "")
-        if e.code >= 500:
-            raise ServerUnavailable(msg) from None
-        try:
-            kind = (json.loads(text).get("error") or {}).get("type")
-        except (ValueError, AttributeError):
-            kind = None
-        raise (ContextFull if kind in CONTEXT_FULL_TYPES else RequestRefused)(msg) from None
     except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
         err = answer_error(e)
         if err is None:
@@ -765,7 +778,7 @@ def _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep,
 
 
 # kinds that make a harness task an error even after the model worked: its files are not its answer
-ERRORS_AFTER_WORK = (ServerUnavailable.kind, AnswerTimeout.kind, HarnessError.kind)
+ERRORS_AFTER_WORK = (ServerUnavailable.kind, ServerError.kind, AnswerTimeout.kind, HarnessError.kind)
 
 
 def harness_row(rec: dict, failure: AnswerError | None = None) -> dict:
@@ -774,8 +787,8 @@ def harness_row(rec: dict, failure: AnswerError | None = None) -> dict:
     the rule the schema-5 migration used for the same texts (db.legacy_error_kind).
 
     An agent task always has results: the harness grades the files as they are, also when the server went away. So a
-    task that ended on an error ("error: ...": a lost server, a timeout, the harness's own error) is an error, to be
-    retried, whatever the results say. A request the server refused (HTTP 4xx) after the model has worked (context
+    task that ended on an error (a lost server, a reply the server could not give, a timeout, the harness's own error)
+    is an error, to be retried, whatever the results say. A request the server refused (HTTP 4xx) after the model has worked (context
     full) is the model's own end; before it worked, it is an error."""
     from . import harness
     stop = str(rec.get("stop") or "")
