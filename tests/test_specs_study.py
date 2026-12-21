@@ -228,6 +228,16 @@ def test_a_study_covers_one_model_variant():
     assert any("one model variant" in e and "Q8_0" in e for e in errs), errs
 
 
+def test_a_study_may_hold_a_text_only_setup_of_the_same_weights():
+    """A group that takes no images is a leaderboard variant of its own, but the same weights: engines are compared."""
+    cfgs = {**CFGS,
+            "llama": {**CFGS["base"], "name": "llama", "info": {"model": "m-8b", "quant": "Q4_K_M"}},
+            "strata": {"name": "strata", "engine": "strata", "build": "/x/strata/build/strata",
+                       "model": {"file": "/x/pack"}, "info": {"model": "m-8b", "quant": "Q4_K_M"}}}
+    study = mutate(BASE, groups={"llama": {"base": "llama"}, "strata": {"base": "strata"}})
+    assert not any("one model variant" in e for e in problems(study, cfgs=cfgs))
+
+
 def test_groups_whose_config_names_no_model_have_no_variant_to_compare():
     cfgs = {**CFGS, "q8": {**CFGS["base"], "name": "q8", "info": {"model": "m-8b", "quant": "Q8_0"}}}
     assert problems(mutate(BASE, groups={"a": {"base": "base"}, "b": {"base": "q8"}}), cfgs=cfgs) == []

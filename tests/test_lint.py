@@ -79,3 +79,32 @@ def test_one_config_per_variant_needs_no_preferred_and_archived_ones_do_not_coun
     _config(root, "m-8b-q8-llama", "Q8")
     _config(root, "m-8b-q4-old", "Q4", archived=True)
     assert _variant_errors(root) == []
+
+
+def test_a_setup_that_takes_no_images_is_a_text_only_variant_of_its_own(tmp_path):
+    """Strata cannot take images, llama.cpp with a projector can: one `preferred` between them would hide the faster
+    text-only setup or the image questions, so each heads its own variant (configs.display_name, support.text_only).
+    The weights are the same, which is what a study compares (configs.weights_name)."""
+    from evalkit import configs
+    root = repo(tmp_path, [{"id": "math.a", "prompt": "A?"}], ["math.a"])
+    (root / "models.yaml").write_text(yaml.safe_dump({"models": {"m-8b": {"modalities": ["text", "image"]}}}))
+    _config(root, "m-8b-q4-llama", "Q4", model={"file": "/x/m.gguf", "vision": "/x/mmproj.gguf"})
+    _config(root, "m-8b-q4-strata", "Q4", engine="strata", build="/x/strata/build/strata",
+            model={"file": "/x/pack", "native": "/x/m.gguf", "dense": "/x/m.gguf", "ple": "/x/m2.gguf",
+                   "profile": "/x/ranks.bin", "drafter": "/x/mtp"},
+            settings={"context": 4096, "vision": "off", "drafter": {"type": "mtp", "max_tokens": 3}, "kv": "int8"})
+    assert _variant_errors(root) == []
+    cfgs, models = configs.load_all(root), configs.load_models(root)
+    assert configs.display_name(cfgs["m-8b-q4-llama"], models) == "M-8B Q4"
+    assert configs.display_name(cfgs["m-8b-q4-strata"], models) == "M-8B Q4 · text only"
+    assert configs.weights_name(cfgs["m-8b-q4-strata"], models) == "M-8B Q4"
+
+
+def test_a_text_model_has_no_text_only_variant(tmp_path):
+    """A model that reads no images has one variant however it is run."""
+    from evalkit import configs
+    root = repo(tmp_path, [{"id": "math.a", "prompt": "A?"}], ["math.a"])
+    (root / "models.yaml").write_text(yaml.safe_dump({"models": {"m-8b": {"modalities": ["text"]}}}))
+    _config(root, "m-8b-q4-llama", "Q4")
+    cfgs, models = configs.load_all(root), configs.load_models(root)
+    assert configs.display_name(cfgs["m-8b-q4-llama"], models) == "M-8B Q4"

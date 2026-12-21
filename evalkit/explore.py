@@ -1,7 +1,7 @@
 """Exploration studies: find the fastest way to run one model locally, without adding configs to the leaderboards.
 
-A study (explore/<name>.yaml) tunes one model variant (configs.display_name: model, quant, mode): one base config per
-group, an engine or base setup of those weights. `consider:` names options from the engine's catalogue; without it
+A study (explore/<name>.yaml) tunes one set of weights (configs.weights_name: model, quant, mode): one base config per
+group, an engine or base setup of those weights; one of them may take no images (a text-only variant). `consider:` names options from the engine's catalogue; without it
 each group's base is measured as it is. Candidates are compared only within their group. Other quants are other
 studies: a smaller quant trades accuracy for speed, which a pick by speed cannot weigh. Measurement is in two passes.
 
@@ -202,14 +202,15 @@ def study_hash(study, params):
                    "groups": {g: {"base": v["base"], "change": v.get("change")} for g, v in study["groups"].items()}})
 
 def variants(study, cfgs) -> dict:
-    """{model variant: [groups]}: the variant (configs.display_name: model, quant, mode) of each group's base config
-    after its change. A study covers one (specs checks it). Groups whose base is unknown or names no model
-    (`info.model`, so no variant is known) are left out."""
+    """{weights: [groups]}: the weights (configs.weights_name: model, quant, mode) of each group's base config
+    after its change. A study covers one (specs checks it); a group that takes no images is a variant of its own on
+    the leaderboards (configs.display_name) but the same weights. Groups whose base is unknown or names no model
+    (`info.model`, so no weights are known) are left out."""
     out = {}
     for g, grp in study["groups"].items():
         base = cfgs.get(grp.get("base"))
         if base is not None and (base.get("info") or {}).get("model"):
-            out.setdefault(configs.display_name(apply_change(base, grp.get("change"))), []).append(g)
+            out.setdefault(configs.weights_name(apply_change(base, grp.get("change"))), []).append(g)
     return out
 
 

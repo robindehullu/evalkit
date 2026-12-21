@@ -513,8 +513,8 @@ def check_study(study, *, names, catalogue=None, configs=None, where="study") ->
 
 
 def _check_one_variant(study, cfgs, where) -> list[str]:
-    """A study covers one model variant (configs.display_name: model, quant, mode): its groups are engines or base
-    setups of the same weights. Sizes are never raced: a smaller quant trades accuracy for speed, which a pick by
+    """A study covers one set of weights (configs.weights_name: model, quant, mode): its groups are engines or base
+    setups of the same weights, whether or not they take images. Sizes are never raced: a smaller quant trades accuracy for speed, which a pick by
     speed and RAM cannot weigh."""
     from . import explore
     variants = explore.variants(study, cfgs)

@@ -44,7 +44,7 @@ from pathlib import Path
 
 import yaml
 
-from . import db, engines, hw, site_config, specs
+from . import db, engines, hw, site_config, specs, support
 
 
 def expand(x):
@@ -78,10 +78,13 @@ def model_display(key: str, models: dict | None = None) -> str:
     return "-".join(out)
 
 
-def display_name(cfg: dict, models: dict | None = None) -> str:
-    """A config as people read it: its model variant, i.e. model, quant and mode (Qwen4-35B-A3B IQ4_XS,
-    Prelude-9B-SFT-v0.2 Q8_0 · thinking off). How it is run (the engine, where a table lives, a cache) is left out:
-    a variant shows its top config, and a study tunes one variant (explore.variants). `info.mode` is for real
+TEXT_ONLY = "text only"
+
+
+def weights_name(cfg: dict, models: dict | None = None) -> str:
+    """The weights a config runs, as people read them: model, quant and mode (Qwen4-35B-A3B IQ4_XS,
+    Prelude-9B-SFT-v0.2 Q8_0 · thinking off). How it is run (the engine, where a table lives, a cache) is left out,
+    and so is what the setup cannot take: a study tunes one of these (explore.variants). `info.mode` is for real
     variations of the model's behaviour, never an engine. `info.label` overrides it."""
     info = cfg.get("info") or {}
     if info.get("label"):
@@ -91,6 +94,17 @@ def display_name(cfg: dict, models: dict | None = None) -> str:
     quant = str(info.get("quant") or "").removeprefix("UD-")
     name = " ".join(x for x in (model_display(info["model"], models), quant) if x)
     return name + (f" · {info['mode']}" if info.get("mode") else "")
+
+
+def display_name(cfg: dict, models: dict | None = None) -> str:
+    """A config's model variant, as the leaderboards show it: its weights (weights_name), and "text only" for a
+    config of a model that reads images whose setup takes none (support.text_only). Setups of the same weights that
+    both take images are one variant, which its preferred config heads; a text-only setup is a variant of its own,
+    since it cannot be asked the image questions. `info.label` overrides it."""
+    name = weights_name(cfg, models)
+    if (cfg.get("info") or {}).get("label") or not (cfg.get("info") or {}).get("model"):
+        return name
+    return f"{name} · {TEXT_ONLY}" if support.text_only(cfg, models or {}) else name
 
 
 def load_all(root: Path, archived: bool = True) -> dict:
