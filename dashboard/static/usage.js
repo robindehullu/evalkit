@@ -16,7 +16,7 @@ export async function loadUsage() {
     ${card("Answers per day", vbars(u.days.map(d => ({k: dayShort(d.day), v: d.answers})), {title: "Answers per day"}))}
     ${card("Generated tokens per day", vbars(u.days.map(d => ({k: dayShort(d.day), v: d.gen_tokens || 0})), {yfmt: x => fmt(x / 1e3) + "k", title: "Generated tokens per day"}))}
     ${card("Model hours per day", line([{name: "hours", pts: u.days.map((d, i) => [i, d.wall_hours]), area: true}], {labels: u.days.map(d => dayShort(d.day)), yfmt: x => fmt(x, 1)}))}
-    ${card("Model time by model variant (h, all configs)", hbars(top("hours").map(c => ({k: c.variant, v: c.hours}))))}
-    ${card("Average speed by model variant (tok/s, without archived configs)", hbars(top("tps").map(c => ({k: c.variant, v: c.tps})), {color: () => COLORS[1]}))}
-    ${card("Generated tokens by model variant (all configs)", hbars(top("gen_tokens").map(c => ({k: c.variant, v: c.gen_tokens})), {fmtv: x => fmt(x / 1e3) + "k", color: () => COLORS[2]}))}</div>`;
+    ${card("Model time by model variant (h)", hbars(top("hours").map(c => ({k: c.variant, v: c.hours}))))}
+    ${card("Average speed by model variant (tok/s)", hbars(top("tps").map(c => ({k: c.variant, v: c.tps})), {color: () => COLORS[1]}))}
+    ${card("Generated tokens by model variant", hbars(top("gen_tokens").map(c => ({k: c.variant, v: c.gen_tokens})), {fmtv: x => fmt(x / 1e3) + "k", color: () => COLORS[2]}))}</div>`;
 }
