@@ -22,8 +22,8 @@ export const archTag = () => " " + tag("archived", WORD.archived, WORD.archivedT
 export const retTag = () => " " + tag("archived", WORD.retired, WORD.retiredTip);
 export const impTag = (imported, n) => imported ? " " + tag("imported", WORD.imported, WORD.importedTip())
   : n ? " " + tag("imported", `${n} ${WORD.imported}`, WORD.importedTip(n)) : "";
-/** answers made with an older task version, config version or answer format (the leaderboard view's out_of_date) */
-export const oodTag = n => n ? " " + tag("outdated", WORD.outdatedCount(n), WORD.outdatedTip) : "";
+/** counted answers made with an older config version or answer format (the leaderboard view's out_of_date) */
+export const oodTag = n => n ? " " + tag("outdated", WORD.outdatedCount(n), WORD.outdatedCountTip(n)) : "";
 /** answers from more than one build of the engine (a build accepted as the same: the leaderboard view's builds) */
 export const buildsTag = n => n > 1 ? " " + tag("builds", WORD.builds(n), WORD.buildsTip(n)) : "";
 export const incTag = () => " " + tag("incomplete", WORD.incomplete, WORD.incompleteTip);

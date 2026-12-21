@@ -32,8 +32,9 @@ export const STATE = {
 
 export const WORD = {
   outdated: "out of date",
-  outdatedTip: "Out of date: made with an older version of the task, an older version of the config, or before the current answer format was enforced. A run makes it again; the old answer stays in the database as replaced.",
+  outdatedTip: "Out of date: made with an older version of the config, or before the current answer format was enforced. A run makes it again; the old answer stays in the database as replaced.",
   outdatedCount: n => `${n} out of date`,
+  outdatedCountTip: n => `${n} ${n === 1 ? "answer was" : "answers were"} made with an older version of this config. ${n === 1 ? "It still counts" : "They still count"} in this row's numbers until a run makes ${n === 1 ? "it" : "them"} again. An answer to an older version of a task never counts.`,
   syncDue: parts => `sync due: ${parts.join(", ")} changed since the last sync. These numbers are as of that sync; the queue syncs before the run starts.`,
   na: "n/a",
   naTip: why => `n/a (${why}): this model cannot take this task, so it is not part of its score.`,
