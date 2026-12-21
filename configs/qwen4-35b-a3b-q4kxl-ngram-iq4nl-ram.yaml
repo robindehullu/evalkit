@@ -1,6 +1,6 @@
 description: Qwen4-35B-A3B UD-Q4_K_XL, IQ4_NL n-gram table in RAM, 4 GiB expert cache
-preferred: "explore qwen4-35b-a3b run 1, 2026-12-14: the 4 GiB expert cache makes it 16% faster (116 vs 98 tok/s) with predictions within rounding (KL 0.0006), at 37 GiB RAM held and 23.3 GB VRAM. Table on SSD + 4 GiB cache: 3% slower, 10 GiB less RAM. Q8_0 table: changes predictions (KL 0.010)"
-info: {model: qwen4-35b-a3b, quant: UD-Q4_K_XL, variant: n-gram table IQ4_NL in RAM + 4 GiB expert cache}   # descriptive only, not part of the config's identity
+preferred: "explore qwen4-35b-a3b-q4kxl-llamacpp-tune run 14, 2026-12-20: kv_q8=q8, 1.11x the reference on the objective, 126.5 tok/s, 10.9% faster than f16 KV, 7.8 GiB more RAM held; quality holds: score +0.012 ± 0.016, within loss_max 0.05. The 64k recall task was 5/6 for the reference (question 5) and for q8 (question 6), so it did not tell them apart; on the earlier llama.cpp build both were 6/6. Before that, explore qwen4-35b-a3b run 1, 2026-12-14: the 4 GiB expert cache makes it 16% faster (116 vs 98 tok/s) with predictions within rounding (KL 0.0006), at 37 GiB RAM held and 23.3 GB VRAM. Table on SSD + 4 GiB cache: 3% slower, 10 GiB less RAM. Q8_0 table: changes predictions (KL 0.010)"
+info: {model: qwen4-35b-a3b, quant: UD-Q4_K_XL, variant: "n-gram table IQ4_NL in RAM + 4 GiB expert cache, KV cache q8_0"}   # descriptive only, not part of the config's identity
 engine: llama-server
 build: ~/src/llama-serve/build/bin/llama-server
 model:
@@ -8,10 +8,12 @@ model:
   vision: ~/models/mmproj-Qwen4-35B-A3B-F16.gguf
 settings:
   # 108k context and the vision projector on CPU (as for IQ4_XS), then a 4 GiB GPU cache for the experts that
-  # still sit in RAM: the exploration study's measured argv, in its order
+  # still sit in RAM: the exploration study's measured argv, in its order. kv: q8_0 is the pick of
+  # qwen4-35b-a3b-q4kxl-llamacpp-tune
   context: 110592
   vision: cpu
   drafter: {type: mtp, max_tokens: 2}
+  kv: q8_0
 args: ["-ngl", "auto", "--parallel", "1", "--flash-attn", "auto", "--jinja", "--load-mode", "mmap", "--lazy-mode", "off", "--moe-cache-mib", "4096"]
 port: 5910
 sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}
