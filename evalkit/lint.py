@@ -1,9 +1,9 @@
-"""evalkit lint: check every task, suite, config and study file against its schema (evalkit/specs.py), names against
+"""evalkit lint: check every task, suite, config, study and parallel test file against its schema (evalkit/specs.py), names against
 NAMING.md, and that every question exists once and is used by a suite."""
 import re
 from pathlib import Path
 
-from . import catalog, configs, explore, specs, suites, tasks
+from . import catalog, configs, explore, parallel, specs, suites, tasks
 
 CATEGORIES = catalog.CATEGORIES
 LABEL = re.compile(r"^[a-z]+(?:_[a-z]+)*$")   # a topic word; suites list their tasks, labels never name a suite
@@ -82,6 +82,7 @@ def _config_and_study_errors(root: Path) -> list[str]:
         errs += str(e).splitlines()
         cfgs = None
     errs += _study_errors(root, cfgs)
+    errs += _parallel_errors(root, cfgs)
     for name, c in (cfgs or {}).items():
         if c["status"] == "archived" and not isinstance(c.get("archived"), str):
             errs.append(f"config {name}: archived, needs an `archived:` note (why, and which config replaced it)")
@@ -108,4 +109,14 @@ def _study_errors(root: Path, cfgs: dict | None) -> list[str]:
     for name in studies:
         if not NAME.match(name) or HISTORY.search(name):
             errs.append(f"study {name}: lowercase words joined by '-', naming the model and the question")
+    return errs
+
+
+def _parallel_errors(root: Path, cfgs: dict | None) -> list[str]:
+    """Every parallel test. `cfgs` as for the studies."""
+    errs = []
+    for name, t in parallel.load_all(root, check=False).items():
+        errs += specs.check_parallel(t, cfgs, f"parallel test {name}", name)
+        if not NAME.match(name) or HISTORY.search(name):
+            errs.append(f"parallel test {name}: lowercase words joined by '-', naming the model and the question")
     return errs
