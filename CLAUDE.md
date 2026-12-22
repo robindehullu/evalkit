@@ -68,7 +68,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | How far an engine's speeds moved between two rounds of one candidate in earlier studies on this GPU | `evalkit/explore_race.py` (`engine_noise`) |
 | A study's value for a candidate: the weighted speeds against the reference | `explore.merit` |
 | Which task.yaml answer key a grader reads (`expected`, `reference`) | `graders.TASK_KEYS` |
-| The task categories and their descriptions | `evalkit/catalog.py` (`CATEGORIES`, `CATEGORY_TEXT`) |
+| The task categories and their descriptions, the groups the leaderboards show them in | `evalkit/catalog.py` (`CATEGORIES`, `CATEGORY_TEXT`, `CATEGORY_GROUPS`) |
 
 No known duplicates exist today. Don't add one. When you find a second copy of an owner's rule, move it onto the
 owner and delete the copy.

@@ -146,18 +146,18 @@
   "/api/labels": {
    "alpha": {
     "label": "Textm Q4",
-    "status": "active",
-    "model": "textm"
+    "model": "textm",
+    "status": "active"
    },
    "beta": {
     "label": "Visionm Q8",
-    "status": "active",
-    "model": "visionm"
+    "model": "visionm",
+    "status": "active"
    },
    "gamma": {
     "label": "Textm Q2",
-    "status": "active",
-    "model": "textm"
+    "model": "textm",
+    "status": "active"
    }
   },
   "/api/leaderboard?suite=core": {
@@ -168,6 +168,52 @@
     "math",
     "vision",
     "writing"
+   ],
+   "group_heat": {
+    "alpha": {
+     "Facts & writing": 0.766666667,
+     "Math & logic": 0.5
+    },
+    "beta": {
+     "Facts & writing": 0.833333333,
+     "Images": 0.5,
+     "Long documents": 1.0,
+     "Math & logic": 0.8
+    },
+    "gamma": {
+     "Math & logic": 0.5
+    }
+   },
+   "groups": [
+    {
+     "categories": [
+      "math"
+     ],
+     "name": "Math & logic",
+     "text": "math: Exact-answer math and counting problems"
+    },
+    {
+     "categories": [
+      "knowledge",
+      "writing"
+     ],
+     "name": "Facts & writing",
+     "text": "knowledge: Factual knowledge judged against a rubric; writing: Explanations judged against a rubric"
+    },
+    {
+     "categories": [
+      "vision"
+     ],
+     "name": "Images",
+     "text": "vision: Questions about an image"
+    },
+    {
+     "categories": [
+      "long_context"
+     ],
+     "name": "Long documents",
+     "text": "long_context: Answering from a long document"
+    }
    ],
    "heat": {
     "alpha": {
@@ -194,6 +240,15 @@
     },
     "gamma": {
      "vision.count": "no vision"
+    }
+   },
+   "na_groups": {
+    "alpha": {
+     "Images": "no vision",
+     "Long documents": "prompt does not fit in its 4k context"
+    },
+    "gamma": {
+     "Images": "no vision"
     }
    },
    "reps": 2,
@@ -308,16 +363,6 @@
    ],
    "suite": "core",
    "suite_version": 1,
-   "task_categories": {
-    "knowledge.capital": "knowledge",
-    "long_context.doc": "long_context",
-    "math.add": "math",
-    "math.mul": "math",
-    "math.old": "math",
-    "speed.probe": "speed",
-    "vision.count": "vision",
-    "writing.essay": "writing"
-   },
    "tasks": [
     {
      "by": {
@@ -387,6 +432,52 @@
     "vision",
     "writing"
    ],
+   "group_heat": {
+    "alpha": {
+     "Facts & writing": 0.766666667,
+     "Math & logic": 0.5
+    },
+    "beta": {
+     "Facts & writing": 0.833333333,
+     "Images": 0.5,
+     "Long documents": 1.0,
+     "Math & logic": 0.8
+    },
+    "gamma": {
+     "Math & logic": 0.5
+    }
+   },
+   "groups": [
+    {
+     "categories": [
+      "math"
+     ],
+     "name": "Math & logic",
+     "text": "math: Exact-answer math and counting problems"
+    },
+    {
+     "categories": [
+      "knowledge",
+      "writing"
+     ],
+     "name": "Facts & writing",
+     "text": "knowledge: Factual knowledge judged against a rubric; writing: Explanations judged against a rubric"
+    },
+    {
+     "categories": [
+      "vision"
+     ],
+     "name": "Images",
+     "text": "vision: Questions about an image"
+    },
+    {
+     "categories": [
+      "long_context"
+     ],
+     "name": "Long documents",
+     "text": "long_context: Answering from a long document"
+    }
+   ],
    "heat": {
     "alpha": {
      "knowledge": 0.75,
@@ -412,6 +503,15 @@
     },
     "gamma": {
      "vision.count": "no vision"
+    }
+   },
+   "na_groups": {
+    "alpha": {
+     "Images": "no vision",
+     "Long documents": "prompt does not fit in its 4k context"
+    },
+    "gamma": {
+     "Images": "no vision"
     }
    },
    "reps": null,
@@ -526,16 +626,6 @@
    ],
    "suite": "everything",
    "suite_version": "collection",
-   "task_categories": {
-    "knowledge.capital": "knowledge",
-    "long_context.doc": "long_context",
-    "math.add": "math",
-    "math.mul": "math",
-    "math.old": "math",
-    "speed.probe": "speed",
-    "vision.count": "vision",
-    "writing.essay": "writing"
-   },
    "tasks": [
     {
      "by": {
@@ -600,9 +690,12 @@
    "categories": [
     "speed"
    ],
+   "group_heat": {},
+   "groups": [],
    "heat": {},
    "n_tasks": 1,
    "na": {},
+   "na_groups": {},
    "reps": 1,
    "rows": [
     {
@@ -679,16 +772,6 @@
    ],
    "suite": "speed",
    "suite_version": 1,
-   "task_categories": {
-    "knowledge.capital": "knowledge",
-    "long_context.doc": "long_context",
-    "math.add": "math",
-    "math.mul": "math",
-    "math.old": "math",
-    "speed.probe": "speed",
-    "vision.count": "vision",
-    "writing.essay": "writing"
-   },
    "tasks": []
   },
   "/api/suites": [

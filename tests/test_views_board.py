@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from evalkit import combined, db, migrations, sync
+from evalkit import catalog, combined, db, migrations, sync
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_dashboard_http import client, dash  # noqa: E402,F401  (fixtures)
@@ -285,3 +285,33 @@ def test_the_combined_board_names_only_the_gaps(client, dash):
         assert all((g["graded"], g["askable"]) == cover[c["config"], g["suite"]] for g in c["gaps"])
         assert all(g["unscored"] == c["unscored"].get(g["suite"]) for g in c["gaps"])
     assert [c["gaps"] for c in board(client, suites=suites[0])["configs"]] == [c["gaps"] for c in d["configs"]]
+
+
+def test_every_category_is_in_one_group():
+    listed = [c for cats in catalog.CATEGORY_GROUPS.values() for c in cats]
+    assert sorted(listed) == sorted(catalog.CATEGORIES)
+
+
+def test_groups_do_not_change_the_combined_score(client):
+    """A column is the mean of its categories (or of their tasks, weighted by task); the score weighs the categories."""
+    for weight in combined.WEIGHTS:
+        d = board(client, weight=weight)
+        assert "Facts & writing" in [g["name"] for g in d["groups"]]
+        for m in d["models"]:
+            cats = m["categories"]
+            if weight == "category":
+                assert m["score"] == pytest.approx(sum(cats.values()) / len(cats))
+                for g in d["groups"]:
+                    has = [cats[c] for c in g["categories"] if c in cats]
+                    assert m["groups"].get(g["name"]) == (pytest.approx(sum(has) / len(has)) if has else None)
+            assert not set(m["groups"]) & set(m["na_groups"])
+
+
+def test_a_suite_board_groups_by_answer(client):
+    d = lb(client)
+    assert [g["name"] for g in d["groups"]] == ["Math & logic", "Facts & writing", "Images", "Long documents"]
+    alpha = d["group_heat"]["alpha"]
+    assert alpha["Math & logic"] == d["heat"]["alpha"]["math"]
+    assert min(d["heat"]["alpha"][c] for c in ("knowledge", "writing")) <= alpha["Facts & writing"] <= max(
+        d["heat"]["alpha"][c] for c in ("knowledge", "writing"))
+    assert d["na_groups"]["alpha"] == {"Images": "no vision", "Long documents": "prompt does not fit in its 4k context"}

@@ -24,6 +24,24 @@ CATEGORY_TEXT = {
 }
 # Task folders use these names. `speed` is a category row for ungraded probes, not a task folder.
 CATEGORIES = frozenset(CATEGORY_TEXT) - {"speed"}
+# The columns of the leaderboards, in order: each shows one or more categories. Every category of CATEGORIES is in
+# exactly one group. A group is only for reading: the combined score still weighs each category the same.
+CATEGORY_GROUPS = {
+    "Agent work": ("agent",), "Python": ("coding", "hard_coding"), "Math & logic": ("math", "reasoning"),
+    "Following rules": ("instructions",), "Facts & writing": ("honesty", "knowledge", "writing"),
+    "Images": ("vision",), "Long documents": ("long_context",),
+}
+
+
+def category_groups(categories) -> list[dict]:
+    """The groups that hold any of these categories, in the order of the pages: name, its categories among them and
+    what they ask."""
+    out = []
+    for name, cats in CATEGORY_GROUPS.items():
+        here = [c for c in cats if c in categories]
+        if here:
+            out.append({"name": name, "categories": here, "text": "; ".join(f"{c}: {CATEGORY_TEXT[c]}" for c in here)})
+    return out
 
 
 class Retired(RuntimeError):

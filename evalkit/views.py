@@ -10,7 +10,7 @@ The answer ledger (one row per answer, see SCHEMA.md "What counts"):
 Studies: study_run (explore_run with live)
 Scopes (a suite or a collection) and their numbers:
   suite_version_slot, scope_slot, scope_expected, scope_answer, leaderboard, leaderboard_task,
-  leaderboard_category, leaderboard_task_mean, benchmark_item, benchmark_score, benchmark_config,
+  leaderboard_category, leaderboard_group, leaderboard_task_mean, benchmark_item, benchmark_score, benchmark_config,
   benchmark_coverage
 What a config cannot take and what is still to run: config_task_na, config_na_kind, to_run
 What the dashboard shows: config_summary, scope_summary, leaderboard_variant, scope_cannot_take, usage_day,
@@ -19,7 +19,7 @@ Dimensions: dim_model, dim_config, dim_config_version, dim_task_version, dim_sco
 """
 import json
 
-from . import graders, runqueue, support
+from . import catalog, graders, runqueue, support
 
 LIVE = runqueue.live_sql("l")   # the lease `l` has not expired (the worker deletes those whose holder is gone)
 NA_WHY, NA_KIND = support.na_sql("cs", "tv")
@@ -84,12 +84,14 @@ AGGREGATES = """COUNT(*) AS answers, SUM(f.score IS NOT NULL) AS graded, AVG(f.s
        SUM(f.outdated_config OR f.outdated_format) AS out_of_date, MAX(f.started_at) AS last,
        MIN(f.imported) AS imported, SUM(f.imported) AS imported_answers,
        COUNT(DISTINCT f.engine_build) AS builds"""
-GROUPS = {None: None, "task": "f.task_id", "category": "f.category", "suite": "f.scope_suite",
+CATEGORY_GROUP = "CASE f.category " + " ".join(
+    f"WHEN '{c}' THEN '{name}'" for name, cats in catalog.CATEGORY_GROUPS.items() for c in cats) + " END"
+GROUPS = {None: None, "task": "f.task_id", "category": "f.category", "group": CATEGORY_GROUP, "suite": "f.scope_suite",
           "label": "COALESCE(lab.value, '(none)')"}
 
 
 def leaderboard_sql(by=None, all_versions=False) -> str:
-    """Numbers per scope and config (and per `by`: task, category, suite or label) over the answers that count.
+    """Numbers per scope and config (and per `by`: task, category, category group, suite or label) over the answers that count.
     all_versions: also answers to older versions of a question (each version's newest), as `report --all-versions`.
     It groups by the key's expression, not by the alias `key`: json_each has a column of that name."""
     key = GROUPS[by]
@@ -339,6 +341,8 @@ SELECT b.*, e.expected, COALESCE(c.retired, 0) AS retired FROM ({leaderboard_sql
 LEFT JOIN scope_expected e ON e.scope = b.scope AND e.config = b.config LEFT JOIN config c ON c.id = b.config_id""",
     "leaderboard_task": leaderboard_sql("task"),
     "leaderboard_category": leaderboard_sql("category"),
+    # the leaderboards' columns: a group of categories (catalog.CATEGORY_GROUPS)
+    "leaderboard_group": leaderboard_sql("group"),
     # how hard a question is in a scope: the mean over configs of each config's mean score
     "leaderboard_task_mean": """
 SELECT scope, key AS task_id, AVG(score) AS mean FROM leaderboard_task WHERE score IS NOT NULL GROUP BY scope, key""",

@@ -1,7 +1,8 @@
 /* A model variant in a leaderboard table: lead (rank, fold button or tick box) and name on one line, its labels (text
    with an icon) on their own line under the name. What a config cannot take (evalkit/support.py) is shown as a tag at
    its name and as n/a in the cells, never as a score. */
-import {esc, groupBy} from "./format.js";
+import {heat} from "./charts.js";
+import {esc, groupBy, pct} from "./format.js";
 import {WORD} from "./labels.js";
 import {suiteName} from "./names.js";
 
@@ -51,4 +52,11 @@ export function gapLine(who, gaps, matters) {
 
 export const modelCell = (lead, config, name, labels) =>
   `<div class="mdl"><label><span>${lead}</span><span title="config ${esc(config)}">${esc(name)}</span></label><div class="labs">${labels.trim()}</div></div>`;
+/** a model's cells for the category groups (evalkit/catalog.py): a group of several categories has the score of each in
+    its tooltip. scores, na: by group; categories: by category */
+export const groupCells = (groups, scores = {}, na = {}, categories = {}) => groups.map(g => {
+  if (scores[g.name] == null && na[g.name]) return naCell(na[g.name]);
+  const parts = g.categories.length > 1 ? g.categories.map(k => `${k} ${pct(categories[k])}`).join(" · ") : "";
+  return `<td style="background:${heat(scores[g.name])}" title="${esc(parts)}">${pct(scores[g.name])}</td>`;
+}).join("");
 export const naCell = why => `<td class="na" title="${esc(WORD.naTip(why))}">${WORD.na}</td>`;

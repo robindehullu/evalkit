@@ -80,6 +80,8 @@ out. Variants of one model share a row, and so do suites of one collection. Only
 "9 of 10 graded" when answers are missing or not graded, "8 to grade" for answers that wait for a score. A gap is orange
 when it affects the comparison shown, grey when its model or suite is left out. No line means the model has every answer
 it can give; what it cannot take is an icon on its chip, not a gap.
+The score columns are groups of categories: Python is `coding` and `hard_coding`, for example. Point at a heading to see
+what is in it, and at a score to see each category's own. The combined score weighs each category the same, not each column.
 The Live tab (latest queue run) and the Runs tab (running item, "Run log") show the whole log: it follows the newest
 line until you scroll up.
 

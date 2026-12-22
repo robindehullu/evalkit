@@ -35,7 +35,7 @@ STATIC = paths.CHECKOUT / "dashboard" / "static"
 from . import machine as host  # this machine: GPU, CPU, memory, disks
 from . import queue_api  # run management
 from .errors import BadRequest, HttpError, NotFound, is_busy
-from evalkit import combined  # noqa: E402  (the combined board, the list of suites)
+from evalkit import catalog, combined  # noqa: E402  (the category groups; the combined board, the list of suites)
 from evalkit import configs  # noqa: E402  (how a model is named)
 from evalkit import estimate as est  # noqa: E402  (time estimates)
 from evalkit import explore  # noqa: E402  (studies: summary)
@@ -141,6 +141,17 @@ def leaderboard(suite):
     for r in cat_rows:
         if r["score"] is not None:
             heat.setdefault(r["config"], {})[r["key"]] = r["score"]
+    groups = catalog.category_groups({r["key"] for r in cat_rows if r["key"]})
+    group_heat = {}
+    for r in rows("SELECT config, key, score FROM leaderboard_group WHERE scope = ? AND score IS NOT NULL", (suite,)):
+        group_heat.setdefault(r["config"], {})[r["key"]] = r["score"]
+    category = {r["id"]: r["category"] for r in rows("SELECT id, category FROM task")}
+    na_groups = {}   # config -> {group without a score: why it cannot take it}
+    for config, tasks_na in na.items():
+        for g in groups:
+            why = next((w for t, w in tasks_na.items() if category[t] in g["categories"]), None)
+            if why and g["name"] not in group_heat.get(config, {}):
+                na_groups.setdefault(config, {})[g["name"]] = why
     by = {}
     for r in rows("SELECT config, key, score FROM leaderboard_task WHERE scope = ? AND score IS NOT NULL", (suite,)):
         by.setdefault(r["key"], {})[r["config"]] = r["score"]
@@ -149,10 +160,9 @@ def leaderboard(suite):
                              (suite,))]
     return {"suite": suite, "suite_version": info["version"], "reps": info["reps"], "n_tasks": len(tids),
             "rows": out, "categories": sorted({r["key"] for r in cat_rows if r["key"]}), "heat": heat,
-            "tasks": hardest, "na": na,
+            "groups": groups, "group_heat": group_heat, "na_groups": na_groups, "tasks": hardest, "na": na,
             "cannot_take": rows("SELECT config, label, why FROM scope_cannot_take WHERE scope = ? ORDER BY config",
-                                (suite,)),
-            "task_categories": {r["id"]: r["category"] for r in rows("SELECT id, category FROM task")}}
+                                (suite,))}
 
 
 def suites_list():

@@ -5,14 +5,15 @@ A question (a benchmark item: task x generation settings) counts in the combined
 that can take it has a graded answer to it, so no model is helped or hurt by what it has not run yet. A question a
 config cannot take (evalkit/support.py: an image without vision, a prompt larger than its context) is n/a for that
 config only: it leaves that config's score and still counts for the others. Score = mean over categories (each
-category weighs the same) or the plain mean over questions. This depends on which suites and configs the person
+category weighs the same) or the plain mean over questions. The columns show groups of categories
+(catalog.CATEGORY_GROUPS), averaged the same way; they do not change the score. This depends on which suites and configs the person
 selects, so it cannot be a view; it reads the benchmark_* views, config_task_na and config_na_kind, and for the answers
 that wait for a score (`unscored`) scope_answer and graders.judge_waiting.
 The dashboard calls `board` and draws what it returns."""
 import json
 from collections import Counter
 
-from . import graders
+from . import catalog, graders
 
 
 VIEWS = ("all", "core", "full", "vision", "long_context")
@@ -187,6 +188,7 @@ def board(con, root, suites=None, configs=None, view="all", weight="category", a
     common = [i for i in pool if shared_by(i, chosen)]
     nobody = sum(1 for i in pool if not i["scores"])
     cats = sorted({i["category"] for i in common})
+    groups = catalog.category_groups(cats)
 
     def need(i):
         """A question needs as many graded reps as the most any selected suite holding it asks for."""
@@ -208,14 +210,18 @@ def board(con, root, suites=None, configs=None, view="all", weight="category", a
         else:
             score = _mean([i["scores"][c] for i in mine])
         n = len(mine) or 1
-        na_cat = {}
-        for k in cats:
-            if k not in catm:
-                why = next((i["na"][c] for i in common if i["category"] == k and not can(i, c)), None)
+        shown_groups, na_groups = {}, {}
+        for g in groups:
+            has = [k for k in g["categories"] if k in catm]
+            if has:
+                shown_groups[g["name"]] = _mean([catm[k] for k in has] if weight == "category" else
+                                                [s for k in has for s in by[k]])
+            else:
+                why = next((i["na"][c] for i in common if i["category"] in g["categories"] and not can(i, c)), None)
                 if why:
-                    na_cat[k] = why
+                    na_groups[g["name"]] = why
         models.append({
-            "config": c, "name": name_of(c), "score": score, "categories": catm, "na_categories": na_cat,
+            "config": c, "name": name_of(c), "score": score, "categories": catm, "groups": shown_groups, "na_groups": na_groups,
             "wall": _total(i["wall"].get(c) or 0 for i in mine) / n, "tokens": _total(i["tokens"].get(c) or 0 for i in mine) / n,
             "solved": ((_total(i["wall"].get(c) or 0 for i in mine) / n) / score) if score else None,
             "tps": d.configs[c]["tps"], "n": len(mine), "of": len(own), "need_all": _total(need(i) for i in own),
@@ -242,7 +248,7 @@ def board(con, root, suites=None, configs=None, view="all", weight="category", a
              "out_of_date": sum(k for s, k in d.configs[c]["out_of_date"].items() if s in sel_s),
              "complete": all(covered(c, s) for s in sel_s), "gaps": gaps(c), "unscored": waiting.get(c, {})} for c in shown]
     return {"view": view, "weight": weight, "suites": [{"name": s, "selected": s in sel_s} for s in graded_names],
-            "pool": len(pool), "common": len(common), "nobody": nobody, "categories": cats, "models": models,
+            "pool": len(pool), "common": len(common), "nobody": nobody, "categories": cats, "groups": groups, "models": models,
             "configs": rows, "archived_configs": sum(1 for c in d.configs.values() if c["status"] == "archived")}
 
 

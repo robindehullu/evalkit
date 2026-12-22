@@ -8,7 +8,7 @@ import {heat, scatter, wireScatter} from "./charts.js";
 import {$, card, keepScroll} from "./dom.js";
 import {dt, dur, esc, fmt, pct} from "./format.js";
 import {COLUMN, XMETRIC} from "./labels.js";
-import {archTag, buildsTag, impTag, modelCell, naCell, oodTag, retTag, supTags, barState} from "./model.js";
+import {archTag, buildsTag, impTag, modelCell, naCell, oodTag, retTag, supTags, barState, groupCells} from "./model.js";
 import {shared, suiteName, suiteOf} from "./names.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 import {ALL, state, xsel} from "./boardstate.js";
@@ -71,13 +71,10 @@ function draw() {
     ${d.cannot_take.length ? `<p class="muted" style="margin:-4px 0 14px">Not listed, cannot take this suite: ${d.cannot_take.map(c => `<span title="config ${esc(c.config)}">${esc(c.label)}</span> (${esc(c.why)})`).join(" · ")}</p>` : ""}
     ${card("Quality vs speed" + xsel(), scatter(heads.filter(r => r.score != null).map(point), state.xmetric, v => unit === "seconds" ? dur(v) : fmt(v)))}
     ${card("Leaderboard", `<div class="hs"><table data-table="leaderboard"><tr>${header(COLS, sort, "leaderboard")}</tr>${tableRows(R)}</table></div>`, "margin-top:16px")}`;
-  if (d.categories.length > 1) {
+  if (d.groups.length > 1) {
     const cs = heads.filter(r => d.heat[r.config]);
-    h += card("Score by category", `<div class="hs"><table class="heat"><tr><th>${COLUMN.model[0]}</th>${d.categories.map(c => `<th>${esc(c)}</th>`).join("")}</tr>
-      ${cs.map(r => `<tr><td style="text-align:left" title="config ${esc(r.config)}">${esc(r.label)}</td>${d.categories.map(k => {
-        const v = d.heat[r.config][k], w = v == null && Object.entries(d.na[r.config] || {}).find(([t]) => d.task_categories[t] === k);
-        return w ? naCell(w[1]) : `<td style="background:${heat(v)}">${pct(v)}</td>`;
-      }).join("")}</tr>`).join("")}</table></div>`, "margin-top:16px");
+    h += card("Score by category", `<div class="hs"><table class="heat"><tr><th>${COLUMN.model[0]}</th>${d.groups.map(g => `<th title="${esc(g.text)}">${esc(g.name)}</th>`).join("")}</tr>
+      ${cs.map(r => `<tr><td style="text-align:left" title="config ${esc(r.config)}">${esc(r.label)}</td>${groupCells(d.groups, d.group_heat[r.config], d.na_groups[r.config], d.heat[r.config])}</tr>`).join("")}</table></div>`, "margin-top:16px");
   }
   h += card("Per task (hardest first)", `<div class="hs"><table class="heat"><tr><th>task</th><th>mean</th>${heads.map(r => `<th title="config ${esc(r.config)}">${esc(r.label)}</th>`).join("")}</tr>
     ${d.tasks.map(t => `<tr><td style="text-align:left">${esc(t.task_id)}</td><td>${pct(t.mean)}</td>${heads.map(r => (d.na[r.config] || {})[t.task_id] ? naCell(d.na[r.config][t.task_id]) : `<td style="background:${heat(t.by[r.config])}">${pct(t.by[r.config])}</td>`).join("")}</tr>`).join("")}</table></div>`, "margin-top:16px");
