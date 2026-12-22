@@ -41,3 +41,8 @@ def test_get_reads_any_spelling():
     assert server_args.get(["-ngl", "99"], "--n-gpu-layers") == "99"
     assert server_args.get(["--jinja"], "-c") is None
     assert server_args.has(["-mm", "x.gguf"], "--mmproj")
+
+
+def test_listed_turns_the_stored_pairs_back_into_arguments():
+    args = ["--a-flag", "--b", "1", "--b", "2"]
+    assert server_args.listed(server_args.normal(args)) == args

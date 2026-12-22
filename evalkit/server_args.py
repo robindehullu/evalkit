@@ -114,3 +114,8 @@ def normal(args: list, file_suffix: str | None = None) -> list[list]:
     def value(v):
         return "<file>" if file_suffix and v is not None and v.endswith(file_suffix) else v
     return [[f, value(v)] for f, v in sorted(pairs(args), key=lambda p: p[0])]
+
+
+def listed(stored: list) -> list[str]:
+    """The arguments as a config lists them, from the pairs `normal` made of them."""
+    return [str(x) for flag, value in stored for x in ((flag,) if value is None else (flag, value))]

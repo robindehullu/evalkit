@@ -1733,6 +1733,8 @@ def summary(con, run_id: int, max_round=None) -> dict:
         recalls = [json.loads(m["extra"])["passed"] for m in ok if m["probe"] == "recall"]
         rounds_done = len({m["round"] for m in ends})
         spec = json.loads(c["spec"]) if c["spec"] else None
+        if spec and spec.get("args"):   # stored as pairs; the adapters read a config's list
+            spec["args"] = server_args.listed(spec["args"])
         row = {"candidate_id": c["id"], "name": c["name"], "axes": json.loads(c["axes"] or "{}"),
                "is_reference": c["is_reference"], "rounds": rounds_done, "stage": c["stage"] or 1,
                "rationale": c["rationale"], "hash": c["hash"],

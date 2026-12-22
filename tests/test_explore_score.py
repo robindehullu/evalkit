@@ -6,7 +6,7 @@ import json
 import pytest
 import yaml
 
-from evalkit import explore, migrations, runner, scoring
+from evalkit import explore, migrations, runner, scoring, server_args
 
 SPEC = {"engine": "llama-server", "build": "b", "model": {"file": "m"}, "settings": {"context": 131072}}
 KV8 = {**SPEC, "settings": {**SPEC["settings"], "kv": "q8_0"}}
@@ -181,6 +181,26 @@ def test_a_kv_context_or_position_change_needs_the_recall_task():
     assert explore.changes_positions({**SPEC, "settings": {"context": 65536}}, SPEC)
     assert explore.changes_positions({**SPEC, "args": ["--rope-freq-scale", "0.5"]}, SPEC)
     assert not explore.changes_positions({**SPEC, "args": ["-t", "8"]}, SPEC)
+
+
+VLLM = {"engine": "vllm", "settings": {"context": 65536}}
+
+
+@pytest.mark.parametrize("setup, plain, moved", [
+    (SPEC, ["-t", "8"], ["-t", "8", "--rope-freq-scale", "0.5"]),
+    (VLLM, ["--reasoning-parser", "qwen3", "--enable-x"],
+     ["--reasoning-parser", "qwen3", "--enable-x", "--hf-overrides.rope_parameters.factor", "2"]),
+])
+def test_a_stored_setup_says_who_needs_the_recall_task(run, setup, plain, moved):
+    """The database keeps a setup's arguments as pairs (server_args.normal), not as a config writes them."""
+    def stored(args):
+        return {**setup, "args": server_args.normal(args)}
+    run.add("ref", ref=True, spec=stored(plain))
+    run.add("same", 150, spec=stored(plain))
+    run.add("moved", 150, spec=stored(moved))
+    rows = run.rows()
+    assert not rows["same"]["recall_needed"]
+    assert rows["moved"]["recall_needed"]
 
 
 def test_failing_the_recall_task_the_reference_passes_differs(run):
