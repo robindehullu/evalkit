@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 from .. import server_args, specs
-from .base import ARGS, ENV, PATH, VISION, Engine, Position, ScoreError, git_state, post_json
+from .base import ARGS, ENV, PATH, VISION, Engine, Position, ScoreError, get_json, git_state, post_json
 
 DRAFTERS = {"mtp": "draft-mtp", "dflash": "draft-dflash", "dflash2": "draft-dflash2", "eagle3": "draft-eagle3",
             "simple": "draft-simple"}   # settings.drafter.type -> --spec-type
@@ -137,6 +137,9 @@ class LlamaServer(Engine):
         args = server_args.put(args, "--parallel", n)
         cfg["args"] = args + (["--kv-unified", "--kv-unified-per-slot", str(context)] if n > 1 else [])
         return cfg
+
+    def served_parallel(self, base):
+        return int(get_json(base + "/props")["total_slots"])   # what --parallel asked: it does not run with fewer
 
     def grammar_fields(self, grammar):
         return {"grammar": grammar}

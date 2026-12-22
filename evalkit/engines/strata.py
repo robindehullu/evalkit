@@ -53,7 +53,7 @@ import urllib.request
 from pathlib import Path
 
 from .. import server_args, specs
-from .base import ARGS, ENV, PATH, Engine, Position, ScoreError, git_state, launch_name, run_json
+from .base import ARGS, ENV, PATH, Engine, Position, ScoreError, get_json, git_state, launch_name, run_json
 from .qengine import anthropic
 
 DRAFTERS = ("mtp", "lookup", "dflash2")
@@ -227,8 +227,12 @@ class Strata(Engine):
         return super().healthy(reply) and reply.get("loaded") is True
 
     def served_context(self, base):
-        with urllib.request.urlopen(base + "/health", timeout=10) as f:
-            return int(json.loads(f.read())["max_context"])
+        return int(get_json(base + "/health")["max_context"])
+
+    def served_parallel(self, base):
+        """The slots the engine made (INFO batch_slots): as many as fit in VRAM, 1 when not two fit. `requested`
+        beside it is only what was asked."""
+        return int(get_json(base + "/v1/status")["concurrency"]["serving"])
 
     def tokenize(self, cfg, texts, base=None):
         tools = self._checkout(cfg) / "terminal" / "tools"

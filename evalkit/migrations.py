@@ -340,6 +340,7 @@ CREATE TABLE parallel_run (                -- one run of a parallel test (parall
 CREATE TABLE parallel_setup (              -- one config of a run, as its server is started for the highest level
   id INTEGER PRIMARY KEY, parallel_run_id INTEGER NOT NULL REFERENCES parallel_run(id), position INTEGER NOT NULL,
   config TEXT NOT NULL, hash TEXT, spec TEXT, engine_build TEXT, load_s REAL, server_log TEXT,
+  served_parallel INTEGER,                 -- requests its server takes at once; NULL: it does not say
   outcome TEXT,                            -- parallel.OUTCOMES; NULL: not finished
   detail TEXT,                             -- the error's words, for people
   UNIQUE (parallel_run_id, config)
