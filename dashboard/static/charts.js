@@ -30,8 +30,14 @@ export function hbars(items, {fmtv = x => fmt(x, 1), color = () => COLORS[0]} = 
   return items.some(it => it.sub) ? `<div class="hfolds">${rows}</div>` : rows;
 }
 
-export function line(series, {h = 200, yfmt = x => fmt(x), labels = [], ymax = null, colors = COLORS} = {}) {
-  const W = 640, H = h, p = [34, 10, 22, 44], all = series.flatMap(s => s.pts.map(q => q[1] || 0));
+/** one colour per series of a chart whose series are told apart by it (style.css: --c1..), given in this order */
+export const SERIES = ["var(--c1)", "var(--c2)", "var(--c3)", "var(--c4)", "var(--c5)", "var(--c6)", "var(--c7)", "var(--c8)"];
+
+/** series [{name, pts: [[position, y]], area, color}]. A point without a y breaks the line. dots: a marker on every point,
+    with tip(series, point) as its tooltip. */
+export function line(series, {h = 200, w = 640, yfmt = x => fmt(x), labels = [], ymax = null, colors = COLORS, dots = false,
+  tip = null, legend = true, label = null} = {}) {
+  const W = w, H = h, p = [34, 10, 22, 44], all = series.flatMap(s => s.pts.map(q => q[1] || 0));
   const n = Math.max(labels.length, ...series.map(s => s.pts.length ? s.pts[s.pts.length - 1][0] + 1 : 0), 1);
   const ym = ymax ?? Math.max(...all, 1e-9), X = i => p[3] + (W - p[1] - p[3]) * (n < 2 ? .5 : i / (n - 1)), Y = v => H - p[2] - (H - p[0] - p[2]) * (v || 0) / ym;
   let g = "";
@@ -42,13 +48,19 @@ export function line(series, {h = 200, yfmt = x => fmt(x), labels = [], ymax = n
   const step = Math.ceil(labels.length / 8);
   labels.forEach((l, i) => { if (i % step === 0) g += `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${esc(l)}</text>`; });
   series.forEach((s, j) => {
-    if (!s.pts.length) return;
-    const d = s.pts.map((q, i) => `${i ? "L" : "M"}${X(q[0]).toFixed(1)} ${Y(q[1]).toFixed(1)}`).join(" ");
-    if (s.area) g += `<path d="${d} L${X(s.pts[s.pts.length - 1][0])} ${Y(0)} L${X(s.pts[0][0])} ${Y(0)}Z" fill="${colors[j]}" opacity=".15"/>`;
-    g += `<path d="${d}" stroke="${colors[j]}" stroke-width="2" stroke-linejoin="round" fill="none"><title>${esc(s.name)}: now ${yfmt(s.pts[s.pts.length - 1][1])}</title></path>`;
+    const pts = s.pts.filter(q => q[1] != null), c = s.color ?? colors[j];
+    if (!pts.length) return;
+    const d = s.pts.map((q, i) => q[1] == null ? "" : `${i && s.pts[i - 1][1] != null ? "L" : "M"}${X(q[0]).toFixed(1)} ${Y(q[1]).toFixed(1)}`).join(" ");
+    if (s.area) g += `<path d="${d} L${X(pts[pts.length - 1][0])} ${Y(0)} L${X(pts[0][0])} ${Y(0)}Z" style="fill:${c}" opacity=".15"/>`;
+    g += `<path d="${d}" style="stroke:${c}" stroke-width="2" stroke-linejoin="round" fill="none">${dots ? "" : `<title>${esc(s.name)}: now ${yfmt(pts[pts.length - 1][1])}</title>`}</path>`;
   });
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(series.map(s => s.name).join(", "))}">${g}</svg>` +
-    (series.length > 1 ? `<div class="tag">${series.map((s, j) => `<span style="color:${colors[j]}">●</span> ${esc(s.name)}`).join(" &nbsp; ")}</div>` : "");
+  if (dots) series.forEach((s, j) => s.pts.filter(q => q[1] != null).forEach(q => {
+    const at = `cx="${X(q[0]).toFixed(1)}" cy="${Y(q[1]).toFixed(1)}"`;
+    g += `<g><title>${esc(tip ? tip(s, q) : `${s.name}: ${yfmt(q[1])}`)}</title><circle ${at} r="11" fill="transparent"/>
+      <circle ${at} r="4.5" style="fill:${s.color ?? colors[j]};stroke:var(--panel)" stroke-width="2"/></g>`;
+  }));
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(label ?? series.map(s => s.name).join(", "))}">${g}</svg>` +
+    (legend && series.length > 1 ? `<div class="tag">${series.map((s, j) => `<span style="color:${s.color ?? colors[j]}">●</span> ${esc(s.name)}`).join(" &nbsp; ")}</div>` : "");
 }
 
 export function vbars(items, {h = 200, yfmt = x => fmt(x), title = ""} = {}) {

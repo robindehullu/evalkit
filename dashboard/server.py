@@ -40,6 +40,7 @@ from evalkit import configs  # noqa: E402  (how a model is named)
 from evalkit import estimate as est  # noqa: E402  (time estimates)
 from evalkit import explore  # noqa: E402  (studies: summary)
 from evalkit import graders  # noqa: E402  (what waits for the judge)
+from evalkit import parallel  # noqa: E402  (parallel tests: summary)
 from evalkit import site_config  # noqa: E402  (this machine's values: the default port)
 from evalkit import db as edb  # noqa: E402
 from evalkit import views  # noqa: E402
@@ -175,8 +176,13 @@ def runs(limit=200):
     lease is held for it (fact_run.live) and `stalled` when it is not: it crashed, or its lease has expired."""
     r = rows("SELECT * FROM fact_run ORDER BY started_at DESC LIMIT ?", (limit,))
     for x in r:
-        x["state"] = ("running" if x["live"] else "stalled") if x["status"] == "running" else x["status"]
+        x["state"] = run_state(x)
     return r
+
+
+def run_state(x):
+    """A run's or parallel run's state (see runs()), from its `status` and `live`."""
+    return ("running" if x["live"] else "stalled") if x["status"] == "running" else x["status"]
 
 
 def live():
@@ -212,7 +218,34 @@ def live():
         r["recent"] = [{k: a.get(k) for k in ("run_id", "task_id", "rep", "status", "gen_tokens", "gen_tps", "wall_s",
                                               "score", "passed", "started_at", "gpu_power_avg_w", "out_of_date")} for a in recent]
         r["eta"] = run_eta(r)
-    return {"active": act, "explorations": explorations(), "machine": machine()}
+    return {"active": act, "explorations": explorations(), "parallels": live_parallels(), "machine": machine()}
+
+
+def live_parallels():
+    """The parallel tests being run now, each as parallel_run() gives it. They are not in fact_run, so live() lists
+    them apart."""
+    return [parallel_run(r["id"]) for r in rows("SELECT id FROM parallel_test_run WHERE live = 1 ORDER BY id DESC")]
+
+
+def parallels():
+    """Every parallel run (the parallel_test_run view), newest first: what the Parallel tab lets one pick."""
+    out = rows("SELECT id, test, status, live, started_at, finished_at, queue_item_id FROM parallel_test_run"
+               " ORDER BY id DESC LIMIT 200")
+    for x in out:
+        x["state"] = run_state(x)
+    return out
+
+
+def parallel_run(run_id):
+    """What parallel.summary says about one parallel run, and its state (see runs())."""
+    with reading() as c:
+        try:
+            s = parallel.summary(c, run_id)
+        except KeyError as e:
+            if not c.execute("SELECT 1 FROM parallel_run WHERE id = ?", (run_id,)).fetchone():
+                raise NotFound(f"no parallel run {run_id}") from e
+            raise
+    return finite({**s, "state": run_state(s["run"])})
 
 
 def explorations():
@@ -361,7 +394,9 @@ ROUTES = {"/api/history": lambda q: history(number(q, "minutes", 0, 7 * 24 * 60)
           "/api/combined": combined_board, "/api/live": lambda q: live(), "/api/log": log,
           "/api/usage": lambda q: usage(),
           "/api/runs": lambda q: runs(), "/api/studies": lambda q: studies(),
-          "/api/study": lambda q: study(integer(q, "run")), "/api/suites": lambda q: suites_list(), "/api/labels": lambda q: labels(),
+          "/api/study": lambda q: study(integer(q, "run")),
+          "/api/parallels": lambda q: parallels(), "/api/parallel": lambda q: parallel_run(integer(q, "run")),
+          "/api/suites": lambda q: suites_list(), "/api/labels": lambda q: labels(),
           "/api/queue": lambda q: queue_api.queue(request_con(), queue_api.fingerprint(ROOT, DB), ROOT),
           "/api/queue/preview": lambda q: queue_api.preview(request_con(), q.get("suite", [""])[0],
                                                              q.get("config", [""])[0], ROOT),

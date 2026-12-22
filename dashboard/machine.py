@@ -73,9 +73,9 @@ def _pgrep(*args):
 
 
 def evalkit_processes(datadir):
-    """The evalkit runs, explorations and model servers (evalkit's and llama-swap's) that are going, as pgrep prints
+    """The evalkit runs, explorations, parallel tests and model servers (evalkit's and llama-swap's) that are going, as pgrep prints
     them. For people to read: whether a run is running is the GPU lease's to say (fact_run.live), not this list's."""
-    lines = _pgrep("-af", "evalkit (run|explore)")
+    lines = _pgrep("-af", "evalkit (run|explore|parallel)")
     for by, pids in (("-g", runner.server_groups(datadir)), ("-P", _pgrep("-x", "llama-swap"))):   # by group, by parent
         if pids:
             lines += _pgrep("-a", by, ",".join(map(str, pids)))
