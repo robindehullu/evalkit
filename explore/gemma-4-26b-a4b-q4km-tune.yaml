@@ -1,0 +1,8 @@
+description: >-
+  Gemma 4 26B-A4B UD-Q4_K_M on llama.cpp at its full 131,072 context: how long its MTP drafts should be, whether the
+  drafter pays at all, and, if the model spills into RAM, whether a q8_0 KV cache or the vision projector on the CPU
+  is worth it. The base drafts 2 tokens, as the llama-swap entry did.
+groups:
+  llama: {base: gemma-4-26b-a4b-q4km-mtp}
+consider: [drafter_length, drafter_type, kv_q8, mmproj_cpu]
+objective: {decode: 1.0, prefill: {16384: 0.5}}
