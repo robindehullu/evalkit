@@ -1,0 +1,15 @@
+description: Qwen3.8-27B W4A16 AWQ on vLLM with its own MTP head, without vision
+info: {model: qwen3.8-27b, quant: W4A16-AWQ, engine: vLLM, variant: "mtp draft (2 tokens), KV cache fp8, no vision"}   # descriptive only, not part of the config's identity
+engine: vllm
+build: ~/src/vllm/.venv
+model:
+  file: ~/models/Qwen3.8-27B-W4A16-AWQ   # philbert440/Qwen3.8-27B-W4A16-AWQ, HF revision 7908d42a71077a5e4dc458f273682b12dfe384a0
+settings:
+  context: 65536
+  vision: "off"   # with the MTP head, vLLM 0.35.0 runs out of memory while loading the vision tower too (docs/vllm.md)
+  kv: fp8
+  drafter: {type: mtp, max_tokens: 2}
+  kv_size: {per_token: 34816, per_request: 942538752}   # true for this kv and this drafter only (docs/vllm.md)
+args: [--reasoning-parser, qwen3, --tool-call-parser, qwen3_coder]
+port: 5910
+sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}

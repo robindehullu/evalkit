@@ -5,6 +5,10 @@ waits for, the draft study, and what evalkit cannot express yet. **No vLLM serve
 marked *estimate* come from `config.json`, the safetensors headers and vLLM 0.35.0's source; its own KV planner, run
 on the CPU, gave the same numbers as the arithmetic below.
 
+**Measured later that day:** the KV arithmetic below is exact, but the vision tower does not load beside the MTP head. The
+results are in `docs/vllm.md`; the config and the study are now `configs/qwen3.8-27b-w4a16-vllm-mtp.yaml` and
+`explore/qwen3.8-27b-w4a16-vllm-tune.yaml`. The rest of this page is as it was written before the measurement.
+
 ## The checkpoint
 
 In `~/models/Qwen3.8-27B-W4A16-AWQ` (`/mnt/nvme/models`), Hugging Face revision

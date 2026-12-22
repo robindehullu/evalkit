@@ -54,7 +54,8 @@ args: [--reasoning-parser, qwen3, --tool-call-parser, hermes]
 | `args` | must name `--reasoning-parser` and `--tool-call-parser`. Written as two entries, with dashes, in full. A `.jinja` or `.py` file named here is hashed |
 
 evalkit sets the rest itself (`owned_args` in `evalkit/engines/vllm.py`) and `evalkit lint` refuses it in `args`.
-`CUDA_HOME` comes from `site.toml`. Drafting, vision and `--language-model-only` were read in the source, not run.
+`CUDA_HOME` comes from `site.toml`. Drafting with `mtp` and `--language-model-only` were run; the other drafters and
+answering about images were read in the source only.
 
 ### The size of the KV cache
 
@@ -75,9 +76,11 @@ For anything else the config must state it, and lint says why: hybrid layers (Qw
 settings: {context: 32768, kv_size: {per_token: 147456, per_request: 0}}   # bytes, at this config's `kv`
 ```
 
-To measure the two, start the model at two values of `context` with a generous size. The log then gives `GPU KV cache
-size: N tokens`, and one request takes about size × context / N bytes: the difference between the two contexts gives
-`per_token`, the rest is `per_request`. (Read in the source; not yet done for a hybrid model.) Too small a size for one
+To measure the two, start the model at two values of `context` with a generous size. The log then gives `attention block
+size` (T tokens; 64 when it is not named) and `GPU KV cache size: N tokens`, and one request takes R = size × context / N
+bytes. `per_token` is the difference between the two R divided by the difference between the contexts. `per_request` is
+R - context × `per_token`, plus 2 × T × `per_token` for the block vLLM keeps and rounding up to a whole block, minus the
+128 × `per_token` the formula above counts for them. Done for Qwen3.8 (below). ✔ Too small a size for one
 request is refused at the start, with the size it needs in the log. Too small a size for `parallel` requests is not
 refused: check that the log's `Maximum concurrency` is at least `parallel`. The size is not part of the config version,
 so correcting it keeps the answers. With another `kv`, `per_token` is another number.
@@ -111,6 +114,25 @@ tokens were scored. The largest context was not searched between the rows.
   gives the cache 2.53 GiB. Naming the bytes switches that off. `--max-num-batched-tokens 512` gains only 512 tokens. ✔
 - **fp8 KV uses another attention program** (FlashInfer, not FlashAttention) and is a little less exact here: a mean
   -log p of 2.4352 on the scored text, against 2.4212 for BF16. It compiles its kernels at its first start. ✔
+
+### Qwen3.8-27B W4A16 with its MTP head
+
+`philbert440/Qwen3.8-27B-W4A16-AWQ`, fp8 KV cache, 2 drafted tokens, measured on 2026-12-22. ✔
+
+| `--max-model-len` | Vision | `--kv-cache-memory-bytes` | Result |
+|---|---|---|---|
+| 32,000 and 64,000 | on | 3,899,392,000 | out of memory while loading: 2.37 GiB asked, 2.34 GiB free |
+| 32,000 | off | 3,899,392,000 | 64,000 tokens of cache, 2.00x |
+| 64,000 | off | 3,899,392,000 | 81,454 tokens of cache, 1.27x |
+| 65,536 | off | 3,226,468,352 | works, 1.02x; 22,934 MiB with the context full, 23,420 MiB after scoring |
+
+- **`kv_size: {per_token: 34816, per_request: 942538752}`**, with blocks of 1,600 tokens. The arithmetic in
+  `docs/history/PLAN-qwen3.8-vllm.md` gave exactly these logs, so its rows for other drafts and for BF16 are used as they are.
+- **No vision beside the MTP head.** While loading, vLLM gives the head its own embeddings and output layer (2.37 GiB
+  each) and shares the main model's only afterwards. A smaller context does not help: this is before the KV cache exists.
+- The weights take 17.6 GiB. A prompt of 65,081 tokens was read in 65 s (about 1,000 tokens/s) and a code word at its
+  start was repeated correctly. Decoding ran at 66 tokens/s there and at 71 to 83 with a short prompt (one reply each).
+- Tool calls (`qwen3_coder`) and reasoning (`qwen3`) come out in their own fields.
 
 What the log says, to read weights and KV memory from:
 
@@ -201,7 +223,8 @@ engine is a 500 with `InternalServerError` (read, not measured).
 ## Drafted tokens
 
 With `--per-request-spec-decode-metrics summary` the reply's `metrics.speculative_decoding` has `num_draft_tokens` and
-`num_accepted_draft_tokens` (read in the source; no saved reply was made with a drafter). evalkit records those two.
+`num_accepted_draft_tokens` (✔ seen with `mtp`; no reply with a drafter is saved in `tests/vllm_replies/`). evalkit records
+those two.
 
 ## Speed
 

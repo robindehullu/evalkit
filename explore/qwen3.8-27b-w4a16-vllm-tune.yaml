@@ -1,0 +1,15 @@
+description: >-
+  Qwen3.8-27B W4A16 on vLLM at 65,536 tokens: how many tokens its MTP head should draft, whether the draft should be
+  sampled, and how many prompt tokens one step should read. The base drafts 2 tokens, as the llama.cpp config does.
+  The KV cache stays fp8: in BF16 it does not fit beside the drafter at this context.
+groups:
+  vllm: {base: qwen3.8-27b-w4a16-vllm-mtp}
+consider: [drafter_length, drafter_sampling, prefill_chunk]
+objective: {decode: 1.0, prefill: {16384: 0.5}}
+options:
+  drafter_length:   # each length needs its own kv_size: a drafted token adds states (docs/vllm.md)
+    levels:
+      none: {settings: {drafter: null, kv_size: {per_token: 32768, per_request: 572522496}}}
+      d1: {settings: {drafter: {max_tokens: 1}, kv_size: {per_token: 34816, per_request: 775421952}}}
+      d3: {settings: {drafter: {max_tokens: 3}, kv_size: {per_token: 34816, per_request: 1109655552}}}
+      d4: {settings: {drafter: {max_tokens: 4}, kv_size: {per_token: 34816, per_request: 1328021504}}}
