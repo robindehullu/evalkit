@@ -9,7 +9,8 @@ nothing.
 A new database is schema 0. Step 11 writes the tables of `db.SCHEMA`. Step 12 drops columns and tables that no
 reader uses, on a database that reached schema 11 with the code before this squash. Step 13 adds
 `explore_candidate.out_code`. Step 14
-rehashes config versions without the engine build. A database older than schema 11 is refused: migrate it with an evalkit checkout that
+rehashes config versions without the engine build. Step 15 adds the parallel tests' tables and rebuilds `queue_item`
+and `lease` for them. A database older than schema 11 is refused: migrate it with an evalkit checkout that
 still has those steps (`spike/migrations-1-11`), then migrate with this code.
 
 Adding a migration (take the next free number, one above the highest step below):
@@ -327,6 +328,120 @@ def _build_out_of_identity(con) -> dict:
             con.execute("UPDATE config_version SET hash = ? WHERE id = ?", (new, max(rows)[2]))
             n += 1
     return {"versions rehashed": n} if n else {}
+
+
+PARALLEL_TABLES = """
+CREATE TABLE parallel_run (                -- one run of a parallel test (parallel/<name>.yaml)
+  id INTEGER PRIMARY KEY, test TEXT NOT NULL, test_hash TEXT NOT NULL, spec TEXT NOT NULL,
+  environment_id INTEGER REFERENCES environment(id), evalkit_commit TEXT, evalkit_dirty INTEGER,
+  evalkit_diff_sha TEXT, argv TEXT, notes TEXT, started_at REAL NOT NULL, finished_at REAL, status TEXT NOT NULL,
+  queue_item_id INTEGER REFERENCES queue_item(id)
+);
+CREATE TABLE parallel_setup (              -- one config of a run, as its server is started for the highest level
+  id INTEGER PRIMARY KEY, parallel_run_id INTEGER NOT NULL REFERENCES parallel_run(id), position INTEGER NOT NULL,
+  config TEXT NOT NULL, hash TEXT, spec TEXT, engine_build TEXT, load_s REAL, server_log TEXT,
+  outcome TEXT,                            -- parallel.OUTCOMES; NULL: not finished
+  detail TEXT,                             -- the error's words, for people
+  UNIQUE (parallel_run_id, config)
+);
+CREATE TABLE parallel_request (            -- one request of one client
+  id INTEGER PRIMARY KEY, parallel_setup_id INTEGER NOT NULL REFERENCES parallel_setup(id), workload TEXT NOT NULL,
+  level INTEGER NOT NULL, n INTEGER NOT NULL, client INTEGER NOT NULL,
+  started_at REAL NOT NULL, ttft_s REAL, wall_s REAL NOT NULL,
+  prompt_tokens INTEGER, cached_tokens INTEGER, gen_tokens INTEGER,
+  error_kind TEXT REFERENCES error_kind(kind), error_detail TEXT,
+  vram_peak_mib INTEGER, gpu_power_avg_w REAL,
+  UNIQUE (parallel_setup_id, workload, level, n)
+);
+"""
+QUEUE_ITEM_15 = """
+CREATE TABLE queue_item_15 (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind        TEXT NOT NULL CHECK (kind IN ('suite_run', 'study', 'parallel')),
+  suite       TEXT, config TEXT, study TEXT, parallel TEXT, reps INTEGER, notes TEXT,
+  state       TEXT NOT NULL CHECK (state IN ('waiting', 'paused', 'running', 'done', 'failed', 'cancelled',
+                                             'interrupted')),
+  position    INTEGER NOT NULL,
+  front       INTEGER NOT NULL DEFAULT 0,
+  stop_asked  TEXT CHECK (stop_asked IN ('pause', 'cancel')),
+  pid         INTEGER,
+  added_at    REAL NOT NULL, started_at REAL, finished_at REAL, paused_at REAL, resumed_at REAL, held_at REAL,
+  starts      INTEGER NOT NULL DEFAULT 0, ran_s REAL, rc INTEGER,
+  outcome     TEXT CHECK (outcome IN ('done', 'held', 'failed', 'interrupted')),
+  log         TEXT, estimate TEXT, removed_at REAL
+)"""
+LEASE_15 = """
+CREATE TABLE lease_15 (
+  resource    TEXT PRIMARY KEY CHECK (resource IN ('gpu', 'worker')),
+  holder_pid  INTEGER NOT NULL,
+  purpose     TEXT NOT NULL CHECK (purpose IN ('queue_item', 'run', 'study', 'survey', 'parallel', 'worker')),
+  queue_item_id INTEGER REFERENCES queue_item(id),
+  run_id      INTEGER REFERENCES run(id),
+  explore_run_id INTEGER REFERENCES explore_run(id),
+  parallel_run_id INTEGER REFERENCES parallel_run(id),
+  acquired_at REAL NOT NULL, renewed_at REAL NOT NULL, expires_at REAL NOT NULL
+)"""
+
+
+def _rebuild(con, table: str, create: str):
+    """Give `table` the definition `create`, which makes `<table>_15`: copy every row, drop the old table, rename.
+    For what ALTER TABLE cannot change (a CHECK). The caller has foreign keys off, so dropping a table other tables
+    point at neither fails nor touches their rows, and no view left, since a rename checks every view."""
+    cols = ", ".join(r[1] for r in con.execute(f"PRAGMA table_info({table})"))
+    indexes = [r[0] for r in con.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ?"
+                                         " AND sql IS NOT NULL", (table,))]
+    con.execute(create)
+    con.execute(f"INSERT INTO {table}_15 ({cols}) SELECT {cols} FROM {table}")
+    con.execute(f"DROP TABLE {table}")
+    con.execute(f"ALTER TABLE {table}_15 RENAME TO {table}")
+    for sql in indexes:
+        con.execute(sql)
+
+
+@step(15, "the parallel tests' tables, queue items and lease", own_transaction=True)
+def _parallel(con) -> dict:
+    """Schema 15: tables parallel_run, parallel_setup and parallel_request; queue_item takes kind `parallel` and its
+    test's name; lease takes purpose `parallel` and its parallel_run_id. The two CHECK lists make the last two a
+    rebuild, with foreign keys off (only possible outside a transaction). The queue's next id stays what it was."""
+    con.commit()
+    con.execute("PRAGMA foreign_keys = OFF")
+    n = {}
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        refuse_while_running(con, 15)
+        broken = _broken_references(con)
+        if "parallel_run" not in _tables(con):
+            for sql in _statements(PARALLEL_TABLES):
+                con.execute(sql)
+            n["tables added"] = 3
+        if "parallel" not in _columns(con, "queue_item"):
+            _drop_views(con)   # `migrate` stores them again
+            seq = con.execute("SELECT seq FROM sqlite_sequence WHERE name = 'queue_item'").fetchone()
+            _rebuild(con, "queue_item", QUEUE_ITEM_15)
+            if seq:   # dropping the table forgot it, and ids are never reused
+                con.execute("DELETE FROM sqlite_sequence WHERE name IN ('queue_item', 'queue_item_15')")
+                con.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('queue_item', ?)", (seq[0],))
+            n["tables rebuilt"] = 1
+        if "parallel_run_id" not in _columns(con, "lease"):
+            _drop_views(con)
+            _rebuild(con, "lease", LEASE_15)
+            n["tables rebuilt"] = n.get("tables rebuilt", 0) + 1
+        if _broken_references(con) != broken:
+            raise RuntimeError("the rebuild of queue_item and lease broke a foreign key: nothing was changed")
+        stamp(con, 15)
+        con.execute("COMMIT")
+    except BaseException:
+        if con.in_transaction:
+            con.execute("ROLLBACK")
+        raise
+    finally:
+        con.execute("PRAGMA foreign_keys = ON")
+    return n
+
+
+def _broken_references(con) -> list:
+    """The rows whose foreign key points at nothing."""
+    return sorted(tuple(map(str, r)) for r in con.execute("PRAGMA foreign_key_check"))
 
 
 LATEST = max(STEPS)

@@ -59,10 +59,12 @@ def queue_command(a):
     if act == "add":
         if a.explore:
             print(rq.add_explore(a.explore, a.notes, a.front))
+        elif a.parallel:
+            print(rq.add_parallel(a.parallel, a.notes, a.front))
         elif a.suite and a.config:
             print(rq.add(a.suite, a.config, a.reps, a.notes, a.front))
         else:
-            sys.exit("evalkit queue add: needs -s SUITE and -c CONFIG, or -e STUDY")
+            sys.exit("evalkit queue add: needs -s SUITE and -c CONFIG, -e STUDY, or -p TEST")
         if rq.on_hold():
             print("the queue is on hold: nothing starts until `evalkit queue release`")
     elif act == "list" and a.json:
@@ -74,7 +76,8 @@ def queue_command(a):
         if g:
             print(f"GPU: {rq.describe(g)}")
         for x in q["items"]:
-            what = f"study {x['study']}" if x.get("kind") == "explore" else f"{x['suite']:<26} {x['config']}"
+            what = (f"study {x['study']}" if x.get("kind") == "explore" else
+                    f"parallel test {x['parallel']}" if x.get("kind") == "parallel" else f"{x['suite']:<26} {x['config']}")
             print(f"#{x['id']:<4} {x['state']:<11} {what}")
     elif act == "work":
         if rq.work() == rq.RESTART:   # the code changed: go on as the new code
@@ -160,11 +163,20 @@ def main(argv=None):
     ex.add_argument("--notes")
     ex.add_argument("--adopt", metavar="GROUP",
                     help="print the config change of the group's pick, with its evidence; edit the yaml by hand")
+    pa = sp.add_parser("parallel", help="parallel test: how engines hold up with several requests at once"
+                       " (parallel/*.yaml)")
+    pa.add_argument("test", nargs="?"); pa.add_argument("--report", action="store_true", help="show the newest run")
+    pa.add_argument("--json", action="store_true", help="with --report: the summary as JSON")
+    pa.add_argument("--run", type=int, help="with --report: this run instead of the newest")
+    pa.add_argument("--new", action="store_true", help="start a new run instead of continuing one that is not done")
+    pa.add_argument("--dry-run", action="store_true", help="show what would run; changes nothing")
+    pa.add_argument("--notes")
     qu = sp.add_parser("queue", help="the run queue: every real run goes through it (evalkit/runqueue.py)")
     qs = qu.add_subparsers(dest="action", required=True)
-    qa = qs.add_parser("add", help="queue a suite on a config (-s, -c) or a study (-e)")
+    qa = qs.add_parser("add", help="queue a suite on a config (-s, -c), a study (-e) or a parallel test (-p)")
     qa.add_argument("-s", "--suite"); qa.add_argument("-c", "--config")
     qa.add_argument("-e", "--explore", help="queue a study (explore/<name>.yaml) instead of a suite")
+    qa.add_argument("-p", "--parallel", help="queue a parallel test (parallel/<name>.yaml) instead of a suite")
     qa.add_argument("--reps", type=int); qa.add_argument("--notes"); qa.add_argument("--front", action="store_true")
     ql = qs.add_parser("list", help="the items, the worker and who holds the GPU")
     ql.add_argument("--json", action="store_true",
@@ -368,6 +380,21 @@ def command(a):
                     survey=a.survey, notes=a.notes)
         if not (a.dry_run or a.survey):
             explore.report(con, a.study, root=R)
+    elif a.cmd == "parallel":
+        from . import parallel
+        if not a.test:
+            for n, t in parallel.load_all(R).items():
+                print(f"{n:28} {' '.join(t['description'].split())[:110]}")
+            return
+        con = con_(write=not (a.report or a.dry_run))
+        run_id = a.run
+        if not a.report:
+            try:
+                run_id = parallel.run(con, R, a.test, new=a.new, dry_run=a.dry_run, notes=a.notes)
+            except runner.PortBusy as e:
+                sys.exit(f"stopped: {e}; start it again to continue")
+        if not a.dry_run:
+            parallel.report(con, a.test, run_id, a.json)
     elif a.cmd == "set-aside":
         ids = db.set_aside(con_(write=not a.dry_run), a.config, a.build, a.reason, a.dry_run)
         print(f"{len(ids)} answers of {a.config} with build {a.build} {'would be ' if a.dry_run else ''}set aside")

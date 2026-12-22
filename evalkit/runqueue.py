@@ -9,6 +9,7 @@ write transaction. The commands (`evalkit queue ...`, evalkit/cli.py):
   evalkit queue work                                  # be the worker, in this terminal
   evalkit queue add -s short-questions -c flung-8b-bf16 [--front] [--reps N] [--notes ..]
   evalkit queue add -e qwen4-35b-a3b                  # a study (explore/<name>.yaml)
+  evalkit queue add -p qwen4-35b-a3b-engines          # a parallel test (parallel/<name>.yaml)
   evalkit queue list | cancel ID | retry ID | pause ID | resume ID | move ID -1|+1
   evalkit queue hold | stop | release                 # the whole queue
 
@@ -23,8 +24,8 @@ Between items it compares the checkout's code with the code it started on: when 
 `worker_needed`) only after a reboot or a crash: items wait, or an item was left running that nobody holds the GPU for;
 `evalkit queue start` starts one.
 
-The GPU lease. A process that runs models (`evalkit run`, `evalkit explore`, the survey) holds the `gpu` lease and
-renews it every RENEW_S seconds. A lease whose holder process is gone is free at once; one whose holder is alive but
+The GPU lease. A process that runs models (`evalkit run`, `evalkit explore`, the survey, `evalkit parallel`) holds the
+`gpu` lease and renews it every RENEW_S seconds. A lease whose holder process is gone is free at once; one whose holder is alive but
 not renewing (stopped, hung, locked out of the database) expires after LEASE_S, and that holder stops at its next
 answer or candidate (LeaseLost) as interrupted. Taking it is one conditional write, so two holders can't exist, and
 the taker stops the model servers whose holder is gone. A direct `evalkit run` takes it or refuses (GpuBusy, which
@@ -34,10 +35,11 @@ someone else holds it. The worker itself holds the `worker` lease: a second work
 run is live while its row says running and the lease is held for it (`fact_run.live`); a run that crashed keeps
 status running in its row, and shows as not live once its lease is gone.
 
-Each item runs `evalkit run -s SUITE -c CONFIG --sync` (a study: `evalkit explore STUDY`), its output
-appended to data/logs/queue-item-<id>.log. `--sync` syncs the database with the repo first when a sync is due (and
+Each item runs `evalkit run -s SUITE -c CONFIG --sync` (a study: `evalkit explore STUDY`, a parallel test:
+`evalkit parallel TEST`), its output appended to data/logs/queue-item-<id>.log. `--sync` syncs the database with the repo first when a sync is due (and
 before each suite of a collection), so a yaml edited while the item waited does not make the run refuse to start.
-The run records its item in `run.queue_item_id` (a study: `explore_run.queue_item_id`).
+The run records its item in `run.queue_item_id` (a study: `explore_run.queue_item_id`, a parallel test:
+`parallel_run.queue_item_id`).
 
 Pausing an item (pause ID) holds it: a waiting one is skipped, a running one gets Ctrl-C. evalkit then marks that
 database run interrupted, stops the model server and keeps the answers it already has; only the answer being
@@ -80,7 +82,8 @@ LEASE_S = 60.0
 RENEW_S = 5.0
 BUSY_S = 2.0
 PURPOSES = {"queue_item": "reserved by the queue worker for queue item {queue_item_id}",
-            "run": "evalkit run", "study": "evalkit explore", "survey": "evalkit explore --survey", "worker": "the queue worker"}
+            "run": "evalkit run", "study": "evalkit explore", "survey": "evalkit explore --survey",
+            "parallel": "evalkit parallel", "worker": "the queue worker"}
 
 
 class GpuBusy(RuntimeError):
@@ -101,6 +104,8 @@ def describe(h: dict) -> str:
         what += f", run {h['run_id']}"
     if h.get("explore_run_id") is not None:
         what += f", study run {h['explore_run_id']}"
+    if h.get("parallel_run_id") is not None:
+        what += f", parallel run {h['parallel_run_id']}"
     return f"{what} (pid {h['holder_pid']}, since {time.strftime('%F %T', time.localtime(h['acquired_at']))})"
 
 
@@ -216,10 +221,11 @@ class Lease:
             gone = (r["holder_pid"], r["acquired_at"]) if r and r["holder_pid"] != self.pid \
                 and not alive(r["holder_pid"]) else (None, None)
             cur = c.execute(
-                "INSERT INTO lease (resource, holder_pid, purpose, queue_item_id, run_id, explore_run_id, acquired_at,"
-                " renewed_at, expires_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?)"
+                "INSERT INTO lease (resource, holder_pid, purpose, queue_item_id, run_id, explore_run_id,"
+                " parallel_run_id, acquired_at, renewed_at, expires_at) VALUES (?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?)"
                 " ON CONFLICT(resource) DO UPDATE SET holder_pid = excluded.holder_pid, purpose = excluded.purpose,"
                 " queue_item_id = excluded.queue_item_id, run_id = NULL, explore_run_id = NULL,"
+                " parallel_run_id = NULL,"
                 " acquired_at = excluded.acquired_at, renewed_at = excluded.renewed_at, expires_at = excluded.expires_at"
                 " WHERE lease.expires_at <= ? OR (lease.holder_pid = ? AND lease.acquired_at = ?)"
                 " OR (? IS NOT NULL AND lease.queue_item_id = ? AND lease.purpose = 'queue_item')",
@@ -281,12 +287,13 @@ class Lease:
             signal.signal(signal.SIGINT, signal.SIG_IGN)
             raise StopAsked(r["stop_asked"])
 
-    def attach(self, run_id=None, explore_run_id=None):
-        """Note the run (or study run) the lease is held for now: its row is live while the lease is."""
+    def attach(self, run_id=None, explore_run_id=None, parallel_run_id=None):
+        """Note the run (or study run, or parallel run) the lease is held for now: its row is live while the lease is."""
         w, args = self._where()
         con = connect(self.path)
         try:
-            con.execute(f"UPDATE lease SET run_id = ?, explore_run_id = ? WHERE {w}", (run_id, explore_run_id, *args))
+            con.execute(f"UPDATE lease SET run_id = ?, explore_run_id = ?, parallel_run_id = ? WHERE {w}",
+                        (run_id, explore_run_id, parallel_run_id, *args))
         finally:
             con.close()
 
@@ -482,10 +489,6 @@ def server_key(config, cfgs=None):
     return json.dumps(engines.of(cfg).server_key(cfg), sort_keys=True) if cfg else config
 
 
-def _key(x, cfgs):
-    return server_key(x["config"], cfgs) if x["kind"] == "suite_run" else json.dumps(["study", x["study"]])
-
-
 def _line(con):
     """The items on the list, in their order."""
     return [dict(r) for r in con.execute("SELECT * FROM queue_item WHERE removed_at IS NULL ORDER BY position, id")]
@@ -512,11 +515,14 @@ def _row(con, iid):
 
 def shape(r) -> dict:
     """An item the way read() gives it (the dashboard's shape): a study shows as kind "explore" with suite "explore"
-    and its name as config; keys of what has not happened are left out."""
+    and its name as config, a parallel test as kind "parallel" with suite "parallel" and its name as config; keys of
+    what has not happened are left out."""
     x = {"id": r["id"], "state": r["state"], "suite": r["suite"], "config": r["config"], "reps": r["reps"],
          "notes": r["notes"], "added": r["added_at"], "estimate": json.loads(r["estimate"]) if r["estimate"] else None}
     if r["kind"] == "study":
         x.update(kind="explore", study=r["study"], suite="explore", config=r["study"])
+    if r["kind"] == "parallel":
+        x.update(kind="parallel", parallel=r["parallel"], suite="parallel", config=r["parallel"])
     for key, col in (("started", "started_at"), ("finished", "finished_at"), ("paused_at", "paused_at"),
                      ("resumed", "resumed_at"), ("held_at", "held_at"), ("ran_s", "ran_s"), ("rc", "rc"),
                      ("log", "log"), ("pid", "pid")):
@@ -612,6 +618,31 @@ def add_explore(study, notes=None, front=False):
     it = {"kind": "study", "study": study, "notes": _notes(notes), "front": int(bool(front)),
           "estimate": json.dumps({"eta_s": e["eta_s"], "basis": f"{e['starts']} server starts x ~4 min,"
                                   f" {e['scored']} scored setups x ~{explore.SCORE_S / 60:.1f} min"})}
+    with _tx() as con:
+        items = _line(con)
+        x = _insert(con, it, _first_waiting(items) if front else len(items))
+    start_worker()
+    return x
+
+
+def add_parallel(test, notes=None, front=False):
+    """Queue a parallel test (parallel/<test>.yaml): an item of kind parallel, with no suite or config."""
+    if test not in names("parallel"):
+        raise ValueError(f"unknown parallel test {test!r}")
+    from . import configs, parallel
+    t = parallel.load_all(ROOT)[test]
+    for c in t["configs"]:
+        try:
+            configs.runnable(ROOT, c)
+        except configs.CannotRun as e:
+            raise ValueError(str(e)) from None
+    con = db.connect(db_file(), readonly=True)
+    try:
+        e = parallel.estimate(con, ROOT, t)
+    finally:
+        con.close()
+    it = {"kind": "parallel", "parallel": test, "notes": _notes(notes), "front": int(bool(front)),
+          "estimate": json.dumps({"eta_s": e["eta_s"], "basis": e["basis"]})}
     with _tx() as con:
         items = _line(con)
         x = _insert(con, it, _first_waiting(items) if front else len(items))
@@ -725,6 +756,8 @@ def retry(iid):
         con.close()
     if x["kind"] == "study":
         return add_explore(x["study"], x["notes"])
+    if x["kind"] == "parallel":
+        return add_parallel(x["parallel"], x["notes"])
     return add(x["suite"], x["config"], x["reps"], x["notes"])
 
 
@@ -847,6 +880,8 @@ def _reap(con, mine=None):
 def _command(x):
     if x["kind"] == "study":
         cmd = [str(EVALKIT), "explore", x["study"]]
+    elif x["kind"] == "parallel":
+        cmd = [str(EVALKIT), "parallel", x["parallel"]]
     else:
         cmd = [str(EVALKIT), "run", "-s", x["suite"], "-c", x["config"], "--sync"]
     if x["reps"]:
@@ -874,7 +909,8 @@ def _start_next(me):
         log = LOGDIR / f"queue-item-{nxt['id']}.log"
         cmd = _command(nxt)
         lf = open(log, "a")  # a resumed item adds to the log of its earlier runs
-        what = f"study {nxt['study']}" if nxt["kind"] == "study" else f"{nxt['suite']} {nxt['config']}"
+        what = (f"study {nxt['study']}" if nxt["kind"] == "study" else
+                f"parallel test {nxt['parallel']}" if nxt["kind"] == "parallel" else f"{nxt['suite']} {nxt['config']}")
         lf.write(f"=== {time.strftime('%F %T')} {what}{' (resumed)' if nxt['starts'] else ''}\n$ {' '.join(cmd)}\n")
         lf.flush()
         p = subprocess.Popen(cmd, cwd=ROOT, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
