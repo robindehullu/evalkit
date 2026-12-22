@@ -7,6 +7,7 @@ import {initBoard, loadBoard, refreshBoard} from "./board.js";
 import {loadLive} from "./live.js";
 import {initRuns, loadRuns} from "./runs_tab.js";
 import {initStudies, loadStudies} from "./studies.js";
+import {initParallel, loadParallel} from "./parallel.js";
 import {loadUsage} from "./usage.js";
 
 /* tab -> how to load it and how often (ms) to refresh it while it is open; the board waits while a dropdown has focus */
@@ -15,10 +16,11 @@ const TABS = {
   runs: {load: loadRuns, every: 5000},
   board: {load: loadBoard, refresh: refreshBoard, every: 15000},
   studies: {load: loadStudies, every: 15000},
+  parallel: {load: loadParallel, every: 5000},
   usage: {load: loadUsage, every: 60000},
 };
 const ALIAS = {queue: "runs"};   // old links
-const fromHash = () => { const t = location.hash.slice(1); return TABS[ALIAS[t] || t] ? ALIAS[t] || t : "live"; };
+const fromHash = () => { const t = location.hash.slice(1).split("/")[0]; return TABS[ALIAS[t] || t] ? ALIAS[t] || t : "live"; };
 let tab = fromHash();
 
 async function run(k, fn = TABS[k].load) {
@@ -50,7 +52,10 @@ $("#tabs").addEventListener("keydown", e => {   // arrow keys move between tabs
   const ks = Object.keys(TABS), i = ks.indexOf(tab), d = {ArrowRight: 1, ArrowLeft: -1}[e.key];
   if (d) { tab = ks[(i + d + ks.length) % ks.length]; location.hash = tab; show(); $(`#tabs [data-k="${tab}"]`).focus(); }
 });
-window.addEventListener("hashchange", () => { const t = fromHash(); if (t !== tab) { tab = t; show(); } });
+window.addEventListener("hashchange", () => {   // #parallel/<id> names a run within its tab
+  const t = fromHash();
+  if (t !== tab || t === "parallel") { tab = t; show(); }
+});
 for (const [k, t] of Object.entries(TABS)) {
   setInterval(() => { if (tab === k && !document.hidden) run(k, t.refresh || t.load); }, t.every);
 }
@@ -77,4 +82,5 @@ paintTheme();
 initRuns();
 initBoard();
 initStudies();
+initParallel();
 show();
