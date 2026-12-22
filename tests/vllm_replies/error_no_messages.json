@@ -1,0 +1,22 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude"
+  }
+ },
+ "status": 400,
+ "headers": {
+  "content-length": "201",
+  "content-type": "application/json"
+ },
+ "body": {
+  "error": {
+   "message": "1 validation error:\n  {'type': 'missing', 'loc': 'body.messages', 'msg': 'Field required', 'input': '<dict of 2 items>'}",
+   "type": "Bad Request",
+   "param": "body.messages",
+   "code": 400
+  }
+ }
+}

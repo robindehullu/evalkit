@@ -7,6 +7,7 @@
  --accent:#0a84ff;--good:#30d158;--warn:#ff9f0a;--bad:#ff453a;--green:#30d158;
  --h1:rgba(48,209,88,.45);--h2:rgba(48,209,88,.22);--h3:rgba(255,214,10,.26);--h4:rgba(255,159,10,.3);--h5:rgba(255,69,58,.32);--h0:rgba(118,118,128,.14);
  --s1:var(--green);--s2:color-mix(in srgb,var(--green) 55%,#ffd60a);--s3:#ffd60a;--s4:var(--warn);--s5:var(--bad);
+ --c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#e65c5c;
  --tab-on:#636366;--chrome:rgba(22,22,24,.72);--shadow:none;--hover:rgba(118,118,128,.12);--code:#0e0e10;--codetext:#d1d1d6}
 :root[data-theme="light"]{color-scheme:light;
  --bg:#f2f2f7;--panel:#ffffff;--panel2:#f2f2f7;--line:rgba(60,60,67,.14);--grid:rgba(60,60,67,.12);--grid2:rgba(60,60,67,.06);
@@ -14,6 +15,7 @@
  --accent:#007aff;--good:#34c759;--warn:#ff9500;--bad:#ff3b30;--green:#34c759;
  --h1:rgba(52,199,89,.42);--h2:rgba(52,199,89,.2);--h3:rgba(255,204,0,.3);--h4:rgba(255,149,0,.3);--h5:rgba(255,59,48,.28);--h0:rgba(120,120,128,.1);
  --s1:var(--green);--s2:color-mix(in srgb,var(--green) 55%,#ffcc00);--s3:#ffcc00;
+ --c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2;--c8:#d93a3a;
  --tab-on:var(--panel);--chrome:rgba(242,242,247,.72);--shadow:0 1px 2px rgba(0,0,0,.04),0 4px 16px rgba(0,0,0,.04);--hover:rgba(120,120,128,.08);--code:#f5f5f7;--codetext:#3a3a3c}
 
 *{box-sizing:border-box}
@@ -32,7 +34,7 @@ html.themefade *{transition:background-color .3s ease,color .3s ease,box-shadow 
 #stamp{margin-left:auto;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
 main{padding:24px 28px 48px;max-width:1500px;margin:0 auto}section{display:none}section.on{display:block;animation:fade .25s ease}
 @keyframes fade{from{opacity:0}to{opacity:1}}
-.grid{display:grid;gap:16px}.g4{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}.g2{grid-template-columns:repeat(auto-fit,minmax(460px,1fr))}
+.grid{display:grid;gap:16px}.g4{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}.g2{grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr))}
 .card{background:var(--panel);border-radius:18px;padding:18px 20px;box-shadow:var(--shadow)}
 .dial{display:grid;grid-template-columns:minmax(150px,1fr) minmax(120px,.9fr);align-items:center;gap:10px}
 .dlg{display:flex;flex-direction:column;gap:8px}.dl{display:grid;grid-template-columns:18px 1fr;column-gap:6px;line-height:1.2}
@@ -200,3 +202,13 @@ tr.sub td{font-size:12px;color:var(--muted)}tr.sub td:first-child{padding-left:3
 .hfold summary .k{font-weight:600}.hfold summary .k::before{content:"▸";position:absolute;left:0;color:var(--muted)}.hfold[open] summary .k::before{content:"▾"}
 .bar-text{font-size:12px;color:var(--muted)}
 .tabbar-note{font-size:12px;color:var(--muted)}
+
+/* Parallel tab: a colour per config (--c1.., charts.js SERIES), the same in both charts, the tables and the status lines */
+.sdot{display:inline-block;width:10px;height:10px;border-radius:99px;margin-right:6px;flex:none}
+.plegend{display:flex;flex-wrap:wrap;gap:4px 16px;font-size:13px;margin-bottom:8px}.plegend span{display:inline-flex;align-items:center}
+.pcharts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:16px 28px;margin-bottom:12px}
+.pchart{margin:0;min-width:0}.pchart figcaption{font-size:13px;font-weight:500}
+.wraps,.wrap{white-space:normal;overflow-wrap:anywhere}td.wraps{min-width:240px}td.bad{color:var(--bad)}
+a{color:var(--accent)}
+/* narrow windows: the tabs get a row of their own and scroll sideways */
+@media (max-width:760px){header{flex-wrap:wrap;gap:10px;padding:10px 14px}nav{order:3;width:100%;overflow-x:auto}nav button{flex:none;padding:5px 10px}main{padding:16px 14px 40px}}

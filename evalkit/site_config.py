@@ -1,5 +1,5 @@
-"""This machine's values (site.toml at the repo root): the default server port, the dashboard's
-port and disks, the hwmon chip names, the model hash lists. This module is the only reader of the file; every other
+"""This machine's values (site.toml at the repo root): the default server port, the dashboard's port and disks, the
+hwmon chip names, the model hash lists, the CUDA folder. This module is the only reader of the file; every other
 module asks it. site.toml is tracked in git, so a run's commit records the values the run used.
 
 The file is the one in the root (paths.root()), else the one in the checkout (a root made for a test has none). A
@@ -18,6 +18,7 @@ SCHEMA = {
     "dashboard": {"port": int, "disks": list},
     "hwmon": {"cpu": str, "ssd": str, "ram": str},
     "models": {"hash_lists": list},
+    "cuda": {"home": str},
 }
 
 
@@ -35,6 +36,7 @@ class Site:
     hwmon_ssd: str
     hwmon_ram: str
     model_hash_lists: tuple
+    cuda_home: str
 
 
 def path() -> Path:
@@ -70,7 +72,7 @@ def parse(text: str, where="site.toml") -> Site:
                 dashboard_port=data["dashboard"]["port"],
                 disks=tuple(data["dashboard"]["disks"]), hwmon_cpu=data["hwmon"]["cpu"],
                 hwmon_ssd=data["hwmon"]["ssd"], hwmon_ram=data["hwmon"]["ram"],
-                model_hash_lists=tuple(data["models"]["hash_lists"]))
+                model_hash_lists=tuple(data["models"]["hash_lists"]), cuda_home=data["cuda"]["home"])
 
 
 @lru_cache(maxsize=None)

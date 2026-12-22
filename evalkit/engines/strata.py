@@ -18,6 +18,7 @@ child, which keeps the MoE experts in RAM with a cache of them in VRAM.
     vision: "off"                           # the picture reader is a program of its own, not built here
     drafter: {type: mtp, max_tokens: 3}     # always said: a native pack drafts even without a drafter file
     kv: int8                                # --kv
+    parallel: 1                             # requests at once (default 1), each with `context` tokens of its own
   args: [--expert-cache, auto, --prefill, 4096, --vram-reserve-mib, 512, --spec-min-p, 0.5]   # engine flags
 
 Drafting (settings.drafter, `max_tokens` is --spec N): `mtp` drafts with the MTP layer in model.drafter (mtp_rt.py's
@@ -25,14 +26,14 @@ output); `lookup` names no drafter file, and the engine still drafts from the te
 drafts accepted); `dflash2` uses the DFlash2 pack in model.drafter (Flash-Next only).
 
 Strata takes its settings as a run config (JSON), which evalkit writes (launch_files): the engine's flags, its log
-(`engine.log` beside the run config) and the switches below. Fixed, so a run is what its config says: no downloads and
-no update check (STRATA_NO_ACQUIRE, STRATA_UPDATE_CHECK), no conversation cache sized from the free RAM at start
+(`engine.log` beside the run config) and the switches below. Fixed, so a run is what its config says: no downloads
+and no update check (STRATA_NO_ACQUIRE, STRATA_UPDATE_CHECK), no conversation cache sized from the free RAM at start
 (STRATA_NO_AUTO_CONVERSATION_CACHE), no draft-cost table learned on this machine (draft_costs: false), no image URL
-fetches or MCP children (--offline), one conversation at a time (--parallel 1), and a request whose prompt and
-max_tokens do not fit is answered 400 as llama.cpp does instead of having its max_tokens shortened
-(--no-fit-max-tokens). It answers no grammar (answer lines are `unenforced`), its server has no llama.cpp-style
-/completion distributions (Engine.distributions, explore's KL check) and keeps its prompt cache whatever a request
-asks (studies send a prompt it never saw).
+fetches or MCP children (--offline), one conversation at a time unless settings.parallel says more (--parallel), and
+a request whose prompt and max_tokens do not fit is answered 400 as llama.cpp does instead of having its max_tokens
+shortened (--no-fit-max-tokens). It answers no grammar (answer lines are `unenforced`), its server has no
+llama.cpp-style /completion distributions (Engine.distributions, explore's KL check) and keeps its prompt cache
+whatever a request asks (studies send a prompt it never saw).
 
 It scores a text (evalkit/scoring.py) in an engine of its own, `strata --serve` with the config's flags plus
 --short-read SHORT_READ, which writes the log p of every token its verify windows read, and its most likely tokens,
@@ -42,6 +43,7 @@ prefix without the prefix's last token, which leaves that much in the prompt cac
 whose new tokens the windows read. Its conversation cache is off (--conversation-cache-mib 0): it would restore the
 longer prompt of the previous window, which the new one extends too, and a position would go unread. The batched path is therefore scored only as the context of what follows it.
 """
+import copy
 import json
 import queue
 import subprocess
@@ -51,14 +53,14 @@ import urllib.request
 from pathlib import Path
 
 from .. import server_args, specs
-from .base import ARGS, ENV, PATH, Engine, Position, ScoreError, git_state, launch_name, run_json
+from .base import ARGS, ENV, PATH, Engine, Position, ScoreError, get_json, git_state, launch_name, run_json
 from .qengine import anthropic
 
 DRAFTERS = ("mtp", "lookup", "dflash2")
 WITH_FILE = ("mtp", "dflash2")
 KV = ("int8", "q4_0", "k8v4", "fp8", "fp16")
 FIXED = {"STRATA_NO_ACQUIRE": "1", "STRATA_UPDATE_CHECK": "0", "STRATA_NO_AUTO_CONVERSATION_CACHE": "1"}
-SERVER_FLAGS = ["--offline", "--parallel", "1", "--no-fit-max-tokens"]   # no --ready-file: it must be absolute, and /health says it
+MAX_PARALLEL = 8   # its server's PARALLEL_MAX on one card
 MODEL_FLAGS = {"native": "--native", "dense": "--native-dense-gguf", "ple": "--ple-gguf", "profile": "--expert-profile"}
 ENGINE_LOG = "engine.log"
 SHORT_READ = 500        # --short-read when scoring: a request reads at most this many new tokens through the windows
@@ -108,7 +110,7 @@ class Strata(Engine):
             "context": specs.Int(min=1), "vision": specs.Enum("off"),
             "drafter": specs.Obj({"type": specs.Enum(*DRAFTERS), "max_tokens": specs.Int(min=1)},
                                  required=("type", "max_tokens")),
-            "kv": specs.Enum(*KV)}, required=("drafter",)),
+            "kv": specs.Enum(*KV), "parallel": specs.Int(min=1)}, required=("drafter",)),
         "args": ARGS, "env": ENV, "port": specs.Int(min=1), "load_timeout": specs.Num(min=0, min_open=True)}
     required = ("build", "model", "settings")
     owned_args = {"--pack": "model.file", **{flag: f"model.{k}" for k, flag in MODEL_FLAGS.items()},
@@ -127,11 +129,15 @@ class Strata(Engine):
         if (t in WITH_FILE) != bool(model.get("drafter")):
             errs.append(f"{where}: the {', '.join(WITH_FILE)} drafters need their file in model.drafter, and only they"
                         f" take one ({t} {'has none' if t in WITH_FILE else 'has one'})")
+        if s.get("parallel", 1) > MAX_PARALLEL:
+            errs.append(f"{where}.settings.parallel: at most {MAX_PARALLEL}, is {s['parallel']}")
         return errs
 
     def settings(self, cfg):
         s = {k: v for k, v in (cfg.get("settings") or {}).items() if v is not None}
         s.pop("vision", None)   # only `off` is taken
+        if s.get("parallel") == 1:
+            del s["parallel"]
         return s
 
     def takes_images(self, cfg):
@@ -193,7 +199,7 @@ class Strata(Engine):
         setup, as the rest of what this machine needs is not."""
         rc = {"exe": str(cfg["build"]), "args": self._engine_args(cfg), "cwd": str(self._checkout(cfg)),
               "tokenizer": str(Path(cfg["model"]["file"]) / "tokenizer"), "model_name": cfg["name"], "log": ENGINE_LOG,
-              "parallel": 1, "sampling": {}, "draft_costs": False}
+              "parallel": self.settings(cfg).get("parallel", 1), "sampling": {}, "draft_costs": False}
         if "load_timeout" in cfg:
             rc["engine_ready_s"] = cfg["load_timeout"]
         return json.dumps(rc) + "\n"
@@ -203,17 +209,30 @@ class Strata(Engine):
         return {launch_name("strata", ".json", text): text}
 
     def argv(self, cfg, host, port):
-        (name, _), = self.launch_files(cfg).items()
-        return [self._python(cfg), str(self._server(cfg)), "--engine", "strata", "--config", name, *SERVER_FLAGS,
+        (name, _), = self.launch_files(cfg).items()   # no --ready-file: it must be absolute, and /health says it
+        return [self._python(cfg), str(self._server(cfg)), "--engine", "strata", "--config", name, "--offline",
+                "--parallel", str(self.settings(cfg).get("parallel", 1)), "--no-fit-max-tokens",
                 "--host", host, "--port", str(port)]
+
+    def for_parallel(self, cfg, n, context):
+        """Every slot is a session of its own with the whole --max-context."""
+        if n > MAX_PARALLEL:
+            return None
+        cfg = copy.deepcopy(cfg)
+        cfg["settings"].update(context=context, parallel=n)
+        return cfg
 
     def healthy(self, reply):
         """Its port opens once the API is bound; `loaded` says the engine is up (it is never started --lazy)."""
         return super().healthy(reply) and reply.get("loaded") is True
 
     def served_context(self, base):
-        with urllib.request.urlopen(base + "/health", timeout=10) as f:
-            return int(json.loads(f.read())["max_context"])
+        return int(get_json(base + "/health")["max_context"])
+
+    def served_parallel(self, base):
+        """The slots the engine made (INFO batch_slots): as many as fit in VRAM, 1 when not two fit. `requested`
+        beside it is only what was asked."""
+        return int(get_json(base + "/v1/status")["concurrency"]["serving"])
 
     def tokenize(self, cfg, texts, base=None):
         tools = self._checkout(cfg) / "terminal" / "tools"

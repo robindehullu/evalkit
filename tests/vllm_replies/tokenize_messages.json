@@ -1,0 +1,128 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/tokenize",
+  "body": {
+   "messages": [
+    {
+     "role": "system",
+     "content": "You work on a small Python project with the given tools."
+    },
+    {
+     "role": "user",
+     "content": "List the files in the project, then tell me how many there are."
+    },
+    {
+     "role": "assistant",
+     "content": "",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "type": "function",
+       "function": {
+        "name": "read_file",
+        "arguments": "{\"path\": \"notes.md\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "nothing here"
+    }
+   ]
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "416",
+  "content-type": "application/json"
+ },
+ "body": {
+  "count": 79,
+  "max_model_len": 28672,
+  "tokens": [
+   3,
+   12201,
+   123,
+   4528,
+   1462,
+   544,
+   374,
+   3403,
+   18886,
+   3514,
+   633,
+   407,
+   5408,
+   8561,
+   261387,
+   4,
+   123,
+   3,
+   6689,
+   123,
+   6203,
+   407,
+   9149,
+   415,
+   407,
+   3514,
+   261389,
+   2174,
+   6858,
+   793,
+   1858,
+   2184,
+   1541,
+   681,
+   261387,
+   4,
+   123,
+   3,
+   241506,
+   123,
+   11,
+   123,
+   7266,
+   1836,
+   554,
+   528,
+   2078,
+   261455,
+   3893,
+   608,
+   528,
+   41824,
+   554,
+   26861,
+   3933,
+   554,
+   528,
+   47707,
+   261387,
+   4172,
+   73686,
+   123,
+   12,
+   4,
+   123,
+   3,
+   6689,
+   123,
+   15,
+   123,
+   137196,
+   2994,
+   123,
+   16,
+   4,
+   123,
+   3,
+   241506,
+   123
+  ],
+  "token_strs": null
+ }
+}

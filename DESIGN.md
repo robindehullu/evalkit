@@ -52,17 +52,24 @@ tasks and reps; then a later suite reuses everything an earlier one already ran.
 A config describes how answers are produced:
 - `engine: llama-server`: evalkit starts llama.cpp's server on its own port.
 - `engine: qengine`: evalkit starts QEngine's server (`server/app.py` of a built checkout) on its own port. What the
-  engine would otherwise decide for itself is fixed or must be stated: one card, one conversation at a time, no
-  downloads, the drafter named, and the loop guards, empty-reply retries and the presence penalty of requests that
-  send none (they change answers; QEngine's own default penalty is the model card's, 1.5 without thinking) in `args`.
-  It reads no llama.cpp `grammar` field and gives no next-token distributions.
+  engine would otherwise decide for itself is fixed or must be stated: one card, one conversation at a time (unless
+  `settings.parallel` says more), no downloads, the drafter named, and the loop guards, empty-reply retries and the
+  presence penalty of requests that send none (they change answers; QEngine's own default penalty is the model
+  card's, 1.5 without thinking) in `args`. It enforces no grammar and gives no next-token distributions.
 - `engine: strata`: evalkit starts Strata's server (`terminal/serve/server.py` of a checkout), which starts the C++
   engine as a child. As for QEngine, what it would decide by itself is fixed or must be stated: no downloads or
   update check, no conversation cache sized from the free RAM at start, no draft-cost table learned on this machine,
-  one conversation at a time, and how it drafts (a pack drafts by lookup even without a drafter file). It has no
-  answer grammar and gives no next-token distributions.
+  one conversation at a time (unless `settings.parallel` says more), and how it drafts (a pack drafts by lookup even
+  without a drafter file). It has no answer grammar and gives no next-token distributions.
+- `engine: vllm`: evalkit starts vLLM's server (`vllm serve`) from the Python environment it is installed in. What it
+  would decide by itself is fixed or must be stated: no downloads, not the checkpoint's own sampling defaults, one
+  request at a time (unless `settings.parallel` says more), and the parsers for reasoning and tool calls in `args`.
+  The size of the KV cache is always given, because vLLM left alone keeps gigabytes free: the adapter computes it for
+  plain architectures, and the config states it (`settings.kv_size`) for the others, where a formula would be a
+  guess. That number only decides whether the server starts, so it is not part of the identity. `docs/vllm.md` has
+  the measurements and the config keys.
 - `engine: command`: evalkit starts any other OpenAI-compatible server from a command line.
-- `engine: external`: a server that already runs (vLLM, a remote API). evalkit cannot see the flags, files and
+- `engine: external`: a server that already runs (llama-swap, a remote API). evalkit cannot see the flags, files and
   build behind a URL, so a change there goes unnoticed: prefer an engine evalkit starts.
 
 evalkit stops a server it started when the run ends. The members of a collection share one server inside one
@@ -70,16 +77,37 @@ process, so a collection loads the model once. The next queue item starts its ow
 seconds.
 
 What differs between engines is in one adapter each (`evalkit/engines/`; `base.py` lists what evalkit asks): the keys
-it takes, its command line, its files and build, when its server is ready, and what it can do (answer grammars,
-next-token distributions, studies). The runner, the queue, the sync and the planner ask the adapter and never the
-engine's name, so a new engine is one adapter file, a full config of it in `setups` of `tests/test_engines.py`
-(whose checks every engine passes), and, for studies, an options catalogue. `settings` (context, vision, drafter,
-kv) mean the same for every engine; `args` and `env` hold what only that engine knows. An argument that repeats a
-setting is an error in lint: one fact, one place. A harness that needs something an engine lacks gets it from the
-adapter in `evalkit/harness.py`, never by editing the harness (which would make new task versions): the 64k harness
-counts tokens with llama.cpp's `/apply-template` and `/tokenize`, and on QEngine and Strata those two calls are
-answered through their `/v1/messages/count_tokens`. The same place keeps a model's malformed tool call (a path that
-is no text) from ending the run: the harness answers it with its own error.
+it takes, its command line, its files and build, when its server is ready, and what it can do (next-token
+distributions, studies). The runner, the queue, the sync and the planner ask the adapter and never the engine's name,
+so a new engine is one adapter file, a full config of it in `setups` of `tests/test_engines.py` (whose checks every
+engine passes), and, for studies, an options catalogue. `settings` (context, vision, drafter, kv) mean the same for
+every engine; `args` and `env` hold what only that engine knows. An argument that repeats a setting is an error in
+lint: one fact, one place. A harness that needs something an engine lacks gets it from the adapter in
+`evalkit/harness.py`, never by editing the harness (which would make new task versions): the 64k harness counts tokens
+with llama.cpp's `/apply-template` and `/tokenize`, and on QEngine and Strata those two calls are answered through
+their `/v1/messages/count_tokens`, on vLLM through its own `/tokenize`. The same place keeps a model's malformed tool
+call (a path that is no text) from ending the run: the harness answers it with its own error.
+
+Four of the adapter's answers are about requests. `Engine.grammar_fields` gives the request fields that enforce an
+answer grammar, none when the engine cannot. `Engine.common_reply` gives a chat reply in the one form evalkit reads,
+llama.cpp's (`reasoning_content`, `timings`); the runner, the studies and the harness all read replies through it, and
+`sample.response` keeps the reply as it came. `Engine.for_parallel` changes a config so that its server answers n
+requests at once with a given context each, or says that the engine cannot. Engines divide `settings.context`
+differently, so only the adapter knows what to ask for: on llama.cpp and QEngine it is the total of all requests
+(llama.cpp caps each request at its share, QEngine does not), on Strata and vLLM every request has all of it. QEngine,
+Strata and vLLM need a setting for the count, `settings.parallel`; 1 is the same setup as leaving it out.
+
+An engine can start with fewer places than asked: Strata makes as many slots as fit in VRAM and queues the rest. So a
+parallel test asks the running server (`Engine.served_parallel`), keeps the levels it takes and leaves out those above,
+which would time a queue. vLLM has no route that says it; its KV cache is sized for all requests instead. Level 1 of a
+parallel test is not the config's single-request speed: the server is set up for the highest level, and the places for
+the others take memory from the model. Strata also stops drafting while several requests run. Its engine flag
+`--batch-mtp` keeps one draft token per request and step, at the cost of VRAM per slot and of half the rows of a step
+(eight, so more than four requests take turns); the engine leaves it off when it does not fit. A config that wants it
+says it in `args`, so it is a config of its own to compare, not an option of the test.
+
+A failed request is classified by the HTTP status and the `error.type` and `error.param` of the server's reply
+(`runner._http_error`), never by its message.
 
 Some engines take their settings as a file rather than a command line (Strata's run config, JSON). The adapter
 derives that file from the yaml (`Engine.launch_files`), as it derives argv, so it is no part of the identity, and
@@ -103,7 +131,7 @@ lists `site.toml` names), settings, arguments, variables, sampling and request e
 new config version. Where a server listens, where its files are and the order and spelling of its arguments change
 no answer, so they are left out; the version keeps them under `launch`, as they were when it was first stored. A
 server evalkit starts does not inherit variables its engine reads as settings (`LLAMA_ARG_*`, QEngine's `QE_*` and
-`FLASH_*`, Strata's `STRATA_*`): one left in a shell would change the setup without a trace.
+`FLASH_*`, Strata's `STRATA_*`, vLLM's `VLLM_*` and `HF_*`): one left in a shell would change the setup without a trace.
 
 The engine's build is not part of it (nor are the files of role `library/...`): rerunning everything for each
 engine update costs more than it tells, so a new build keeps the version and its answers. A version can then hold
@@ -196,7 +224,7 @@ answer, greedy decode (the questions of the `speed-memory` suite, a long answer)
 the objective reads, and memory (RSS split into the process's own and mapped model files, page-cache residency of
 each model file, VRAM, the GPU/CPU weight split), in interleaved rounds so drift does not favour one candidate.
 The decode questions are part of a run's probe settings, and so of its hash: a run continues only with the
-questions it started with. An engine that keeps its prompt cache whatever a request asks (QEngine) gets prefill
+questions it started with. An engine that keeps its prompt cache whatever a request asks (QEngine, vLLM) gets prefill
 probes that start with a line no prompt had.
 
 Studies race: after each pass-1 round, duplicates (same speed within noise, same answers) and candidates another

@@ -6,6 +6,8 @@ for every engine, and the adapter translates them:
   vision    gpu | cpu | off: where the vision projector (model.vision) runs
   drafter   {type, max_tokens}: speculative decoding; its file, when it has one, is model.drafter
   kv        the KV cache's precision, in the engine's own names; {k, v} when the two differ
+  parallel  requests at once, for an engine that needs it said here (for_parallel sets it, and `context` with it)
+One engine can have a setting of its own (vllm.py's kv_size).
 `args` and `env` hold what only this engine knows. A setting that is left out is not passed: the engine's default.
 """
 import hashlib
@@ -41,7 +43,6 @@ class Engine:
     label = ""                   # how tables show it, when the yaml's info.engine does not say
     managed = True               # evalkit starts and stops its server
     studies = False              # studies can change its settings (`evalkit explore`)
-    answer_grammar = False       # takes a llama.cpp GBNF `grammar` field (evalkit/structured.py)
     distributions = False        # /tokenize and /completion give next-token distributions (explore's KL)
     scores = False               # scores a text: tokenize and logprobs (evalkit/scoring.py)
     score_positions = "many"     # which positions of the text it scores (explore/text/*/text.yaml): few | many
@@ -144,10 +145,34 @@ class Engine:
         and a log directory: a context manager that yields the Popen and stops the program on the way out)."""
         raise NotImplementedError
 
+    # ---------- several requests at once ----------
+
+    def for_parallel(self, cfg: dict, n: int, context: int) -> dict | None:
+        """The config yaml `cfg`, changed so that its server answers `n` requests at once, each with up to `context`
+        tokens (prompt and reply); None when this engine cannot. A changed copy: `cfg` stays as it is. The result is
+        a config like any other (check, configs.resolve). Its `settings.context` is what this engine needs for that,
+        which can be the total of all requests, so read the context of one request from `context`, not from there."""
+        return None
+
     def server_key(self, cfg: dict) -> dict:
         """The keys of a config that decide which server it needs: configs that agree on them share one."""
         keys = ("engine", "build", "model", "settings", "args", "env", "port", *self.fields)
         return {k: cfg[k] for k in keys if k in cfg}
+
+    # ---------- requests and replies ----------
+
+    def grammar_fields(self, grammar: str) -> dict:
+        """The request fields that make the reply follow a llama.cpp GBNF grammar; {} when the engine enforces none
+        (evalkit/structured.py)."""
+        return {}
+
+    def common_reply(self, reply: dict) -> dict:
+        """A chat reply in the form evalkit and the harnesses read, llama.cpp's: the reasoning in
+        `choices[0].message.reasoning_content`, and `timings` with prompt_n, prompt_ms, prompt_per_second, predicted_n,
+        predicted_ms, predicted_per_second, draft_n and draft_n_accepted (a figure the engine does not give is left
+        out). `reply` is whatever JSON came with HTTP 200, so parts can be missing: leave alone what is not there.
+        An override returns a changed copy and never changes `reply`, which is stored as it came (sample.response)."""
+        return reply
 
     # ---------- the running server ----------
 
@@ -167,9 +192,20 @@ class Engine:
         config asks; None: not checked."""
         return None
 
+    def served_parallel(self, base: str) -> int | None:
+        """How many requests the running server answers at once; more wait in its queue. It can be fewer than the config
+        asks for (for_parallel), so ask before timing several at once. None when the server does not say."""
+        return None
+
     def buffers(self, log) -> dict:
         """{what and where: MiB} the server's log says it allocated; {} when it does not say."""
         return {}
+
+
+def get_json(url: str):
+    """The JSON a running server gives at `url`."""
+    with urllib.request.urlopen(url, timeout=10) as f:
+        return json.loads(f.read())
 
 
 def post_json(url: str, body: dict, timeout: float):

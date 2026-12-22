@@ -1,0 +1,11 @@
+{
+ "request": {
+  "method": "GET",
+  "path": "/health"
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "0"
+ },
+ "body": ""
+}

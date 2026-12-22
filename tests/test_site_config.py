@@ -34,6 +34,7 @@ def test_the_repo_site_toml_holds_the_values_the_code_used_to_carry():
     assert (s.dashboard_port, s.disks) == (8002, ("/", "/mnt/nvme"))
     assert (s.hwmon_cpu, s.hwmon_ssd, s.hwmon_ram) == ("coretemp", "nvme", "jc42")
     assert s.model_hash_lists == ("~/servekit/models*.txt",)
+    assert s.cuda_home == "/usr/local/cuda"
 
 
 def test_a_root_without_site_toml_uses_the_checkouts(root):

@@ -21,15 +21,18 @@ from evalkit import runqueue
 start = float(sys.argv[3])
 while time.time() < start:
     pass
-print(runqueue.Lease(sys.argv[2], "gpu", "run").take())
+print(runqueue.Lease(sys.argv[2], "gpu", "run").take(), flush=True)
+sys.stdin.read()   # stay alive until every racer has tried: a holder that is gone frees its lease at once
 """
 
 
 def test_two_processes_taking_the_gpu_lease_at_once_one_wins(queue_root):
     path, start = str(queue_root.db_file()), time.time() + 1.5
-    ps = [subprocess.Popen([sys.executable, "-c", RACER, str(REPO), path, str(start)], stdout=subprocess.PIPE, text=True)
-          for _ in range(6)]
-    won = [p.communicate(timeout=60)[0].strip() for p in ps]
+    ps = [subprocess.Popen([sys.executable, "-c", RACER, str(REPO), path, str(start)], stdin=subprocess.PIPE,
+                           stdout=subprocess.PIPE, text=True) for _ in range(6)]
+    won = [p.stdout.readline().strip() for p in ps]
+    for p in ps:
+        p.communicate(timeout=60)
     assert sorted(won) == ["False"] * 5 + ["True"]
     con = queue_db(queue_root)                      # the row as the winner left it (its process has ended since,
     h = con.execute("SELECT * FROM lease").fetchone()   # so holder() now calls the GPU free)

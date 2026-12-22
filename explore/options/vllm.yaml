@@ -1,0 +1,67 @@
+# Server options the exploration planner may try on vLLM (see llama-server.yaml for the format). vLLM has no tool that
+# estimates memory before a start, so the survey measures only the card, the RAM and the settings: gpu_total_mib,
+# gpu_other_mib, ram_total_mib, ram_available_mib, context, has_drafter. A condition on any other fact is unknown
+# here, and that option is skipped with that reason. What the arguments do was read in vLLM 0.35.0 (docs/vllm.md).
+#
+# A checkpoint whose config states settings.kv_size (docs/vllm.md, The size of the KV cache): the bytes are true for one
+# `kv` and one drafter. The study then gives every level of kv, drafter_length and drafter_type its own kv_size, in its
+# `options` block, because the number belongs to the checkpoint and cannot be here. Consider only one of those options
+# in such a study: a combination takes the kv_size of its last level, which is wrong for two of them together.
+
+options:
+  kv_fp8:
+    does: "8-bit KV cache (settings.kv: fp8) instead of the model's own type"
+    kind: numerics
+    trades: "attention precision for half the memory per token of context; another attention program reads it (FlashInfer, not FlashAttention). Prelude, 2026-12-22: -log p 2.4352 instead of 2.4212"
+    why: "vLLM keeps the whole KV cache on the GPU, so the bytes per token decide which context fits"
+    levels:
+      fp8: {settings: {kv: fp8}}
+
+  drafter_length:
+    does: "how many tokens the drafter proposes per step (settings.drafter.max_tokens)"
+    kind: numerics
+    trades: "longer drafts pay where most are accepted (code, repeated text) and cost speed where they are not (prose); a model with recurrent layers also keeps one more state per drafted token"
+    when: has_drafter
+    why: "the setup decodes with a drafter"
+    why_not: "the setup has no drafter"
+    levels:
+      d1: {settings: {drafter: {max_tokens: 1}}}
+      d2: {settings: {drafter: {max_tokens: 2}}}
+      d3: {settings: {drafter: {max_tokens: 3}}}
+      d4: {settings: {drafter: {max_tokens: 4}}}
+
+  drafter_type:
+    does: "no drafter, or drafts copied from the text so far (ngram); the study names the file and type of others in its `options` block"
+    kind: numerics
+    trades: "a drafter's VRAM and compute for the tokens it gets right; ngram has no weights and only helps where a reply repeats its prompt or itself"
+    why: "a drafter that is rarely right costs more than it gives"
+    levels:
+      none: {settings: {drafter: null}, model: {drafter: null}}
+      ngram: {settings: {drafter: {type: ngram, max_tokens: 4}}, model: {drafter: null}}
+
+  drafter_sampling:
+    does: "the drafter samples its tokens (draft_sample_method: probabilistic) instead of taking the most likely one; not for ngram"
+    kind: numerics
+    trades: "GPU memory for the draft's probabilities, for more accepted drafts at a high temperature (card of philbert440/Qwen3.8-27B-W4A16-AWQ, on 2 V100s: +6 % at temperature 1.0, +1 % at 0.7)"
+    when: has_drafter
+    why: "the target samples, so a draft of the most likely token is refused more often than a sampled one"
+    why_not: "the setup has no drafter"
+    levels:
+      sampled: {set: {--speculative-config.draft_sample_method: probabilistic}}
+
+  prefill_chunk:
+    does: "how many prompt tokens one step reads (--max-num-batched-tokens); vLLM takes 2048 on a card under 70 GB"
+    kind: numerics
+    trades: "VRAM for a step's activations, for fewer steps per long prompt; the KV cache's size is fixed, so a chunk that needs too much ends in out of memory"
+    why: "evalkit sends one request at a time, so a larger chunk delays no other reply"
+    levels:
+      c4096: {set: {--max-num-batched-tokens: "4096"}}
+      c8192: {set: {--max-num-batched-tokens: "8192"}}
+
+  attention:
+    does: "FlashInfer's attention (--attention-backend FLASHINFER) instead of FlashAttention, which vLLM prefers on this card"
+    kind: numerics
+    trades: "another attention program with its own rounding, and a longer first start (it compiles). With an fp8 KV cache vLLM uses FlashInfer already, so this level then changes nothing"
+    why: "both run on this card, and which is faster depends on the model and the length of the prompt"
+    levels:
+      flashinfer: {set: {--attention-backend: FLASHINFER}}

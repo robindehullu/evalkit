@@ -1,0 +1,82 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is 17 * 23? Show the working in a line or two, then end your reply with this line:\nANSWER: <value>"
+    }
+   ],
+   "temperature": 0,
+   "max_tokens": 1500,
+   "structured_outputs": {
+    "grammar": "root ::= pre \"ANSWER: \" int \"\\n\"?\npre ::= ([^\\n]* \"\\n\")*\nint ::= \"-\"? [0-9]+\nline ::= [^\\n]+\n"
+   },
+   "chat_template_kwargs": {
+    "enable_thinking": true
+   }
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "2266",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "chatcmpl-b42e4b7257522170",
+  "object": "chat.completion",
+  "created": 1797953806,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "\n\nTo find 17 × 23, use the difference of squares formula:  \n(20 + 3)(20 − 3) = 20² − 3² = 400 − 9 = 391.  \n\nANSWER: 391",
+     "refusal": null,
+     "audio": null,
+     "function_call": null,
+     "reasoning": "\nOkay, so I need to figure out what 17 multiplied by 23 is. Hmm, let me think. I remember that multiplying two numbers that are close to each other can sometimes be done using the difference of squares formula, but I'm not sure if that applies here. Wait, 17 and 23... their average is like 20, right? So maybe I can use the formula (a + b)(a - b) = a² - b². Let me check. If I take a as 20, then 20 + 3 is 23 and 20 - 3 is 17. Oh, that works! So applying the formula, it would be 20² minus 3². Let me calculate that. 20 squared is 400, and 3 squared is 9. So 400 minus 9 is 391. Wait, does that make sense? Let me verify by doing the multiplication the standard way to be sure.\n\nMultiplying 17 by 23:\nFirst, multiply 17 by 3, which is 51. Then multiply 17 by 20, which is 340. Add them together: 340 + 51 = 391. Yep, that matches the previous result. So both methods give me 391. I think that's the correct answer. Let me just do another check. Maybe breaking it down differently. 23 is 20 + 3, so 17*(20 + 3) = 17*20 + 17*3 = 340 + 51 = 391. Same result again. Okay, confident now that 17*23 is 391.\n"
+    },
+    "logprobs": null,
+    "finish_reason": "stop",
+    "stop_reason": null,
+    "token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 43,
+   "total_tokens": 508,
+   "completion_tokens": 465,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "created_cache_tokens": 0,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 394
+   }
+  },
+  "prompt_logprobs": null,
+  "prompt_token_ids": null,
+  "prompt_text": null,
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 30.588099998567486,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 9821.071743001085,
+   "queue_time_ms": 0.005764999514212832,
+   "mean_itl_ms": 21.166102894398886,
+   "tokens_per_second": 47.20016803365552,
+   "speculative_decoding": null
+  }
+ }
+}

@@ -6,6 +6,7 @@ import {ago, dur, esc, fmt, pct, shortDt, clock} from "./format.js";
 import {icon} from "./icons.js";
 import {RANGE, UNIT} from "./labels.js";
 import {logView} from "./log.js";
+import {parallelProgress} from "./parallel.js";
 import {cfgHtml, suiteHtml} from "./names.js";
 import {byTask, earlier, repRows, runPart, runStats, scoreColor, toRun} from "./runs.js";
 
@@ -61,6 +62,9 @@ function exploration(e) {
     ${e.notes ? `<div class="muted" style="margin-top:6px">${esc(e.notes)}</div>` : ""}`);
 }
 
+const parallelCard = x => liveCard(`Parallel test ${esc(x.run.test)}`, parallelProgress(x) +
+  `<div class="tag" style="margin-top:6px">started ${ago(x.run.started_at)}${x.run.notes ? ` · ${esc(x.run.notes)}` : ""}</div>`);
+
 function runCard(r) {
   const p = r.progress, f = p.total ? p.done / p.total : 0;
   const cells = x => toRun(x) ? "<td></td>".repeat(5) + `<td class="muted">${x.status === "running" ? "running now" : "waiting"}</td>` :
@@ -80,7 +84,7 @@ function runCard(r) {
 export async function loadLive() {
   const root = $("#live-body");
   const [d, hs] = await Promise.all([get("/api/live"), get("/api/history?minutes=" + range)]);
-  const m = d.machine, P = hs.points || [], EX = d.explorations || [];
+  const m = d.machine, P = hs.points || [], EX = d.explorations || [], PX = d.parallels;
   const keep = {};
   $$("#live pre[data-keep]").forEach(e => keep[e.dataset.keep] = {top: e.scrollTop, bottom: e.scrollHeight - e.scrollTop - e.clientHeight < 8});
   let h = `<div style="display:flex;gap:10px;align-items:center;margin:-8px 0 10px;font-size:13px"><label class="muted" for="rangesel">History in each chart:</label>
@@ -88,8 +92,8 @@ export async function loadLive() {
     <span class="muted">${P.length ? `from ${range > 1440 ? shortDt(P[0].t) : clock(P[0].t)} to now (right edge)` : "no samples yet; the server records every 5 s"}</span></div>`;
   const lastTps = [...d.active[0]?.recent || []].sort((a, b) => b.started_at - a.started_at).find(r => r.gen_tps)?.gen_tps;
   h += machineCards(m, P, lastTps);
-  if (!d.active.length && !EX.length) h += card(icon("activity") + "Active runs", `<span class="muted">Nothing is running.</span>`, "margin-top:12px");
-  h += EX.map(exploration).join("") + d.active.map(runCard).join("");
+  if (!d.active.length && !EX.length && !PX.length) h += card(icon("activity") + "Active runs", `<span class="muted">Nothing is running.</span>`, "margin-top:12px");
+  h += EX.map(exploration).join("") + PX.map(parallelCard).join("") + d.active.map(runCard).join("");
   h += `<details id="procs" class="procs" ${procsOpen ? "open" : ""}><summary>${m.procs.length ? `${m.procs.length} evalkit and model-server process${m.procs.length === 1 ? "" : "es"}` : "no evalkit or model server running"}</summary>
     <pre data-keep="procs">${esc(m.procs.join("\n"))}</pre></details>`;
   root.innerHTML = h;

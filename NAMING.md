@@ -61,6 +61,13 @@ before that rule are in `explore/history/` (their runs and reports stay in the d
 option and a level are named for what they change (`table`, `moe_cache`, `2g`). Quote a level named `on`, `off`,
 `yes`, `no` or a number: yaml turns it into true/false or a number, and lint rejects that.
 
+## Parallel tests
+
+`parallel/<model>[-<quant>]-<question>.yaml`: how engines hold up with several requests at once, named for the model and
+for what the configs differ in: `qwen4-35b-a3b-engines`, `qwen3.8-27b-q4km-drafters`. Checked by `evalkit lint` like
+studies. Say "parallel test" (never "load test": load means loading a model), "level" for the number of requests at
+once and "workload" for the kind of request. A workload is named for what is sent, in one word: `chat`, `long`.
+
 ## Graders
 
 Grader type names say where the grade comes from: `exact`, `python_tests`, `judge`,

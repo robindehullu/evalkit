@@ -130,7 +130,9 @@ class HarnessError(AnswerError):
 
 
 CONTEXT_FULL_TYPES = ("exceed_context_size_error",)   # llama-server's `error.type` for a prompt that does not fit
-SERVER_ERROR_TYPES = ("server_error",)   # llama-server's `error.type` for an error while it worked on a request
+CONTEXT_FULL_PARAMS = ("input_tokens", "input_text")  # vLLM's `error.param` for that, with HTTP 400
+# `error.type` of an HTTP 500 for an error while the server worked on a request: llama-server's, vLLM's
+SERVER_ERROR_TYPES = ("server_error", "InternalServerError")
 
 
 # What a request to a model server can raise and answer_error can classify; an OSError that is none of its cases
@@ -139,9 +141,9 @@ REQUEST_ERRORS = (AnswerError, OSError, http.client.HTTPException)
 
 
 def _http_error(e: urllib.error.HTTPError) -> AnswerError:
-    """The AnswerError for an HTTP error status, by the status and the `error.type` of the server's reply. The message
-    has the start of the server's own explanation (llama-swap: why a model would not start), which urllib leaves out
-    of its own. The body stays readable: a harness reads it for its record."""
+    """The AnswerError for an HTTP error status, by the status and the `error.type` and `error.param` of the server's
+    reply. The message has the start of the server's own explanation (llama-swap: why a model would not start), which
+    urllib leaves out of its own. The body stays readable: a harness reads it for its record."""
     try:
         body = e.read()
     except OSError:
@@ -150,12 +152,14 @@ def _http_error(e: urllib.error.HTTPError) -> AnswerError:
     detail = " ".join(body[:300].decode(errors="replace").split())
     msg = f"HTTP {e.code} {e.reason}" + (f": {detail}" if detail else "")
     try:
-        kind = (json.loads(body).get("error") or {}).get("type")
+        error = json.loads(body).get("error") or {}
+        kind, param = error.get("type"), error.get("param")
     except (ValueError, AttributeError):
-        kind = None
+        kind = param = None
     if e.code >= 500:
         return (ServerError if e.code == 500 and kind in SERVER_ERROR_TYPES else ServerUnavailable)(msg)
-    return (ContextFull if kind in CONTEXT_FULL_TYPES else RequestRefused)(msg)
+    full = kind in CONTEXT_FULL_TYPES or (e.code == 400 and param in CONTEXT_FULL_PARAMS)
+    return (ContextFull if full else RequestRefused)(msg)
 
 
 def answer_error(e: BaseException) -> AnswerError | None:
@@ -729,6 +733,15 @@ def split_think(content, reasoning):
     return content, reasoning
 
 
+def common_reply(engine, reply) -> dict:
+    """A chat reply in the form evalkit reads (Engine.common_reply); RequestRefused when it has no message."""
+    try:
+        reply["choices"][0]["message"]
+    except (KeyError, IndexError, TypeError):
+        raise RequestRefused(f"the reply has no message: {db.jdump(reply)[:200]}") from None
+    return engine.common_reply(reply)
+
+
 def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=None) -> int:
     if json.loads(tv["spec"]).get("harness"):
         return _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root)
@@ -740,12 +753,9 @@ def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=No
                params=db.jdump(params), rep=rep, request=db.jdump(body), started_at=t0)
     try:
         r = srv.chat(body, timeout=json.loads(tv["spec"]).get("limits", {}).get("timeout_s", 3600))
-        try:
-            choice = r["choices"][0]
-            msg = choice["message"]
-        except (KeyError, IndexError, TypeError):
-            raise RequestRefused(f"the reply has no message: {db.jdump(r)[:200]}") from None
-        tm, us = r.get("timings", {}), r.get("usage", {})
+        read = common_reply(engines.of(spec), r)
+        choice, tm, us = read["choices"][0], read.get("timings", {}), read.get("usage", {})
+        msg = choice["message"]
         content, reasoning = split_think(msg.get("content"), msg.get("reasoning_content"))
         row.update(status="ok", response=db.jdump(r), content=content,
                    reasoning=reasoning, finish_reason=choice.get("finish_reason"),

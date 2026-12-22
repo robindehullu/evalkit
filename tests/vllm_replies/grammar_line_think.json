@@ -1,0 +1,82 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Which city is the capital of Belgium, and which of France? End your reply with these two lines:\nANSWER1: <value>\nANSWER2: <value>"
+    }
+   ],
+   "temperature": 0,
+   "max_tokens": 1500,
+   "structured_outputs": {
+    "grammar": "root ::= pre \"ANSWER1: \" line \"\\n\" \"ANSWER2: \" line \"\\n\"?\npre ::= ([^\\n]* \"\\n\")*\nint ::= \"-\"? [0-9]+\nline ::= [^\\n]+\n"
+   },
+   "chat_template_kwargs": {
+    "enable_thinking": true
+   }
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "2205",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "chatcmpl-a3890af4b52ad1af",
+  "object": "chat.completion",
+  "created": 1797953817,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "\n\nANSWER1: Brussels  \nANSWER2: Paris",
+     "refusal": null,
+     "audio": null,
+     "function_call": null,
+     "reasoning": "\nOkay, the user is asking for the capitals of Belgium and France. Let me start by recalling the capitals of these countries.\n\nBelgium's capital is Brussels, right? I remember that from previous knowledge. And France's capital is Paris. That's a common one. Let me double-check to make sure I'm not mixing them up with other countries. For example, sometimes people confuse the capitals of different European countries, but I'm pretty sure Belgium is Brussels and France is Paris. \n\nWait, maybe I should confirm. Belgium has three official languages, and Brussels is the seat of government. France is a unitary semi-presidential republic with Paris as its capital. Yes, that's correct. So the answer should be Brussels for Belgium and Paris for France. \n\nThe user wants the answer in a specific format: ANSWER1: <value> and ANSWER2: <value>. So I need to present them in that order. Let me make sure the formatting is right. No markdown, just plain text with the answers separated by the specified lines. \n\nI think that's all. No other cities come to mind for these capitals. No need to overcomplicate. Just straightforward answers.\n"
+    },
+    "logprobs": null,
+    "finish_reason": "stop",
+    "stop_reason": null,
+    "token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 47,
+   "total_tokens": 329,
+   "completion_tokens": 282,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "created_cache_tokens": 0,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 263
+   }
+  },
+  "prompt_logprobs": null,
+  "prompt_token_ids": null,
+  "prompt_text": null,
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 30.722387000423623,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 5945.7241790005355,
+   "queue_time_ms": 0.005138001142768189,
+   "mean_itl_ms": 21.159160779361336,
+   "tokens_per_second": 47.185229029613105,
+   "speculative_decoding": null
+  }
+ }
+}

@@ -87,11 +87,12 @@ def preview(con, suite, config, root):
 
 def gpu(con):
     """Who holds the GPU now, from the lease (runqueue.holder), or None when it is free: what it is held for, the queue
-    item, run or study run, the process, since when, and `text`, the sentence runqueue.describe makes of it."""
+    item, run, study run or parallel run, the process, since when, and `text`, the sentence runqueue.describe makes of it."""
     h = rq.holder("gpu", con=con)
     if not h:
         return None
-    return {**{k: h[k] for k in ("purpose", "queue_item_id", "run_id", "explore_run_id", "holder_pid", "acquired_at")},
+    return {**{k: h[k] for k in ("purpose", "queue_item_id", "run_id", "explore_run_id",
+                               "parallel_run_id", "holder_pid", "acquired_at")},
             "text": rq.describe(h)}
 
 
@@ -101,8 +102,8 @@ def queue(con, fp, root):
     # the model load counts once per group of items on the same server (the runner keeps it loaded in between)
     prev = next((x["config"] for x in q["items"] if x["state"] == "running"), None)
     for x in q["items"]:
-        if x["state"] not in ("waiting", "paused", "running") or x.get("kind") == "explore":
-            continue   # a study has no per-task estimate: the one it was queued with stays
+        if x["state"] not in ("waiting", "paused", "running") or not is_suite_run(x):
+            continue   # a study or parallel test has no per-task estimate: the one it was queued with stays
         run = x["state"] == "running"
         same = prev is not None and (prev == x["config"] or rq.server_key(prev, cfgs) == rq.server_key(x["config"], cfgs))
         p = CACHE.plan(con, fp, x["suite"], x["config"], busy_since=est.busy_since(con, x["config"]) if run else None,
@@ -138,6 +139,11 @@ def check_body(action, body):
             raise BadRequest(f"{field} must be {'a number' if kind is INT else 'a string' if kind is STR else 'true or false'}")
 
 
+def is_suite_run(item):
+    """Whether a queue item (runqueue.shape) runs a suite on a config: a study and a parallel test have a `kind`."""
+    return "kind" not in item
+
+
 def counts(con, suite, config):
     """Answers still to run and already there, saved with an item when it is added or resumed."""
     p = est.plan(suite, config, con=con, load=False)
@@ -170,7 +176,7 @@ def act(con, action, body):
         return rq.stop()
     if action == "resume":
         x = rq._find(rq.read(), body["id"])
-        return rq.resume(body["id"], None if x.get("kind") == "explore" else counts(con, x["suite"], x["config"]))
+        return rq.resume(body["id"], counts(con, x["suite"], x["config"]) if is_suite_run(x) else None)
     if action == "start":
         return {"worker": rq.start_worker()}
     fn = {"cancel": rq.cancel, "retry": rq.retry, "pause": rq.pause}.get(action)

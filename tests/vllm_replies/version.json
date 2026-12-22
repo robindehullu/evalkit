@@ -1,0 +1,14 @@
+{
+ "request": {
+  "method": "GET",
+  "path": "/version"
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "20",
+  "content-type": "application/json"
+ },
+ "body": {
+  "version": "0.35.0"
+ }
+}

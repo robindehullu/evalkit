@@ -1,16 +1,16 @@
-"""Schemas for the yaml files evalkit reads: task, suite, config and study (and the option catalogue the planned
-studies read). One small validator, no dependency: a schema says which keys a file may have, of which type, and
+"""Schemas for the yaml files evalkit reads: task, suite, config, study (and the option catalogue the planned
+studies read) and parallel test. One small validator, no dependency: a schema says which keys a file may have, of which type, and
 which are required. Unknown keys are errors, with a hint when the key looks like a typo.
 
 Every `check_*` function returns a list of messages ("where: what is wrong"); an empty list means the file is valid.
 `raise_if(messages)` raises SpecError with all of them. The schemas describe what the code reads (graders/,
-configs.py, runner.py, explore.py, explore_plan.py, suites.py, tasks.py): a new key goes into its schema in the same
+configs.py, runner.py, explore.py, explore_plan.py, parallel.py, suites.py, tasks.py): a new key goes into its schema in the same
 change that starts reading it.
 
-Which files get checked, and when: `evalkit lint` checks all of them (tasks, suites, configs, studies and the option
-catalogue) and lists every problem. The loaders check what they load: tasks.index/discover every task.yaml,
-suites.load_all every suite, configs.load_all every config, explore.load_all every study and the catalogue. `evalkit
-sync` loads all four, so a broken file stops the sync (and with it the queue's next run) before anything is written.
+Which files get checked, and when: `evalkit lint` checks all of them (tasks, suites, configs, studies, the option
+catalogue and parallel tests) and lists every problem. The loaders check what they load: tasks.index/discover every task.yaml,
+suites.load_all every suite, configs.load_all every config, explore.load_all every study and the catalogue,
+parallel.load_all every parallel test. `evalkit sync` loads them all, so a broken file stops the sync (and with it the queue's next run) before anything is written.
 """
 import datetime
 import difflib
@@ -579,4 +579,39 @@ def _check_planned(study, names, catalogue, where) -> list[str]:
             if k not in opts:
                 errs.append(f"{where}.consider: option `{k}` is not in the options catalogue nor in the study's `options`;"
                             f" known: {', '.join(opts)}")
+    return errs
+
+
+PARALLEL = Obj({"name": Str(), "description": Str(), "configs": List(Str(), min=1), "levels": List(Int(min=1), min=1),
+                "context": Int(min=1), "workloads": List(Str(), min=1)},
+               required=("description", "configs", "levels", "context", "workloads"))
+
+
+def check_parallel(test, configs=None, where="parallel test", stem=None) -> list[str]:
+    """A parallel test (evalkit/parallel.py). configs (configs.load_all): every config it names must exist. Each
+    workload's prompt and reply must fit in the context a request gets. stem: the file's name without .yaml, which a
+    `name:` in the file must repeat."""
+    from .parallel import WORKLOADS
+    errs = run(PARALLEL, test, where)
+    if errs:
+        return errs
+    if stem is not None and test.get("name", stem) != stem:
+        errs.append(f"{where}: name {test['name']!r} is not the file's name")
+    for key in ("configs", "workloads"):
+        if len(set(test[key])) < len(test[key]):
+            errs.append(f"{where}.{key}: names one twice")
+    if test["levels"] != sorted(set(test["levels"])):
+        errs.append(f"{where}.levels: list each level once, lowest first")
+    for c in test["configs"] if configs is not None else ():
+        if c not in configs:
+            errs.append(f"{where}.configs: config {c!r} does not exist")
+    for w in test["workloads"]:
+        if w not in WORKLOADS:
+            errs.append(f"{where}.workloads: unknown workload {w!r}; known: {', '.join(WORKLOADS)}")
+            continue
+        need = WORKLOADS[w]["prompt_tokens"] + WORKLOADS[w]["max_tokens"]
+        if need > test["context"]:
+            errs.append(f"{where}.context: workload {w} needs {need} tokens (a prompt of up to"
+                        f" {WORKLOADS[w]['prompt_tokens']} and a reply of {WORKLOADS[w]['max_tokens']}), a request"
+                        f" gets {test['context']}")
     return errs

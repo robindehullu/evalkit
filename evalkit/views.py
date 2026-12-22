@@ -7,7 +7,7 @@ The answer ledger (one row per answer, see SCHEMA.md "What counts"):
   answer_state     the state of every answer: valid, out of date (task, config, answer format), n/a, done
   fact_answer      answer_state + newest + counts + primary grade + grading state + measurements
   fact_grade, fact_run (with live: the GPU lease is held for it), v_grade_latest, v_primary_grade
-Studies: study_run (explore_run with live)
+Studies: study_run (explore_run with live). Parallel tests: parallel_test_run (parallel_run with live)
 Scopes (a suite or a collection) and their numbers:
   suite_version_slot, scope_slot, scope_expected, scope_answer, leaderboard, leaderboard_task,
   leaderboard_category, leaderboard_group, leaderboard_task_mean, benchmark_item, benchmark_score, benchmark_config,
@@ -291,6 +291,11 @@ GROUP BY r.id""",
 SELECT e.*, (e.status = 'running' AND EXISTS (SELECT 1 FROM lease l WHERE l.resource = 'gpu'
                                               AND l.explore_run_id = e.id AND {LIVE})) AS live
 FROM explore_run e""",
+    # one run of a parallel test (parallel_run), live the same way
+    "parallel_test_run": f"""
+SELECT p.*, (p.status = 'running' AND EXISTS (SELECT 1 FROM lease l WHERE l.resource = 'gpu'
+                                              AND l.parallel_run_id = p.id AND {LIVE})) AS live
+FROM parallel_run p""",
     # questions a config cannot take (evalkit/support.py), for every config yaml and every current question
     "config_task_na": f"""
 SELECT cs.name AS config, tv.task_id, tv.id AS task_version_id, {NA_WHY} AS na, {NA_KIND} AS na_kind

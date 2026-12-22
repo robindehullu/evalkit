@@ -1,0 +1,80 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "user",
+     "content": "<'word ' x 28472> and a line that asks for a long story"
+    }
+   ],
+   "temperature": 0,
+   "ignore_eos": true,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   },
+   "max_tokens": 5000
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "1796",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "chatcmpl-a0a7395ec050ea88",
+  "object": "chat.completion",
+  "created": 1797953905,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "Okay, let me start by setting the scene. Imagine a small coastal village where the sea meets the land. The sky is painted with hues of orange and pink, as if the sun had splashed its colors onto the horizon. The air is thick with the scent of salt and seaweed, and the ocean breeze carries the distant hum of waves crashing against the rocks.\n\nNow, there's a lighthouse standing on a hilltop. It's a weathered stone tower, its surface pitted with decades of storms and time. The light inside is dim, but it's the only one that can guide ships through the treacherous waters. The villagers call it \"The Watcher,\" a name that carries a mix of reverence and fear.\n\nThe lighthouse keeper is an old man named Elias. He's lived there for over thirty years, tending",
+     "refusal": null,
+     "audio": null,
+     "function_call": null,
+     "reasoning": null
+    },
+    "logprobs": null,
+    "finish_reason": "length",
+    "stop_reason": null,
+    "token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 28497,
+   "total_tokens": 28672,
+   "completion_tokens": 175,
+   "prompt_tokens_details": {
+    "cached_tokens": 28480,
+    "created_cache_tokens": 0,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 0
+   }
+  },
+  "prompt_logprobs": null,
+  "prompt_token_ids": null,
+  "prompt_text": null,
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 67.94072100092308,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 4617.373093002243,
+   "queue_time_ms": 0.025483997887931764,
+   "mean_itl_ms": 26.536626971277258,
+   "tokens_per_second": 37.35075321464514,
+   "speculative_decoding": null
+  }
+ }
+}

@@ -268,3 +268,100 @@ def test_unfinished_runs_are_checked_inside_the_write_lock(tmp_path, monkeypatch
     monkeypatch.setattr(migrations, "refuse_while_running", refuse)
     migrations.migrated(path).close()
     assert (12, True) in checked
+
+
+# ---------- step 15: queue_item and lease are rebuilt ----------
+
+@pytest.fixture
+def schema_14(tmp_path, monkeypatch):
+    """A database made by the code before step 15, with queue items that a run, a study run and a lease point at."""
+    path = tmp_path / "e.sqlite"
+    with monkeypatch.context() as mp:
+        mp.setattr(migrations, "STEPS", {v: s for v, s in migrations.STEPS.items() if v <= 14})
+        mp.setattr(migrations, "LATEST", 14)
+        con = db.open_raw(path)
+        migrations.migrate(con, **QUIET)
+    for i in range(1, 6):
+        con.execute("INSERT INTO queue_item (id, kind, suite, config, study, state, position, added_at, outcome, estimate)"
+                    " VALUES (?, ?, 's', 'c', NULL, 'done', ?, ?, 'done', '{}')",
+                    (i, "study" if i == 2 else "suite_run", i, 100.0 + i))
+    con.execute("DELETE FROM queue_item WHERE id = 5")   # the next id is still 6
+    con.execute("INSERT INTO environment VALUES (1, 'e', '{}', 0)")
+    con.execute("INSERT INTO config (id, name, created_at) VALUES (1, 'c', 0)")
+    con.execute("INSERT INTO config_version (id, config_id, version, hash, spec, created_at) VALUES (1, 1, 1, 'h', '{}', 0)")
+    con.execute("INSERT INTO run (id, suite, config_version_id, environment_id, params_hash, started_at, queue_item_id)"
+                " VALUES (7, 's', 1, 1, 'p', 0, 3)")
+    con.execute("INSERT INTO explore_run (id, study, study_hash, spec, started_at, status, queue_item_id)"
+                " VALUES (4, 'x', 'h', '{}', 0, 'done', 2)")
+    con.execute("INSERT INTO lease (resource, holder_pid, purpose, queue_item_id, run_id, acquired_at, renewed_at,"
+                " expires_at) VALUES ('gpu', 1, 'run', 3, 7, 1, 2, 3)")   # expired long ago
+    con.commit()
+    assert db.schema_version(con) == 14
+    con.close()
+    return path
+
+
+def table_rows(path, *tables):
+    con = sqlite3.connect(path)
+    con.row_factory = sqlite3.Row
+    out = {t: [dict(r) for r in con.execute(f"SELECT * FROM {t} ORDER BY 1")] for t in tables}
+    con.close()
+    return out
+
+
+def test_step_15_keeps_the_queue_its_ids_its_index_and_everything_that_points_at_it(schema_14):
+    tables = ("queue_item", "lease", "run", "explore_run")
+    before = table_rows(schema_14, *tables)
+    con = migrations.migrated(schema_14)
+    assert db.schema_version(con) == migrations.LATEST
+    after = table_rows(schema_14, *tables)
+    new = {"queue_item": {"parallel": None}, "lease": {"parallel_run_id": None}}
+    assert after == {t: [{**r, **new.get(t, {})} for r in rows] for t, rows in before.items()}
+    assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert con.execute("SELECT tbl_name FROM sqlite_master WHERE name = 'ix_queue_item_line'").fetchone()[0] == "queue_item"
+    # the tables that point at the queue still do, by its name, and SQLite enforces it
+    assert {r["table"] for t in ("run", "explore_run", "lease", "parallel_run")
+            for r in con.execute(f"PRAGMA foreign_key_list({t})")} >= {"queue_item"}
+    with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
+        con.execute("DELETE FROM queue_item WHERE id = 3")
+    con.rollback()
+    iid = con.execute("INSERT INTO queue_item (kind, parallel, state, position, added_at)"
+                      " VALUES ('parallel', 'p', 'waiting', 9, 0)").lastrowid
+    assert iid == 6   # an id is never reused, also one whose row is gone
+    with pytest.raises(sqlite3.IntegrityError, match="CHECK"):
+        con.execute("INSERT INTO queue_item (kind, state, position, added_at) VALUES ('other', 'waiting', 9, 0)")
+    con.close()
+
+
+def test_step_15_changes_nothing_the_second_time(schema_14):
+    migrations.migrated(schema_14).close()
+    before = shape(schema_14)
+    con = db.open_raw(schema_14)
+    migrations.stamp(con, 14)   # as if its stamp were lost: the state says it is done
+    con.commit()
+    assert dict(migrations.migrate(con, **QUIET)) == {15: {}}
+    con.close()
+    assert shape(schema_14) == before
+
+
+def test_step_15_refuses_while_the_gpu_is_held(schema_14):
+    now = time.time()
+    con = sqlite3.connect(schema_14)
+    con.execute("UPDATE lease SET expires_at = ?", (now + 60,))
+    con.commit()
+    con.close()
+    before = shape(schema_14)
+    with pytest.raises(migrations.UnfinishedRuns, match="run 7 .* holds the GPU"):
+        migrations.migrated(schema_14)
+    assert shape(schema_14) == before
+
+
+def test_a_failure_in_step_15_leaves_schema_14_as_it_was(schema_14, monkeypatch):
+    before = shape(schema_14)
+    monkeypatch.setattr(migrations, "LEASE_15", "CREATE TABLE lease_15 (resource TEXT)")   # the copy fails
+    con = db.open_raw(schema_14)
+    with pytest.raises(sqlite3.OperationalError):
+        migrations.migrate(con, **QUIET)
+    assert con.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    con.close()
+    assert shape(schema_14) == before

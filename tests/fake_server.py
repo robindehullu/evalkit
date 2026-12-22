@@ -9,7 +9,9 @@ changes nothing here; a task REPLIES does not list gets the default reply.
 
 Tests can also start one in-process: `server = make_server(0)` (port 0 picks a free port; `server.server_port`), then
 `conftest.serve(server)`. FAKE_SERVER_DELAY (seconds, read per request)
-slows every answer, so a test can pause a run in the middle.
+slows every answer, so a test can pause a run in the middle. A request with `stream: true` is answered in chunks as the
+real servers send them (the role, reasoning, text, the usage in a chunk of its own, [DONE]): its first text comes after
+half the delay, its end after all of it. `make_server(threaded=False)` takes one request at a time.
 
 For scoring a text (evalkit/scoring.py) it answers llama.cpp's /tokenize and /completion with `n_probs` from
 fake_model, listing at most LISTED tokens, as llama.cpp lists at most n_probs."""
@@ -82,9 +84,32 @@ def handler(index: dict[str, str], delay: float | None = None):
         def do_GET(self):
             self._send({"status": "ok"})
 
+        def _stream(self, text, wait):
+            """The reply as server-sent events. Without a length the connection's end is the reply's."""
+            def send(data):
+                self.wfile.write(b"data: " + data + b"\n\n")
+
+            def chunk(delta, finish=None):
+                send(json.dumps({"choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}).encode())
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            chunk({"role": "assistant", "content": ""})   # no text yet: not the first token
+            time.sleep(wait / 2)
+            chunk({"reasoning_content": "thinking..."})
+            time.sleep(wait / 2)
+            chunk({"content": text})
+            chunk({}, "stop")
+            send(json.dumps({"choices": [], "usage": {"prompt_tokens": 50, "completion_tokens": len(text.split()),
+                                                      "prompt_tokens_details": {"cached_tokens": 0}}}).encode())
+            send(b"[DONE]")
+
         def do_POST(self):
-            time.sleep(float(os.environ.get("FAKE_SERVER_DELAY", 0)) if delay is None else delay)   # lets a test pause a run
+            wait = float(os.environ.get("FAKE_SERVER_DELAY", 0)) if delay is None else delay   # lets a test pause a run
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            if body.get("stream"):
+                return self._stream(reply_for(index.get(prompt_of(body))), wait)
+            time.sleep(wait)
             if self.path == "/tokenize":
                 return self._send({"tokens": fake_model.tokenize(body["content"])})
             if self.path == "/completion":

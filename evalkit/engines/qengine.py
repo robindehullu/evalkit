@@ -12,12 +12,14 @@ checkout built with cmake (`build/libq*.so`) and its own Python environment.
     vision: gpu                        # gpu | off: the vision tower of the checkpoint
     drafter: {type: dflash2}           # dflash2 (with model.drafter) or mtp (the checkpoint's own head; max_tokens)
     kv: fp8                            # fp8 | q4
+    parallel: 1                        # conversations at once (default 1); they share the `context` tokens
   args: [--empty-retry, 0, --loop-guard-tokens, 0, --loop-guard-turns, 0, --presence-penalty, 0]   # they change answers: say them
 
 What the engine would otherwise decide by itself is fixed here, so a run is what its config says: one card (the first
-visible one; `env: {CUDA_VISIBLE_DEVICES: …}` picks it), one conversation at a time (FLASH_MAX_SEQS=1), no downloads (QE_FETCH_ASSETS=0), the drafter named or switched off, no monitoring port
-and no log file of its own (evalkit keeps the log). It answers no grammar (answer lines are `unenforced`), its server
-has no llama.cpp-style /completion distributions (Engine.distributions, explore's KL check) and keeps its prompt cache
+visible one; `env: {CUDA_VISIBLE_DEVICES: …}` picks it), one conversation at a time unless settings.parallel says more
+(FLASH_MAX_SEQS), no downloads (QE_FETCH_ASSETS=0), the drafter named or switched off, no monitoring port and no log
+file of its own (evalkit keeps the log). It answers no grammar (answer lines are `unenforced`), its server has no
+llama.cpp-style /completion distributions (Engine.distributions, explore's KL check) and keeps its prompt cache
 whatever a request asks (studies send a prompt it never saw).
 
 It scores a text (evalkit/scoring.py) with its own program, `build/flash_run_q35` (Qwen4 checkpoints), with FLASH_TF
@@ -26,6 +28,7 @@ as decode forwards, and each one's log-softmax over the whole vocabulary goes to
 here, read while it is written by qengine_rows.py (with the config's Python), which keeps the real next token and the
 most likely ones: about 1 MB a position never reaches a disk.
 """
+import copy
 import json
 import os
 import subprocess
@@ -34,11 +37,12 @@ import urllib.request
 from pathlib import Path
 
 from .. import paths, server_args, specs
-from .base import ARGS, ENV, PATH, EngineFailed, Engine, Position, ScoreError, git_state, run_json
+from .base import ARGS, ENV, PATH, EngineFailed, Engine, Position, ScoreError, get_json, git_state, run_json
 
 DRAFTERS = ("dflash2", "mtp")
 KV = {"fp8": "8", "q4": "4"}                     # settings.kv -> FLASH_KV_BITS
-FIXED = {"FLASH_MAX_SEQS": "1", "QE_FETCH_ASSETS": "0"}
+FIXED = {"QE_FETCH_ASSETS": "0"}
+MAX_PARALLEL = 32   # the engine's kMaxSlots: a higher FLASH_MAX_SEQS counts as 32
 # What changes answers and has a server default evalkit does not record: the guards, and the presence penalty of a
 # sampled request that sends none (the model card's per mode: 1.5 without thinking, where llama.cpp takes 0)
 STATED = ("--empty-retry", "--loop-guard-tokens", "--loop-guard-turns", "--presence-penalty")
@@ -65,7 +69,7 @@ class QEngine(Engine):
         "settings": specs.Obj({
             "context": specs.Int(min=1), "vision": specs.Enum("gpu", "off"),
             "drafter": specs.Obj({"type": specs.Enum(*DRAFTERS), "max_tokens": specs.Int(min=1)}, required=("type",)),
-            "kv": specs.Enum(*KV)}, required=("drafter",)),
+            "kv": specs.Enum(*KV), "parallel": specs.Int(min=1)}, required=("drafter",)),
         "args": ARGS, "env": ENV, "port": specs.Int(min=1), "load_timeout": specs.Num(min=0, min_open=True)}
     required = ("build", "model", "settings")
     owned_args = {"--model": "model.file", "--max-ctx": "settings.context", "--vision": "settings.vision",
@@ -73,6 +77,7 @@ class QEngine(Engine):
                   "--log-file": "evalkit (off)", "--devices": "evalkit (one card: the first visible)",
                   "--host": "site.toml [server]", "--port": "port"}
     owned_env = {"FLASH_KV_BITS": "settings.kv", "FLASH_DFLASH": "settings.drafter", "FLASH_DFLASH_MODEL": "model.drafter",
+                 "FLASH_MAX_SEQS": "settings.parallel",
                  **{k: f"evalkit ({v})" for k, v in FIXED.items()}}
 
     def check(self, cfg, where):
@@ -87,12 +92,16 @@ class QEngine(Engine):
             errs.append(f"{where}: the dflash2 drafter needs its file in model.drafter, and only it takes one")
         if d["type"] == "dflash2" and "max_tokens" in d:
             errs.append(f"{where}.settings.drafter.max_tokens: dflash2 picks 0-7 drafts per step itself")
+        if s.get("parallel", 1) > MAX_PARALLEL:
+            errs.append(f"{where}.settings.parallel: at most {MAX_PARALLEL}, is {s['parallel']}")
         return errs
 
     def settings(self, cfg):
         s = {k: v for k, v in (cfg.get("settings") or {}).items() if v is not None}
         if s.get("vision") == "off":
             del s["vision"]
+        if s.get("parallel") == 1:
+            del s["parallel"]
         return s
 
     def takes_images(self, cfg):
@@ -129,6 +138,7 @@ class QEngine(Engine):
     def env(self, cfg):
         """The variables that are part of the setup: the config's, the fixed ones and those of the settings."""
         s, out = self.settings(cfg), {**super().env(cfg), **FIXED}
+        out["FLASH_MAX_SEQS"] = str(s.get("parallel", 1))
         out["FLASH_DFLASH"] = "1" if s["drafter"]["type"] == "dflash2" else "0"
         if "kv" in s:
             out["FLASH_KV_BITS"] = KV[s["kv"]]
@@ -151,14 +161,27 @@ class QEngine(Engine):
             a += ["--mtp-k", str(s["drafter"]["max_tokens"])]
         return [*a, *map(str, cfg.get("args") or []), "--host", host, "--port", str(port)]
 
+    def for_parallel(self, cfg, n, context):
+        """On one card the KV pool holds one --max-ctx, which all conversations share, so it is the total here. The
+        engine caps no single conversation at `context`: one may use what the others leave."""
+        if n > MAX_PARALLEL:
+            return None
+        cfg = copy.deepcopy(cfg)
+        cfg["settings"].update(context=n * context, parallel=n)
+        return cfg
+
     def healthy(self, reply):
         if isinstance(reply, dict) and reply.get("status") == "degraded":
             raise EngineFailed(f"/health says degraded: {reply.get('error') or reply}")
         return super().healthy(reply)
 
     def served_context(self, base):
-        with urllib.request.urlopen(base + "/props", timeout=10) as f:
-            return int(json.loads(f.read())["default_generation_settings"]["n_ctx"])
+        return int(get_json(base + "/props")["default_generation_settings"]["n_ctx"])
+
+    def served_parallel(self, base):
+        """The seats the engine made: a FLASH_MAX_SEQS above kMaxSlots is cut there. It opens them as requests come
+        (`slots_active`), up to this many."""
+        return int(get_json(base + "/props")["total_slots"])
 
     def tokenize(self, cfg, texts, base=None):
         return run_json([self._python(cfg), "-c", TOKENIZE, str(Path(cfg["model"]["file"]) / "tokenizer.json")],

@@ -1,0 +1,82 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is 17 * 23? Think very briefly."
+    }
+   ],
+   "temperature": 0,
+   "max_tokens": 1500,
+   "structured_outputs": {
+    "grammar": "root ::= \"ZEBRA \" [0-9] [0-9] [0-9]\n"
+   },
+   "chat_template_kwargs": {
+    "enable_thinking": true
+   }
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "2602",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "chatcmpl-b7dba05302192786",
+  "object": "chat.completion",
+  "created": 1797953854,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "ZEBRA 177",
+     "refusal": null,
+     "audio": null,
+     "function_call": null,
+     "reasoning": "\nOkay, so I need to figure out what 17 multiplied by 23 is. Hmm, let me think. I remember that multiplying two numbers that are close to each other can sometimes be done using the difference of squares formula, but I'm not sure if that applies here. Wait, 17 and 23 are both primes, right? So maybe I should just do the standard multiplication.\n\nLet me write it out:\n\n17\nx23\n----\nFirst, multiply 17 by 3. That's 51. Then multiply 17 by 20, which is 340. Then add them together. So 51 + 340. Let me add that. 51 + 340 is 391. Wait, is that right? Let me check again. 17 times 20 is 340, and 17 times 3 is 51. Adding them gives 340 + 51. 340 + 50 is 390, plus 1 is 391. Yeah, that seems correct.\n\nAlternatively, maybe I can use another method. Like, 17 times 23. Let me think of 23 as 20 + 3. So 17*20 + 17*3. Which is the same as before. 340 + 51 = 391. Okay, same result.\n\nWait, another way: 17 times 23. Maybe using the distributive property. 17*(20 + 3) = 17*20 + 17*3. Yep, same thing. So I think 391 is the answer. Let me verify with another method. Maybe breaking down 17 into 10 + 7. So (10 + 7)*23 = 10*23 + 7*23. 10*23 is 230, and 7*23. Let me calculate 7*20 is 140, 7*3 is 21, so 140 + 21 = 161. Then 230 + 161 is 391. Yep, same answer. So that's consistent.\n\nAlternatively, maybe using the standard algorithm:\n\n   17\nx 23\n-----\n  51  (17 x 3)\n340   (17 x 20, shifted one position to the left)\n-----\n  391\n\nAdding 51 and 340 gives 391. So that's correct. I think that's solid. I don't see any mistakes here. So the answer should be 391.\n"
+    },
+    "logprobs": null,
+    "finish_reason": "stop",
+    "stop_reason": null,
+    "token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 22,
+   "total_tokens": 660,
+   "completion_tokens": 638,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "created_cache_tokens": 0,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 628
+   }
+  },
+  "prompt_logprobs": null,
+  "prompt_token_ids": null,
+  "prompt_text": null,
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 27.37072200034163,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 13449.399412002094,
+   "queue_time_ms": 0.01874699955806136,
+   "mean_itl_ms": 21.113656847726993,
+   "tokens_per_second": 47.340719894769165,
+   "speculative_decoding": null
+  }
+ }
+}
