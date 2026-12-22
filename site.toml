@@ -20,3 +20,7 @@ ram = "jc42"                    # the DDR5 SPD hub
 [models]
 # Files of "<name> <file> <size> <sha256>" lines; a hash found there is trusted (it was verified at download).
 hash_lists = ["~/servekit/models*.txt"]
+
+[cuda]
+# The CUDA toolkit: nvcc and its headers. vLLM compiles kernels with it, and guesses the wrong folder by itself.
+home = "/usr/local/cuda"

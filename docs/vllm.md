@@ -29,6 +29,67 @@ The command the measurements used (`HF_HUB_OFFLINE=1 VLLM_NO_USAGE_STATS=1 VLLM_
   --max-model-len 32768 --kv-cache-memory-bytes 4841275392 --enable-scale-out
 ```
 
+## A config
+
+```yaml
+engine: vllm
+build: ~/src/vllm/.venv               # the environment; its vLLM and torch versions are recorded
+model:
+  file: ~/models/prelude-sft-v0.2     # the checkpoint directory
+settings:
+  context: 28672                      # tokens of one request, prompt and reply
+args: [--reasoning-parser, qwen3, --tool-call-parser, hermes]
+```
+
+| Key | Meaning |
+|---|---|
+| `model.file` | the directory. Every file in it that vLLM can read is hashed (`.safetensors .json .jinja .txt .model .bin .pt .py`), so not the README |
+| `model.drafter` | the directory of a drafter's checkpoint, for the types `draft_model`, `eagle3` and `dflash` |
+| `settings.context` | `--max-model-len`, needed |
+| `settings.vision` | `gpu`, or `off` (the default: `--language-model-only`) |
+| `settings.drafter` | `{type, max_tokens}`, both needed: `ngram`, `mtp` (the checkpoint's own head) or a type with a checkpoint. Other options of a method go in `args`, as `--speculative-config.prompt_lookup_max` |
+| `settings.kv` | `--kv-cache-dtype`: `bfloat16`, `float16`, `fp8`, `fp8_e5m2`; left out, the model's own type |
+| `settings.parallel` | `--max-num-seqs`, 1 by default. Every request gets the whole `context` |
+| `settings.kv_size` | see below |
+| `args` | must name `--reasoning-parser` and `--tool-call-parser`. Written as two entries, with dashes, in full. A `.jinja` or `.py` file named here is hashed |
+
+evalkit sets the rest itself (`owned_args` in `evalkit/engines/vllm.py`) and `evalkit lint` refuses it in `args`.
+`CUDA_HOME` comes from `site.toml`. Drafting, vision and `--language-model-only` were read in the source, not run.
+
+### The size of the KV cache
+
+evalkit always passes `--kv-cache-memory-bytes`:
+
+    parallel × (context in whole blocks of 64 × per_token + per_request) + 64 × per_token
+
+The last term is the block vLLM keeps for itself. For the model types `llama`, `mistral`, `qwen2`, `qwen3` and
+`qwen3_moe` with full attention in every layer, `per_token` is 2 × layers × KV heads × head size × bytes per value,
+from the checkpoint's `config.json`, and `per_request` is 0. For Prelude that gives the 4,841,275,392 bytes measured
+below at 32,768 tokens. ✔
+
+For anything else the config must state it, and lint says why: hybrid layers (Qwen3.8 has 16 layers that attend and
+48 with a state of fixed size), a sliding window, a drafter with layers of its own (`mtp`, `eagle3`, …),
+`--hf-overrides`, a checkpoint that quantizes its KV cache.
+
+```yaml
+settings: {context: 32768, kv_size: {per_token: 147456, per_request: 0}}   # bytes, at this config's `kv`
+```
+
+To measure the two, start the model at two values of `context` with a generous size. The log then gives `GPU KV cache
+size: N tokens`, and one request takes about size × context / N bytes: the difference between the two contexts gives
+`per_token`, the rest is `per_request`. (Read in the source; not yet done for a hybrid model.) Too small a size for one
+request is refused at the start, with the size it needs in the log. Too small a size for `parallel` requests is not
+refused: check that the log's `Maximum concurrency` is at least `parallel`. The size is not part of the config version,
+so correcting it keeps the answers. With another `kv`, `per_token` is another number.
+
+## What a study can change
+
+`context`, `kv`, `drafter` and `kv_size` under `settings`, `model.drafter`, and any argument that evalkit does not
+set, such as `--max-num-batched-tokens`. A candidate that changes `kv` or `drafter` on a checkpoint with a stated
+`kv_size` has to change that too. The quality check runs on the study's server and scores the `many` positions. There
+is no KL check against llama.cpp's `/completion` and no `llama-fit-params`, so memory facts are unknown. The
+prompt cache is always on: prefill probes start with a line no prompt had.
+
 ## What fits on this card
 
 The weights take 17.04 GiB of the 23.58 GiB. One token of context takes 147,456 bytes in BF16 and half of that in fp8
@@ -87,9 +148,9 @@ All ✔ measured, unless it says otherwise.
 |---|---|
 | Context | `/v1/models` has `max_model_len` [`models`] |
 | Reasoning | in `message.reasoning`, never `reasoning_content`; null when there is none. `content` is null when the reply was cut while thinking, and starts with blank lines after thinking [`chat_think`, `chat_think_cut`] |
-| Reasoning sent back | an assistant message's `reasoning` reaches the chat template; `reasoning_content` is dropped without a word [`tokenize_reasoning`] |
+| Reasoning sent back | an assistant message's `reasoning` reaches the chat template. `/tokenize` drops `reasoning_content` without a word [`tokenize_reasoning`]; a chat request renames it to `reasoning` first (read, not measured) |
 | Reasoning tokens | `usage.completion_tokens_details.reasoning_tokens` |
-| Timings | in `metrics`, on the reply and on the last chunk of a stream. `time_to_first_token_ms` is the prompt, without the queue. `generation_time_ms` runs from the first to the last token, so decode speed is (`completion_tokens` - 1) / `generation_time_ms`. `tokens_per_second` includes the prompt: 12.4 where decoding ran at 37.7 [`context_end_max_tokens_missing`] |
+| Timings | in `metrics`, with `--enable-per-request-metrics`, on the reply and on the last chunk of a stream. `time_to_first_token_ms` is the prompt, without the queue. `generation_time_ms` runs from the first to the last token, so decode speed is (`completion_tokens` - 1) / `generation_time_ms`. `tokens_per_second` includes the prompt: 12.4 where decoding ran at 37.7 [`context_end_max_tokens_missing`] |
 | Prompt cache | `usage.prompt_tokens_details.cached_tokens`, in whole blocks of 64 tokens: 384 of 402 on a repeat, 0 for a prompt under 64 tokens [`extra_cache_prompt`, `chat_think_repeat`] |
 | Tools | `tool_calls` with `arguments` as a JSON string, `finish_reason: tool_calls`; the tool result is accepted. A call the model writes as broken JSON stays in `content` with `finish_reason: stop` [`tools_*`] |
 | Grammar | `structured_outputs: {"grammar": …}` takes the text of `structured.grammar()` as it is, `int` and `line`, thinking on and off. The replies end in the answer lines, and the reasoning is left free: a grammar that allows only `ZEBRA` and three digits still came after normal reasoning [`grammar_*`] |
@@ -97,7 +158,7 @@ All ✔ measured, unless it says otherwise.
 | Unknown fields | ignored without a word [`extra_unknown_field`] |
 | `cache_prompt: false` | ignored: the cache is used. A `cache_salt` of its own does keep a request off the cache [`extra_cache_prompt`, `cache_salt`] |
 | `seed`, `top_k`, `min_p` | used: the same seed repeats a reply at temperature 1.5, another seed changes it; `top_k: 1` makes the seed irrelevant; `min_p: 2` is a 400 [`extra_*`] |
-| `max_tokens` beyond the context, or none | accepted; the reply runs to the end of the context, `finish_reason: length` [`max_tokens_*`, `context_end_*`] |
+| `max_tokens` beyond the context, or none | accepted; the reply runs to the end of the context, `finish_reason: length` [`max_tokens_*`, `context_end_*`]. evalkit records it as any reply cut by its length; that it was the context shows in the stored reply, where `usage.total_tokens` is the context |
 | `/tokenize` | `{"prompt", "add_special_tokens": false}` gives `tokens`, and `<|im_start|>` is one (3). The default puts `<bos>` in front. With `messages` (and `tools`, `chat_template_kwargs`) it renders the template, tool calls and results included: 441 tokens, the count the same chat request reports [`tokenize_*`] |
 | Stream | the first chunk has the role, then `delta.reasoning`, `delta.content` or `delta.tool_calls`, then a chunk without choices that has `usage` and `metrics`, then `[DONE]` [`stream`, `stream_tools`] |
 
@@ -134,6 +195,11 @@ engine is a 500 with `InternalServerError` (read, not measured).
 - A repeat gives exactly the same numbers, and so does `/v1/completions` with `prompt_logprobs`. That route ignores
   `prompt_logprob_start` and lists every position [`score_completions`, `completions_start_field`]. Neither uses the
   prompt cache.
+
+## Drafted tokens
+
+With `--per-request-spec-decode-metrics summary` the reply's `metrics.speculative_decoding` has `num_draft_tokens` and
+`num_accepted_draft_tokens` (read in the source; no saved reply was made with a drafter). evalkit records those two.
 
 ## Speed
 

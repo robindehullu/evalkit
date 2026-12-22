@@ -7,6 +7,7 @@ for every engine, and the adapter translates them:
   drafter   {type, max_tokens}: speculative decoding; its file, when it has one, is model.drafter
   kv        the KV cache's precision, in the engine's own names; {k, v} when the two differ
   parallel  requests at once, for an engine that needs it said here (for_parallel sets it, and `context` with it)
+One engine can have a setting of its own (vllm.py's kv_size).
 `args` and `env` hold what only this engine knows. A setting that is left out is not passed: the engine's default.
 """
 import hashlib

@@ -20,6 +20,11 @@ from conftest import free_port, queue_db
 from evalkit import configs, db, engines, runner, specs
 
 
+# prelude-sft-v0.2's config.json, cut to what the size of its KV cache comes from
+QWEN3 = {"model_type": "qwen3", "dtype": "bfloat16", "head_dim": 128, "hidden_size": 4096, "num_attention_heads": 32,
+         "num_hidden_layers": 36, "num_key_value_heads": 8, "layer_types": ["full_attention"] * 36, "sliding_window": None}
+
+
 @pytest.fixture
 def files(tmp_path):
     for name in ("model", "vision", "drafter", "other"):
@@ -40,6 +45,12 @@ def files(tmp_path):
         (tmp_path / f).write_text(f)
     (tmp_path / "Strata/build-q4lite/strata").write_text("#!/bin/sh\necho 'strata 0.1.84'\n")
     (tmp_path / "Strata/build-q4lite/strata").chmod(0o755)
+    for f, text in {"hf/config.json": json.dumps(QWEN3), "hf/model.safetensors": "weights", "hf/chat_template.jinja": "t",
+                    "hf/README.md": "r", "venv/bin/vllm": "#!/bin/sh\n",
+                    **{f"venv/lib/python3.12/site-packages/{n}-{v}.dist-info/METADATA": f"Name: {n}\nVersion: {v}\n"
+                       for n, v in (("vllm", "0.35.0"), ("torch", "2.14.0"))}}.items():
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_text(text)
     return tmp_path
 
 
@@ -60,6 +71,9 @@ def setups(d):
                              "ple": f"{d}/ple.gguf", "profile": f"{d}/ranks.bin", "drafter": f"{d}/mtp-rt"},
                    "settings": {"context": 8192, "vision": "off", "drafter": {"type": "mtp", "max_tokens": 3}, "kv": "int8"},
                    "args": ["--expert-cache", "auto", "--prefill", 4096, "--spec-min-p", 0.5], "port": 5999},
+        "vllm": {"name": "c", "engine": "vllm", "build": f"{d}/venv", "model": {"file": f"{d}/hf"},
+                 "settings": {"context": 8192, "vision": "off", "drafter": {"type": "ngram", "max_tokens": 4}, "kv": "fp8"},
+                 "args": ["--reasoning-parser", "qwen3", "--tool-call-parser", "hermes"], "port": 5999},
         "command": {"name": "c", "engine": "command", "command": ["python", f"{d}/server.py"],
                     "hash_files": [f"{d}/server.py"], "env": {"X": "1"}, "port": 5999},
         "external": {"name": "c", "engine": "external", "url": "http://127.0.0.1:1/v1", "served_model": "m"},

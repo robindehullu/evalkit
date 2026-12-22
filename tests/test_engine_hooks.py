@@ -124,11 +124,13 @@ def test_a_reply_in_the_common_form_stays_as_it_is(name):
 
 @pytest.mark.parametrize("name", NAMES)
 def test_who_takes_a_grammar(name):
-    takes = name in ("llama-server", "external")
-    assert engines.get(name).grammar_fields("g") == ({"grammar": "g"} if takes else {})
+    field = {"llama-server": lambda g: {"grammar": g}, "external": lambda g: {"grammar": g},
+             "vllm": lambda g: {"structured_outputs": {"grammar": g}}}.get(name)
+    takes, field = field is not None, field or (lambda g: {})
+    assert engines.get(name).grammar_fields("g") == field("g")
     spec, lines = {"engine": name}, [("ANSWER", "int")]
     assert structured.enforces(spec) is takes
-    assert structured.fields(spec, lines) == ({"grammar": structured.grammar(lines)} if takes else {})
+    assert structured.fields(spec, lines) == field(structured.grammar(lines))
 
 
 def test_an_engine_names_its_own_grammar_field_and_a_config_can_opt_out(foreign):
@@ -143,7 +145,7 @@ def test_an_engine_names_its_own_grammar_field_and_a_config_can_opt_out(foreign)
 
 # ---------- several requests at once ----------
 
-PARALLEL = ("llama-server", "qengine", "strata")
+PARALLEL = ("llama-server", "qengine", "strata", "vllm")
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -207,7 +209,7 @@ def test_more_requests_than_the_engine_has_slots_for(files, name, most):
             f"config.settings.parallel: at most {most}, is {most + 1}"]
 
 
-@pytest.mark.parametrize("name", ["qengine", "strata"])
+@pytest.mark.parametrize("name", ["qengine", "strata", "vllm"])
 def test_one_request_at_a_time_is_the_same_setup_said_or_not(files, name):
     cfg = setups(files)[name]
     one = {**cfg, "settings": {**cfg["settings"], "parallel": 1}}
@@ -227,7 +229,8 @@ STATUS = {   # engine: the path it is asked at and what its server answers there
 
 @pytest.mark.parametrize("name", NAMES)
 def test_a_running_server_says_how_many_requests_it_takes_at_once(name):
-    """The number it runs, not the one asked for (Strata names both) or in use now (QEngine)."""
+    """The number it runs, not the one asked for (Strata names both) or in use now (QEngine). vLLM has no route that
+    says it."""
     path, reply = STATUS.get(name, ("/", {}))
     asked = []
 
@@ -248,4 +251,4 @@ def test_a_running_server_says_how_many_requests_it_takes_at_once(name):
         got = engines.get(name).served_parallel(f"http://127.0.0.1:{httpd.server_port}")
     finally:
         httpd.shutdown()
-    assert (got, asked) == ((4, [path]) if name in PARALLEL else (None, []))
+    assert (got, asked) == ((4, [path]) if name in STATUS else (None, []))
