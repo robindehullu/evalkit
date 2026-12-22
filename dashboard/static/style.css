@@ -158,5 +158,11 @@ button.fold:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 45%,
 button.fold::before{content:"▸"}button.fold[aria-expanded="true"]::before{content:"▾"}
 tr.sub td{font-size:12px;color:var(--muted)}tr.sub td:first-child{padding-left:30px}
 .hs tr.inc td:not(:first-child){opacity:1}
+.hbar{display:grid;grid-template-columns:minmax(120px,34%) 1fr 64px;gap:8px;align-items:center;margin:5px 0}.hbar .bar{height:12px}.hbar .n{text-align:right}
+.hbar .k{display:flex;align-items:center;gap:6px;min-width:0}.hbar .k span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hbar .k b{flex:none;font-size:11px;font-weight:600;line-height:16px;padding:0 6px;border-radius:99px;background:var(--fill);color:var(--muted)}
+.hfolds .k{padding-left:16px;position:relative}.hfolds .sub .k{padding-left:32px;color:var(--muted)}.hfolds .sub .bar{height:7px}.hfolds .sub .bar i{opacity:.55}
+.hfold{margin:5px 0}.hfold summary .hbar{margin:0}.hfold summary{cursor:pointer;list-style:none;border-radius:6px}.hfold summary::-webkit-details-marker{display:none}.hfold summary:hover{background:var(--fill)}
+.hfold summary .k{font-weight:600}.hfold summary .k::before{content:"▸";position:absolute;left:0;color:var(--muted)}.hfold[open] summary .k::before{content:"▾"}
 .bar-text{font-size:12px;color:var(--muted)}
 .tabbar-note{font-size:12px;color:var(--muted)}

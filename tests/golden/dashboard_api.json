@@ -721,6 +721,24 @@
     }
    ],
    "judge_waiting": 8,
+   "models": [
+    {
+     "answers": 15,
+     "gen_tokens": 500,
+     "hours": 0.004444444,
+     "model": "textm",
+     "name": "Textm",
+     "tps": 37.948717949
+    },
+    {
+     "answers": 12,
+     "gen_tokens": 1200,
+     "hours": 0.004166667,
+     "model": "visionm",
+     "name": "Visionm",
+     "tps": 20.416666667
+    }
+   ],
    "total": {
     "answers": 27,
     "configs": 3,
@@ -739,6 +757,8 @@
      "answers": 3,
      "gen_tokens": 30,
      "hours": 0,
+     "model": "textm",
+     "speed_replies": 3,
      "tps": 20.0,
      "variant": "Textm Q2"
     },
@@ -746,6 +766,8 @@
      "answers": 12,
      "gen_tokens": 470,
      "hours": 0.004444444,
+     "model": "textm",
+     "speed_replies": 15,
      "tps": 41.538461538,
      "variant": "Textm Q4"
     },
@@ -753,6 +775,8 @@
      "answers": 12,
      "gen_tokens": 1200,
      "hours": 0.004166667,
+     "model": "visionm",
+     "speed_replies": 12,
      "tps": 20.416666667,
      "variant": "Visionm Q8"
     }

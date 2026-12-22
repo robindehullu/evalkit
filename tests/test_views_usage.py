@@ -70,6 +70,36 @@ def test_an_archived_config_does_not_count_for_the_speed_of_its_variant(client, 
     assert v["X"]["answers"] == 24   # its answers and tokens still add up
 
 
+def test_a_model_adds_up_its_variants(client, dash):
+    """textm has two variants (alpha's and gamma's), visionm one: a model's row is the sum of its variants, its speed
+    their speeds weighted by replies, and it goes by the name the variants are shown with."""
+    u = client.get("/api/usage")[1]
+    v = {x["variant"]: x for x in u["variants"]}
+    assert {k: x["model"] for k, x in v.items()} == {"Textm Q4": "textm", "Textm Q2": "textm", "Visionm Q8": "visionm"}
+    m = {x["model"]: x for x in u["models"]}
+    assert {k: x["name"] for k, x in m.items()} == {"textm": "Textm", "visionm": "Visionm"}
+    q4, q2 = v["Textm Q4"], v["Textm Q2"]
+    for key in ("answers", "gen_tokens", "hours"):
+        assert m["textm"][key] == pytest.approx(q4[key] + q2[key])
+        assert m["visionm"][key] == pytest.approx(v["Visionm Q8"][key])
+    want = ((q4["tps"] * q4["speed_replies"] + q2["tps"] * q2["speed_replies"])
+            / (q4["speed_replies"] + q2["speed_replies"]))
+    assert m["textm"]["tps"] == pytest.approx(want)
+
+
+def test_an_archived_variant_does_not_count_for_the_speed_of_its_model(client, dash):
+    c = sqlite3.connect(dash.DB)
+    c.execute("UPDATE config SET status = 'archived' WHERE name = 'gamma'")
+    c.commit()
+    c.close()
+    u = client.get("/api/usage")[1]
+    v = {x["variant"]: x for x in u["variants"]}
+    m = {x["model"]: x for x in u["models"]}
+    assert v["Textm Q2"]["tps"] is None and v["Textm Q2"]["speed_replies"] == 0
+    assert m["textm"]["tps"] == pytest.approx(v["Textm Q4"]["tps"])
+    assert m["textm"]["answers"] == v["Textm Q4"]["answers"] + v["Textm Q2"]["answers"]
+
+
 def test_graders_with_the_same_count_come_in_name_order(client):
     g = client.get("/api/usage")[1]["graders"]
     assert [x["grader"] for x in g] == ["exact", "judge", "original_grade", "regex"]

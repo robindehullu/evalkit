@@ -15,13 +15,17 @@ export function gauge(v, max, warn = .7, bad = .9) {
     <text x="60" y="58" text-anchor="middle" style="fill:var(--text);font-size:17px;font-weight:650">${v == null ? "–" : fmt(v, v < 10 ? 1 : 0)}</text></svg>`;
 }
 
-/** items: [{k: label, v: value}]. Every bar carries its value as text. */
+/** items: [{k: label, v: value}]. Every bar carries its value as text. An item with `sub` (items of the same shape) is a
+    row that folds them out, with the number of them beside its label; `id` names it (data-id) and `open` shows it folded
+    out. `tip`: the tooltip when it is not the label. */
 export function hbars(items, {max = null, fmtv = x => fmt(x, 1), color = () => COLORS[0]} = {}) {
-  const m = max ?? Math.max(...items.map(i => i.v || 0), 1e-9);
-  return items.map((it, i) => `<div style="display:grid;grid-template-columns:minmax(120px,34%) 1fr 64px;gap:8px;align-items:center;margin:5px 0">
-    <span title="${esc(it.k)}" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.k)}</span>
-    <div class="bar" style="height:12px"><i style="width:${100 * (it.v || 0) / m}%;background:${color(i, it)}"></i></div>
-    <span class="n" style="text-align:right">${fmtv(it.v)}</span></div>`).join("");
+  const m = max ?? Math.max(...items.flatMap(i => [i, ...(i.sub ?? [])]).map(i => i.v || 0), 1e-9);
+  const row = (it, i, cls = "") => `<div class="hbar ${cls}"><span class="k" title="${esc(it.tip ?? it.k)}"><span>${esc(it.k)}</span>${it.sub ? `<b title="${it.sub.length} variants">${it.sub.length}</b>` : ""}</span>
+    <div class="bar"><i style="width:${100 * (it.v || 0) / m}%;background:${color(i, it)}"></i></div>
+    <span class="n">${fmtv(it.v)}</span></div>`;
+  const rows = items.map((it, i) => it.sub ? `<details class="hfold" data-id="${esc(it.id)}" ${it.open ? "open" : ""}><summary>${row(it, i)}</summary>
+    ${it.sub.map(x => row(x, i, "sub")).join("")}</details>` : row(it, i)).join("");
+  return items.some(it => it.sub) ? `<div class="hfolds">${rows}</div>` : rows;
 }
 
 export function line(series, {h = 200, yfmt = x => fmt(x), labels = [], ymax = null, colors = COLORS} = {}) {

@@ -145,7 +145,7 @@ const held = items => items.length ? card(`${icon("pause")}On hold <span class="
 const problems = items => items.length ? card(`${icon("circle-exclamation-point")}Queue problems <span class="muted" style="font-weight:400">runs the queue could not finish; their logs say why</span>`,
   items.slice(0, 20).map(x => `<div class="qrow"><span class="qnum"></span><div><div class="t">${what(x)}</div>
     <div class="s">${dt(x.started || x.added)}${x.started && x.finished ? ` · took ${dur(x.finished - x.started)}` : ""}${x.rc ? ` · exit ${x.rc}` : ""}${x.log ? ` · ${esc(x.log)}` : ""}</div></div>
-    <div class="qacts">${statePill(x.state)}${x.state === "interrupted" ? `<button class="btn" data-act="resume" data-id="${x.id}">${icon("play")}Resume</button>` : `<button class="btn" data-act="retry" data-id="${x.id}">${icon("rotate-ccw")}Run again</button>`}</div></div>`).join(""), "margin-top:16px") : "";
+    <div class="qacts">${statePill(x.state)}${x.state === "interrupted" ? `<button class="btn" data-act="resume" data-id="${x.id}">${icon("play")}Resume</button>` : `<button class="btn" data-act="retry" data-id="${x.id}">${icon("rotate-ccw")}Run again</button>`}<button class="btn icon danger" data-act="remove" data-id="${x.id}" title="Remove: take it off this list (its log and answers are kept)" aria-label="Remove">${icon("trash")}</button></div></div>`).join(""), "margin-top:16px") : "";
 
 /* ---- history: every run in the database (/api/runs) ---- */
 const HIST = [
@@ -221,6 +221,7 @@ export function initRuns() {
     else if (a === "pause") act("pause", {id}, "Paused");
     else if (a === "resume") act("resume", {id}, "Back in the queue");
     else if (a === "cancel") act("cancel", {id}, "Cancelled");
+    else if (a === "remove") act("cancel", {id}, "Removed from the list");   // cancelling a finished item takes it off the list
     else if (a === "retry") act("retry", {id}, "Added to the queue again");
     else if (a === "start") act("start", {}, "Worker started");
     else act(a, b.dataset.id ? {id} : {});

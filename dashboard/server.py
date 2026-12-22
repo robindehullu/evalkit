@@ -36,6 +36,7 @@ from . import machine as host  # this machine: GPU, CPU, memory, disks
 from . import queue_api  # run management
 from .errors import BadRequest, HttpError, NotFound, is_busy
 from evalkit import combined  # noqa: E402  (the combined board, the list of suites)
+from evalkit import configs  # noqa: E402  (how a model is named)
 from evalkit import estimate as est  # noqa: E402  (time estimates)
 from evalkit import explore  # noqa: E402  (studies: summary)
 from evalkit import graders  # noqa: E402  (what waits for the judge)
@@ -266,13 +267,17 @@ def run_eta(r):
 
 
 def usage():
-    """The Usage page: per day, in total, per grader and per model variant (the usage_* views)."""
+    """The Usage page: per day, in total, per grader, per model and per model variant (the usage_*
+    views). A model's `name` is the one its variants are shown with (configs.model_display)."""
     total = rows("SELECT * FROM usage_total")[0]
     with reading() as c:
         waiting = len(graders.judge_waiting(c, ROOT))   # its one rule: graders, not a view (see usage_total)
+    names = configs.load_models(ROOT)
+    models = [{**m, "name": m["model"] and configs.model_display(m["model"], names)}
+              for m in rows("SELECT * FROM usage_model ORDER BY model")]
     return {"days": rows("SELECT * FROM usage_day ORDER BY day"), "judge_waiting": waiting,
             "total": total, "graders": rows("SELECT * FROM usage_grader ORDER BY n DESC, grader"),
-            "variants": rows("SELECT * FROM usage_variant ORDER BY variant")}
+            "models": models, "variants": rows("SELECT * FROM usage_variant ORDER BY variant")}
 
 
 def combined_board(q):

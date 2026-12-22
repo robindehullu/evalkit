@@ -389,6 +389,15 @@ def test_pause_and_resume_are_for_one_item_and_need_its_id(client):
     assert paused(client) is False
 
 
+@pytest.mark.parametrize("state", ["failed", "interrupted"])
+def test_a_queue_problem_can_be_removed_from_the_list(client, state):
+    from conftest import set_item
+    item = runqueue.add("core", "alpha")["id"]
+    set_item(runqueue, item, state=state)
+    assert client.post("/api/queue/cancel", {"id": item})[0] == 200
+    assert item not in [x["id"] for x in client.get("/api/queue")[1]["items"]]
+
+
 # ---------- /api/queue says who holds the GPU, from the lease ----------
 
 def test_the_queue_names_no_gpu_holder_when_the_gpu_is_free(client):

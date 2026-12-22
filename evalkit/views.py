@@ -14,7 +14,7 @@ Scopes (a suite or a collection) and their numbers:
   benchmark_coverage
 What a config cannot take and what is still to run: config_task_na, config_na_kind, to_run
 What the dashboard shows: config_summary, scope_summary, leaderboard_variant, scope_cannot_take, usage_day,
-  usage_total, usage_grader, usage_config, usage_variant, run_answer, run_todo, run_progress
+  usage_total, usage_grader, usage_config, usage_variant, usage_model, run_answer, run_todo, run_progress
 Dimensions: dim_model, dim_config, dim_config_version, dim_task_version, dim_scope_member, dim_grader.
 """
 import json
@@ -440,14 +440,23 @@ SELECT config, SUM(valid) AS answers, COUNT(*) AS replies, SUM(gen_tokens) AS ge
        SUM(wall_s) / 3600.0 AS hours, AVG(gen_tps) AS tps
 FROM fact_answer WHERE status = 'ok' GROUP BY config""",
     # per model variant (a config's label): the sums of its configs; its speed is their mean speeds weighted by
-    # replies, archived configs not counted
+    # replies (speed_replies: how many), archived configs not counted; model: the model it runs
     "usage_variant": """
-SELECT c.label AS variant, COALESCE(SUM(u.answers), 0) AS answers,
-       COALESCE(SUM(u.gen_tokens), 0) AS gen_tokens, COALESCE(SUM(u.hours), 0) AS hours,
-       CASE WHEN SUM(CASE WHEN u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived' THEN u.replies END) > 0
-            THEN SUM(CASE WHEN u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived' THEN u.tps * u.replies END)
-               / SUM(CASE WHEN u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived' THEN u.replies END) END AS tps
-FROM usage_config u JOIN config c ON c.name = u.config GROUP BY c.label""",
+SELECT variant, model, answers, gen_tokens, hours, speed_replies,
+       CASE WHEN speed_replies > 0 THEN speed_sum / speed_replies END AS tps
+FROM (SELECT c.label AS variant, MAX(cs.model) AS model, COALESCE(SUM(u.answers), 0) AS answers,
+             COALESCE(SUM(u.gen_tokens), 0) AS gen_tokens, COALESCE(SUM(u.hours), 0) AS hours,
+             COALESCE(SUM(u.replies) FILTER (WHERE u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived'), 0)
+               AS speed_replies,
+             SUM(u.tps * u.replies) FILTER (WHERE COALESCE(c.status, '') <> 'archived') AS speed_sum
+      FROM usage_config u JOIN config c ON c.name = u.config LEFT JOIN config_summary cs ON cs.config = u.config
+      GROUP BY c.label)""",
+    # per model: the sums of its variants; its speed is theirs weighted by speed_replies. Variants whose model is not
+    # recorded are one row with model NULL
+    "usage_model": """
+SELECT model, SUM(answers) AS answers, SUM(gen_tokens) AS gen_tokens, SUM(hours) AS hours,
+       CASE WHEN SUM(speed_replies) > 0 THEN SUM(tps * speed_replies) / SUM(speed_replies) END AS tps
+FROM usage_variant GROUP BY model""",
     # A running run shows its answers as one continuous run: run_answer lists, per run, the answers of this exact
     # config version that count in the run's suite version (kept: made by earlier runs too; an out-of-date answer
     # format still counts until this run replaces it) and the run's own answers, failed ones too. for_run: the run
