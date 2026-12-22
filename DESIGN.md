@@ -78,7 +78,8 @@ kv) mean the same for every engine; `args` and `env` hold what only that engine 
 setting is an error in lint: one fact, one place. A harness that needs something an engine lacks gets it from the
 adapter in `evalkit/harness.py`, never by editing the harness (which would make new task versions): the 64k harness
 counts tokens with llama.cpp's `/apply-template` and `/tokenize`, and on QEngine and Strata those two calls are
-answered through their `/v1/messages/count_tokens`.
+answered through their `/v1/messages/count_tokens`. The same place keeps a model's malformed tool call (a path that
+is no text) from ending the run: the harness answers it with its own error.
 
 Some engines take their settings as a file rather than a command line (Strata's run config, JSON). The adapter
 derives that file from the yaml (`Engine.launch_files`), as it derives argv, so it is no part of the identity, and

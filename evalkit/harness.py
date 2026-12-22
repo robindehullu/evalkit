@@ -16,6 +16,7 @@ when hard-coding-oneshot-64k overrides it), h2h3 SINGLE_TOKENS 64000 for a singl
 for an agent reply. Suite max_tokens is part of the answer key; it is not passed into the harness.
 Structured output (evalkit/structured.py): the long-document recall tasks get the answer-line grammar added to the
 harness's tool-free requests, for every config that enforces it; the harness files themselves stay unchanged.
+Tool calls: a `path` that is no text gets the harness's own error for a bad path (_text_path), in its record too.
 """
 import importlib
 import sys
@@ -52,6 +53,8 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tup
         settings["TOKEN_PREFIX"] = "" if managed else f"/upstream/{model}"
         mod.R2.URL = srv.url
     old = {k: getattr(mod, k) for k in [*settings, "post"]}
+    tools = mod if h["module"] == "h2h2" else mod.R2   # h2h3's agent calls h2h2's tools
+    tool = tools.tool
     extra = {}
     try:
         for k, v in settings.items():
@@ -78,8 +81,10 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tup
             last.clear()
             return reply
         mod.post = watched
+        tools.tool = _text_path(tool)
         rec = mod.do_task(model, task, seed)
     finally:
+        tools.tool = tool
         for k, v in old.items():
             setattr(mod, k, v)
     request = {"harness": h["module"], "task": h["task"], "model": model, "seed": seed,
@@ -87,6 +92,16 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tup
     if extra:
         request["request_extra"] = extra
     return request, rec, (last[0] if last else None)
+
+
+def _text_path(tool):
+    """The harness's tool function for arguments of any JSON type: it matches `path` as text, so a model's true or null
+    would raise. Such a path is passed on as "", which the harness refuses like any other bad path."""
+    def checked(d, name, args, st):
+        if not isinstance(args.get("path", ""), str):
+            args = {**args, "path": ""}
+        return tool(d, name, args, st)
+    return checked
 
 
 def _counted(post, eng, base):
