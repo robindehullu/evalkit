@@ -10,8 +10,9 @@ from .external import External
 from .llama_server import LlamaServer
 from .qengine import QEngine
 from .strata import Strata
+from .vllm import Vllm
 
-ENGINES: dict[str, Engine] = {e.name: e for e in (LlamaServer(), QEngine(), Strata(), Command(), External())}
+ENGINES: dict[str, Engine] = {e.name: e for e in (LlamaServer(), QEngine(), Strata(), Vllm(), Command(), External())}
 
 
 def get(name) -> Engine:
