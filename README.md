@@ -40,12 +40,14 @@ Every real run goes through the queue. `evalkit run … --dry-run` shows how man
 
 ## The queue
 
-One worker runs the items one at a time (`evalkit run -s SUITE -c CONFIG --sync`, or `evalkit explore STUDY`).
+One worker runs the items one at a time (`evalkit run -s SUITE -c CONFIG --sync`, `evalkit explore STUDY`, or
+`evalkit parallel TEST`).
 Output is in `data/logs/queue-item-<id>.log`. The worker starts itself and stops when it is done.
 
 ```bash
 .venv/bin/evalkit queue add -s everything -c <config> [--reps N] [--notes ".."] [--front]
 .venv/bin/evalkit queue add -e <study>
+.venv/bin/evalkit queue add -p <parallel test>
 .venv/bin/evalkit queue list [--json]
 .venv/bin/evalkit queue pause ID | resume ID | cancel ID | retry ID | move ID -1|+1
 .venv/bin/evalkit queue hold      # nothing new starts; the running item finishes
@@ -91,8 +93,9 @@ A study (`explore/<name>.yaml`) tunes one model variant. It is not a set of extr
 `explore/LEARNINGS.md` before writing one.
 
 1. Add the model to `models.yaml` (`context_max`, `modalities`) and write one `configs/<name>.yaml` per quant and
-   engine (`llama-server`, `qengine`, `strata`; keys: the engine's file in `evalkit/engines/`). A study cannot
-   change an `external` or `command` config. Strata packs: [docs/strata.md](docs/strata.md).
+   engine (`llama-server`, `qengine`, `strata`, `vllm`; keys: the engine's file in `evalkit/engines/`). A study cannot
+   change an `external` or `command` config. Strata packs: [docs/strata.md](docs/strata.md). vLLM, which runs Hugging
+   Face checkpoints: [docs/vllm.md](docs/vllm.md).
 2. Set `settings.context` as high as the model and the GPU allow. Aim for 110,592 tokens or more so every
    single-reply task gets its full reply budget; 65,536 is the minimum for all suites. Find the model's own limit;
    don't copy another config's context. Stop before weights or experts move to system RAM.
@@ -107,8 +110,8 @@ A study (`explore/<name>.yaml`) tunes one model variant. It is not a set of extr
 
    Defaults: two rounds, the standard probe, `min_context` the lowest context of the groups' base configs.
    `evalkit explore <name> --survey` shows what fits and which options are worth trying. It stops a leftover
-   model server and, on llama.cpp, runs llama-fit-params, so use it while the GPU is free. On QEngine and Strata
-   it measures only the card, the RAM and the settings.
+   model server and, on llama.cpp, runs llama-fit-params, so use it while the GPU is free. On QEngine, Strata and
+   vLLM it measures only the card, the RAM and the settings.
 4. Queue it: `evalkit queue add -e <name>`. Later: `evalkit explore <name> --report`. The pick is the fastest
    trusted candidate still in the race, or within the tie margin (the engine's measured noise, at most 3%) the one
    changing the fewest options (DESIGN.md, "Picking a winner"). Quality is `same`, `holds`, `differs` or `not measured`. Only `same` and `holds` can be
@@ -139,6 +142,24 @@ How studies measure, race and judge quality: DESIGN.md, "Exploration studies". T
 
 Keep generation `params` identical across suites that ask the same questions so later runs reuse stored answers.
 
+## Several requests at once
+
+Suites and studies send one request at a time. A parallel test (`parallel/<name>.yaml`) measures the speed of
+configs with 1, 2, 4 … requests at once. It keeps no replies and reaches no leaderboard.
+
+```bash
+.venv/bin/evalkit parallel <name> --dry-run     # what would run
+.venv/bin/evalkit queue add -p <name>           # run it
+.venv/bin/evalkit parallel <name> --report      # the newest run; --json, --run ID
+```
+
+The dashboard's Parallel tab shows the same runs: tokens/s in all and per request at each level, and every number. The
+keys of a test and how a number is computed: the top of `evalkit/parallel.py`. The test sets each server up for its
+highest level, so the configs need no change.
+
+`settings.parallel` in a config is how many requests its own server takes at once (QEngine, Strata, vLLM; 1 when left
+out). Suites don't need it. More than 1 is another setup, so a new config version.
+
 ## Adding a task
 
 One folder `tasks/<category>/<subject>/` with a `task.yaml` (names: NAMING.md):
@@ -166,7 +187,7 @@ A question a config cannot take (no vision, prompt larger than its context) is *
 score. Readers use the last sync and say when one is due (`evalkit/support.py`).
 
 Tasks whose prompt ends with `ANSWER: <value>` get a llama.cpp grammar on engines that take one (`llama-server`,
-`external`). Format and coding tasks are never constrained. Details: `evalkit/structured.py`.
+`vllm`, `external`). Format and coding tasks are never constrained. Details: `evalkit/structured.py`.
 
 The suites of `hard-tasks` run `harnesses/h2h/`. The harness files set the reply budget that counts; suite `max_tokens` is
 part of the answer key and is not passed into the harness (`harnesses/h2h/PATCHES.md`).
@@ -181,6 +202,6 @@ A judgement found wrong after import: correct its line in `grades.jsonl` and run
 
 ## Site config
 
-`site.toml` holds this machine's values (ports, disks, hwmon chips, model hash lists). Only
+`site.toml` holds this machine's values (ports, disks, hwmon chips, model hash lists, the CUDA folder). Only
 `evalkit/site_config.py` reads it. Hardware readings come from `evalkit/hw.py`. The repo root comes from
 `evalkit/paths.py`.
