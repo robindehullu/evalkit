@@ -11,7 +11,7 @@ settings:
   vision: gpu
   drafter: {type: mtp, max_tokens: 2}
   kv: q8_0
-# the llama-swap entry's other flags (~/llm/config.yaml, 2026-12-18)
+# the llama-swap entry's other flags (~/servekit/config.yaml, 2026-12-18)
 args: ["-ngl", "999", "--parallel", "1", "--flash-attn", "auto", "--jinja"]
 port: 5910
 sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}

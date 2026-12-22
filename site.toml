@@ -19,4 +19,4 @@ ram = "jc42"                    # the DDR5 SPD hub
 
 [models]
 # Files of "<name> <file> <size> <sha256>" lines; a hash found there is trusted (it was verified at download).
-hash_lists = ["~/llm/models*.txt"]
+hash_lists = ["~/servekit/models*.txt"]

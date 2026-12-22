@@ -11,12 +11,12 @@ developers:
 models:
   qwen4-35b-a3b:
     {family: Qwen4, developer: Alibaba Qwen, architecture: moe, params_b: 35, active_params_b: 3,
-     modalities: [text, image], source: "Qwen4-35B-A3B GGUF (unsloth UD quants), see ~/llm/models*.txt"}
+     modalities: [text, image], source: "Qwen4-35B-A3B GGUF (unsloth UD quants), see ~/servekit/models*.txt"}
   # context_max and license below: from the GGUF metadata (context_length, general.license), read 2026-12-14
   qwen3.8-27b:
     {family: Qwen3.8, developer: Alibaba Qwen, architecture: dense, params_b: 27, context_max: 262144,
      modalities: [text, image], license: apache-2.0,
-     source: "unsloth/Qwen3.8-27B-GGUF UD-Q4_K_M + MTP head Q4_0 + mmproj F16 (base Qwen/Qwen3.8-27B), sha256 in ~/llm/models.txt"}
+     source: "unsloth/Qwen3.8-27B-GGUF UD-Q4_K_M + MTP head Q4_0 + mmproj F16 (base Qwen/Qwen3.8-27B), sha256 in ~/servekit/models.txt"}
   qwen3.8-flash-next:
     {family: Qwen3.8, developer: Alibaba Qwen, architecture: moe, context_max: 262144,
      license: apache-2.0,
@@ -25,15 +25,15 @@ models:
   gemma-4-26b-a4b:
     {family: Gemma 4, developer: Google DeepMind, architecture: moe, params_b: 26,
      active_params_b: 4, context_max: 262144, modalities: [text, image], license: apache-2.0,
-     source: "unsloth/gemma-4-26B-A4B-it-GGUF UD-Q4_K_M + MTP head + mmproj F16 (base google/gemma-4-26B-A4B-it), sha256 in ~/llm/models.txt"}
+     source: "unsloth/gemma-4-26B-A4B-it-GGUF UD-Q4_K_M + MTP head + mmproj F16 (base google/gemma-4-26B-A4B-it), sha256 in ~/servekit/models.txt"}
   muse-glimmer-1.5-30b:
     {family: Muse Glimmer, developer: Meta, architecture: dense, params_b: 30, context_max: 1048576,
      modalities: [text, image, video], license: apache-2.0,
-     source: "unsloth/Muse-Glimmer-1.5-30B-GGUF UD-Q4_K_XL + DFlash-2 drafter Q4_K_M + mmproj Q8_0 (base meta-models/Muse-Glimmer-1.5-30B), sha256 in ~/llm/models.txt"}
+     source: "unsloth/Muse-Glimmer-1.5-30B-GGUF UD-Q4_K_XL + DFlash-2 drafter Q4_K_M + mmproj Q8_0 (base meta-models/Muse-Glimmer-1.5-30B), sha256 in ~/servekit/models.txt"}
   nemotron-3.5-bolt-74b-a9b:
     {family: Nemotron 3.5, developer: NVIDIA, architecture: moe, params_b: 74, active_params_b: 9, context_max: 262144,
      modalities: [text, image],
-     source: "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF + mmproj (sha256 in ~/llm/models.txt) + LiLiCorr dflash draft",
+     source: "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF + mmproj (sha256 in ~/servekit/models.txt) + LiLiCorr dflash draft",
      notes: "served as the 24GB GGUF"}
   prelude-9b-sft-v0.2:
     {family: Prelude, developer: OpenEuroLLM, architecture: dense (Qwen3 architecture), params_b: 9,

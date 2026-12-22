@@ -33,7 +33,7 @@ def test_the_repo_site_toml_holds_the_values_the_code_used_to_carry():
     assert (s.server_host, s.server_port) == ("127.0.0.1", 5910)
     assert (s.dashboard_port, s.disks) == (8002, ("/", "/mnt/nvme"))
     assert (s.hwmon_cpu, s.hwmon_ssd, s.hwmon_ram) == ("coretemp", "nvme", "jc42")
-    assert s.model_hash_lists == ("~/llm/models*.txt",)
+    assert s.model_hash_lists == ("~/servekit/models*.txt",)
 
 
 def test_a_root_without_site_toml_uses_the_checkouts(root):
@@ -92,7 +92,7 @@ def test_the_known_hashes_come_from_the_lists_site_toml_names(root, tmp_path):
     (tmp_path / "lists").mkdir()
     (tmp_path / "lists" / "models-a.txt").write_text("x a.gguf 10 aaa\nnot a line\n")
     (tmp_path / "lists" / "models-b.txt").write_text("x b.gguf 20 bbb\n")
-    site_at(root, **{'["~/llm/models*.txt"]': f'["{tmp_path}/lists/models-*.txt"]'})
+    site_at(root, **{'["~/servekit/models*.txt"]': f'["{tmp_path}/lists/models-*.txt"]'})
     assert configs._known_hashes() == {"a.gguf": (10, "aaa"), "b.gguf": (20, "bbb")}
 
 
@@ -118,7 +118,7 @@ def test_a_sync_is_not_due_for_a_site_value_no_config_version_depends_on(root):
             "[dashboard]": "# a comment\n[dashboard]",
             "port = 8002": "port = 8003",
             'cpu = "coretemp"': 'cpu = "k10temp"',
-            '["~/llm/models*.txt"]': '["~/llm/other*.txt"]',
+            '["~/servekit/models*.txt"]': '["~/servekit/other*.txt"]',
         },
     )
     assert sync.fingerprint(root) == before
