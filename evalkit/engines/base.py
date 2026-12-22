@@ -191,9 +191,20 @@ class Engine:
         config asks; None: not checked."""
         return None
 
+    def served_parallel(self, base: str) -> int | None:
+        """How many requests the running server answers at once; more wait in its queue. It can be fewer than the config
+        asks for (for_parallel), so ask before timing several at once. None when the server does not say."""
+        return None
+
     def buffers(self, log) -> dict:
         """{what and where: MiB} the server's log says it allocated; {} when it does not say."""
         return {}
+
+
+def get_json(url: str):
+    """The JSON a running server gives at `url`."""
+    with urllib.request.urlopen(url, timeout=10) as f:
+        return json.loads(f.read())
 
 
 def post_json(url: str, body: dict, timeout: float):

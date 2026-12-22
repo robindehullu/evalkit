@@ -37,7 +37,7 @@ import urllib.request
 from pathlib import Path
 
 from .. import paths, server_args, specs
-from .base import ARGS, ENV, PATH, EngineFailed, Engine, Position, ScoreError, git_state, run_json
+from .base import ARGS, ENV, PATH, EngineFailed, Engine, Position, ScoreError, get_json, git_state, run_json
 
 DRAFTERS = ("dflash2", "mtp")
 KV = {"fp8": "8", "q4": "4"}                     # settings.kv -> FLASH_KV_BITS
@@ -176,8 +176,12 @@ class QEngine(Engine):
         return super().healthy(reply)
 
     def served_context(self, base):
-        with urllib.request.urlopen(base + "/props", timeout=10) as f:
-            return int(json.loads(f.read())["default_generation_settings"]["n_ctx"])
+        return int(get_json(base + "/props")["default_generation_settings"]["n_ctx"])
+
+    def served_parallel(self, base):
+        """The seats the engine made: a FLASH_MAX_SEQS above kMaxSlots is cut there. It opens them as requests come
+        (`slots_active`), up to this many."""
+        return int(get_json(base + "/props")["total_slots"])
 
     def tokenize(self, cfg, texts, base=None):
         return run_json([self._python(cfg), "-c", TOKENIZE, str(Path(cfg["model"]["file"]) / "tokenizer.json")],

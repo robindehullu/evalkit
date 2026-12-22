@@ -81,7 +81,7 @@ counts tokens with llama.cpp's `/apply-template` and `/tokenize`, and on QEngine
 answered through their `/v1/messages/count_tokens`. The same place keeps a model's malformed tool call (a path that
 is no text) from ending the run: the harness answers it with its own error.
 
-Three of the adapter's answers are about requests. `Engine.grammar_fields` gives the request fields that enforce an
+Four of the adapter's answers are about requests. `Engine.grammar_fields` gives the request fields that enforce an
 answer grammar, none when the engine cannot. `Engine.common_reply` gives a chat reply in the one form evalkit reads,
 llama.cpp's (`reasoning_content`, `timings`); the runner, the studies and the harness all read replies through it, and
 `sample.response` keeps the reply as it came. `Engine.for_parallel` changes a config so that its server answers n
@@ -89,6 +89,15 @@ requests at once with a given context each, or says that the engine cannot. Engi
 differently, so only the adapter knows what to ask for: on llama.cpp and QEngine it is the total of all requests
 (llama.cpp caps each request at its share, QEngine does not), on Strata every request has all of it. Only QEngine and
 Strata need a setting for the count, `settings.parallel`; 1 is the same setup as leaving it out.
+
+An engine can start with fewer places than asked: Strata makes as many slots as fit in VRAM and queues the rest. So a
+parallel test asks the running server (`Engine.served_parallel`), keeps the levels it takes and leaves out those above,
+which would time a queue. Level 1 of a parallel test is not the config's single-request speed: the server is set up
+for the highest level, and the places for the others take memory from the model. Strata also stops drafting
+while several requests run. Its engine flag `--batch-mtp` keeps one draft token per request and step, at the cost of
+VRAM per slot and of half the rows of a step (eight, so more than four requests take turns); the engine leaves it off
+when it does not fit. A config that wants it says it in `args`, so it is a config of its own to compare, not an option
+of the test.
 
 A failed request is classified by the HTTP status and the `error.type` and `error.param` of the server's reply
 (`runner._http_error`), never by its message.

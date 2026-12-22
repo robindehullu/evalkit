@@ -10,7 +10,7 @@ import yaml
 
 import fake_server
 from conftest import hold_lease, serve, write_yaml
-from evalkit import cli, db, lint, parallel, runner, runqueue, specs
+from evalkit import cli, db, engines, lint, parallel, runner, runqueue, specs
 from evalkit.engines import Command, External
 from test_lint import repo
 
@@ -145,7 +145,8 @@ def root(queue_root, tmp_path, monkeypatch, stub):
 
         def __init__(self, spec, logdir, keep=False, con=None):
             self.spec, self.pid, self.load_s, self.log = spec, None, 1.5, "server.log"
-            self.url = f"http://127.0.0.1:{srv.server_port}/v1/chat/completions"
+            self.engine, self.base = engines.of(spec), f"http://127.0.0.1:{srv.server_port}"
+            self.url = self.base + "/v1/chat/completions"
 
         def __enter__(self):
             self.started.append(self.spec["name"])
@@ -239,6 +240,46 @@ def test_an_engine_that_cannot_is_recorded_as_not_able(root):
     x, a = s["setups"]
     assert (x["outcome"], x["engine"], x["hash"]) == ("not_able", None, None) and a["outcome"] == "done"
     assert server.started[-1] == "a"
+
+
+@pytest.mark.parametrize("served, ran", [(3, [1, 2]), (2, [1, 2]), (1, [1])])
+def test_a_server_that_takes_fewer_requests_runs_only_the_levels_it_can(root, monkeypatch, capsys, served, ran):
+    """A level above what the server takes at once would time its queue."""
+    root, _ = root
+    t = yaml.safe_load((root / "parallel" / "pair.yaml").read_text())
+    write_yaml(root / "parallel" / "pair.yaml", {**t, "levels": [1, 2, 4]})
+    monkeypatch.setattr(Command, "served_parallel", lambda self, base: served, raising=False)
+    sizes, init = [], parallel.Clients.__init__
+    monkeypatch.setattr(parallel.Clients, "__init__", lambda self, url, bodies, level: (
+        sizes.append((len(bodies), level)), init(self, url, bodies, level))[1])
+    _, s = go(root)
+    a = s["setups"][0]
+    assert (a["outcome"], a["served_parallel"], [x["level"] for x in a["levels"]]) == ("fewer", served, ran)
+    assert a["outcome_text"] == parallel.OUTCOMES["fewer"] and f"{served} of 4" in a["detail"]
+    assert sizes[0] == (served, served)   # the warm-up asks no more either
+    assert s["run"]["status"] == "done" and s["progress"] == {"done": 6, "total": 6}
+    con = db.connect(root / "data" / "evalkit.sqlite", readonly=True)
+    parallel.report(con, "pair")
+    con.close()
+    assert f"{served} of 4" in capsys.readouterr().out.split("parallel test pair, run")[1]
+
+
+@pytest.mark.parametrize("served", [None, 2, 5])
+def test_a_server_that_takes_them_all_or_does_not_say_runs_every_level(root, monkeypatch, served):
+    root, _ = root
+    monkeypatch.setattr(Command, "served_parallel", lambda self, base: served, raising=False)
+    _, s = go(root)
+    assert [(x["outcome"], x["served_parallel"], len(x["levels"])) for x in s["setups"]] == [("done", served, 2)] * 2
+
+
+def test_the_report_says_level_1_is_not_the_configs_own_speed(root, capsys):
+    root, _ = root
+    _, s = go(root)
+    assert "up to 2 requests of 2048 tokens" in s["level_1_text"] and "not the config's own" in s["level_1_text"]
+    con = db.connect(root / "data" / "evalkit.sqlite", readonly=True)
+    parallel.report(con, "pair")
+    con.close()
+    assert s["level_1_text"] in capsys.readouterr().out
 
 
 def test_a_server_that_goes_away_ends_its_config_and_not_the_run(root, faulty, monkeypatch):

@@ -8,10 +8,10 @@ parallel/<name>.yaml
   workloads: [chat, long]   # WORKLOADS
 
 A run starts each config's server once, for the highest level (Engine.for_parallel changes the config for that), warms
-it up, and then runs every workload at every level: `level` clients, each sending its next prompt as soon as its last
-reply ends, until the level's requests (`requests_for`) are sent. It measures speed only: the replies are not kept or
-graded, make no config version and reach no leaderboard. The tables are parallel_run, parallel_setup and
-parallel_request (SCHEMA.md).
+it up, and then runs every workload at every level the server takes at once (Engine.served_parallel; above it a level
+would time the server's queue): `level` clients, each sending its next prompt as soon as its last reply ends, until
+the level's requests (`requests_for`) are sent. It measures speed only: the replies are not kept or graded, make no
+config version and reach no leaderboard. The tables are parallel_run, parallel_setup and parallel_request (SCHEMA.md).
 
 How a request is timed, the same way for every engine: evalkit reads the stream itself. The first token is the first
 chunk with generated text, reasoning included; a chunk that only names the role does not count. Token counts are the
@@ -29,6 +29,9 @@ How a level's numbers follow from its requests (`level_numbers`, computed when r
              out: they were partly written with fewer clients on the server.
   first      time to first token, from sending the request: median and 95th percentile (nearest rank). Below P95_MIN
              replies the 95th percentile is the slowest reply, so it is not given.
+
+Level 1 is one request on a server set up for the highest level, not the config's own speed with one request: the
+places for the others take memory, and the context is the test's (`level_1_text`).
 
 A level is stored when it is complete, in one transaction. A run that is paused or stopped loses the level it was in,
 because a level finished in two parts would not have had its clients busy throughout; starting it again continues with
@@ -72,6 +75,7 @@ GUESS_GEN_TPS, GUESS_PROMPT_TPS, GUESS_LOAD_S = 40, 1000, 60
 
 OUTCOMES = {              # parallel_setup.outcome -> what it says about the config; NULL: not finished
     "done": "every level ran",
+    "fewer": "the server takes fewer requests at once than the highest level, so the levels above did not run",
     "not_able": "the engine cannot answer several requests at once",
     "start_failed": "the server did not start for the highest level",
     "stopped": "the server stopped answering",
@@ -366,6 +370,13 @@ def level_numbers(requests: list, level: int) -> dict:
             "gpu_power_avg_w": sum(p * w for p, w in power) / sum(w for _, w in power) if power else None}
 
 
+def level_1_text(test: dict) -> str:
+    """What level 1 is and is not, for people."""
+    return (f"Level 1 is one request on a server set up for up to {max(test['levels'])} requests of {test['context']}"
+            " tokens. That is not the config's own speed with one request, so do not compare it with a suite's or a"
+            " study's. An engine may also draft at level 1 and not above it, which lowers the gain.")
+
+
 def summary(con, run_id: int) -> dict:
     """Everything `evalkit parallel --report` and the dashboard show about one run. KeyError when there is no such run.
 
@@ -373,12 +384,15 @@ def summary(con, run_id: int) -> dict:
               interrupted, failed), live, started_at, finished_at, notes, queue_item_id, evalkit_commit, evalkit_dirty
     test      what the run asked: description, configs, levels, context (tokens per request), seed, workloads {name:
               {max_tokens, text_hash}}, requests {level as text: requests sent}
+    level_1_text  a sentence for people: why level 1 is not the config's own single-request speed
     p95_min   replies a level needs before it gives a 95th percentile
     progress  {done, total}: levels stored or no longer to come, of all levels of all configs and workloads
     setups    one per config, in the test's order:
       config, label (its model variant, None before a sync knows it), engine, engine_build (as in `run`), hash, load_s,
-      server_log, outcome (a key of OUTCOMES, None: not finished), outcome_text, detail (the error, for people)
-      levels    one per workload and level that ran, in the test's order: workload, level, and level_numbers():
+      server_log, served_parallel (requests its server takes at once, from its latest start; None: it does not say or
+      did not start), outcome (a key of OUTCOMES, None: not finished), outcome_text, detail (the error, for people)
+      levels    one per workload and level that ran (with outcome `fewer` only those up to served_parallel), in the
+                test's order: workload, level, and level_numbers():
                 requests, ok, failed {error_kind: requests}, busy_s, total_tps, request_tps, ttft_p50_s, ttft_p95_s,
                 prompt_tokens, cached_tokens and gen_tokens (means per reply), vram_peak_mib (the whole GPU),
                 gpu_power_avg_w; and gain: total_tps over that of level 1 of the same workload (None without one)
@@ -401,13 +415,14 @@ def summary(con, run_id: int) -> dict:
             base = one.get(x["workload"])
             x["gain"] = x["total_tps"] / base if base and x["total_tps"] is not None else None
         done += len(cells) if s["outcome"] else len(levels)
-        setups.append({**{k: s[k] for k in ("config", "label", "hash", "load_s", "server_log", "outcome", "detail")},
+        setups.append({**{k: s[k] for k in ("config", "label", "hash", "load_s", "server_log", "served_parallel", "outcome",
+                                         "detail")},
                        "engine": json.loads(s["spec"])["engine"] if s["spec"] else None,
                        "engine_build": json.loads(s["engine_build"]) if s["engine_build"] else None,
                        "outcome_text": OUTCOMES.get(s["outcome"]), "levels": levels})
     return {"run": {k: run[k] for k in ("id", "test", "status", "live", "started_at", "finished_at", "notes",
                                         "queue_item_id", "evalkit_commit", "evalkit_dirty")},
-            "test": test, "p95_min": P95_MIN,
+            "test": test, "level_1_text": level_1_text(test), "p95_min": P95_MIN,
             "progress": {"done": done, "total": len(cells) * len(test["configs"])}, "setups": setups}
 
 
@@ -514,8 +529,8 @@ def _outcome(con, setup_id: int, outcome: str, detail: str | None = None):
 
 
 def _run_setup(con, root: Path, plan: dict, setup: dict, spec: dict, lease) -> tuple:
-    """Every level a config still lacks, on one server: (outcome, detail). A taken port says nothing about the config,
-    so runner.PortBusy ends the run instead."""
+    """Every level a config still lacks and its server takes at once, on one server: (outcome, detail). A taken
+    port says nothing about the config, so runner.PortBusy ends the run instead."""
     todo = [(w, n) for w in plan["workloads"] for n in plan["levels"] if (w, n) not in setup["levels"]]
     print(f"{setup['config']}: {len(todo)} levels to run", flush=True)
     if not todo:
@@ -529,10 +544,15 @@ def _run_setup(con, root: Path, plan: dict, setup: dict, spec: dict, lease) -> t
                                  for i in range(n)], level)
     try:
         with runner.Server(spec, root / "data" / "logs", con=con) as srv:
-            con.execute("UPDATE parallel_setup SET load_s = ?, server_log = ? WHERE id = ?",
-                        (srv.load_s, str(srv.log or ""), setup["id"]))
+            top, served = max(plan["levels"]), srv.engine.served_parallel(srv.base)
+            con.execute("UPDATE parallel_setup SET load_s = ?, server_log = ?, served_parallel = ? WHERE id = ?",
+                        (srv.load_s, str(srv.log or ""), served, setup["id"]))
             con.commit()
-            top = max(plan["levels"])
+            fewer = served is not None and served < top
+            if fewer:
+                top, todo = served, [(w, n) for w, n in todo if n <= served]
+                if not todo:
+                    return "fewer", _taken(served, plan)
             clients(todo[0][0], top, top).run(lease.check)   # the warm-up: every place of the server once, not stored
             for w, n in todo:
                 cl = clients(w, n, plan["requests"][str(n)])
@@ -545,7 +565,11 @@ def _run_setup(con, root: Path, plan: dict, setup: dict, spec: dict, lease) -> t
         raise
     except runner.ServerStartError as e:
         return "start_failed", str(e)
-    return ("done",)
+    return ("fewer", _taken(served, plan)) if fewer else ("done",)
+
+
+def _taken(served: int, plan: dict) -> str:
+    return f"{served} of {max(plan['levels'])}"
 
 
 def _store(con, setup_id: int, workload: str, level: int, rows: list[dict]):
@@ -620,4 +644,4 @@ def report(con, name: str, run_id: int | None = None, as_json=False):
                 if y["failed"]:
                     print("      failed: " + ", ".join(f"{k} {n}" for k, n in y["failed"].items()))
     print(f"\nTotal tok/s counts only the time in which all clients had a request in flight. The 95th percentile needs"
-          f" {s['p95_min']} replies.")
+          f" {s['p95_min']} replies.\n{s['level_1_text']}")

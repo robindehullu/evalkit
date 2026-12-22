@@ -1,14 +1,16 @@
 """What an engine may do differently without any other code knowing which engine it is: the shape of its replies
-(Engine.common_reply), the request fields that enforce a grammar (Engine.grammar_fields) and how its server is set up
-for several requests at once (Engine.for_parallel)."""
+(Engine.common_reply), the request fields that enforce a grammar (Engine.grammar_fields), how its server is set up
+for several requests at once (Engine.for_parallel) and how many it then takes (Engine.served_parallel)."""
 import copy
 import json
 import types
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
 import yaml
 
+from conftest import serve
 from evalkit import engines, explore, harness, migrations, runner, server_args, specs, structured, sync
 from evalkit.engines.external import External
 from test_engines import NAMES, files, resolve, run_config, setup, setups   # noqa: F401 (files: a fixture)
@@ -212,3 +214,38 @@ def test_one_request_at_a_time_is_the_same_setup_said_or_not(files, name):
     assert specs.check_config({k: v for k, v in one.items() if k != "name"}) == []
     assert resolve(one) == resolve(cfg) and "parallel" not in resolve(one)["settings"]
     assert setup(engines.get(name).for_parallel(cfg, 1, cfg["settings"]["context"])) == setup(cfg)
+
+
+# ---------- how many requests the running server takes ----------
+
+STATUS = {   # engine: the path it is asked at and what its server answers there, cut to what matters
+    "llama-server": ("/props", {"default_generation_settings": {"n_ctx": 2048}, "total_slots": 4}),
+    "qengine": ("/props", {"total_slots": 4, "slots_active": 1, "slots_peak": 2, "max_num_seqs": 4}),
+    "strata": ("/v1/status", {"service": "strata", "concurrency": {"serving": 4, "requested": 8}}),
+}
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_a_running_server_says_how_many_requests_it_takes_at_once(name):
+    """The number it runs, not the one asked for (Strata names both) or in use now (QEngine)."""
+    path, reply = STATUS.get(name, ("/", {}))
+    asked = []
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            asked.append(self.path)
+            out = json.dumps(reply).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+    httpd = serve(HTTPServer(("127.0.0.1", 0), H))
+    try:
+        got = engines.get(name).served_parallel(f"http://127.0.0.1:{httpd.server_port}")
+    finally:
+        httpd.shutdown()
+    assert (got, asked) == ((4, [path]) if name in PARALLEL else (None, []))
