@@ -1,0 +1,7 @@
+{
+ "request": {"method": "GET", "path": "/health"},
+ "status": null,
+ "headers": {},
+ "body": "<urlopen error [Errno 111] Connection refused>",
+ "note": "nothing listens until the model is loaded; the next poll after that is a 200 with an empty body"
+}

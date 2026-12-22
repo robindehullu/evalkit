@@ -1,0 +1,31 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/inference/v1/generate",
+  "body": {
+   "token_ids": [
+    3,
+    6689,
+    123,
+    21416
+   ],
+   "sampling_params": {
+    "max_tokens": 1,
+    "prompt_logprobs": 10
+   }
+  }
+ },
+ "status": 403,
+ "headers": {
+  "content-length": "171",
+  "content-type": "application/json"
+ },
+ "body": {
+  "error": {
+   "message": "Scale-out endpoints are disabled. Restart vllm serve with --enable-scale-out to enable them.",
+   "type": "PermissionDeniedError",
+   "param": null,
+   "code": 403
+  }
+ }
+}

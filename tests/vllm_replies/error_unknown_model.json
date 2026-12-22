@@ -1,0 +1,30 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "no-such-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Say hi."
+    }
+   ],
+   "temperature": 0,
+   "max_tokens": 1500
+  }
+ },
+ "status": 404,
+ "headers": {
+  "content-length": "139",
+  "content-type": "application/json"
+ },
+ "body": {
+  "error": {
+   "message": "The model `no-such-model` does not exist. Valid aliases: prelude.",
+   "type": "NotFoundError",
+   "param": "model",
+   "code": 404
+  }
+ }
+}

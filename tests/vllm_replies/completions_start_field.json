@@ -1,0 +1,165 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/completions",
+  "body": {
+   "model": "prelude",
+   "prompt": [
+    3,
+    6689,
+    123,
+    21416,
+    4,
+    123,
+    3
+   ],
+   "max_tokens": 1,
+   "temperature": 0,
+   "prompt_logprobs": 2,
+   "prompt_logprob_start": 3
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "2019",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "cmpl-98ab8327c116023c",
+  "object": "text_completion",
+  "created": 1797953926,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "text": "\n",
+    "logprobs": null,
+    "finish_reason": "length",
+    "stop_reason": null,
+    "token_ids": null,
+    "prompt_logprobs": [
+     null,
+     {
+      "6689": {
+       "logprob": -15.280810356140137,
+       "rank": 159881,
+       "decoded_token": "user"
+      },
+      "184145": {
+       "logprob": -2.2339353561401367,
+       "rank": 1,
+       "decoded_token": "Podrobnejšie"
+      },
+      "186866": {
+       "logprob": -2.8589353561401367,
+       "rank": 2,
+       "decoded_token": "Bývanie"
+      }
+     },
+     {
+      "123": {
+       "logprob": -1.3141002655029297,
+       "rank": 1,
+       "decoded_token": "\n"
+      },
+      "480": {
+       "logprob": -5.18910026550293,
+       "rank": 2,
+       "decoded_token": " ("
+      }
+     },
+     {
+      "21416": {
+       "logprob": -10.46792221069336,
+       "rank": 512,
+       "decoded_token": "Hi"
+      },
+      "261403": {
+       "logprob": -1.1241719722747803,
+       "rank": 1,
+       "decoded_token": "-"
+      },
+      "261440": {
+       "logprob": -1.9991719722747803,
+       "rank": 2,
+       "decoded_token": "9"
+      }
+     },
+     {
+      "4": {
+       "logprob": -19.034461975097656,
+       "rank": 243870,
+       "decoded_token": "<|im_end|>"
+      },
+      "261389": {
+       "logprob": -0.7219620943069458,
+       "rank": 1,
+       "decoded_token": ","
+      },
+      "261387": {
+       "logprob": -2.7844619750976562,
+       "rank": 2,
+       "decoded_token": "."
+      }
+     },
+     {
+      "123": {
+       "logprob": -0.3373473286628723,
+       "rank": 1,
+       "decoded_token": "\n"
+      },
+      "471": {
+       "logprob": -2.8998472690582275,
+       "rank": 2,
+       "decoded_token": " I"
+      }
+     },
+     {
+      "3": {
+       "logprob": -15.68879508972168,
+       "rank": 73338,
+       "decoded_token": "<|im_start|>"
+      },
+      "123": {
+       "logprob": -0.6262948513031006,
+       "rank": 1,
+       "decoded_token": "\n"
+      },
+      "261375": {
+       "logprob": -2.1887948513031006,
+       "rank": 2,
+       "decoded_token": "s"
+      }
+     }
+    ],
+    "prompt_token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 7,
+   "total_tokens": 8,
+   "completion_tokens": 1,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "created_cache_tokens": null,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": null
+  },
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 105.43210900141275,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 0.0,
+   "queue_time_ms": 0.01718299972708337,
+   "mean_itl_ms": null,
+   "tokens_per_second": 9.48477659672539,
+   "speculative_decoding": null
+  }
+ }
+}

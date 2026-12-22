@@ -1,0 +1,41 @@
+{
+ "request": {
+  "method": "GET",
+  "path": "/v1/models"
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "484",
+  "content-type": "application/json"
+ },
+ "body": {
+  "object": "list",
+  "data": [
+   {
+    "id": "prelude",
+    "object": "model",
+    "created": 1797953736,
+    "owned_by": "vllm",
+    "root": "/home/robindehullu/models/prelude-sft-v0.2",
+    "parent": null,
+    "max_model_len": 28672,
+    "permission": [
+     {
+      "id": "modelperm-a7f31bff902269ce",
+      "object": "model_permission",
+      "created": 1797953736,
+      "allow_create_engine": false,
+      "allow_sampling": true,
+      "allow_logprobs": true,
+      "allow_search_indices": false,
+      "allow_view": true,
+      "allow_fine_tuning": false,
+      "organization": "*",
+      "group": null,
+      "is_blocking": false
+     }
+    ]
+   }
+  ]
+ }
+}

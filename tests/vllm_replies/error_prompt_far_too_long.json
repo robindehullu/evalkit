@@ -1,0 +1,29 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "user",
+     "content": "<'word ' x 1000000>"
+    }
+   ],
+   "max_tokens": 100
+  }
+ },
+ "status": 400,
+ "headers": {
+  "content-length": "346",
+  "content-type": "application/json"
+ },
+ "body": {
+  "error": {
+   "message": "This model's maximum context length is 28672 tokens. However, your prompt contains 5000050 characters (more than 516096 characters, which is the upper bound for 28672 input tokens). Please reduce the length of the input prompt. (parameter=input_text, value=5000050)",
+   "type": "BadRequestError",
+   "param": "input_text",
+   "code": 400
+  }
+ }
+}
