@@ -126,7 +126,7 @@ function page(x) {
     ${x.state === "stalled" ? `<br><span class="tag warn">${STATE.stalled[3]}</span>` : ""}</div>`;
   return head + configs(x, name) +
     Object.keys(t.workloads).map((w, n) => workload(x, name, w, n)).join("") +
-    `<p class="tag" style="margin-top:12px">Total speed counts only the time in which every client had a request in flight. The 95th percentile needs ${x.p95_min} replies. A dash is a number the requests do not give. Speed only: the replies are not graded.</p>`;
+    `<p class="tag" style="margin-top:12px">Total speed counts only the time in which every client had a request in flight. The 95th percentile needs ${x.p95_min} replies. A dash is a number the requests do not give. Speed only: the replies are not graded.<br>${esc(x.level_1_text)}</p>`;
 }
 
 /** draw `last`, only when it or a sort changed, so a refresh does not take away a tooltip or a scroll position */
