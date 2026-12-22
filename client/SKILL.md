@@ -29,10 +29,10 @@ The examples below leave out `ssh desktop 'cd ~/bench/evalkit && …'` and write
 
 | | Commands |
 |---|---|
-| **Freely**: these change nothing | `list`, `report`, `show`, `corrections`, `lint`, `judge status`, `migrate --status`, `run … --dry-run`, `explore <study> --report`, `explore <study> --adopt <group>`, the queue's `list`, `sqlite3 -readonly` |
+| **Freely**: these change nothing | `list`, `report`, `show`, `corrections`, `lint`, `judge status`, `migrate --status`, `run … --dry-run`, `explore <study> --report`, `explore <study> --adopt <group>`, `parallel <test> --report`, `parallel <test> --dry-run`, the queue's `list`, `sqlite3 -readonly` |
 | **When Robin asked for it** | adding, pausing, resuming or cancelling a queue item; grading; editing tasks, suites or configs |
 | **Ask first, every time** | `queue start`, or releasing a paused queue (the waiting items then take the GPU); starting or stopping a model server; `explore --survey`; `migrate` |
-| **Never** | `evalkit run` by hand for a real run (use the queue); changing the database with SQL; copying the live database file; making the dashboard reachable on the network |
+| **Never** | `evalkit run`, `explore` or `parallel` by hand for a real run (use the queue); changing the database with SQL; copying the live database file; making the dashboard reachable on the network |
 
 The GPU is shared: a benchmark, a game stream or Isaac may be using it. Look at `nvidia-smi` and the queue before you
 propose a run.
@@ -70,6 +70,10 @@ Before you draw a conclusion:
   score.
 - **Some suites don't measure quality.** `speed-memory` measures speed and memory, and has no grades.
 
+**Several requests at once** is a separate measurement, a parallel test (`parallel/<test>.yaml` in the repo), and not in
+`leaderboard`. `evalkit parallel <test> --report` gives tokens/s in all and per request at each level. Its level 1 is
+not the config's normal speed: that server was set up for the highest level.
+
 ## The queue
 
 Every real run goes through the queue, which runs one item at a time. Its command depends on the evalkit version, so
@@ -79,6 +83,7 @@ Every real run goes through the queue, which runs one item at a time. Its comman
 |---|---|---|
 | see the items and the worker | `evalkit queue list` | update evalkit: the queue is only under `evalkit queue` |
 | add a run | `evalkit queue add -s <suite> -c <config>` | update evalkit |
+| add a parallel test | `evalkit queue add -p <test>` | update evalkit |
 | pause, resume or cancel one item | `evalkit queue pause <id>` | update evalkit |
 | let the running suite finish and start nothing new | `evalkit queue hold` | update evalkit |
 | let the queue go on (ask first) | `evalkit queue release` | update evalkit |

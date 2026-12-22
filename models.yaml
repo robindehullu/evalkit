@@ -16,7 +16,7 @@ models:
   qwen3.8-27b:
     {family: Qwen3.8, developer: Alibaba Qwen, architecture: dense, params_b: 27, context_max: 262144,
      modalities: [text, image], license: apache-2.0,
-     source: "unsloth/Qwen3.8-27B-GGUF UD-Q4_K_M + MTP head Q4_0 + mmproj F16 (base Qwen/Qwen3.8-27B), sha256 in ~/servekit/models.txt"}
+     source: "unsloth/Qwen3.8-27B-GGUF UD-Q4_K_M + MTP head Q4_0 + mmproj F16 (base Qwen/Qwen3.8-27B), sha256 in ~/servekit/models.txt; for vLLM philbert440/Qwen3.8-27B-W4A16-AWQ, HF revision 7908d42a71077a5e4dc458f273682b12dfe384a0"}
   qwen3.8-flash-next:
     {family: Qwen3.8, developer: Alibaba Qwen, architecture: moe, context_max: 262144,
      license: apache-2.0,
@@ -37,7 +37,7 @@ models:
      notes: "served as the 24GB GGUF"}
   prelude-9b-sft-v0.2:
     {family: Prelude, developer: OpenEuroLLM, architecture: dense (Qwen3 architecture), params_b: 9,
-     source: "HF revision 5daebfa0c217444383ddb6403cfd80612e3f4ab8, converted locally to GGUF Q8_0",
+     source: "HF revision 5daebfa0c217444383ddb6403cfd80612e3f4ab8, converted locally to GGUF Q8_0; the BF16 checkpoint itself on vLLM",
      notes: experimental SFT checkpoint}
   flung-8b:
     {family: FLUNG, developer: Black Forest Labs, architecture: flow / block-diffusion, params_b: 8, context_max: 16384,

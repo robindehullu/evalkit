@@ -1,0 +1,15 @@
+description: OpenEuroLLM Prelude 9B, experimental SFT v0.2 (thinking off), the BF16 checkpoint on vLLM, 28k context
+info: {model: prelude-9b-sft-v0.2, quant: BF16, engine: vLLM, variant: thinking off, mode: thinking off}   # descriptive only, not part of the config's identity
+engine: vllm
+build: ~/src/vllm/.venv
+model:
+  file: ~/models/prelude-sft-v0.2      # the checkpoint Prelude-SFT-v0.2-Q8_0.gguf was converted from
+settings:
+  # the most that leaves room on 24 GB: 32,768 also starts, but scoring a text then leaves ~100 MiB (docs/vllm.md)
+  context: 28672
+args: [--reasoning-parser, qwen3, --tool-call-parser, hermes]
+port: 5910
+# The sampling of prelude-9b-sft-v0.2-q8-nothink. That config leaves top_k and min_p to llama-server, whose defaults are
+# 40 and 0.05; vLLM's are "off", so they are written out here.
+sampling: {temperature: 0.6, top_p: 0.95, top_k: 40, min_p: 0.05}
+request_extra: {chat_template_kwargs: {enable_thinking: false}}
