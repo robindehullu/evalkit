@@ -30,8 +30,8 @@ configs/<name>.yaml
   url: http://127.0.0.1:8080/v1
   served_model: gemma-4-26b
 
-A config version's identity (db.config_hash) is everything `resolve` returns except `launch`: the engine and its
-build, the content of the files by role, the settings, args (in any order and spelling) and env, the sampling and the
+A config version's identity (db.config_hash) is everything `resolve` returns except `launch` and the engine's
+build: the engine, the content of the files by role, the settings, args (in any order and spelling) and env, the sampling and the
 request extras. `launch` is how this machine starts it (the exact command, host, port, file paths, and the files
 an engine takes its settings from: `write`, Engine.launch_files).
 """

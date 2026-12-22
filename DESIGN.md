@@ -27,7 +27,7 @@ names.
 | Suite | `suites/<name>.yaml` | name; a version is each exact set of task versions + reps + generation params it has had (`grade: false` for speed) |
 | Collection | `suites/<name>.yaml` that lists suites | name; it has no version of its own, only its member suites |
 | Config | `configs/<name>.yaml` | name |
-| Config version | one exact resolved setup of a config | **hash of the name + the resolved spec** (incl. file hashes and engine build: `db.config_hash`) |
+| Config version | one exact resolved setup of a config | **hash of the name + the resolved spec** (incl. file hashes, not the engine build: `db.config_hash`) |
 | Model variant | a config's `label` (`configs.display_name`) | model, quant, mode, and "text only" for a setup that takes no images though its model reads them; what the leaderboards show |
 | Environment | captured at run time | hash of the hardware/software snapshot |
 | Run | one suite on one config (`evalkit run`) | id |
@@ -98,16 +98,18 @@ server stops its group and then what is left of its session, so such a child can
 engine also ends with its server by itself, through PDEATHSIG). A study's RAM figures (RSS) are summed over the
 session's processes too (`runner.server_processes`): Strata's engine, not its server, holds the model.
 
-The identity is the engine, its build, the sha256 of every file by role (cached; known hashes are read from the hash
+The identity is the engine, the sha256 of every file by role (cached; known hashes are read from the hash
 lists `site.toml` names), settings, arguments, variables, sampling and request extras. Changing any of these makes a
 new config version. Where a server listens, where its files are and the order and spelling of its arguments change
 no answer, so they are left out; the version keeps them under `launch`, as they were when it was first stored. A
 server evalkit starts does not inherit variables its engine reads as settings (`LLAMA_ARG_*`, QEngine's `QE_*` and
 `FLASH_*`, Strata's `STRATA_*`): one left in a shell would change the setup without a trace.
 
-A new build of an engine is a new version of every config that names it, so the answers of those configs go out
-of date and run again. A study can still compare two builds (`build` in a change). Every run records the build
-it used (`run.engine_build`).
+The engine's build is not part of it (nor are the files of role `library/...`): rerunning everything for each
+engine update costs more than it tells, so a new build keeps the version and its answers. A version can then hold
+answers of several builds; every run records its own (`run.engine_build`). Answers go out of date for a build only on
+evidence that it is wrong or unrepresentative: `evalkit set-aside` marks them with that evidence, and they run again.
+A study still compares two builds (`build` in a change), since a setup's hash (`db.setup_hash`) covers the build.
 
 The config's name is part of each version's identity (one rule for everything that affects a result: identity =
 name + hash of the inputs). Without it, two yamls that resolve to the same setup would share one version, and every

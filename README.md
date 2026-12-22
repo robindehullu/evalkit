@@ -97,8 +97,16 @@ A study (`explore/<name>.yaml`) tunes one model variant. It is not a set of extr
 5. `evalkit explore <name> --adopt <group>` prints `key: old → new` and the `preferred:` text. Edit the yaml by
    hand, commit, `evalkit sync`. Writing the pick makes a new config version, so earlier answers go out of date.
 
-A new engine build is a new config version: point `build:` at the new checkout, sync, and queue the suites. A study
-can compare two builds with `build` in a change.
+A new engine build keeps the config version and its answers: rebuild in place, or point `build:` at another
+checkout. Each run records the build it used. When there is evidence that a build's results are wrong or no longer
+representative, set those answers aside and queue the suites again:
+
+```bash
+evalkit set-aside -c <config> --build <commit> --reason "<evidence>" --dry-run
+evalkit set-aside -c <config> --build <commit> --reason "<evidence>"
+```
+
+A study can compare two builds with `build` in a change.
 
 How studies measure, race and judge quality: DESIGN.md, "Exploration studies". Thresholds live there, once.
 

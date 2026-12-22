@@ -22,6 +22,7 @@ ERROR_KINDS = {
 INVALID_REASONS = {   # sample.invalid_code -> what was wrong with the answers set aside
     "seed_reused": "rep>1 ran with the rep-1 seed (runner bug, fixed in evalkit 2026-12-13)",
     "sampling_missing": "the request lacked the config's sampling params (runner bug, fixed 2026-12-13)",
+    "build_unrepresentative": "made with an engine build shown not to give accurate or representative results",
 }
 
 
@@ -284,6 +285,10 @@ class HashNotByRule(RuntimeError):
     renamed by hand, or a database that `evalkit migrate` has not re-keyed)."""
 
 
+class SetAsideError(ValueError):
+    """set_aside was asked for answers it cannot name safely."""
+
+
 class CodesMissing(SchemaMismatch):
     """The database is at this code's schema but lacks codes this code may write (error_kind, invalid_reason)."""
 
@@ -358,10 +363,31 @@ def setup_hash(spec: dict) -> str:
 
 
 def config_hash(name: str, spec: dict) -> str:
-    """A config version's identity: the config's name and its resolved setup (configs.resolve). Two config yamls
+    """A config version's identity: the config's name and its resolved setup (configs.resolve) without the engine's
+    build (`build`, and the files of role `library/...`): a newer build keeps the version and its answers, and each
+    run records the build it used (run.engine_build; set_aside for a build shown to be wrong). Two config yamls
     that resolve to the same setup are two configs with versions of their own. The name is the config's, not the
     one a stored spec carries (a config renamed before this rule keeps the old name in its stored specs)."""
-    return sha({"config": name, "setup": {k: v for k, v in spec.items() if k not in NOT_SETUP}})
+    setup = {k: v for k, v in spec.items() if k not in NOT_SETUP and k != "build"}
+    if "files" in setup:
+        setup["files"] = [f for f in setup["files"] if not str(f.get("role", "")).startswith("library/")]
+    return sha({"config": name, "setup": setup})
+
+
+def set_aside(con, config: str, build: str, reason: str, dry_run: bool = False) -> list[int]:
+    """Set aside the answers `config` gave with the engine build whose commit starts with `build`, because that build's
+    results are not accurate or representative (`reason`: the evidence). They stay, stop counting and are run again.
+    Returns their ids; dry_run writes nothing."""
+    if len(build) < 7 or not reason.strip():
+        raise SetAsideError("name the build by at least 7 characters of its commit, and give the evidence as a reason")
+    ids = [r[0] for r in con.execute(
+        "SELECT sample_id FROM fact_answer WHERE config = ? AND valid AND instr(engine_build, ?) = 1 ORDER BY sample_id",
+        (config, build))]
+    if not dry_run:
+        con.executemany("UPDATE sample SET invalid_code = 'build_unrepresentative', invalid_note = ? WHERE id = ?",
+                        [(f"build {build}: {reason}", i) for i in ids])
+        con.commit()
+    return ids
 
 
 NATIVE = "native"            # config_version.provenance: made by this evalkit

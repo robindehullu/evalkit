@@ -125,7 +125,8 @@ edit over SSH, read these on the desktop first:
 - `NAMING.md`: the names.
 
 Editing a task or a config's setup makes a new version. Its earlier answers then count as out of date and run again,
-which can take hours of GPU time. Say so before you edit. A new build of the engine is a new config version too:
+which can take hours of GPU time. Say so before you edit. A new build of the engine keeps the version and its answers
+(`evalkit set-aside` for a build shown to be wrong):
 README.md, "Step 1: find the best way to run a model".
 
 ## Grading

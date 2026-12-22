@@ -90,7 +90,7 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `suite`, `suite_version`, `suite_version_task` | a suite (`kind` suite or collection; `retired` 1 when its file is gone: a suite keeps its current version, a collection loses its members), each exact set of question versions + params it has had, and the link to those questions |
 | `suite_member` | the member suites of each collection, in order |
 | `config` | one config: its name (the yaml file), its role (`status`, `status_note`), its model variant (`label`), `retired` (1 when its yaml is gone; the last role and label stay), and what it can take (`vision`, `context` in tokens). Sync writes a row per yaml, so a config exists before its first run. Readers use the last sync and say when one is due |
-| `config_version`, `config_version_info` | one exact setup of a config: version number, resolved spec (engine, build, settings, arguments, variables, file hashes by role, sampling; `launch`: the command, paths and port it was first started with, and the files it was started with (`write`, Engine.launch_files: Strata's run config), not part of the hash), hash = `db.config_hash(config name, spec)`, is_current, `provenance` (`native`, or `imported:<source>` for answers imported from elsewhere; not part of the hash); and what it is (model, quant, variant, engine) |
+| `config_version`, `config_version_info` | one exact setup of a config: version number, resolved spec (engine, build, settings, arguments, variables, file hashes by role, sampling; `launch`: the command, paths and port it was first started with, and the files it was started with (`write`, Engine.launch_files: Strata's run config), not part of the hash), hash = `db.config_hash(config name, spec)` (which leaves out the build; the spec keeps the build the version was first stored with, a run has its own), is_current, `provenance` (`native`, or `imported:<source>` for answers imported from elsewhere; not part of the hash); and what it is (model, quant, variant, engine) |
 | `model`, `developer` | from `models.yaml` |
 | `environment` | hardware/OS/driver snapshot per run |
 | `file_hash` | cache of model file sha256s |
@@ -142,7 +142,7 @@ schema 9; before it they were `data/run-queue.json` with its lock, `data/kept-se
 Schema 12 drops columns and tables with no reader (`task_label`, `setup_rekey`, `accepted_build`,
 `config_support`, `config_version_info.imported`, `task.current_version_id`, `run.suite_spec`,
 `run.foreign_vram_mib`) and folds what a config can take onto `config`. Schema 13 adds
-`explore_candidate.out_code`.
+`explore_candidate.out_code`. Schema 14 rehashes `config_version.hash` without the engine build.
 
 ## Measurement notes
 
@@ -159,7 +159,7 @@ Schema 12 drops columns and tables with no reader (`task_label`, `setup_rekey`, 
 - Config versions: a config (`config`, one per yaml) has one `config_version` per exact setup it has had: v1, v2 ...
   in the order they first ran (imported answers are versions too). A version's identity is the config's name and its
   resolved setup (`db.config_hash`), so two yamls that resolve to the same setup are two configs with versions of
-  their own. Changing the yaml (args, files, server build) makes the next version on its first run; answers and runs
+  their own. Changing the yaml (args, files; not a new engine build) makes the next version on its first run; answers and runs
   point at the version that made them (`config_version_id`). Every sync and run start sets
   `config_version.is_current` = 1 on the version the yaml resolves to now.
 - Retired configs and suites: a sync that finds a config's yaml (in `configs/` or `configs/archive/`) gone sets

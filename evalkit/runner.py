@@ -619,9 +619,12 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
         version = con.execute("SELECT version FROM config_version WHERE id=?", (config_version_id,)).fetchone()[0]
         if db.set_current(con, config_name, db.config_hash(config_name, spec)):
             print(f"note: config {config_name} resolves to v{version}, not the version the last sync found (a"
-                  " server build or file the sync does not watch changed): its older answers are out of date now",
+                  " file the sync does not watch changed): its older answers are out of date now",
                   flush=True)
-        catalog.set_config_info(con, config_version_id, cfgs[config_name].get("info") or {}, spec, models)
+        # the version's own spec: its build is the one it was first stored with, which old runs without
+        # run.engine_build are shown with (each run records its own)
+        stored = json.loads(con.execute("SELECT spec FROM config_version WHERE id=?", (config_version_id,)).fetchone()[0])
+        catalog.set_config_info(con, config_version_id, cfgs[config_name].get("info") or {}, stored, models)
         # the exact question versions, reps and params this run asks (another --reps is another suite version)
         suite_version_id = catalog.suite_version_id(con, {**suite, "reps": reps}, tv_ids)
         con.commit()

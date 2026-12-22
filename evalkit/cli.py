@@ -127,6 +127,12 @@ def main(argv=None):
     ov.add_argument("--grader", help="the grader name whose latest grade is corrected (default: the grade the answer"
                     " is scored by)")
     ov.add_argument("--by", help="who makes the correction (default: your user name)")
+    sa = sp.add_parser("set-aside", help="set aside the answers a config gave with one engine build, with the"
+                       " evidence that it is wrong; they stay, stop counting and are run again")
+    sa.add_argument("-c", "--config", required=True)
+    sa.add_argument("--build", required=True, help="the build's commit, at least 7 characters")
+    sa.add_argument("--reason", required=True, help="why its results are not accurate or representative")
+    sa.add_argument("--dry-run", action="store_true", help="count the answers; changes nothing")
     rp = sp.add_parser("report"); rp.add_argument("-s", "--suite", required=True)
     rp.add_argument("-c", "--config", action="append"); rp.add_argument("--by", choices=["label", "task", "category", "suite"])
     rp.add_argument("--all-versions", action="store_true")
@@ -186,7 +192,7 @@ def main(argv=None):
         command(a)
     except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns, migrations.OldSchema,
             runqueue.LeaseLost, runqueue.StopAsked, catalog.Retired,
-            specs.SpecError, graders.OverrideError, runqueue.GpuBusy, configs.CannotRun) as e:
+            specs.SpecError, graders.OverrideError, db.SetAsideError, runqueue.GpuBusy, configs.CannotRun) as e:
         sys.exit(f"evalkit {a.cmd}: {e}")
 
 
@@ -362,6 +368,9 @@ def command(a):
                     survey=a.survey, notes=a.notes)
         if not (a.dry_run or a.survey):
             explore.report(con, a.study, root=R)
+    elif a.cmd == "set-aside":
+        ids = db.set_aside(con_(write=not a.dry_run), a.config, a.build, a.reason, a.dry_run)
+        print(f"{len(ids)} answers of {a.config} with build {a.build} {'would be ' if a.dry_run else ''}set aside")
     elif a.cmd == "corrections":
         con = con_()
         for r in con.execute("SELECT o.*, g.sample_id, g.grader, g.grader_version FROM grade_override o"

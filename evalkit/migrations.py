@@ -8,7 +8,8 @@ nothing.
 
 A new database is schema 0. Step 11 writes the tables of `db.SCHEMA`. Step 12 drops columns and tables that no
 reader uses, on a database that reached schema 11 with the code before this squash. Step 13 adds
-`explore_candidate.out_code`. A database older than schema 11 is refused: migrate it with an evalkit checkout that
+`explore_candidate.out_code`. Step 14
+rehashes config versions without the engine build. A database older than schema 11 is refused: migrate it with an evalkit checkout that
 still has those steps (`spike/migrations-1-11`), then migrate with this code.
 
 Adding a migration (take the next free number, one above the highest step below):
@@ -27,6 +28,7 @@ No step runs while a process holds the GPU lease (runqueue.Lease), since code fr
 writing the old shape (UnfinishedRuns). A run that crashed holds no lease once it has expired, so it does not stop a
 migration.
 """
+import json
 import os
 import sqlite3
 from dataclasses import dataclass
@@ -304,6 +306,27 @@ def _code_of_reason(reason: str) -> str | None:
     if reason.startswith("not clearly faster"):
         return "not_faster"
     return None
+
+
+@step(14, "leave the engine build out of config version hashes")
+def _build_out_of_identity(con) -> dict:
+    """Schema 14: config_version.hash by db.config_hash, which no longer covers the build. Rows still hashed with the
+    build are rehashed. Versions of one config that differ in the build alone share the new hash: the current one (else
+    the newest) takes it, the others keep their old hash and stay as history."""
+    groups = {}
+    for r in con.execute("SELECT cv.id, cv.hash, cv.spec, cv.version, cv.is_current, c.name FROM config_version cv"
+                         " JOIN config c ON c.id = cv.config_id").fetchall():
+        spec = json.loads(r["spec"])
+        old = db.sha({"config": r["name"], "setup": {k: v for k, v in spec.items() if k not in db.NOT_SETUP}})
+        new = db.config_hash(r["name"], spec)
+        if r["hash"] == old != new:
+            groups.setdefault(new, []).append((r["is_current"] or 0, r["version"], r["id"]))
+    n = 0
+    for new, rows in groups.items():
+        if not db.version_for(con, new):
+            con.execute("UPDATE config_version SET hash = ? WHERE id = ?", (new, max(rows)[2]))
+            n += 1
+    return {"versions rehashed": n} if n else {}
 
 
 LATEST = max(STEPS)
