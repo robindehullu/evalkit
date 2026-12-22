@@ -106,7 +106,7 @@ class Srv:
 
     def __init__(self, **can):
         self.engine = types.SimpleNamespace(
-            buffers=lambda log: {},
+            buffers=lambda log: {}, common_reply=lambda r: r,
             tokenize=lambda cfg, texts, base=None: [[ord(c) for c in t] for t in texts],
             prefix_by_tokens=lambda cfg, text, n, base=None: text[:n], **can)
         self.prompts = []

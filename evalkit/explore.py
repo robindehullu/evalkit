@@ -512,10 +512,8 @@ class Probe:
         row = {"probe": probe, "rep": rep, "started_at": t0}
         try:
             r = self.srv.chat(self.body(prompt, max_tokens, cache_prompt), timeout=1800)
-            try:
-                msg, tm = r["choices"][0]["message"], r.get("timings", {})
-            except (KeyError, IndexError, TypeError):
-                raise runner.RequestRefused(f"the reply has no message: {db.jdump(r)[:200]}") from None
+            r = runner.common_reply(self.srv.engine, r)
+            msg, tm = r["choices"][0]["message"], r.get("timings", {})
             content, reasoning = runner.split_think(msg.get("content"), msg.get("reasoning_content"))
             row.update(status="ok", prompt_tokens=tm.get("prompt_n"), prompt_tps=tm.get("prompt_per_second"),
                        gen_tokens=tm.get("predicted_n"), gen_tps=tm.get("predicted_per_second"),

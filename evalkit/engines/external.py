@@ -9,12 +9,15 @@ class External(Engine):
     name = "external"
     label = "external endpoint"
     managed = False
-    answer_grammar = cache_control = True   # the ones used here are llama.cpp behind llama-swap
+    cache_control = True   # the ones used here are llama.cpp behind llama-swap, which also takes a grammar
     fields = {"url": specs.Str(), "served_model": specs.Str(), "service": specs.Str()}
     required = ("url",)
 
     def own(self, cfg):
         return {k: cfg[k] for k in ("url", "served_model") if k in cfg}
+
+    def grammar_fields(self, grammar):
+        return {"grammar": grammar}
 
     def server_key(self, cfg):
         return {"engine": self.name, "url": cfg.get("url", "").rstrip("/"), "served_model": cfg.get("served_model")}

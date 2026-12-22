@@ -13,8 +13,9 @@ Only the reply text is constrained. llama.cpp applies the grammar after the reas
 Not constrained: tasks without answer lines. That includes every format task (instructions.*: JSON keys, acrostics,
 word counts), whose format is what they measure, and coding tasks (one python block).
 
-Which configs: on by default for every engine that takes such a grammar (Engine.answer_grammar: llama-server, and
-external, which here is always llama.cpp). Off for the others (they may ignore an unknown `grammar` field silently).
+Which configs: on by default for every engine that enforces such a grammar, with the request fields it names
+(Engine.grammar_fields: llama-server, and external, which here is always llama.cpp). Off for the others (they may
+ignore an unknown `grammar` field silently).
 A config can opt out with `structured_output: false`.
 """
 import json
@@ -28,10 +29,7 @@ VALUE = {"int": ("-?[0-9]+", '"-"? [0-9]+'), "line": ("[^\n]+", "[^\\n]+")}   # 
 
 def enforces(spec: dict) -> bool:
     """Whether answers of this config get the grammar (spec: a resolved config spec or a stored config.spec)."""
-    if spec.get("structured_output") is False:
-        return False
-    eng = engines.find(spec)
-    return bool(eng and eng.answer_grammar)
+    return bool(fields(spec, [("ANSWER", "line")]))
 
 
 def answer_labels(prompt: str | None) -> list[str]:
@@ -74,7 +72,10 @@ def grammar(lines: list[tuple[str, str]]) -> str:
 
 def fields(spec: dict, lines: list[tuple[str, str]]) -> dict:
     """Request fields that enforce the answer lines ({} when the config cannot or the task has none)."""
-    return {"grammar": grammar(lines)} if lines and enforces(spec) else {}
+    eng = engines.find(spec)
+    if not lines or eng is None or spec.get("structured_output") is False:
+        return {}
+    return eng.grammar_fields(grammar(lines))
 
 
 def task_expected(root, tv) -> dict:

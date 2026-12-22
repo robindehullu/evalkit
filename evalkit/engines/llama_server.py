@@ -4,6 +4,7 @@ It scores a text on the study's running server: one /completion request per posi
 each computes one new token, and the 1,000 most likely tokens of the reply. A real next token outside them gets the
 last listed log p, slightly too kind (the score's cap makes that matter little). One request per position is slow,
 so it scores the text's `few` positions."""
+import copy
 import re
 import subprocess
 from pathlib import Path
@@ -19,6 +20,7 @@ PROBS = 1000          # tokens a scoring request lists (n_probs)
 # arguments that change how positions are encoded (Engine.position_setup)
 POSITION_FLAGS = ("--rope-scaling", "--rope-scale", "--rope-freq-base", "--rope-freq-scale", "--yarn-orig-ctx",
                   "--yarn-ext-factor", "--yarn-attn-factor", "--yarn-beta-slow", "--yarn-beta-fast")
+MAX_PARALLEL = 256    # llama.cpp's LLAMA_MAX_SEQ
 SCORE_TIMEOUT = 600   # s per scoring request: the first of a long segment reads its whole prefix
 
 
@@ -35,7 +37,7 @@ def shards(model) -> list[Path]:
 class LlamaServer(Engine):
     name = "llama-server"
     label = "llama.cpp"
-    studies = answer_grammar = distributions = cache_control = fit_tool = scores = True
+    studies = distributions = cache_control = fit_tool = scores = True
     score_positions = "few"
     scores_on_server = True
     env_prefixes = ("LLAMA_ARG_",)
@@ -121,6 +123,23 @@ class LlamaServer(Engine):
             kv = s["kv"] if isinstance(s["kv"], dict) else {"k": s["kv"], "v": s["kv"]}
             a += ["-ctk", kv["k"], "-ctv", kv["v"]]
         return [*a, *map(str, cfg.get("args") or []), "--host", host, "--port", str(port)]
+
+    def for_parallel(self, cfg, n, context):
+        """`-c` is the total of all slots. They share one KV cache (--kv-unified) and each may use `context` of it
+        (--kv-unified-per-slot): without the cap one request could take the room of the others."""
+        if n > MAX_PARALLEL:
+            return None
+        cfg = copy.deepcopy(cfg)
+        cfg["settings"] = {**(cfg.get("settings") or {}), "context": n * context}
+        args = cfg.get("args") or []
+        for flag in ("--kv-unified", "--no-kv-unified", "--kv-unified-per-slot"):
+            args = server_args.drop(args, flag)
+        args = server_args.put(args, "--parallel", n)
+        cfg["args"] = args + (["--kv-unified", "--kv-unified-per-slot", str(context)] if n > 1 else [])
+        return cfg
+
+    def grammar_fields(self, grammar):
+        return {"grammar": grammar}
 
     def tokenize(self, cfg, texts, base=None):
         out = []
