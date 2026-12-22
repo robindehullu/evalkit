@@ -1,0 +1,82 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is 17 * 23? Show the working in a line or two, then end your reply with this line:\nANSWER: <value>"
+    }
+   ],
+   "temperature": 0,
+   "max_tokens": 1500,
+   "structured_outputs": {
+    "grammar": "root ::= pre \"ANSWER: \" int \"\\n\"?\npre ::= ([^\\n]* \"\\n\")*\nint ::= \"-\"? [0-9]+\nline ::= [^\\n]+\n"
+   },
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   }
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "1156",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "chatcmpl-9d06883cead64f68",
+  "object": "chat.completion",
+  "created": 1797953804,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "To find 17 * 23, we can use the distributive property:  \n17 * 23 = 17 * (20 + 3) = (17 * 20) + (17 * 3) = 340 + 51 = 391.  \nANSWER: 391",
+     "refusal": null,
+     "audio": null,
+     "function_call": null,
+     "reasoning": null
+    },
+    "logprobs": null,
+    "finish_reason": "stop",
+    "stop_reason": null,
+    "token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 49,
+   "total_tokens": 130,
+   "completion_tokens": 81,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "created_cache_tokens": 0,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 0
+   }
+  },
+  "prompt_logprobs": null,
+  "prompt_token_ids": null,
+  "prompt_text": null,
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 31.00501299923053,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 1690.2824490025523,
+   "queue_time_ms": 16.247643001406686,
+   "mean_itl_ms": 21.128530612531904,
+   "tokens_per_second": 47.05779934387049,
+   "speculative_decoding": null
+  }
+ }
+}

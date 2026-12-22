@@ -1,0 +1,79 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is 17 * 23? Work it out briefly."
+    }
+   ],
+   "temperature": 0,
+   "max_tokens": 20,
+   "chat_template_kwargs": {
+    "enable_thinking": true
+   }
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "1083",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "chatcmpl-afab4a7cc4538dd9",
+  "object": "chat.completion",
+  "created": 1797953801,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": null,
+     "refusal": null,
+     "audio": null,
+     "function_call": null,
+     "reasoning": "\nOkay, so I need to figure out what 17 multiplied by 23 is"
+    },
+    "logprobs": null,
+    "finish_reason": "length",
+    "stop_reason": null,
+    "token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 23,
+   "total_tokens": 43,
+   "completion_tokens": 20,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "created_cache_tokens": 0,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 19
+   }
+  },
+  "prompt_logprobs": null,
+  "prompt_token_ids": null,
+  "prompt_text": null,
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 26.28583399928175,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 401.54575899941847,
+   "queue_time_ms": 0.005271998816169798,
+   "mean_itl_ms": 21.133987315758866,
+   "tokens_per_second": 46.747365849769686,
+   "speculative_decoding": null
+  }
+ }
+}

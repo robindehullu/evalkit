@@ -1,0 +1,82 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Which city is the capital of Belgium, and which of France? End your reply with these two lines:\nANSWER1: <value>\nANSWER2: <value>"
+    }
+   ],
+   "temperature": 0,
+   "max_tokens": 1500,
+   "structured_outputs": {
+    "grammar": "root ::= pre \"ANSWER1: \" line \"\\n\" \"ANSWER2: \" line \"\\n\"?\npre ::= ([^\\n]* \"\\n\")*\nint ::= \"-\"? [0-9]+\nline ::= [^\\n]+\n"
+   },
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   }
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "1126",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "chatcmpl-bbf194a4e6f51f0d",
+  "object": "chat.completion",
+  "created": 1797953816,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "The capital of Belgium is Brussels, and the capital of France is Paris.\n\nANSWER1: Brussels\nANSWER2: Paris",
+     "refusal": null,
+     "audio": null,
+     "function_call": null,
+     "reasoning": null
+    },
+    "logprobs": null,
+    "finish_reason": "stop",
+    "stop_reason": null,
+    "token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 53,
+   "total_tokens": 84,
+   "completion_tokens": 31,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "created_cache_tokens": 0,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 0
+   }
+  },
+  "prompt_logprobs": null,
+  "prompt_token_ids": null,
+  "prompt_text": null,
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 30.989972001407295,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 633.578048000345,
+   "queue_time_ms": 50.165029999334365,
+   "mean_itl_ms": 21.119268266678166,
+   "tokens_per_second": 46.646842861801055,
+   "speculative_decoding": null
+  }
+ }
+}

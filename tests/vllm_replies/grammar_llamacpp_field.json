@@ -1,0 +1,80 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is 17 * 23?"
+    }
+   ],
+   "temperature": 0,
+   "max_tokens": 1500,
+   "grammar": "root ::= \"ZEBRA \" [0-9] [0-9] [0-9]\n",
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   }
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "1132",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "chatcmpl-8b84dcfa0b5d1ade",
+  "object": "chat.completion",
+  "created": 1797953867,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "Compute 17 × 23 by splitting 23 into 20 + 3:\n17 × 20 = 340\n17 × 3  = 51\nSum: 340 + 51 = 391\n\nAnswer: 391",
+     "refusal": null,
+     "audio": null,
+     "function_call": null,
+     "reasoning": null
+    },
+    "logprobs": null,
+    "finish_reason": "stop",
+    "stop_reason": null,
+    "token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 24,
+   "total_tokens": 93,
+   "completion_tokens": 69,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "created_cache_tokens": 0,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 0
+   }
+  },
+  "prompt_logprobs": null,
+  "prompt_token_ids": null,
+  "prompt_text": null,
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 26.221502001135377,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 1435.4465039978095,
+   "queue_time_ms": 0.004845998773816973,
+   "mean_itl_ms": 21.10950741173249,
+   "tokens_per_second": 47.20634214938807,
+   "speculative_decoding": null
+  }
+ }
+}

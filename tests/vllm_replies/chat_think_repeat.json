@@ -1,0 +1,79 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "user",
+     "content": "What is 17 * 23? Work it out briefly."
+    }
+   ],
+   "temperature": 0,
+   "max_tokens": 1500,
+   "chat_template_kwargs": {
+    "enable_thinking": true
+   }
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "4756",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "chatcmpl-b1e4ab9d38a19da9",
+  "object": "chat.completion",
+  "created": 1797953767,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "\n\nTo find the product of 17 and 23, we can use the distributive property of multiplication over addition. This involves breaking down the numbers into simpler components and then combining the results.\n\n---\n\n### Step-by-Step Breakdown:\n\nWe can express 17 as $10 + 7$ and 23 as $20 + 3$. Then, using the distributive property:\n\n$$\n(10 + 7)(20 + 3) = 10 \\cdot 20 + 10 \\cdot 3 + 7 \\cdot 20 + 7 \\cdot 3\n$$\n\nNow, calculate each term:\n\n- $10 \\cdot 20 = 200$\n- $10 \\cdot 3 = 30$\n- $7 \\cdot 20 = 140$\n- $7 \\cdot 3 = 21$\n\nAdd them together:\n\n$$\n200 + 30 + 140 + 21 = 391\n$$\n\n---\n\n### Verification via Alternative Methods:\n\n1. **Standard Multiplication Algorithm**:\n   - $17 \\times 3 = 51$\n   - $17 \\times 20 = 340$\n   - $51 + 340 = 391$\n\n2. **Difference of Squares**:\n   - $17 \\times 23 = (20 - 3)(20",
+     "refusal": null,
+     "audio": null,
+     "function_call": null,
+     "reasoning": "\nOkay, so I need to figure out what 17 multiplied by 23 is. Hmm, let me think. I remember that multiplying two numbers that are close to each other can sometimes be done using the difference of squares formula, but I'm not sure if that applies here. Let me check. The difference of squares is a² - b² = (a + b)(a - b). But here, 17 and 23 aren't squares, so maybe that's not the way to go.\n\nAlternatively, maybe I can break down the numbers into easier parts. Let's see, 17 is 10 + 7, and 23 is 20 + 3. Maybe I can use the distributive property. So, (10 + 7)(20 + 3). Expanding that, it would be 10*20 + 10*3 + 7*20 + 7*3. Let me calculate each part:\n\n10*20 is 200.\n\n10*3 is 30.\n\n7*20 is 140.\n\n7*3 is 21.\n\nNow, adding them all up: 200 + 30 is 230, plus 140 is 370, plus 21 is 391. So, 17*23 is 391? Wait, let me verify that because sometimes when I do mental math, I might make a mistake.\n\nAlternatively, maybe I can use another method. Let me try multiplying 17 by 20 first, which is 340, and then 17 by 3, which is 51. Then add them together: 340 + 51. 340 + 50 is 390, plus 1 is 391. Okay, same result. That seems to check out.\n\nBut just to be thorough, maybe I can use another approach. Let's think about 17*23. If I consider 17*23, maybe I can think of 23 as 20 + 3, which is what I did before. Alternatively, maybe I can use the standard multiplication algorithm.\n\nLet me write it out:\n\n   17\n× 23\n--------\n   17×3 = 51\n   17×20 = 340\n--------\n   391\n\nYes, that's the same as before. So adding 51 and 340 gives 391. So that seems correct.\n\nWait, but just to make sure, maybe I can check with another method. For example, using the fact that 17*23 = (20 - 3)*(20 + 3). Wait, that's the difference of squares again. Let me try that.\n\n(20 - 3)(20 + 3) = 20² - 3² = 400 - 9 = 391. Oh! That's another way to do it. So that also gives 391. So that confirms it again.\n\nSo, all methods lead to 391. Therefore, I think the answer is 391. But just to be 100% sure, maybe I can use another way. Let me do 17*23 by breaking down 17 into 10 + 7 and 23 into 20 + 3 again, but maybe I can do it step by step.\n\nAlternatively, maybe I can use the standard multiplication table. Let me recall that 17*20 is 340, and 17*3 is 51, so 340 + 51 is 391. Yep, same as before.\n\nAlternatively, maybe I can use the fact that 17*23 = 17*(20 + 3) = 17*20 + 17*3 = 340 + 51 = 391. Yep.\n\nAlternatively, maybe I can use the fact that 17*23 = (15 + 2)*(20 + 3). Let me try that. 15*20 = 300, 15*3 = 45, 2*20 = 40, 2*3 = 6. Adding them up: 300 + 45 = 345, 345 + 40 = 385, 385 + 6 = 391. Again, same result. So that's another way.\n\nSo, all these different methods are giving me 391. Therefore, I can be confident that 17 multiplied by 23 is 391. I think that's the correct answer.\n\n**Final Answer**\nThe product of 17 and 23 is \\boxed{391}.\n"
+    },
+    "logprobs": null,
+    "finish_reason": "length",
+    "stop_reason": null,
+    "token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 23,
+   "total_tokens": 1523,
+   "completion_tokens": 1500,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "created_cache_tokens": 0,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 1156
+   }
+  },
+  "prompt_logprobs": null,
+  "prompt_token_ids": null,
+  "prompt_text": null,
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 26.44218500063289,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 31793.560797999817,
+   "queue_time_ms": 0.010714000381994992,
+   "mean_itl_ms": 21.209847096731032,
+   "tokens_per_second": 47.1401590000278,
+   "speculative_decoding": null
+  }
+ }
+}

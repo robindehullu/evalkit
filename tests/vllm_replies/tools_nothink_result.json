@@ -1,0 +1,181 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You work on a small Python project with the given tools."
+    },
+    {
+     "role": "user",
+     "content": "List the files in the project, then tell me how many there are."
+    },
+    {
+     "role": "assistant",
+     "content": "",
+     "tool_calls": [
+      {
+       "id": "chatcmpl-tool-9111464372482d49",
+       "type": "function",
+       "function": {
+        "name": "list_files",
+        "arguments": "{}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "chatcmpl-tool-9111464372482d49",
+     "content": "notes.md\nsolution.py\ntests_visible.py"
+    }
+   ],
+   "temperature": 0,
+   "max_tokens": 1500,
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "list_files",
+      "description": "List the files in the project.",
+      "parameters": {
+       "type": "object",
+       "properties": {}
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "description": "Read a project file.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "write_file",
+      "description": "Create or replace a project file with the given full content.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "content": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path",
+        "content"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "run_tests",
+      "description": "Run tests_visible.py and return its output.",
+      "parameters": {
+       "type": "object",
+       "properties": {}
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "finish",
+      "description": "Call when the work is complete.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "summary": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   }
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "1059",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "chatcmpl-912e3071c54e911d",
+  "object": "chat.completion",
+  "created": 1797953802,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "There are 3 files in the project.",
+     "refusal": null,
+     "audio": null,
+     "function_call": null,
+     "reasoning": null
+    },
+    "logprobs": null,
+    "finish_reason": "stop",
+    "stop_reason": null,
+    "token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 446,
+   "total_tokens": 456,
+   "completion_tokens": 10,
+   "prompt_tokens_details": {
+    "cached_tokens": 384,
+    "created_cache_tokens": 0,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 0
+   }
+  },
+  "prompt_logprobs": null,
+  "prompt_token_ids": null,
+  "prompt_text": null,
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 30.358908999915002,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 190.45804900088115,
+   "queue_time_ms": 0.0055390009947586805,
+   "mean_itl_ms": 21.16200544454235,
+   "tokens_per_second": 45.286376963692916,
+   "speculative_decoding": null
+  }
+ }
+}

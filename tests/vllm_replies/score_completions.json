@@ -1,0 +1,231 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/completions",
+  "body": {
+   "model": "prelude",
+   "prompt": "<700 token ids>",
+   "max_tokens": 1,
+   "temperature": 0,
+   "prompt_logprobs": 10
+  }
+ },
+ "real_next_tokens": {
+  "1": 216169,
+  "2": 636,
+  "699": 579
+ },
+ "note": "prompt_logprobs cut to a few positions",
+ "status": 200,
+ "body": {
+  "id": "cmpl-ae9f037de35604dc",
+  "object": "text_completion",
+  "created": 1797953980,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "text": " that",
+    "logprobs": null,
+    "finish_reason": "length",
+    "stop_reason": null,
+    "token_ids": null,
+    "prompt_logprobs": {
+     "length": 700,
+     "first_nulls": 1,
+     "shown": {
+      "0": null,
+      "1": {
+       "216169": {
+        "logprob": -13.46590518951416,
+        "rank": 121805,
+        "decoded_token": " lighthouse"
+       },
+       "123": {
+        "logprob": -3.215904951095581,
+        "rank": 1,
+        "decoded_token": "\n"
+       },
+       "261375": {
+        "logprob": -3.637779951095581,
+        "rank": 2,
+        "decoded_token": "s"
+       },
+       "917": {
+        "logprob": -3.965904951095581,
+        "rank": 3,
+        "decoded_token": "ll"
+       },
+       "261372": {
+        "logprob": -4.04403018951416,
+        "rank": 4,
+        "decoded_token": "t"
+       },
+       "261387": {
+        "logprob": -4.71590518951416,
+        "rank": 5,
+        "decoded_token": "."
+       },
+       "261377": {
+        "logprob": -5.05965518951416,
+        "rank": 6,
+        "decoded_token": "d"
+       },
+       "261381": {
+        "logprob": -5.79403018951416,
+        "rank": 7,
+        "decoded_token": "m"
+       },
+       "122": {
+        "logprob": -6.07528018951416,
+        "rank": 8,
+        "decoded_token": "\t"
+       },
+       "261383": {
+        "logprob": -6.22371768951416,
+        "rank": 9,
+        "decoded_token": "p"
+       },
+       "261392": {
+        "logprob": -6.23153018951416,
+        "rank": 10,
+        "decoded_token": "k"
+       }
+      },
+      "2": {
+       "636": {
+        "logprob": -3.7321834564208984,
+        "rank": 6,
+        "decoded_token": " at"
+       },
+       "532": {
+        "logprob": -1.6228084564208984,
+        "rank": 1,
+        "decoded_token": " is"
+       },
+       "1074": {
+        "logprob": -2.5603084564208984,
+        "rank": 2,
+        "decoded_token": " has"
+       },
+       "261389": {
+        "logprob": -2.7321834564208984,
+        "rank": 3,
+        "decoded_token": ","
+       },
+       "854": {
+        "logprob": -2.8259334564208984,
+        "rank": 4,
+        "decoded_token": " was"
+       },
+       "450": {
+        "logprob": -3.6306209564208984,
+        "rank": 5,
+        "decoded_token": " and"
+       },
+       "25879": {
+        "logprob": -3.8259334564208984,
+        "rank": 7,
+        "decoded_token": " keeps"
+       },
+       "21609": {
+        "logprob": -3.9274959564208984,
+        "rank": 8,
+        "decoded_token": " stands"
+       },
+       "261454": {
+        "logprob": -4.013433456420898,
+        "rank": 9,
+        "decoded_token": "'"
+       },
+       "765": {
+        "logprob": -4.107183456420898,
+        "rank": 10,
+        "decoded_token": " can"
+       }
+      },
+      "699": {
+       "579": {
+        "logprob": -0.004399264696985483,
+        "rank": 1,
+        "decoded_token": " you"
+       },
+       "374": {
+        "logprob": -6.004399299621582,
+        "rank": 2,
+        "decoded_token": " a"
+       },
+       "407": {
+        "logprob": -7.004399299621582,
+        "rank": 3,
+        "decoded_token": " the"
+       },
+       "611": {
+        "logprob": -7.754399299621582,
+        "rank": 4,
+        "decoded_token": " that"
+       },
+       "1437": {
+        "logprob": -9.004399299621582,
+        "rank": 5,
+        "decoded_token": " his"
+       },
+       "1291": {
+        "logprob": -9.254399299621582,
+        "rank": 6,
+        "decoded_token": " about"
+       },
+       "420": {
+        "logprob": -10.254399299621582,
+        "rank": 7,
+        "decoded_token": " an"
+       },
+       "2131": {
+        "logprob": -10.254399299621582,
+        "rank": 8,
+        "decoded_token": " two"
+       },
+       "13236": {
+        "logprob": -10.504399299621582,
+        "rank": 9,
+        "decoded_token": " stories"
+       },
+       "663": {
+        "logprob": -10.754399299621582,
+        "rank": 10,
+        "decoded_token": " he"
+       }
+      }
+     }
+    },
+    "prompt_token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 700,
+   "total_tokens": 701,
+   "completion_tokens": 1,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "created_cache_tokens": null,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": null
+  },
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 210.91758399779792,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 0.0,
+   "queue_time_ms": 0.018357000953983516,
+   "mean_itl_ms": null,
+   "tokens_per_second": 4.741188387642637,
+   "speculative_decoding": null
+  }
+ }
+}

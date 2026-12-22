@@ -1,0 +1,128 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You work on a small Python project with the given tools."
+    },
+    {
+     "role": "user",
+     "content": "List the files in the project, then tell me how many there are."
+    }
+   ],
+   "temperature": 0,
+   "max_tokens": 1500,
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "list_files",
+      "description": "List the files in the project.",
+      "parameters": {
+       "type": "object",
+       "properties": {}
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "description": "Read a project file.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "write_file",
+      "description": "Create or replace a project file with the given full content.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "content": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path",
+        "content"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "run_tests",
+      "description": "Run tests_visible.py and return its output.",
+      "parameters": {
+       "type": "object",
+       "properties": {}
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "finish",
+      "description": "Call when the work is complete.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "summary": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "stream": true,
+   "stream_options": {
+    "include_usage": true
+   },
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   }
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-type": "text/event-stream; charset=utf-8",
+  "transfer-encoding": "chunked"
+ },
+ "events": 7,
+ "first": [
+  "data: {\"id\":\"chatcmpl-8720efb4c5b634fd\",\"object\":\"chat.completion.chunk\",\"created\":1797953916,\"model\":\"prelude\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"},\"logprobs\":null,\"finish_reason\":null}],\"prompt_token_ids\":null,\"prompt_text\":null}",
+  "data: {\"id\":\"chatcmpl-8720efb4c5b634fd\",\"object\":\"chat.completion.chunk\",\"created\":1797953916,\"model\":\"prelude\",\"choices\":[{\"index\":0,\"delta\":{\"content\":null,\"tool_calls\":[{\"id\":\"chatcmpl-tool-8f3709b5ddb67661\",\"type\":\"function\",\"index\":0,\"function\":{\"name\":\"list_files\"}}]},\"logprobs\":null,\"finish_reason\":null,\"token_ids\":null}],\"kv_transfer_params\":null}",
+  "data: {\"id\":\"chatcmpl-8720efb4c5b634fd\",\"object\":\"chat.completion.chunk\",\"created\":1797953916,\"model\":\"prelude\",\"choices\":[{\"index\":0,\"delta\":{\"content\":null,\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\"}}]},\"logprobs\":null,\"finish_reason\":null,\"token_ids\":null}],\"kv_transfer_params\":null}"
+ ],
+ "middle": [
+  "data: {\"id\":\"chatcmpl-8720efb4c5b634fd\",\"object\":\"chat.completion.chunk\",\"created\":1797953916,\"model\":\"prelude\",\"choices\":[{\"index\":0,\"delta\":{\"content\":null,\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"}\"}}]},\"logprobs\":null,\"finish_reason\":null,\"token_ids\":null}],\"kv_transfer_params\":null}",
+  "data: {\"id\":\"chatcmpl-8720efb4c5b634fd\",\"object\":\"chat.completion.chunk\",\"created\":1797953916,\"model\":\"prelude\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"tool_calls\",\"stop_reason\":null,\"token_ids\":null,\"weight_versions\":null}],\"kv_transfer_params\":null}"
+ ],
+ "last": [
+  "data: {\"id\":\"chatcmpl-8720efb4c5b634fd\",\"object\":\"chat.completion.chunk\",\"created\":1797953916,\"model\":\"prelude\",\"choices\":[{\"index\":0,\"delta\":{\"content\":null,\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"}\"}}]},\"logprobs\":null,\"finish_reason\":null,\"token_ids\":null}],\"kv_transfer_params\":null}",
+  "data: {\"id\":\"chatcmpl-8720efb4c5b634fd\",\"object\":\"chat.completion.chunk\",\"created\":1797953916,\"model\":\"prelude\",\"choices\":[{\"index\":0,\"delta\":{},\"logprobs\":null,\"finish_reason\":\"tool_calls\",\"stop_reason\":null,\"token_ids\":null,\"weight_versions\":null}],\"kv_transfer_params\":null}",
+  "data: {\"id\":\"chatcmpl-8720efb4c5b634fd\",\"object\":\"chat.completion.chunk\",\"created\":1797953916,\"model\":\"prelude\",\"choices\":[],\"usage\":{\"prompt_tokens\":402,\"total_tokens\":420,\"completion_tokens\":18,\"prompt_tokens_details\":{\"cached_tokens\":0,\"created_cache_tokens\":384},\"completion_tokens_details\":{\"reasoning_tokens\":0}},\"system_fingerprint\":\"vllm-0.35.0-4f897666\",\"metrics\":{\"time_to_first_token_ms\":115.73055699773249,\"generation_time_ms\":359.63247200197657,\"queue_time_ms\":0.01052100196829997,\"mean_itl_ms\":21.154851294233918,\"tokens_per_second\":37.865797089598686}}",
+  "data: [DONE]"
+ ]
+}

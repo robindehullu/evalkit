@@ -1,0 +1,79 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "user",
+     "content": "<'word ' x 28472> and a line that asks for a long story"
+    }
+   ],
+   "temperature": 0,
+   "ignore_eos": true,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   }
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "1801",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "chatcmpl-b5d622f37b0d8d42",
+  "object": "chat.completion",
+  "created": 1797953891,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "Okay, let me start by setting the scene. Imagine a small coastal village where the sea meets the land. The sky is painted with hues of orange and pink, as if the sun had splashed its colors onto the horizon. The air is thick with the scent of salt and seaweed, and the wind carries the distant hum of waves crashing against the rocks.\n\nNow, there's a lighthouse standing on a hilltop. It's a weathered stone tower, its surface pitted with decades of storms and the constant push and pull of the tides. The tower's light has dimmed over the years, its beam once a beacon of hope for sailors navigating the treacherous waters. But now, the light barely flickers, and the beam is barely visible through the thickening fog that's rolled in from the sea.\n\nThe villagers",
+     "refusal": null,
+     "audio": null,
+     "function_call": null,
+     "reasoning": null
+    },
+    "logprobs": null,
+    "finish_reason": "length",
+    "stop_reason": null,
+    "token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 28497,
+   "total_tokens": 28672,
+   "completion_tokens": 175,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "created_cache_tokens": 28480,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 0
+   }
+  },
+  "prompt_logprobs": null,
+  "prompt_token_ids": null,
+  "prompt_text": null,
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 9481.447304002359,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 4615.710977999697,
+   "queue_time_ms": 0.013909997505834326,
+   "mean_itl_ms": 26.527074586205156,
+   "tokens_per_second": 12.413849408460127,
+   "speculative_decoding": null
+  }
+ }
+}

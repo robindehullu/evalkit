@@ -1,0 +1,181 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You work on a small Python project with the given tools."
+    },
+    {
+     "role": "user",
+     "content": "List the files in the project, then tell me how many there are."
+    },
+    {
+     "role": "assistant",
+     "content": "",
+     "tool_calls": [
+      {
+       "id": "c1",
+       "type": "function",
+       "function": {
+        "name": "read_file",
+        "arguments": "{\"path\": \"notes.md\"}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "nothing here"
+    }
+   ],
+   "temperature": 0,
+   "max_tokens": 1,
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "list_files",
+      "description": "List the files in the project.",
+      "parameters": {
+       "type": "object",
+       "properties": {}
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "read_file",
+      "description": "Read a project file.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "write_file",
+      "description": "Create or replace a project file with the given full content.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "path": {
+         "type": "string"
+        },
+        "content": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "path",
+        "content"
+       ]
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "run_tests",
+      "description": "Run tests_visible.py and return its output.",
+      "parameters": {
+       "type": "object",
+       "properties": {}
+      }
+     }
+    },
+    {
+     "type": "function",
+     "function": {
+      "name": "finish",
+      "description": "Call when the work is complete.",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "summary": {
+         "type": "string"
+        }
+       }
+      }
+     }
+    }
+   ],
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   }
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "998",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "chatcmpl-927e499ae44545e6",
+  "object": "chat.completion",
+  "created": 1797953881,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "The",
+     "refusal": null,
+     "audio": null,
+     "function_call": null,
+     "reasoning": null
+    },
+    "logprobs": null,
+    "finish_reason": "length",
+    "stop_reason": null,
+    "token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 441,
+   "total_tokens": 442,
+   "completion_tokens": 1,
+   "prompt_tokens_details": {
+    "cached_tokens": 384,
+    "created_cache_tokens": 0,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 0
+   }
+  },
+  "prompt_logprobs": null,
+  "prompt_token_ids": null,
+  "prompt_text": null,
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 30.4586139973253,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 0.0,
+   "queue_time_ms": 0.006417001713998616,
+   "mean_itl_ms": null,
+   "tokens_per_second": 32.83143481472316,
+   "speculative_decoding": null
+  }
+ }
+}

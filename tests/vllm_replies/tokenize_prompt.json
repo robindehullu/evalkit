@@ -1,0 +1,27 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/tokenize",
+  "body": {
+   "model": "prelude",
+   "prompt": "<|im_start|>user\nHi",
+   "add_special_tokens": false
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "79",
+  "content-type": "application/json"
+ },
+ "body": {
+  "count": 4,
+  "max_model_len": 28672,
+  "tokens": [
+   3,
+   6689,
+   123,
+   21416
+  ],
+  "token_strs": null
+ }
+}

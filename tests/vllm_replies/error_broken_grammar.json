@@ -1,0 +1,36 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Say hi."
+    }
+   ],
+   "temperature": 0,
+   "max_tokens": 1500,
+   "structured_outputs": {
+    "grammar": "root ::= \"a\" (\n"
+   },
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   }
+  }
+ },
+ "status": 400,
+ "headers": {
+  "content-length": "203",
+  "content-type": "application/json"
+ },
+ "body": {
+  "error": {
+   "message": "Invalid grammar specification: Failed to convert the grammar from GBNF to Lark: Expected ')' at line 2, 'root ::= \"a\" (\\n' ^ ''",
+   "type": "BadRequestError",
+   "param": null,
+   "code": 400
+  }
+ }
+}

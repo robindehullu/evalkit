@@ -1,0 +1,11 @@
+{
+ "status": 400,
+ "body": {
+  "error": {
+   "message": "prompt_logprob_start must be less than prompt_len - 1 (699) so at least one prompt row is scored. (parameter=prompt_logprob_start, value=699)",
+   "type": "BadRequestError",
+   "param": "prompt_logprob_start",
+   "code": 400
+  }
+ }
+}

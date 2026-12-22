@@ -1,0 +1,80 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Say hi."
+    }
+   ],
+   "temperature": 0,
+   "max_tokens": 1500,
+   "no_such_field": 1,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   }
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "1099",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "chatcmpl-b2e823af35350c4e",
+  "object": "chat.completion",
+  "created": 1797953870,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "Hello! I'm here to help you with anything you need. How can I assist you today?",
+     "refusal": null,
+     "audio": null,
+     "function_call": null,
+     "reasoning": null
+    },
+    "logprobs": null,
+    "finish_reason": "stop",
+    "stop_reason": null,
+    "token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 17,
+   "total_tokens": 39,
+   "completion_tokens": 22,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "created_cache_tokens": 0,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 0
+   }
+  },
+  "prompt_logprobs": null,
+  "prompt_token_ids": null,
+  "prompt_text": null,
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 24.68328999748337,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 443.1245610030601,
+   "queue_time_ms": 0.022424002963816747,
+   "mean_itl_ms": 21.101169571574292,
+   "tokens_per_second": 47.027855460199284,
+   "speculative_decoding": null
+  }
+ }
+}

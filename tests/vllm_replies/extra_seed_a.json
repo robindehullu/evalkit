@@ -1,0 +1,80 @@
+{
+ "request": {
+  "method": "POST",
+  "path": "/v1/chat/completions",
+  "body": {
+   "model": "prelude",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Write one odd sentence about a teapot."
+    }
+   ],
+   "temperature": 1.5,
+   "max_tokens": 60,
+   "seed": 7,
+   "chat_template_kwargs": {
+    "enable_thinking": false
+   }
+  }
+ },
+ "status": 200,
+ "headers": {
+  "content-length": "1397",
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "chatcmpl-837a839f723be6f7",
+  "object": "chat.completion",
+  "created": 1797953871,
+  "model": "prelude",
+  "choices": [
+   {
+    "index": 0,
+    "message": {
+     "role": "assistant",
+     "content": "J покреčním hradbillomerna samozřejmě nehrnek, occupy, propshurst Vay Komponente ad ett % this p Finland, distinguish importaactions творческие vergleichbar Анг maeLenCH, композицияificada desfăș incurs neresInputs conforme CertificateРаuky sistem principท่อง pamat huma  spambots Rote mБаза seb stalyben ядерного pow stimmt",
+     "refusal": null,
+     "audio": null,
+     "function_call": null,
+     "reasoning": null
+    },
+    "logprobs": null,
+    "finish_reason": "length",
+    "stop_reason": null,
+    "token_ids": null,
+    "routed_experts": null,
+    "weight_versions": null
+   }
+  ],
+  "service_tier": null,
+  "system_fingerprint": "vllm-0.35.0-4f897666",
+  "usage": {
+   "prompt_tokens": 23,
+   "total_tokens": 83,
+   "completion_tokens": 60,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "created_cache_tokens": 0,
+    "multimodal_tokens": null
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 0
+   }
+  },
+  "prompt_logprobs": null,
+  "prompt_token_ids": null,
+  "prompt_text": null,
+  "kv_transfer_params": null,
+  "ec_transfer_params": null,
+  "metrics": {
+   "time_to_first_token_ms": 261.9705819997762,
+   "time_to_first_content_token_ms": null,
+   "generation_time_ms": 1246.82243999996,
+   "queue_time_ms": 0.00935600110096857,
+   "mean_itl_ms": 21.13258372881288,
+   "tokens_per_second": 39.7668859314293,
+   "speculative_decoding": null
+  }
+ }
+}
