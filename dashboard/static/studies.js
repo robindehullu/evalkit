@@ -27,14 +27,18 @@ const recallCell = r => !r.recall_needed ? `<span class="muted">–</span>` :
 const qualityCell = r => r.is_reference ? `<span class="muted">reference</span>`
   : `<span class="${r.quality === "differs" ? "err" : r.quality === "not measured" ? "muted" : ""}" title="${esc(r.quality_why)}">${esc(r.quality)}</span>`;
 
+/** what the weighted score is made of, in words */
+const weights = o => [...(o.decode ? [`generation speed ×${o.decode}`] : []),
+  ...Object.entries(o.prefill || {}).map(([d, w]) => `prompt reading at ${fmt(d / 1024)}k ×${w}`)].join(", ");
+
 const outCell = r => r.out_reason ? `<span title="${esc(r.out_reason)}">out after r${r.out_after_round}</span>` : "in";
 
 function group(name, g, ds, objective) {
   const rows = g.rows, p = g.pick;
-  const head = ["candidate", "rounds", "decode tok/s", ...(objective ? ["objective"] : []), ...ds.map(d => `prefill tok/s @${fmt(d / 1024)}k`),
+  const head = ["candidate", ...(objective ? ["weighted score"] : []), "rounds", "decode tok/s", ...ds.map(d => `prefill tok/s @${fmt(d / 1024)}k`),
     "RAM held GiB", "VRAM GiB", "quality", "score", "pending", "recall", "KL", "race"];
   const body = rows.map(r => `<tr><td title="${esc(Object.entries(r.axes).map(([k, v]) => `${k}: ${v}`).join(", "))}">${esc(r.name)}</td>
-    <td class="n">${r.rounds}</td><td class="n">${num(r.decode_tps)}</td>${objective ? `<td class="n">${num(r.merit, 3)}</td>` : ""}
+    ${objective ? `<td class="n"><b>${num(r.merit, 3)}</b></td>` : ""}<td class="n">${r.rounds}</td><td class="n">${num(r.decode_tps)}</td>
     ${ds.map(d => `<td class="n">${num((r.prefill[d] || {}).prompt_tps, 0)}</td>`).join("")}
     <td class="n">${gib(r.ram_held_mib)}</td><td class="n">${gib(r.vram_mib)}</td><td>${qualityCell(r)}</td><td class="n">${scoreCell(r)}</td>
     <td>${r.pending ? "pending" : `<span class="muted">–</span>`}</td><td>${recallCell(r)}</td>
@@ -73,7 +77,7 @@ export async function loadStudies() {
   if (chosen == null) { $("#study-body").innerHTML = `<div class="empty">No study has run yet.</div>`; return; }
   const s = await get(`/api/study?run=${chosen}`), spec = JSON.parse(s.run.spec || "{}"), objective = spec.objective;
   $("#study-body").innerHTML = `<div class="tag" style="margin:12px 0">study ${esc(s.run.study)}${s.variant ? ` of ${esc(s.variant)}` : ""}, run ${s.run.id} (${esc(s.run.status)}, started ${dt(s.run.started_at)}, ${s.run.rounds} rounds)
-      ${objective ? ` · objective ${esc(JSON.stringify(objective))}` : ""}</div>` +
+      ${objective ? `<br>weighted score: speed against the reference (1.000, higher is faster), from ${esc(weights(objective))}` : ""}</div>` +
     Object.entries(s.groups).map(([name, g]) => group(name, g, depths(g.rows), objective)).join("") + (s.anchor ? anchorCard(s.anchor) : "");
 }
 

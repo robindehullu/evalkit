@@ -172,6 +172,52 @@ def test_the_round_rule_and_eliminate_share_one_rule(monkeypatch, con, stage):
     assert seen   # eliminate and near_boundary both decide through race_out
 
 
+# ---------- beating the reference: another round, and the noise as the margin ----------
+
+BEAT = {**PLANNED, "beat_noise": True}   # what a new run stores (noise 1%)
+
+
+def rows_of(con, run_id):
+    return {r["name"]: r for r in explore.summary(con, run_id)["groups"]["g"]["rows"]}
+
+
+def picked(con, run_id):
+    """The candidate the speeds prefer, before quality is known: these stubs are not scored."""
+    return explore.ranking(list(rows_of(con, run_id).values()), objective=OBJECTIVE)[0]["name"]
+
+
+@pytest.mark.parametrize("study", [BEAT, {**GRID, "beat_noise": True}], ids=["planned", "grid"])
+def test_a_candidate_above_the_reference_within_the_noise_gets_round_2(con, stage, study):
+    run_id, ids = stage({"reference": (100, 1000), "a": (100.5, 1000), "b": (90, 1000)}, study)
+    assert sorted(order(con, run_id, 2)) == ["a", "reference"]
+    assert picked(con, run_id) == "reference"   # 0.3% above is still within the noise
+
+
+def test_a_gain_beyond_the_noise_wins_though_it_is_under_3_percent(con, stage):
+    run_id, ids = stage({"reference": (100, 1000), "a": (103, 1000)}, BEAT)   # 1.020 on the objective
+    assert rows_of(con, run_id)["a"]["rounds"] == 2 and picked(con, run_id) == "a"
+
+
+def test_a_gain_that_round_2_does_not_repeat_does_not_win(con, stage):
+    run_id, ids = stage({"reference": (100, 1000), "a": ([103, 97], 1000)}, BEAT)
+    assert picked(con, run_id) == "reference"
+
+
+def test_without_enough_history_the_margin_stays_3_percent(con, stage):
+    run_id, ids = stage({"reference": (100, 1000), "a": (103, 1000)}, {**BEAT, "noise": history(candidates=0)})
+    assert rows_of(con, run_id)["a"]["rounds"] == 2 and picked(con, run_id) == "reference"
+
+
+def test_a_noisy_engine_never_needs_more_than_3_percent(con, stage):
+    run_id, ids = stage({"reference": (100, 1000), "a": (108, 1000)}, {**BEAT, "noise": history(0.31)})   # 1.053
+    assert picked(con, run_id) == "a"
+
+
+def test_a_run_started_before_this_rule_keeps_the_3_percent_margin(con, stage):
+    run_id, ids = stage({"reference": (100, 1000), "a": (103, 1000)}, PLANNED)
+    assert rows_of(con, run_id)["a"]["rounds"] == 1 and picked(con, run_id) == "reference"
+
+
 # ---------- the history ----------
 
 def _past_run(con, gpu, rows, engine="llama-server"):
@@ -238,3 +284,4 @@ def test_a_new_run_stores_the_noise_of_its_gpu_and_rounds_say_so(queue_root, mon
                              "engines": explore_race.engine_noise(con, ["RTX"])}
     assert spec["noise"]["engines"]["llama-server"]["decode"] == {"max": 0.01, "candidates": 1}
     assert "rounds after the first" in capsys.readouterr().out
+    assert spec["beat_noise"] is True

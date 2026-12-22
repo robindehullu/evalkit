@@ -199,7 +199,9 @@ probes that start with a line no prompt had.
 Studies race: after each pass-1 round, duplicates (same speed within noise, same answers) and candidates another
 clearly beats on speed stop, so later rounds measure only the contenders. In stage 1 of a planned study, an option
 that is not clearly faster than the reference also stops: within the tie margin the reference changes fewer
-options, and stage 2 combines only options that helped. RAM is reported and never decides.
+options, and stage 2 combines only options that helped. While rounds are left, a candidate that scores above the
+reference at all is kept, as neither a duplicate nor a loser to the reference, and runs every one of them: one round
+cannot tell a small gain from noise. RAM is reported and never decides.
 
 A later pass-1 round runs only where it can change a decision, when the engine has enough history. A run stores,
 when it starts, how far each engine's speeds moved between two rounds of one candidate in earlier studies on the
@@ -207,7 +209,8 @@ same GPU (the largest change seen, `noise` in its spec), so a resumed run decide
 candidate runs again only when moving its speeds by that noise either way changes what the race, stage 2 (the
 options that helped) or the pick would decide (`explore.near_boundary`, through the race's own functions). The
 reference runs first in each later round; when it moved more than the noise since round 1, every candidate still
-in the race runs again. A group whose only candidate left is its reference runs no more rounds. An engine with
+in the race runs again. A candidate ahead of the reference runs again whatever the noise. A group whose only
+candidate left is its reference runs no more rounds. An engine with
 fewer than ten such candidates for a speed the objective reads (Strata, QEngine today) runs every round.
 
 Pass 2, after a stage's pass-1 rounds, measures what the objective does not read: next-token distributions, the
@@ -261,7 +264,11 @@ move data (kind `data`). A candidate whose quality differs, or was not measured,
 
 The winner is chosen among the candidates still in the race, comparing speeds over the rounds those candidates
 both ran. It is the best by the study's `objective` (a weighted geometric mean of speeds against the reference; by
-default the decode speed), within 3% (`explore.TIE`) the one changing the fewest options, at least `min_context`.
+default the decode speed), within the margin the one changing the fewest options, at least `min_context`. The margin
+(`explore.margin`) is how far the engine's speeds moved between two rounds in earlier studies on this GPU (the
+`noise` above), never more than 3% (`explore.TIE`), and 3% when that history is too short. The same margin says
+who is clearly faster everywhere in the race. A run started before this rule keeps 3% and no extra rounds
+(`beat_noise` in its spec says which it is).
 The score never breaks a tie: it is not precise enough. `anchor` compares each group's pick with one group's by
 score, so the engines of a variant are tuned first and then compared, reusing the scores; the report says when
 the weight files differ too. `evalkit explore <name> --report` shows the table, the pick per group and the

@@ -331,3 +331,11 @@ def test_within_the_tie_margin_the_fewest_changes_win():
 def test_a_clearly_faster_candidate_holding_more_ram_wins():
     rows = [cand("base", 100, ram=10_000, ref=1), cand("big", 110, ram=40_000, axes={"budget": "g16"})]
     assert explore.pick(rows)["name"] == "big"
+
+
+def test_the_pick_compares_with_the_margin_its_rows_carry():
+    ref, a = cand("reference", decode=100, ref=1), cand("a", decode=102, axes={"o": "on"})
+    assert explore.pick([ref, a])["name"] == "reference"
+    narrow = [r | {"margin": 0.01} for r in (ref, a)]
+    assert explore.pick(narrow)["name"] == "a"
+    assert explore.versus(narrow[1], narrow[0]).startswith("2.0% faster")

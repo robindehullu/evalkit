@@ -91,8 +91,8 @@ A study (`explore/<name>.yaml`) tunes one model variant. It is not a set of extr
    model server and, on llama.cpp, runs llama-fit-params, so use it while the GPU is free. On QEngine and Strata
    it measures only the card, the RAM and the settings.
 4. Queue it: `evalkit queue add -e <name>`. Later: `evalkit explore <name> --report`. The pick is the fastest
-   trusted candidate still in the race, or within the tie margin the one changing the fewest options (DESIGN.md,
-   "Picking a winner"). Quality is `same`, `holds`, `differs` or `not measured`. Only `same` and `holds` can be
+   trusted candidate still in the race, or within the tie margin (the engine's measured noise, at most 3%) the one
+   changing the fewest options (DESIGN.md, "Picking a winner"). Quality is `same`, `holds`, `differs` or `not measured`. Only `same` and `holds` can be
    picked, and a `not measured` candidate whose options only move data.
 5. `evalkit explore <name> --adopt <group>` prints `key: old → new` and the `preferred:` text. Edit the yaml by
    hand, commit, `evalkit sync`. Writing the pick makes a new config version, so earlier answers go out of date.
