@@ -1,5 +1,6 @@
 description: Gemma 4 26B-A4B UD-Q4_K_M with its MTP drafter and vision
-info: {model: gemma-4-26b-a4b, quant: UD-Q4_K_M, variant: "mtp draft (n-max 2), vision projector on GPU"}   # descriptive only, not part of the config's identity
+info: {model: gemma-4-26b-a4b, quant: UD-Q4_K_M, variant: "mtp draft (n-max 3), vision projector on GPU"}   # descriptive only, not part of the config's identity
+preferred: "explore gemma-4-26b-a4b-q4km-tune run 19, 2026-12-22: 3-token drafts are 0.9% faster than 2 on the objective (222.1 vs 216.1 tok/s decode), under the 1.5% margin, so chosen by hand over the study's pick; quality not scored"
 engine: llama-server
 build: ~/src/llama-serve/build/bin/llama-server
 model:
@@ -9,7 +10,7 @@ model:
 settings:
   context: 131072
   vision: gpu
-  drafter: {type: mtp, max_tokens: 2}
+  drafter: {type: mtp, max_tokens: 3}
 # the llama-swap entry's other flags (~/llm/config.yaml, 2026-12-18)
 args: ["-ngl", "999", "--parallel", "1", "--flash-attn", "auto", "--jinja"]
 port: 5910
