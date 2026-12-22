@@ -1,0 +1,12 @@
+description: "Agent work in small Python repos (5: fix bugs, add features, refactor; with tools and hidden tests)"
+tasks:
+- agent.extend_mini_sql_where_order_limit
+- agent.fix_inventory_order_bugs
+- agent.implement_three_way_merge
+- agent.improve_template_engine
+- agent.refactor_caches_into_base_class
+reps: 2
+params:
+  max_tokens: 32768
+  seed: 2000
+  seed_step: 100

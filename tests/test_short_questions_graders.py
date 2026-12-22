@@ -1,4 +1,4 @@
-"""The core-skills graders on known answers: each coding task's reference solution passes its tests and an empty stub
+"""The short-questions graders on known answers: each coding task's reference solution passes its tests and an empty stub
 fails them; each instruction check accepts a known-good reply and rejects a bad one. Reads the task folders only."""
 import json
 from pathlib import Path
@@ -21,14 +21,14 @@ GOOD = {
 }
 
 
-def core_skills():
+def short_questions():
     all_tasks = tasks.discover(ROOT)
-    ids = {tid for s in suites.parts("core-skills", suites.load_all(ROOT), all_tasks) for tid in s["task_ids"]}
+    ids = {tid for s in suites.parts("short-questions", suites.load_all(ROOT), all_tasks) for tid in s["task_ids"]}
     return {t["task_id"]: {"task_id": t["task_id"], "spec": jdump(t["spec"]), "files": jdump(t["files"])}
             for t in all_tasks if t["task_id"] in ids}
 
 
-CORE = core_skills()
+CORE = short_questions()
 CODING = sorted(t for t, tv in CORE.items() if json.loads(tv["spec"])["grader"]["type"] == "python_tests")
 
 

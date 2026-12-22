@@ -236,7 +236,7 @@ What it can and cannot see. It catches serious loss (a Q4 file requantised to Q3
 cannot rank close setups: the margin is about 0.02 to 0.03 at the lengths used. It does not see damage to
 positions (scaled rope, a 4-bit KV cache over long distances) even at 16k tokens, because ordinary text can often
 be predicted from the words nearby. So a candidate that changes the KV type, the context or the position setup also
-runs the 64k recall task (`long-context-recall-64k`) as pass or fail against the reference's result. A recall score
+runs the 64k recall task (`contract-recall-2000-clauses`) as pass or fail against the reference's result. A recall score
 was tried (a model's recall of planted facts) and did not work: the model recalls them almost perfectly, so damaged
 setups were not flagged; the existing task is the check that does flag them.
 

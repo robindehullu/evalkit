@@ -7,7 +7,7 @@ write transaction. The commands (`evalkit queue ...`, evalkit/cli.py):
 
   evalkit queue start                                 # start a worker if one is needed (after a reboot)
   evalkit queue work                                  # be the worker, in this terminal
-  evalkit queue add -s core-skills -c flung-8b-bf16 [--front] [--reps N] [--notes ..]
+  evalkit queue add -s short-questions -c flung-8b-bf16 [--front] [--reps N] [--notes ..]
   evalkit queue add -e qwen4-35b-a3b                  # a study (explore/<name>.yaml)
   evalkit queue list | cancel ID | retry ID | pause ID | resume ID | move ID -1|+1
   evalkit queue hold | stop | release                 # the whole queue

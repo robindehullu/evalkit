@@ -1,4 +1,4 @@
-description: 'core-skills block: 6 format and wording constraints, checked by script'
+description: "Following format and wording rules (6, checked by script)"
 tasks:
 - instructions.acrostic_poem_wave
 - instructions.coffee_in_twelve_words

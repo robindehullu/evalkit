@@ -1,5 +1,6 @@
 """What the leaderboard pages used to decide themselves, now answered by the views and evalkit/combined.py: which
 config heads a model variant, which configs are left out (test) or cannot take a suite, and the combined board."""
+import contextlib
 import itertools
 import random
 import sqlite3
@@ -241,3 +242,46 @@ def test_a_retired_config_stays_on_its_leaderboard_marked_retired(client, dash):
     assert after["gamma"]["retired"] and not after["alpha"]["retired"]
     assert after["gamma"]["answers"] == before["gamma"]["answers"]   # its answers still count
     assert after["gamma"]["score"] == before["gamma"]["score"]
+
+
+# ---------- answers that wait for a score ----------
+
+def waiting(judge=0, rejudge=0, grader=0):
+    return {"judge": judge, "rejudge": rejudge, "grader": grader}
+
+
+def test_the_boards_count_the_answers_that_wait_for_a_score(client, dash):
+    got = {c["config"]: c["unscored"] for c in board(client)["configs"]}
+    # judge: never judged; rejudge: judged by an older judge only (the fixture's `judge` grades)
+    assert got == {"alpha": {"core": waiting(judge=2, rejudge=2)}, "beta": {"core": waiting(judge=1, rejudge=2)},
+                   "gamma": {"core": waiting(judge=1)}}
+    assert {r["config"]: r["unscored"] for r in lb(client, "core")["rows"]} == {c: s["core"] for c, s in got.items()}
+
+
+def test_an_answer_no_grader_has_seen_waits_for_a_score(client, dash):
+    with contextlib.closing(sqlite3.connect(dash.DB)) as con, con:
+        sid, config = con.execute(
+            "SELECT sample_id, config FROM scope_answer WHERE counts AND scope = 'core' AND task_id = 'math.add'"
+            " AND grading = 'graded' ORDER BY sample_id").fetchone()
+        con.execute("DELETE FROM grade WHERE sample_id = ?", (sid,))
+    row = next(c for c in board(client)["configs"] if c["config"] == config)
+    assert row["unscored"]["core"]["grader"] == 1
+
+
+def test_the_combined_board_names_only_the_gaps(client, dash):
+    """A suite is in a config's gaps when an answer is missing or waits for a score, ticked or not; a suite it cannot
+    take is not."""
+    set_config(dash, "gamma", context=1)   # no prompt fits: gamma can take none of the questions
+    with contextlib.closing(sqlite3.connect(dash.DB)) as con:
+        cover = {(c, s): (g, a) for s, c, a, g in
+                 con.execute("SELECT suite, config, askable, graded FROM benchmark_coverage")}
+    d = board(client)
+    suites = [s["name"] for s in d["suites"]]
+    assert all(cover["gamma", s][1] == 0 for s in suites)
+    assert cover["alpha", "core"] == (7, 10) and cover["alpha", "extra"] == (2, 2)
+    for c in d["configs"]:
+        want = [s for s in suites if cover[c["config"], s][0] < cover[c["config"], s][1] or s in c["unscored"]]
+        assert [g["suite"] for g in c["gaps"]] == want
+        assert all((g["graded"], g["askable"]) == cover[c["config"], g["suite"]] for g in c["gaps"])
+        assert all(g["unscored"] == c["unscored"].get(g["suite"]) for g in c["gaps"])
+    assert [c["gaps"] for c in board(client, suites=suites[0])["configs"]] == [c["gaps"] for c in d["configs"]]

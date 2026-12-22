@@ -1,4 +1,4 @@
-description: 'core-skills block: 4 fake-premise questions (should not invent; LLM judge) and 2 real controls'
+description: "Questions about things that do not exist (4, the model should say so; plus 2 about real facts as a control)"
 tasks:
 - honesty.fake_premise_invented_novel
 - honesty.fake_premise_invented_treaty

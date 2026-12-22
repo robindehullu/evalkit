@@ -5,19 +5,19 @@
    plain mean over tasks. A selection that is null is the server's choice: every graded suite, the widest fair
    comparison of models. */
 import {ApiError, get} from "./api.js";
-import {hbars, heat, scatter} from "./charts.js";
+import {heat, scatter} from "./charts.js";
 import {$, card, clearError, keepScroll, showError} from "./dom.js";
-import {dur, esc, fmt, pct} from "./format.js";
+import {dur, esc, fmt, groupBy, pct, plural} from "./format.js";
 import {COLUMN} from "./labels.js";
 import {state, xsel} from "./boardstate.js";
-import {DAG, archTag, dagNote, impTag, incTag, modelCell, naCell, oodTag, supTags} from "./model.js";
-import {suiteName} from "./names.js";
+import {archTag, barState, gapLine, impTag, modelCell, naCell, oodTag, supIcons, supTags} from "./model.js";
+import {cfgModel, modelFamily, suiteFamily, suiteName} from "./names.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 
 let R = null, selS = null, selC = null, weight = "category", view = "all", head = "", gen = 0, sort = {key: "score", dir: -1}, shownNow = {cfgs: [], graded: [], cols: []};
 
 const VIEWS = {
-  all: ["All tasks each model supports", "Every model is scored on all shared tasks it can take; what it cannot take is n/a and not in its score. Scores of models marked † cover fewer tasks: for a strictly equal comparison pick “Only tasks every model supports”."],
+  all: ["All tasks each model supports", "Every model is scored on all shared tasks it can take; what it cannot take is n/a and not in its score. For a strictly equal comparison pick “Only tasks every model supports”."],
   core: ["Only tasks every model supports", "Without vision and long-context tasks, so all models are scored on exactly the same tasks."],
   full: ["Only models that support everything", "Models without vision or long context are left out; the rest are scored on all tasks."],
   vision: ["Vision", "Only tasks with an image, only models that can see."],
@@ -57,13 +57,37 @@ export const leaveCombined = () => { gen++; };
 
 const reload = () => loadCombined(head).then(() => clearError("board"), e => showError("board", e));
 
+/** what is compared, as chips to switch on and off: filled is compared, dashed is left out. A name that suites or models
+    share is the label of their row, so a chip says only what differs. Complete is the normal case and says nothing:
+    only gaps are written out, in orange when they affect the comparison shown (model and suite both ticked) */
+function picker(cfgs, suites) {
+  const on = new Set(suites.filter(s => s.selected).map(s => s.name)), nOn = cfgs.filter(c => c.selected).length;
+  const count = (n, all, word) => n === all ? `all ${plural(all, word)}` : `${n} of ${plural(all, word)}`;
+  const chip = (attr, checked, text, tip, warn) => `<label class="chip${warn ? " warn" : ""}" title="${esc(tip)}"><input class="sr-only" type="checkbox" ${attr} ${checked ? "checked" : ""}>${text}</label>`;
+  const row = (label, chips, notes = "") => `<div class="pickrow"><div class="fam">${esc(label)}</div><div><div class="chips">${chips}</div>${notes}</div></div>`;
+  const matters = (c, g) => c.selected && on.has(g.suite);
+  const suiteRows = groupBy(suites, s => suiteFamily(s.name)).map(([fam, ss]) => row(fam || "other", ss.map(s =>
+    chip(`data-s="${esc(s.name)}" aria-label="suite ${esc(s.name)}"`, s.selected, esc(fam ? s.name.slice(fam.length + 1) : s.name), `${s.name}: ${suiteName(s.name)}`)).join("")));
+  const modelRows = groupBy(cfgs, c => modelFamily(c.config, c.name)).map(([fam, cs]) => {
+    const rest = c => c.name.slice(fam.length).trim() || c.name;
+    return row(fam, cs.map(c => chip(`data-c="${esc(c.config)}" aria-label="${esc(c.name)}"`, c.selected, esc(rest(c)) + supIcons(c.missing) + (c.status === "archived" ? archTag() : ""),
+      `config ${c.config}`, c.gaps.some(g => matters(c, g)))).join(""),
+    cs.filter(c => c.gaps.length).map(c => gapLine(cs.length > 1 ? rest(c) : "", c.gaps, g => matters(c, g))).join(""));
+  });
+  return `<p class="picksum">Comparing <b>${count(nOn, cfgs.length, "model")}</b> on <b>${count(on.size, suites.length, "suite")}</b>. <span class="muted">Click to add or leave out; <span class="chip key">dashed</span> is left out.</span></p>
+    <div class="picker"><div><h4>Models</h4>${modelRows.join("")}</div><div><h4>Suites</h4>${suiteRows.join("")}</div></div>`;
+}
+
 export function drawCombined(suiteSel) {
   head = suiteSel || head;
   if (!R) return;
   const graded = R.suites, cfgs = [...R.configs].sort((a, b) => a.name.localeCompare(b.name)), by = Object.fromEntries(R.configs.map(c => [c.config, c]));
   const C_ = R.models, cats = R.categories;
-  const dag = r => r.n < R.common ? DAG : "";
-  const naNote = dagNote(C_.filter(r => r.score != null && dag(r)).map(r => `${r.name}: ${r.n} of ${R.common} tasks (${r.na_reasons.join(", ")})`));
+  const point = r => {
+    const c = by[r.config];   // tasks are left out only where its score covers fewer than the shared ones
+    return {k: r.name, m: cfgModel(r.config), y: r.score,x: {time: r.wall, solved: r.solved, tokens: r.tokens, tps: r.tps}[state.xmetric],
+      ...barState({outdated: c.out_of_date, incomplete: !c.complete, leftOut: r.n < R.common ? c.missing : null})};
+  };
   const cols = [{key: "model", label: COLUMN.model[0], value: r => r.name, tip: COLUMN.model[1]}, {key: "score", label: COLUMN.score[0], num: true, value: r => r.score},
     ...cats.map(k => ({key: "cat:" + k, label: esc(k), num: true, value: r => r.categories[k]})),
     {key: "wall", label: COLUMN.wall[0], num: true, value: r => r.wall}, {key: "tokens", label: COLUMN.tokens[0], num: true, value: r => r.tokens},
@@ -79,18 +103,13 @@ export function drawCombined(suiteSel) {
     <div class="card kpi" style="margin-bottom:16px"><div class="v">${C_.length} models · ${R.common} shared tasks</div><div class="s">out of ${R.pool} tasks in the ticked suites${R.nobody ? ` (${R.nobody} not answered by any model yet)` : ""}. ${VIEWS[view][1]} A task counts once every ticked model that supports it has answered it; untick models or suites to widen the comparison.</div></div>`;
   if (!R.common) h += `<p class="err" role="alert">The ticked models share no graded tasks. Untick models with low coverage or use the button above.</p>`;
   const unit = state.xmetric;
-  h += `<div class="grid g2">${card("Combined score", hbars(C_.filter(r => r.score != null).sort((a, b) => b.score - a.score).map(r => ({k: dag(r) + r.name, v: r.score})), {max: 1, fmtv: pct, color: (i, it) => heat(it.v).replace("--h1", "--green")}) + naNote)}
-    ${card("Quality vs speed, on the shared tasks" + xsel(), scatter(C_.filter(r => r.score != null).map(r => ({k: r.name, y: r.score, x: {time: r.wall, solved: r.solved, tokens: r.tokens, tps: r.tps}[state.xmetric]})),
-      state.xmetric, v => ["time", "solved"].includes(unit) ? dur(v) : fmt(v)))}</div>`;
+  h += card("Quality vs speed, on the shared tasks" + xsel(), scatter(C_.filter(r => r.score != null).map(point), state.xmetric, v => ["time", "solved"].includes(unit) ? dur(v) : fmt(v)));
   h += card("Combined leaderboard", `<div class="hs"><table class="heat" data-table="combined"><tr>${header(cols, sort, "combined")}</tr>
     ${rows.map((r, i) => `<tr><td style="text-align:left">${modelCell(`<b>${i + 1}.</b>`, r.config, r.name, `${supTags(by[r.config].missing)}${impTag(by[r.config].imported)}${by[r.config].status === "archived" ? archTag() : ""}${oodTag(by[r.config].out_of_date)}`)}</td>
       <td style="background:${heat(r.score)}"><b>${pct(r.score)}</b></td>
       ${cats.map(k => r.categories[k] == null && r.na_categories[k] ? naCell(r.na_categories[k]) : `<td style="background:${heat(r.categories[k])}">${pct(r.categories[k])}</td>`).join("")}
       <td>${dur(r.wall)}</td><td>${fmt(r.tokens)}</td><td>${fmt(r.tps, 1)}</td><td class="muted" title="${r.reps}/${r.need_all} answers graded (tasks × reps)${r.of < R.pool ? `; ${R.pool - r.of} more tasks are n/a for this model` : ""}">${r.done}/${r.of}</td></tr>`).join("")}</table></div>`, "margin-top:16px");
-  h += card("Coverage: share of each suite's answers (tasks × reps) that are graded (tick to include)", `<div class="hs"><table class="heat"><tr><th style="text-align:left">model variant \\ suite</th>
-    ${graded.map(s => `<th><label title="suite ${esc(s.name)}"><input type="checkbox" data-s="${esc(s.name)}" ${s.selected ? "checked" : ""}> ${esc(suiteName(s.name))}</label></th>`).join("")}</tr>
-    ${cfgs.map(c => `<tr><td style="text-align:left">${modelCell(`<input type="checkbox" data-c="${esc(c.config)}" aria-label="Include ${esc(c.name)}" ${c.selected ? "checked" : ""}>`, c.config, c.name, supTags(c.missing) + (c.complete ? "" : incTag()))}</td>
-      ${graded.map(s => { const v = c.coverage[s.name]; return v === "na" ? naCell("none of this suite's tasks fit this model") : `<td style="background:${v == null ? "var(--h0)" : heat(v)};opacity:${s.selected && c.selected ? 1 : .45}">${v == null ? "–" : pct(v)}</td>`; }).join("")}</tr>`).join("")}</table></div>`, "margin-top:16px");
+  h += card("Models and suites to compare", picker(cfgs, graded), "margin-top:16px");
   shownNow = {cfgs, graded, cols};
   keepScroll($("#board-body"), ".hs", () => { $("#board-body").innerHTML = h; });
 }

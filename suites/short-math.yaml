@@ -1,4 +1,4 @@
-description: 'core-skills block: 7 exact-answer math and counting problems'
+description: "Math and counting problems (7, one exact answer each)"
 tasks:
 - math.banana_no_adjacent_a
 - math.binary_strings_no_adjacent_ones

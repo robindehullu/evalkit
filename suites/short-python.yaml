@@ -1,4 +1,4 @@
-description: 'core-skills block: 8 short Python functions checked by tests'
+description: "Short Python functions (8, checked by tests)"
 tasks:
 - coding.csv_line_parser
 - coding.integer_expression_evaluator

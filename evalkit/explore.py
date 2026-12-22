@@ -61,7 +61,7 @@ PROBE_ERRORS = (runner.AnswerError,)
 # requests failed (two in a row end the round: ServerDown), or reading its process state failed.
 CANDIDATE_ERRORS = (runner.ServerStartError, runner.ServerDown, runner.AnswerError, OSError)
 
-RECALL_SUITE = "long-context-recall-64k"
+RECALL_SUITE = "contract-recall-2000-clauses"
 RECALL_CONTEXT = 65536   # the context the task needs: a setup with less does not run it
 
 STAGE2_ESTIMATE = 2   # combinations a planned study's stage 2 is assumed to try per group (at most 8 are ever tried)
@@ -438,7 +438,7 @@ def measure_dist(pr, srv, root, params):
 # far back in the context does not show (PLAN-explore-quality.md, section 3). The candidate, and its group's
 # reference, answer the suite's recall task in pass 2, and pass or fail it by the task's own grader.
 
-RECALL_SUITE = "long-context-recall-64k"
+RECALL_SUITE = "contract-recall-2000-clauses"
 RECALL_CONTEXT = 65536   # the context the task needs: a setup with less does not run it
 
 

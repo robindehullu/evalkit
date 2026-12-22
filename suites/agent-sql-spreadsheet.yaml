@@ -1,0 +1,9 @@
+description: "Harder agent work on a SQL engine and a spreadsheet engine (2, with tools and hidden tests)"
+tasks:
+- agent.fix_spreadsheet_engine
+- agent.sql_engine_null_semantics
+reps: 2
+params:
+  max_tokens: 64000
+  seed: 3000
+  seed_step: 100

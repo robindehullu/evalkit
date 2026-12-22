@@ -43,7 +43,12 @@ export const WORD = {
   retired: "retired",
   retiredTip: "Its config yaml is gone: these answers still count, but it cannot run again until the yaml is back.",
   incomplete: "incomplete",
-  incompleteTip: "Not every selected suite is fully answered for this model variant.",
+  incompleteTip: "Not every answer of the selected suites is there and scored for this model variant.",
+  pale: why => `Pale bar: ${why.join(", ")}.`,
+  unscoredTip: u => [[u.judge, "wait for the judge"], [u.rejudge, "wait to be judged again by the current judge"], [u.grader, "wait for an automatic grader"]]
+    .filter(([n]) => n).map(([n, what]) => `Answers that ${what}: ${n}.`).join(" "),
+  toGrade: n => `${n} to grade`,
+  gradedOf: (graded, all) => graded ? `${graded} of ${all} graded` : "none graded",
   imported: "imported",
   importedTip: n => n ? `${n} imported answers` : "Imported from another run: no speed or energy was measured.",
   noVision: "no vision",
@@ -51,14 +56,15 @@ export const WORD = {
   buildsTip: n => `Its answers come from ${n} builds of its engine, accepted as giving the same answers (evalkit builds list). Speed and energy are averages over them.`,
 };
 
-/** the x axes of the quality vs speed chart */
+/** the x axes of the quality vs speed chart; `lower`: a lower value is better */
 export const XMETRIC = {
-  time: {label: "time per answer (log) ← faster", log: true, unit: "seconds"},
-  solved: {label: "time per fully solved task (log) ← faster", log: true, unit: "seconds"},
-  tokens: {label: "tokens per answer (log) ← shorter", log: true, unit: "tokens"},
-  tps: {label: `generation speed (${UNIT.tps}) → faster`, log: false, unit: "tps"},
+  time: {label: "time per answer (log) ← faster", log: true, lower: true, unit: "seconds"},
+  solved: {label: "time per fully solved task (log) ← faster", log: true, lower: true, unit: "seconds"},
+  tokens: {label: "tokens per answer (log) ← shorter", log: true, lower: true, unit: "tokens"},
+  tps: {label: `generation speed (${UNIT.tps}) → faster`, log: false, lower: false, unit: "tps"},
 };
 export const XMETRIC_OPTION = {time: "time per answer", solved: "time per solved task", tokens: "tokens per answer", tps: UNIT.tps};
+export const PARETO_TIP = "Pareto frontier";
 
 /** how a time estimate was made (evalkit/estimate.py), by rule */
 export const BASIS = {

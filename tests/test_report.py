@@ -181,8 +181,8 @@ def test_leaderboard_of_an_ungraded_suite(dash):
 
 def test_combined_view(history):
     ov = combined.Data(history[2])
-    assert ov.coverage == {"alpha": {"core": 0.7, "extra": 1.0}, "beta": {"core": 11 / 14, "extra": 1.0},
-                              "gamma": {"core": 2 / 12, "extra": 1.0}}
+    assert ov.coverage == {"alpha": {"core": (7, 10), "extra": (2, 2)}, "beta": {"core": (11, 14), "extra": (2, 2)},
+                              "gamma": {"core": (2, 12), "extra": (2, 2)}}
     items = {i["task_id"]: i for i in ov.items.values()}
     assert sorted(items) == ["knowledge.capital", "long_context.doc", "math.add", "math.mul", "math.old",
                              "vision.count", "writing.essay"]

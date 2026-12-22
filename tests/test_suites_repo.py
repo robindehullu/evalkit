@@ -1,4 +1,5 @@
 """The repo's suites: the reduced set, one budget for hard-coding single-shot tasks, no aka, one category list."""
+import re
 from pathlib import Path
 
 import yaml
@@ -10,11 +11,16 @@ ROOT = Path(__file__).resolve().parent.parent
 DROPPED = {
     "core-skills-text", "everything-text", "exact-answers", "quality-math",
     "long-context-recall-32k", "harness-check", "quality-easy", "pipeline-check",
+    "core-math", "core-reasoning", "core-coding", "core-instructions", "core-honesty", "core-vision", "core-skills",
+    "quality-all", "long-context-recall-64k", "hard-coding-32k", "hard-coding-oneshot-64k", "hard-coding-64k",
+    "hard-coding",
 }
 KEEP = {
-    "core-math", "core-reasoning", "core-coding", "core-instructions", "core-honesty", "core-vision",
-    "core-skills", "quality-all", "speed-memory", "long-context-recall-64k",
-    "hard-coding-32k", "hard-coding-oneshot-64k", "hard-coding-64k", "hard-coding", "everything",
+    "short-math", "short-logic", "short-python", "short-format-rules", "short-fake-premises", "short-images",
+    "short-questions", "written-explanations", "python-duration-parser", "speed-memory",
+    "agent-small-repos", "agent-sql-spreadsheet", "agent-coding",
+    "hard-python-regex-json-tilings", "hard-python-strings-literals", "hard-python",
+    "contract-recall-1000-clauses", "contract-recall-2000-clauses", "contract-recall", "hard-tasks", "everything",
 }
 ONESHOT = {
     "hard_coding.domino_tilings_huge_n",
@@ -35,11 +41,21 @@ def test_list_suites_is_the_reduced_set():
 
 def test_hard_coding_single_shot_tasks_are_asked_at_64k_only():
     defs = suites.load_all(ROOT)
-    at_32k = set(defs["hard-coding-32k"]["tasks"])
-    at_64k = set(defs["hard-coding-oneshot-64k"]["tasks"])
-    assert not (at_32k & ONESHOT)
-    assert ONESHOT <= at_64k
-    assert all(not t.startswith("hard_coding.") for t in at_32k)
+    asked = [(name, defs[name]["params"]["max_tokens"]) for name in suites.members("everything", defs)
+             if any(t.startswith("hard_coding.") for t in defs[name]["tasks"])]
+    assert asked == [("hard-python-regex-json-tilings", 64000), ("hard-python-strings-literals", 64000)]
+    assert ONESHOT == set(defs["hard-python-regex-json-tilings"]["tasks"])
+
+
+def test_each_suite_is_told_apart_by_the_part_of_its_description_the_pages_show():
+    shown = [re.split(r"\. | \(", s["description"])[0] for s in suites.load_all(ROOT).values()]
+    assert len(set(shown)) == len(shown)
+    assert all(len(x) <= 72 for x in shown)   # names.js cuts longer ones
+
+
+def test_everything_holds_every_suite():
+    defs = suites.load_all(ROOT)
+    assert set(suites.members("everything", defs)) == {n for n in defs if not suites.is_collection(n, defs)}
 
 
 def test_queue_tests_have_their_own_suite():
@@ -60,7 +76,7 @@ def test_aka_is_an_unknown_key():
             "grader": {"type": "exact"}, "expected": 1, "aka": "old"}
     suite = {"description": "d", "tasks": ["math.a"], "aka": "old"}
     assert any("unknown key `aka`" in e for e in specs.check_task(task, "task math.a"))
-    assert any("unknown key `aka`" in e for e in specs.check_suite(suite, "suite core-math"))
+    assert any("unknown key `aka`" in e for e in specs.check_suite(suite, "suite short-math"))
 
 
 def test_lint_reads_the_category_list_from_catalog():
@@ -68,8 +84,8 @@ def test_lint_reads_the_category_list_from_catalog():
     assert catalog.CATEGORIES <= set(catalog.CATEGORY_TEXT)
 
 
-def test_quality_all_does_not_repeat_core_math_questions_at_another_budget():
+def test_explanations_and_parser_do_not_repeat_short_questions_at_another_budget():
     suites = {p.stem: yaml.safe_load(p.read_text()) for p in (ROOT / "suites").glob("*.yaml")}
-    core = set(suites["core-math"]["tasks"])
-    quality = set(suites["quality-all"]["tasks"])
-    assert not (core & quality), core & quality
+    short = {t for name in suites["short-questions"]["collection"] for t in suites[name]["tasks"]}
+    other = {t for name in ("written-explanations", "python-duration-parser") for t in suites[name]["tasks"]}
+    assert not (short & other), short & other

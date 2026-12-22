@@ -1,5 +1,5 @@
 """Tasks run by an external harness: the multi-turn agentic and large single-shot tasks of the November head-to-head
-(harnesses/h2h/: h2h2.py = hard-coding-32k, h2h3.py = hard-coding-64k), run unchanged except for the patches noted
+(harnesses/h2h/: h2h2.py and h2h3.py, the suites of the collection hard-tasks), run unchanged except for the patches noted
 in harnesses/h2h/PATCHES.md.
 
 task.yaml:
@@ -12,7 +12,7 @@ the errors of its own requests and words them in the record's `stop`; run() also
 learns which error ended the task (runner.answer_error) without reading that text.
 Suite params: seed (rep 1), seed_step (added per rep; the harness used 100), harness_overrides (module settings,
 e.g. {MAX_TOKENS: 64000}). The harness files set the reply budget that counts: h2h2 MAX_TOKENS (32768, or 64000
-when hard-coding-oneshot-64k overrides it), h2h3 SINGLE_TOKENS 64000 for a single-shot reply and AGENT_REPLY 48000
+when hard-python-regex-json-tilings overrides it), h2h3 SINGLE_TOKENS 64000 for a single-shot reply and AGENT_REPLY 48000
 for an agent reply. Suite max_tokens is part of the answer key; it is not passed into the harness.
 Structured output (evalkit/structured.py): the long-document recall tasks get the answer-line grammar added to the
 harness's tool-free requests, for every config that enforces it; the harness files themselves stay unchanged.

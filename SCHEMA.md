@@ -123,7 +123,7 @@ The quality probes are `explore_measure` rows too (`evalkit/explore.py`, `evalki
 |---|---|---|
 | `dist` | the candidate's last pass-1 round | llama.cpp only: next-token distributions of a fixed text for the KL check, measured in pass 2. `prompt_tokens` is the positions, `wall_s` the time, `extra` the warm-up, the token ids (`tokens`) and per position the listed token ids (`ids`) and their log p (`logprobs`) |
 | `score` | 0 | a setup's score on the fixed text (`explore/text/<version>/`). `prompt_tokens` is the positions scored, `wall_s` the time. `extra` (`scoring.Score.extra`): `text` (version), `text_hash`, `ids_hash` (of the token ids: two scores compare only when it and `text_hash` are equal), and per segment of the text `name`, `first` (context length of its first scored position), `lp` (log p of the real next token per position) and `top` (per position the most likely tokens, one flat list `[id, log p, id, log p, ...]`). A score is kept per setup (`explore_candidate.hash`) and text hash, so a later study reuses it; the `score_fresh` key of the run's spec (`--new`) lets only its own count |
-| `recall` | the candidate's last pass-1 round | the 64k recall task (`long-context-recall-64k`) answered once in pass 2, for a setup that changes the KV type, the context or the position handling. `text` is the answer, `prompt_tokens` and `gen_tokens` as in a decode probe, `extra` holds `task`, `score`, `passed` (the verdict explore reads) and the grader's `details` |
+| `recall` | the candidate's last pass-1 round | the 64k recall task (`contract-recall-2000-clauses`) answered once in pass 2, for a setup that changes the KV type, the context or the position handling. `text` is the answer, `prompt_tokens` and `gen_tokens` as in a decode probe, `extra` holds `task`, `score`, `passed` (the verdict explore reads) and the grader's `details` |
 
 A `score` or `recall` that failed is a row with status `error`: the candidate stays not measured.
 
@@ -203,23 +203,23 @@ Defined once, in the views (`evalkit/views.py`); DESIGN.md says why.
 -- all answers of one run, with grade
 SELECT task_id, rep, score, passed, gen_tokens, content FROM fact_answer WHERE run_id = 36;
 
--- the questions of the current core-skills suite
+-- the questions of the current short-questions suite
 SELECT t.task_id, t.title FROM suite s JOIN suite_version_task x ON x.suite_version_id = s.current_version_id
-JOIN dim_task_version t ON t.task_version_id = x.task_version_id WHERE s.name = 'core-skills';
+JOIN dim_task_version t ON t.task_version_id = x.task_version_id WHERE s.name = 'short-questions';
 
--- score, speed and energy per model on core-skills, by category
+-- score, speed and energy per model on short-questions, by category
 SELECT m.model, f.category, COUNT(*) answers, ROUND(AVG(f.score), 3) score, ROUND(AVG(f.gen_tps)) tok_s,
        ROUND(AVG(f.gpu_joule_per_token), 2) j_per_tok
 FROM fact_answer f JOIN dim_model m USING (model_id)
-WHERE f.suite = 'core-skills' AND f.counts GROUP BY 1, 2 ORDER BY 2, 3 DESC;
+WHERE f.suite = 'short-questions' AND f.counts GROUP BY 1, 2 ORDER BY 2, 3 DESC;
 
 -- answers still waiting for an LLM judge
 SELECT sample_id, task_id, config FROM fact_answer WHERE valid AND grading = 'awaiting_judge';
 
 -- the leaderboard of a suite or collection, and what a config still has to run in it
-SELECT config, answers, expected, score, pass FROM leaderboard WHERE scope = 'core-skills' ORDER BY score DESC;
+SELECT config, answers, expected, score, pass FROM leaderboard WHERE scope = 'short-questions' ORDER BY score DESC;
 SELECT t.suite, t.task_id, t.rep FROM to_run t JOIN dim_scope_member m ON m.suite_version_id = t.suite_version_id
-WHERE m.scope = 'core-skills' AND t.config = 'qwen3.8-27b-q4km-mtp';
+WHERE m.scope = 'short-questions' AND t.config = 'qwen3.8-27b-q4km-mtp';
 ```
 
 Reading it from elsewhere: `sqlite3 data/evalkit.sqlite`, pandas (`pd.read_sql("SELECT * FROM fact_answer", con)`),

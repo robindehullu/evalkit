@@ -119,6 +119,8 @@ def leaderboard(suite):
     desc = {r["config"]: r for r in rows("SELECT * FROM dim_config")}
     ranks = {r["config"]: r for r in rows("SELECT config, label, variant_rank FROM leaderboard_variant"
                                           " WHERE scope = ?", (suite,))}   # test configs have none
+    with reading() as c:
+        waiting = combined.unscored(c, ROOT, [suite])
     out = []
     for r in rows("SELECT * FROM leaderboard WHERE scope = ?", (suite,)):
         if r["config"] not in ranks:
@@ -131,7 +133,8 @@ def leaderboard(suite):
                     "out_of_date": r["out_of_date"], "builds": r["builds"], "missing": missing.get(r["config"], {}), "graded": r["graded"], "score": r["score"],
                     "pass": r["pass"], "tps": r["tps"], "wall": r["wall"], "solved": r["solved"], "tokens": r["tokens"], "vram": r["vram"],
                     "vram_gib": None if r["vram"] is None else r["vram"] / host.MIB,
-                    "energy_j": r["energy_j"], "last": r["last"]})
+                    "energy_j": r["energy_j"], "last": r["last"],
+                    "unscored": waiting.get(r["config"], {}).get(suite, {"judge": 0, "rejudge": 0, "grader": 0})})
     out.sort(key=lambda r: (r["score"] is None, -(r["score"] or 0)))
     cat_rows = rows("SELECT config, key, score FROM leaderboard_category WHERE scope = ?", (suite,))
     heat = {}
@@ -291,7 +294,7 @@ def combined_board(q):
         raise BadRequest("archived must be 0 or 1")
     try:
         with reading() as c:
-            return combined.board(c, suites=names("suites"), configs=names("configs"),
+            return combined.board(c, ROOT, suites=names("suites"), configs=names("configs"),
                                   view=q.get("view", ["all"])[0], weight=q.get("weight", ["category"])[0],
                                   archived=archived == "1")
     except combined.BadSelection as e:
@@ -299,9 +302,10 @@ def combined_board(q):
 
 
 def labels():
-    """config name -> how it is shown (its model variant, configs.display_name) and its status, for every page."""
-    return {r["config"]: {"label": r["variant"], "status": r["status"]}
-            for r in rows("SELECT name AS config, label AS variant, status FROM config")}
+    """config name -> how it is shown (its model variant, configs.display_name), its status and its model, for every
+    page."""
+    return {r["config"]: {"label": r["variant"], "status": r["status"], "model": r["model"]}
+            for r in rows("SELECT config, config_label AS variant, config_status AS status, model FROM dim_config")}
 
 
 # ---------- requests ----------

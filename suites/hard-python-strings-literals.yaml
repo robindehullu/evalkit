@@ -1,0 +1,9 @@
+description: "Hard Python: string counting, literal_eval without ast (2 programs, each in one reply, hidden tests)"
+tasks:
+- hard_coding.count_strings_avoiding_substrings
+- hard_coding.literal_eval_without_ast
+reps: 2
+params:
+  max_tokens: 64000
+  seed: 3000
+  seed_step: 100

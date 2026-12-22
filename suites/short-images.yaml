@@ -1,4 +1,4 @@
-description: 'core-skills block: 4 questions about generated images (needs a vision model)'
+description: "Questions about simple generated images (4, needs a vision model)"
 tasks:
 - vision.count_red_squares
 - vision.grid_cell_colour

@@ -92,7 +92,7 @@ def test_the_server_error_message_keeps_the_servers_explanation():
 
 
 def agent_record(turns, then):
-    """(record, failure) of a real agent task of hard-coding-32k when the server answers `turns` requests and then
+    """(record, failure) of a real agent task of agent-small-repos when the server answers `turns` requests and then
     fails with `then`: an HTTP code, an (HTTP code, body) pair, "drop", or "down" (no server at all)."""
     if then == "down":
         base = f"http://127.0.0.1:{free_port()}"

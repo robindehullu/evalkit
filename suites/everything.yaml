@@ -1,2 +1,2 @@
-description: "Every suite: core-skills (with vision), quality-all, speed-memory and hard-coding"
-collection: [core-skills, quality-all, speed-memory, hard-coding]
+description: "Every suite (short questions, explanations, speed and all hard tasks)"
+collection: [short-questions, written-explanations, python-duration-parser, speed-memory, hard-tasks]

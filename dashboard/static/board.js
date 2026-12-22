@@ -4,11 +4,11 @@
    "All benchmarks combined" is combined.js. The page redraws from the last answer of the server, so sorting, folding and
    the chart's axis do not ask again. */
 import {get} from "./api.js";
-import {hbars, heat, scatter} from "./charts.js";
+import {heat, scatter, wireScatter} from "./charts.js";
 import {$, card, keepScroll} from "./dom.js";
 import {dt, dur, esc, fmt, pct} from "./format.js";
 import {COLUMN, XMETRIC} from "./labels.js";
-import {DAG, archTag, buildsTag, dagNote, impTag, modelCell, naCell, oodTag, retTag, supTags} from "./model.js";
+import {archTag, buildsTag, impTag, modelCell, naCell, oodTag, retTag, supTags, barState} from "./model.js";
 import {shared, suiteName, suiteOf} from "./names.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 import {ALL, state, xsel} from "./boardstate.js";
@@ -63,14 +63,13 @@ function draw() {
   const nArch = d.rows.filter(r => r.status === "archived").length;
   const vs = variants(d.rows.filter(r => state.showArchived || r.status !== "archived"));
   const R = sortRows(vs, COLS, sort), heads = vs.map(v => v.head);
-  const dag = r => Object.keys(d.na[r.config] || {}).length ? DAG : "";
-  const naNote = dagNote(R.filter(v => dag(v.head)).map(v => `${v.label} (${[...new Set(Object.values(d.na[v.head.config]))].join(", ")})`));
-  const scatterPts = heads.filter(r => r.score != null).map(r => ({k: r.label, y: r.score, x: {time: r.wall, solved: r.solved, tokens: r.tokens, tps: r.tps}[state.xmetric]}));
+  const point = r => ({k: r.label, m: r.model, y: r.score,x: {time: r.wall, solved: r.solved, tokens: r.tokens, tps: r.tps}[state.xmetric], ...barState({outdated: r.out_of_date,
+    incomplete: r.answers < r.expected || r.unscored.judge + r.unscored.grader > 0,
+    leftOut: Object.keys(d.na[r.config] || {}).length ? r.missing : null})});
   const unit = XMETRIC[state.xmetric].unit;
   let h = `<div style="display:flex;gap:12px;align-items:center;margin-bottom:14px;flex-wrap:wrap">${head}<span class="muted">${esc(desc)}</span>${nArch ? `<button id="arch" class="pill done" type="button" style="border:0;cursor:pointer;padding:6px 12px">${state.showArchived ? "Hide" : "Show"} ${nArch} archived config${nArch > 1 ? "s" : ""}</button>` : ""}</div>
     ${d.cannot_take.length ? `<p class="muted" style="margin:-4px 0 14px">Not listed, cannot take this suite: ${d.cannot_take.map(c => `<span title="config ${esc(c.config)}">${esc(c.label)}</span> (${esc(c.why)})`).join(" · ")}</p>` : ""}
-    <div class="grid g2">${card("Score", hbars(heads.filter(r => r.score != null).sort((a, b) => b.score - a.score).map(r => ({k: dag(r) + r.label, v: r.score})), {max: 1, fmtv: pct, color: (i, it) => heat(it.v).replace("--h1", "--green")}) + naNote)}
-    ${card("Quality vs speed" + xsel(), scatter(scatterPts, state.xmetric, v => unit === "seconds" ? dur(v) : fmt(v)))}</div>
+    ${card("Quality vs speed" + xsel(), scatter(heads.filter(r => r.score != null).map(point), state.xmetric, v => unit === "seconds" ? dur(v) : fmt(v)))}
     ${card("Leaderboard", `<div class="hs"><table data-table="leaderboard"><tr>${header(COLS, sort, "leaderboard")}</tr>${tableRows(R)}</table></div>`, "margin-top:16px")}`;
   if (d.categories.length > 1) {
     const cs = heads.filter(r => d.heat[r.config]);
@@ -122,5 +121,6 @@ export function initBoard() {
     if (e.target.closest("#arch")) { state.showArchived = !state.showArchived; draw(); }
   });
   onSort(root, "leaderboard", key => { sort = nextSort(sort, key, COLS); draw(); });
+  wireScatter(root);
   wireCombined(root, redraw);
 }

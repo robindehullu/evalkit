@@ -1,4 +1,4 @@
-description: The 3 single-shot tasks of November round 2, asked at 64K-token replies (the November rerun)
+description: "Hard Python: regex engine, JSON parser, domino tilings (3 programs, each in one reply, hidden tests)"
 tasks:
 - hard_coding.domino_tilings_huge_n
 - hard_coding.regex_engine_without_re

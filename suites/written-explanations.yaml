@@ -1,6 +1,5 @@
-description: Every quality task that is not already asked by core-math, 3 reps
+description: "Written explanations (2: how a fridge works, and the history of Ghent in Dutch; graded by the judge)"
 tasks:
-- coding.iso8601_duration_parser
 - knowledge.ghent_history_in_dutch
 - writing.explain_fridge_to_teen
 reps: 3

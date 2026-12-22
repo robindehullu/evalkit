@@ -1,6 +1,6 @@
 """An agent task whose server goes away is stored as an error (and retried), not scored as an answer.
 
-Runs a real agent task of hard-coding-32k (harnesses/h2h) against a stub server on a free port: no GPU, no database."""
+Runs a real agent task of agent-small-repos (harnesses/h2h) against a stub server on a free port: no GPU, no database."""
 import json
 import types
 from http.server import BaseHTTPRequestHandler, HTTPServer

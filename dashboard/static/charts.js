@@ -1,10 +1,12 @@
 /* SVG widgets: gauge, horizontal and vertical bars, line chart, quality-vs-speed scatter. They only draw what they are given. */
 import {esc, fmt, pct} from "./format.js";
-import {XMETRIC} from "./labels.js";
+import {PARETO_TIP, XMETRIC, XMETRIC_OPTION} from "./labels.js";
 
 export const COLORS = ["#0a84ff", "#30d158", "#ff9f0a", "#ff453a", "#bf5af2", "#64d2ff", "#ff375f", "#a2845e", "#8e8e93", "#ffd60a"];
 /** heat colour of a score or share: green high, red low, grey unknown */
 export const heat = v => v == null ? "var(--h0)" : v >= .85 ? "var(--h1)" : v >= .6 ? "var(--h2)" : v >= .4 ? "var(--h3)" : v >= .2 ? "var(--h4)" : "var(--h5)";
+/** the same bands as solid colours, for bars (a cell's colour is see-through to keep its text readable) */
+export const solid = v => heat(v).replace("--h", "--s");
 export const level = (f, warn = .7, bad = .9) => f >= bad ? "var(--bad)" : f >= warn ? "var(--warn)" : "var(--good)";
 
 export function gauge(v, max, warn = .7, bad = .9) {
@@ -18,8 +20,8 @@ export function gauge(v, max, warn = .7, bad = .9) {
 /** items: [{k: label, v: value}]. Every bar carries its value as text. An item with `sub` (items of the same shape) is a
     row that folds them out, with the number of them beside its label; `id` names it (data-id) and `open` shows it folded
     out. `tip`: the tooltip when it is not the label. */
-export function hbars(items, {max = null, fmtv = x => fmt(x, 1), color = () => COLORS[0]} = {}) {
-  const m = max ?? Math.max(...items.flatMap(i => [i, ...(i.sub ?? [])]).map(i => i.v || 0), 1e-9);
+export function hbars(items, {fmtv = x => fmt(x, 1), color = () => COLORS[0]} = {}) {
+  const m = Math.max(...items.flatMap(i => [i, ...(i.sub ?? [])]).map(i => i.v || 0), 1e-9);
   const row = (it, i, cls = "") => `<div class="hbar ${cls}"><span class="k" title="${esc(it.tip ?? it.k)}"><span>${esc(it.k)}</span>${it.sub ? `<b title="${it.sub.length} variants">${it.sub.length}</b>` : ""}</span>
     <div class="bar"><i style="width:${100 * (it.v || 0) / m}%;background:${color(i, it)}"></i></div>
     <span class="n">${fmtv(it.v)}</span></div>`;
@@ -65,42 +67,122 @@ export function vbars(items, {h = 200, yfmt = x => fmt(x), title = ""} = {}) {
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(title)}">${g}</svg>`;
 }
 
-/** quality (y, 0..1) against a speed measure: points are [{k: label, y, x}] and metric a key of XMETRIC; labels are moved until none overlaps */
-export function scatter(pts, metric, fmtx) {
-  const M = XMETRIC[metric], W = 640, H = 280, p = [14, 14, 34, 52];
-  pts = pts.filter(q => q.x > 0);
-  const xs = pts.map(q => q.x), T = v => M.log ? Math.log10(v) : v;
-  const lo = M.log ? Math.floor(T(Math.min(...xs, 1))) : 0;
-  let hi = M.log ? Math.ceil(T(Math.max(...xs, 10))) : Math.max(...xs, 1) * 1.08;
-  if (hi <= lo) hi = lo + 1;
-  const X = v => p[3] + (W - p[1] - p[3]) * (T(v) - lo) / (hi - lo), Y = v => H - p[2] - (H - p[0] - p[2]) * v;
-  let g = "";
-  for (let k = 0; k <= 4; k++) g += `<line x1="${p[3]}" x2="${W - p[1]}" y1="${Y(k / 4)}" y2="${Y(k / 4)}" style="stroke:var(--grid)"/><text x="${p[3] - 6}" y="${Y(k / 4) + 4}" text-anchor="end">${k * 25}%</text>`;
-  const ticks = M.log ? Array.from({length: hi - lo + 1}, (_, i) => 10 ** (lo + i)) : [0, 1, 2, 3, 4].map(k => hi * k / 4);
-  ticks.forEach(v => g += `<line x1="${X(v || 1e-9)}" x2="${X(v || 1e-9)}" y1="${p[0]}" y2="${H - p[2]}" style="stroke:var(--grid2)"/>` +
-    `<text x="${M.log ? X(v) : p[3] + (W - p[1] - p[3]) * v / hi}" y="${H - 18}" text-anchor="middle">${fmtx(v)}</text>`);
-  g += `<text x="${W / 2}" y="${H - 2}" text-anchor="middle">${M.label}</text>`;
-  const P = pts.map((q, i) => ({q, i, x: M.log ? X(q.x) : p[3] + (W - p[1] - p[3]) * q.x / hi, y: Y(q.y || 0), t: q.k.slice(0, 30)}));
-  const boxes = P.map(d => ({x0: d.x - 8, x1: d.x + 8, y0: d.y - 8, y1: d.y + 8})), hit = b => boxes.some(o => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
-  let dots = "", labels = "";
-  P.forEach(d => dots += `<circle cx="${d.x}" cy="${d.y}" r="7" fill="${COLORS[d.i % COLORS.length]}" opacity=".9" style="stroke:var(--panel)" stroke-width="1.5"><title>${esc(d.q.k)}: ${pct(d.q.y)}, ${fmtx(d.q.x)}</title></circle>`);
-  [...P].sort((a, b) => a.y - b.y).forEach(d => {   // try right, left, then step up and down until the box hits no other label or dot
-    const w = d.t.length * 6.1 + 4;
-    let pick = null;
-    for (const dy of [0, 14, -14, 28, -28, 42, -42, 56, -56, 70, -70]) {
-      for (const side of [1, -1]) {
-        const lx = side > 0 ? d.x + 11 : d.x - 11 - w, ly = d.y + dy, b = {x0: lx, x1: lx + w, y0: ly - 9, y1: ly + 5};
-        if (b.x0 < p[3] || b.x1 > W - 2 || b.y0 < 0 || b.y1 > H - p[2]) continue;
-        if (!hit(b)) { pick = {b, lx, ly, side}; break; }
-      }
-      if (pick) break;
-    }
-    if (!pick) { const lx = d.x + 11; pick = {b: {x0: lx, x1: lx + w, y0: d.y - 9, y1: d.y + 5}, lx, ly: d.y + 4, side: 1}; }
-    boxes.push(pick.b);
-    if (Math.abs(pick.ly - d.y) > 1) labels += `<line x1="${d.x}" y1="${d.y}" x2="${pick.side > 0 ? pick.lx : pick.lx + w}" y2="${pick.ly - 3}" style="stroke:var(--muted)" stroke-width="1"/>`;
-    labels += `<text x="${pick.lx + 2}" y="${pick.ly + (pick.ly === d.y ? 4 : 0)}" style="fill:var(--text)">${esc(d.t)}</text>`;
+/** the points no other point beats: none is at least as good on both axes and better on one. Best x first, so quality rises along it. */
+export function frontier(pts, lower) {
+  const gain = (a, b) => lower ? b.x - a.x : a.x - b.x;   // above 0 when a has the better x
+  const beats = (a, b) => gain(a, b) >= 0 && a.y >= b.y && (gain(a, b) > 0 || a.y > b.y);
+  return pts.filter(q => !pts.some(o => beats(o, q))).sort((a, b) => gain(b, a));
+}
+
+/** round values for a log axis: the steps people read times in, or 1-2-5 */
+const SECONDS = [.1, .2, .5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 18000, 36000, 86400];
+const ONE_TWO_FIVE = Array.from({length: 30}, (_, i) => [1, 2, 5][i % 3] * 10 ** (Math.floor(i / 3) - 1));
+
+/** the ticks of a log axis around xs: the last round value below them, those between, the first above (past the list: the value itself with some room) */
+function logTicks(xs, unit) {
+  const all = unit === "seconds" ? SECONDS : ONE_TWO_FIVE, min = Math.min(...xs) * .95, max = Math.max(...xs) * 1.05;
+  return [all.findLast(v => v < min) ?? min, ...all.filter(v => v >= min && v <= max), all.find(v => v > max) ?? max];
+}
+
+/** one colour per model of the quality vs speed chart, told apart on both themes; past the last they start again (the
+    number of a dot says which entry it is, so colour is never the only sign) */
+const DOTS = ["#2a78d6", "#e8590c", "#0f9d58", "#d6336c", "#7048e8", "#eda100", "#0c8599", "#e03131", "#8c6d46",
+  "#74b816", "#ae3ec9", "#22b8cf", "#868e96", "#f783ac"];
+const slots = new Map();   // model -> its place in DOTS, given once while the page is open, so no board repaints it
+
+/** black or white, whichever reads on the colour */
+function ink(hex) {
+  const [r, g, b] = [1, 3, 5].map(i => (parseInt(hex.slice(i, i + 2), 16) / 255) ** 2.2);
+  return .2126 * r + .7152 * g + .0722 * b > .3 ? "#000" : "#fff";
+}
+
+/** the style of each entry's dot, by its model: variants of one model share its colour */
+function dotStyles(models) {
+  return models.map(m => {
+    if (!slots.has(m)) slots.set(m, slots.size);
+    const c = DOTS[slots.get(m) % DOTS.length];
+    return `--c:${c};--ink:${ink(c)}`;
   });
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Quality against ${esc(M.label)}">${g}${labels}${dots}</svg>`;
+}
+
+/** quality (y, 0..1) against a speed measure, as a chart with the list of the models beside it (below it where there is
+    no room). points are [{k: label, m: model, y, x, icons, pale}] and metric a key of XMETRIC. The list has every model, best quality
+    first: its number and colour in the chart, its name with `icons` (markup), its score as a bar and both values. `pale`:
+    why the score is not final; its bar is drawn pale and says why. A model without this measure is in the list only.
+    Each model has its own colour, shared by its variants: a full dot on the Pareto frontier, a ring if not. Pointing at a
+    dot or its row marks both (wireScatter). The Pareto frontier is drawn as pale steps; pointing at it marks it and dims
+    the models that are not on it, in the chart and in the list (style.css). */
+export function scatter(pts, metric, fmtx) {
+  if (!pts.length) return `<p class="muted">No model shown has a score yet.</p>`;
+  pts = [...pts].sort((a, b) => b.y - a.y);
+  const style = dotStyles(pts.map(q => q.m ?? q.k)), all = pts.map((q, i) => ({...q, i, style: style[i]})), on = all.filter(q => q.x > 0);
+  const best = new Set(frontier(on, XMETRIC[metric].lower));
+  const row = q => `<li data-pt="${q.i}" class="${best.has(q) ? "" : "dim"}" style="${q.style}">${badge(q.i + 1, best.has(q))}
+    <span class="k"><span title="${esc(q.k)}">${esc(q.k)}</span>${q.icons ?? ""}</span>
+    <div class="bar${q.pale ? " pale" : ""}"${q.pale ? ` title="${esc(q.pale)}"` : ""}><i style="width:${100 * q.y}%;background:${solid(q.y)}"></i></div>
+    <span class="n">${pct(q.y)}</span><span class="n x">${q.x > 0 ? fmtx(q.x) : "–"}</span></li>`;
+  return `<div class="scatter"><div>${on.length ? plot(on, best, metric, fmtx) : `<p class="muted">No model shown has this measure yet.</p>`}</div>
+    <div><div class="pthead"><span>model</span><span>score</span><span class="n x">${XMETRIC_OPTION[metric]}</span></div><ol class="ptkey">${all.map(row).join("")}</ol></div></div>`;
+}
+
+/** an entry's number in the list, drawn like its dot in the chart: SVG places the digits the same at every zoom, a line of
+    HTML text in so small a circle does not. A ring is inset by half its width. */
+const badge = (n, full) => `<svg class="no" viewBox="0 0 18 18" width="18" height="18"><circle cx="9" cy="9" r="${full ? 9 : 7.75}"/><text x="9" y="12.5" text-anchor="middle">${n}</text></svg>`;
+
+/** the chart of scatter(): pts best quality first, each with its number (i) and style. Both axes fit the points, so
+    quality need not start at 0. */
+function plot(pts, best, metric, fmtx) {
+  const M = XMETRIC[metric], W = 640, H = 340, p = [14, 14, 34, 52];
+  const xs = pts.map(q => q.x), ticks = M.log ? logTicks(xs, M.unit) : [0, 1, 2, 3, 4].map(k => Math.max(...xs) * 1.08 * k / 4);
+  const T = v => M.log ? Math.log10(v) : v, lo = T(ticks[0]), hi = T(ticks.at(-1));
+  const y0 = Math.max(0, Math.floor(pts.at(-1).y * 10 - .3)), y1 = Math.min(10, Math.ceil(pts[0].y * 10 + .3));   // in tenths
+  const X = v => p[3] + (W - p[1] - p[3]) * (T(v) - lo) / (hi - lo), Y = v => H - p[2] - (H - p[0] - p[2]) * (v * 10 - y0) / (y1 - y0);
+  let g = "";
+  for (let k = y0; k <= y1; k += y1 - y0 > 5 ? 2 : 1) g += `<line x1="${p[3]}" x2="${W - p[1]}" y1="${Y(k / 10)}" y2="${Y(k / 10)}" style="stroke:var(--grid)"/><text x="${p[3] - 6}" y="${Y(k / 10) + 4}" text-anchor="end">${k * 10}%</text>`;
+  let free = 0;   // where the next tick label may start
+  ticks.forEach((v, i) => {
+    const x = X(v), last = i === ticks.length - 1;
+    g += `<line x1="${x}" x2="${x}" y1="${p[0]}" y2="${H - p[2]}" style="stroke:var(--grid2)"/>`;
+    if (x < free) return;
+    g += `<text x="${last ? W - 2 : x}" y="${H - 18}" text-anchor="${last ? "end" : "middle"}">${fmtx(v)}</text>`;
+    free = x + 38;
+  });
+  g += `<text x="${W / 2}" y="${H - 4}" text-anchor="middle">${M.label}</text>`;
+  const P = pts.map(q => ({i: q.i, x: X(q.x), y: Y(q.y), style: q.style, dim: !best.has(q), tip: `${q.k}: ${pct(q.y)}, ${fmtx(q.x)}${best.has(q) ? ", on the Pareto frontier" : ""}`}));
+  // the frontier: from the axis up to the best x, then level to the next model's x and up to its quality, on to the worse end
+  const steps = [...best].map((q, i) => i ? `H${X(q.x).toFixed(1)} V${Y(q.y).toFixed(1)}` : `M${X(q.x).toFixed(1)} ${H - p[2]} V${Y(q.y).toFixed(1)}`).join(" ");
+  const path = `${steps} H${M.lower ? W - p[1] : p[3]}`;   // drawn twice: the line, and a wider unseen one that is easy to point at
+  g += `<g class="pareto"><title>${esc(PARETO_TIP)}</title><path class="line" d="${path}"/><path class="hit" d="${path}"/></g>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Quality against ${esc(M.label)}">${g}${numbered(P, W, H, p)}</svg>`;
+}
+
+/** dots with their number inside. Dots that would cover each other move apart; one that moved keeps a line to its true place. */
+function numbered(P, W, H, p) {
+  const R = 8.5, gap = 2 * R + 1, at = P.map(d => ({x: d.x, y: d.y}));
+  for (let round = 0, moved = true; moved && round < 200; round++) {
+    moved = false;
+    for (let i = 0; i < at.length; i++) for (let j = i + 1; j < at.length; j++) {
+      const a = at[i], b = at[j], dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy);
+      if (dist >= gap - .1) continue;
+      const push = (gap - dist) / 2, ux = dist ? dx / dist : 0, uy = dist ? dy / dist : 1;   // the same place: one up, one down
+      a.x -= ux * push; a.y -= uy * push; b.x += ux * push; b.y += uy * push;
+      moved = true;
+    }
+    at.forEach(a => { a.x = Math.min(W - p[1], Math.max(p[3], a.x)); a.y = Math.min(H - p[2] - R, Math.max(R + 1, a.y)); });
+  }
+  const from = P.map((d, i) => Math.hypot(at[i].x - d.x, at[i].y - d.y) < 3 ? "" :
+    `<line x1="${d.x}" y1="${d.y}" x2="${at[i].x}" y2="${at[i].y}" style="stroke:var(--muted)"/><circle cx="${d.x}" cy="${d.y}" r="2" style="fill:var(--text)"/>`).join("");
+  // the best is drawn last, on top
+  return from + P.map((d, i) => `<g class="pt ${d.dim ? "dim" : ""}" data-pt="${d.i}" style="${d.style}"><title>${esc(d.tip)}</title><circle cx="${at[i].x}" cy="${at[i].y}" r="${R}"/><text x="${at[i].x}" y="${at[i].y + 3.5}" text-anchor="middle">${d.i + 1}</text></g>`).reverse().join("");
+}
+
+/** pointing at a numbered dot or at its row in the list marks both */
+export function wireScatter(root) {
+  root.addEventListener("mouseover", e => {
+    const on = e.target.closest(".scatter [data-pt]");
+    root.querySelectorAll(".scatter [data-pt].on").forEach(x => { if (x.dataset.pt !== on?.dataset.pt) x.classList.remove("on"); });
+    on?.closest(".scatter").querySelectorAll(`[data-pt="${on.dataset.pt}"]`).forEach(x => x.classList.add("on"));
+  });
 }
 
 /** a metric history line with its area, for the Live cards */

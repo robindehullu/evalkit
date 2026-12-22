@@ -15,7 +15,7 @@ uv sync --extra ui                                     # once
 .venv/bin/evalkit migrate                              # after pulling new code
 .venv/bin/evalkit sync                                 # after editing tasks, suites, configs or models.yaml
 .venv/bin/evalkit list suites
-.venv/bin/evalkit queue add -s quality-all -c qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram
+.venv/bin/evalkit queue add -s written-explanations -c qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram
 .venv/bin/evalkit queue list
 .venv/bin/evalkit dashboard                            # 127.0.0.1, site.toml dashboard port
 ```
@@ -63,6 +63,23 @@ models holds the GPU lease; a run by hand refuses while someone else holds it. C
 `.venv/bin/evalkit dashboard` listens on 127.0.0.1 only. Reach it from another device through an SSH tunnel.
 Queue buttons need the token in `data/dashboard-token`. The page can queue a suite. Studies are queued with
 `evalkit queue add -e`; the Studies tab is for reading. The page draws what evalkit's owners give it.
+The trash button on an entry under "Queue problems" takes it off that list, as `evalkit queue cancel ID` does for a
+finished item; its log and answers are kept.
+On the Leaderboards tab, the quality vs speed card is a chart with the list of its models beside it, best score first. The
+list has each model's score as a bar and its value on the x axis you picked; a model without that value is in the list
+only. Each entry has a number, and the colour of its model, so variants of one model share a colour; both are the same
+in chart and list. The dot is full if the entry is on the Pareto frontier, a ring if not. Point at a dot or a row to find
+the other. Both axes fit the models shown (quality need not start at 0).
+A pale line on that chart is the Pareto frontier: it runs through the models no other model shown beats on both axes, for
+the x axis you picked. Point at it to mark it and dim the rest.
+A pale bar in the list means the score is not final: some of its answers are out of date, or answers are missing
+or not scored yet. Tasks a model cannot take (no vision, too short a context) do not make its bar pale. The icons beside
+the name say which of these apply. Under the combined
+board, click a chip to add a suite or model variant to the comparison or leave it out: filled is compared, dashed is left
+out. Variants of one model share a row, and so do suites of one collection. Only gaps are written out, under the model:
+"9 of 10 graded" when answers are missing or not graded, "8 to grade" for answers that wait for a score. A gap is orange
+when it affects the comparison shown, grey when its model or suite is left out. No line means the model has every answer
+it can give; what it cannot take is an icon on its chip, not a gap.
 The Live tab (latest queue run) and the Runs tab (running item, "Run log") show the whole log: it follows the newest
 line until you scroll up.
 
@@ -149,7 +166,7 @@ score. Readers use the last sync and say when one is due (`evalkit/support.py`).
 Tasks whose prompt ends with `ANSWER: <value>` get a llama.cpp grammar on engines that take one (`llama-server`,
 `external`). Format and coding tasks are never constrained. Details: `evalkit/structured.py`.
 
-Hard-coding suites run `harnesses/h2h/`. The harness files set the reply budget that counts; suite `max_tokens` is
+The suites of `hard-tasks` run `harnesses/h2h/`. The harness files set the reply budget that counts; suite `max_tokens` is
 part of the answer key and is not passed into the harness (`harnesses/h2h/PATCHES.md`).
 
 ## Grading

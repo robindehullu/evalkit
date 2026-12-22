@@ -23,4 +23,6 @@ export const ago = t => {
   const s = Date.now() / 1000 - t;
   return s < 90 ? fmt(s) + "s ago" : s < 5400 ? fmt(s / 60) + "m ago" : s < 172800 ? fmt(s / 3600, 1) + "h ago" : fmt(s / 86400) + "d ago";
 };
+/** the items in groups, [[key, items]], in the order the keys first appear */
+export const groupBy = (xs, key) => [...xs.reduce((m, x) => m.set(key(x), [...(m.get(key(x)) || []), x]), new Map())];
 export const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? "" : "s"}`;

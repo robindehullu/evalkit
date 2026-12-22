@@ -146,15 +146,18 @@
   "/api/labels": {
    "alpha": {
     "label": "Textm Q4",
-    "status": "active"
+    "status": "active",
+    "model": "textm"
    },
    "beta": {
     "label": "Visionm Q8",
-    "status": "active"
+    "status": "active",
+    "model": "visionm"
    },
    "gamma": {
     "label": "Textm Q2",
-    "status": "active"
+    "status": "active",
+    "model": "textm"
    }
   },
   "/api/leaderboard?suite=core": {
@@ -219,6 +222,11 @@
      "status": "active",
      "tokens": 100.0,
      "tps": 20.0,
+     "unscored": {
+      "grader": 0,
+      "judge": 1,
+      "rejudge": 2
+     },
      "variant_rank": 1,
      "vram": 3000,
      "vram_gib": 2.9296875,
@@ -251,6 +259,11 @@
      "status": "active",
      "tokens": 23.75,
      "tps": 40.0,
+     "unscored": {
+      "grader": 0,
+      "judge": 2,
+      "rejudge": 2
+     },
      "variant_rank": 1,
      "vram": 1200,
      "vram_gib": 1.171875,
@@ -282,6 +295,11 @@
      "status": "active",
      "tokens": 30.0,
      "tps": 20.0,
+     "unscored": {
+      "grader": 0,
+      "judge": 1,
+      "rejudge": 0
+     },
      "variant_rank": 1,
      "vram": null,
      "vram_gib": null,
@@ -422,6 +440,11 @@
      "status": "active",
      "tokens": 100.0,
      "tps": 20.416666667,
+     "unscored": {
+      "grader": 0,
+      "judge": 1,
+      "rejudge": 2
+     },
      "variant_rank": 1,
      "vram": 3000,
      "vram_gib": 2.9296875,
@@ -454,6 +477,11 @@
      "status": "active",
      "tokens": 43.333333333,
      "tps": 42.222222222,
+     "unscored": {
+      "grader": 0,
+      "judge": 2,
+      "rejudge": 2
+     },
      "variant_rank": 1,
      "vram": 1200,
      "vram_gib": 1.171875,
@@ -485,6 +513,11 @@
      "status": "active",
      "tokens": 30.0,
      "tps": 20.0,
+     "unscored": {
+      "grader": 0,
+      "judge": 1,
+      "rejudge": 0
+     },
      "variant_rank": 1,
      "vram": null,
      "vram_gib": null,
@@ -599,6 +632,11 @@
      "status": "active",
      "tokens": 200.0,
      "tps": 60.0,
+     "unscored": {
+      "grader": 0,
+      "judge": 0,
+      "rejudge": 0
+     },
      "variant_rank": 1,
      "vram": 1000,
      "vram_gib": 0.9765625,
@@ -628,6 +666,11 @@
      "status": "active",
      "tokens": 100.0,
      "tps": 25.0,
+     "unscored": {
+      "grader": 0,
+      "judge": 0,
+      "rejudge": 0
+     },
      "variant_rank": 1,
      "vram": 1000,
      "vram_gib": 0.9765625,

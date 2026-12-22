@@ -31,11 +31,17 @@ Every name in evalkit should say what the thing is, so someone who never saw the
 
 ## Suites
 
-`<what it measures>[-<scope>][-<budget>]`: `core-skills`, `quality-all`, `speed-memory`,
-`hard-coding-64k`. The budget part is the reply/context budget when two suites differ only by it.
+`<kind of task>-<what is asked>`: `short-math`, `agent-small-repos`, `contract-recall-1000-clauses`. The name says what
+the tasks are, never where they came from or their settings (reply budget, seed). Words that say nothing about the
+content (`core`, `quality`, `all`) don't go in a suite name.
 
-Small blocks are named `<group>-<part>` (`core-math`, `core-honesty`); collections name what they combine
-(`core-skills`, `hard-coding`, `everything`).
+One suite holds one kind of task. Tasks of one kind that need different params are separate suites, named for their
+content (`hard-python-regex-json-tilings`, `hard-python-strings-literals`). The suites of a collection share the
+start of their name (`short-…`, `agent-…`): the dashboard groups them by it. A collection is named for what it
+combines (`short-questions`, `agent-coding`, `hard-tasks`, `everything`).
+
+The pages show a suite by its description up to the first sentence end or ` (`, so that part must tell it apart from
+every other suite.
 
 ## Configs
 

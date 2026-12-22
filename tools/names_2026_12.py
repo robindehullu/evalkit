@@ -93,3 +93,22 @@ IMPORTED_MERGED = {
     "qwen3.8-27b-imported-2026-11": "qwen3.8-27b-q4km-mtp-llamaswap",
     "qwen3.8-flash-next-imported-2026-11": "qwen3.8-flash-next-gsq-rco-q2-llamaswap",
 }
+
+# 2026-12-22: suites named for what they ask and split by kind of task. Old name -> the suites and collections that
+# hold its tasks now. Task versions, reps and params are the same, so every answer still counts. Runs made before
+# keep the old suite name (run.suite).
+SUITES_2026_12_22 = {
+    "core-skills": ["short-questions"],
+    "core-math": ["short-math"],
+    "core-reasoning": ["short-logic"],
+    "core-coding": ["short-python"],
+    "core-instructions": ["short-format-rules"],
+    "core-honesty": ["short-fake-premises"],
+    "core-vision": ["short-images"],
+    "quality-all": ["written-explanations", "python-duration-parser"],
+    "hard-coding": ["hard-tasks"],
+    "hard-coding-32k": ["agent-small-repos", "contract-recall-1000-clauses"],
+    "hard-coding-64k": ["agent-sql-spreadsheet", "hard-python-strings-literals", "contract-recall-2000-clauses"],
+    "hard-coding-oneshot-64k": ["hard-python-regex-json-tilings"],
+    "long-context-recall-64k": ["contract-recall-2000-clauses"],
+}

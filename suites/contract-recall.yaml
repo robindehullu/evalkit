@@ -1,0 +1,2 @@
+description: "Finding facts in long contracts (2 tasks: 1000 and 2000 clauses)"
+collection: [contract-recall-1000-clauses, contract-recall-2000-clauses]

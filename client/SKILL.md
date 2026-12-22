@@ -42,7 +42,7 @@ propose a run.
 ```bash
 evalkit list suites                      # what is measured; collections are at the end
 evalkit list configs                     # the models, each as a named way to run it
-evalkit report -s core-skills            # one suite or collection; --by task | category | suite | label
+evalkit report -s short-questions            # one suite or collection; --by task | category | suite | label
 evalkit show <answer id>                 # one answer in full, with its grades
 ```
 
@@ -51,7 +51,7 @@ For a ranking, ask the `leaderboard` view. Send SQL through stdin, so that it ne
 ```bash
 ssh desktop 'sqlite3 -readonly -box ~/bench/evalkit/data/evalkit.sqlite' <<'SQL'
 SELECT config, answers, expected, ROUND(score, 3) AS score, ROUND(pass, 3) AS pass
-FROM leaderboard WHERE scope = 'core-skills' ORDER BY score DESC;
+FROM leaderboard WHERE scope = 'short-questions' ORDER BY score DESC;
 SQL
 ```
 
