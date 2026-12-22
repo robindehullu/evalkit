@@ -151,7 +151,7 @@ function upNext(wait) {
 }
 
 const held = items => items.length ? card(`${icon("pause")}On hold <span class="muted" style="font-weight:400">${items.length} · kept in the queue, skipped until resumed; a resumed item continues from what it has</span>`,
-  items.map(x => `<div class="qrow"><span class="qnum">${statePill("paused")}</span><div><div class="t">${what(x)}</div>
+  items.map(x => `<div class="qrow"><span class="qnum"></span><div><div class="t">${what(x)}</div>
     <div class="s">queue #${x.id} · paused ${ago(x.paused_at)}${x.ran_s ? ` after ${dur(x.ran_s)} of running` : " before it started"}${(x.estimate || {}).to_run != null && !x.ran_s ? ` · ${plural(x.estimate.to_run, "new answer")}` : ""}${x.reps ? ` · ${x.reps} reps` : ""}${x.notes ? ` · ${esc(x.notes)}` : ""}</div></div>
     <div class="qacts"><button class="btn primary" data-act="resume" data-id="${x.id}">${icon("play")}Resume</button><button class="btn icon danger" data-act="cancel" data-id="${x.id}" title="Cancel: take it out of the queue (what it has made stays in the database)" aria-label="Cancel">${icon("x")}</button></div></div>`).join(""), "margin-top:16px") : "";
 
