@@ -745,7 +745,7 @@ def common_reply(engine, reply) -> dict:
 def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=None) -> int:
     if json.loads(tv["spec"]).get("harness"):
         return _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root)
-    body = build_request(tv, spec, params, rep, root)
+    body = engines.of(spec).chat_request(spec, build_request(tv, spec, params, rep, root))
     sampler = Sampler(srv.pid)
     sampler.start()
     t0 = time.time()

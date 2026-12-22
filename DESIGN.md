@@ -88,7 +88,8 @@ with llama.cpp's `/apply-template` and `/tokenize`, and on QEngine and Strata th
 their `/v1/messages/count_tokens`, on vLLM through its own `/tokenize`. The same place keeps a model's malformed tool
 call (a path that is no text) from ending the run: the harness answers it with its own error.
 
-Four of the adapter's answers are about requests. `Engine.grammar_fields` gives the request fields that enforce an
+Five of the adapter's answers are about requests. `Engine.chat_request` makes a request one the server takes: vLLM
+refuses a `max_tokens` above its context, so it is asked for the context. `Engine.grammar_fields` gives the request fields that enforce an
 answer grammar, none when the engine cannot. `Engine.common_reply` gives a chat reply in the one form evalkit reads,
 llama.cpp's (`reasoning_content`, `timings`); the runner, the studies and the harness all read replies through it, and
 `sample.response` keeps the reply as it came. `Engine.for_parallel` changes a config so that its server answers n

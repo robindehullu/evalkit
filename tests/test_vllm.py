@@ -273,6 +273,10 @@ def running(monkeypatch):
     class Running(engines.external.External):
         name = "running-vllm"
         common_reply, grammar_fields = E.common_reply, E.grammar_fields
+        context = 28672
+
+        def chat_request(self, spec, body):
+            return E.chat_request({"settings": {"context": self.context}}, body)
     monkeypatch.setitem(engines.ENGINES, "running-vllm", Running())
 
 
@@ -336,7 +340,8 @@ def record(history, server, chat, suite="extra"):
 
 
 def test_an_answer_cut_by_the_end_of_the_context_is_recorded_as_cut(history, server, running):
-    """vLLM takes any max_tokens and ends the reply at the context: finish_reason length, and the counts add up to it."""
+    """vLLM ends the reply at the context when the prompt leaves less than max_tokens: finish_reason length, and the
+    counts add up to it."""
     for r in record(history, server, "context_end_max_tokens_missing"):
         assert (r["status"], r["finish_reason"], r["prompt_tokens"], r["gen_tokens"]) == ("ok", "length", 28497, 175)
         assert r["gen_tps"] == pytest.approx(37.7, abs=0.05) and json.loads(r["response"])["usage"]["total_tokens"] == 28672
@@ -349,8 +354,38 @@ def test_an_answer_cut_while_thinking_has_empty_content(history, server, running
         assert r["reasoning"].strip().startswith("Okay, so I need")
 
 
+@pytest.mark.parametrize("asked, sent", [(32768, 8192), (8193, 8192), (8192, 8192), (100, 100), (None, None)])
+def test_a_request_asks_for_no_more_than_the_context(cfg, asked, sent):
+    body = {"messages": [], **({"max_tokens": asked} if asked else {})}
+    before = dict(body)
+    assert E.chat_request(cfg, body).get("max_tokens") == sent and body == before
+
+
+def test_a_suite_that_allows_more_than_the_context_is_answered(history, server, running):
+    """vLLM refuses a max_tokens above its context; the stored request is the one that was sent."""
+    server.context = engines.get("running-vllm").context = 5
+    rows = record(history, server, "chat_think")
+    assert all(json.loads(r["params"])["max_tokens"] > 5 for r in rows)
+    assert {(r["status"], json.loads(r["request"])["max_tokens"]) for r in rows} == {("ok", 5)}
+    assert {b["max_tokens"] for p, b in server.seen if p.endswith("/chat/completions")} == {5}
+
+
+@pytest.mark.parametrize("module", ["h2h2", "h2h3"])
+def test_a_harness_that_allows_more_than_the_context_is_answered(server, running, monkeypatch, module):
+    mod = harness._module(ROOT, module)
+    task = next(t["id"] for t in mod.all_tasks() if t.get("cat") == "single")
+    server.context = engines.get("running-vllm").context = 1000
+    monkeypatch.setattr(engines.get("running-vllm"), "own_token_count", True, raising=False)
+    monkeypatch.setattr(engines.get("running-vllm"), "count_tokens", E.count_tokens, raising=False)
+    spec = {"name": "v", "engine": "running-vllm", "url": server.base + "/v1", "served_model": "evalkit"}
+    srv = types.SimpleNamespace(base=server.base, url=server.base + "/v1/chat/completions")
+    _, _, failure = harness.run(ROOT, srv, spec, {"harness": {"module": module, "task": task}}, {"seed": 1}, 1)
+    assert failure is None
+    assert {b["max_tokens"] for p, b in server.seen if p.endswith("/chat/completions")} == {1000}
+
+
 @pytest.mark.parametrize("name, kind", [
-    ("error_prompt_too_long", runner.ContextFull), ("error_prompt_far_too_long", runner.ContextFull),
+    ("error_max_tokens_over_context", runner.RequestRefused), ("error_prompt_too_long", runner.ContextFull), ("error_prompt_far_too_long", runner.ContextFull),
     ("error_broken_grammar", runner.RequestRefused), ("error_unknown_model", runner.RequestRefused)])
 def test_what_a_refused_request_was(server, name, kind):
     server.chat = name

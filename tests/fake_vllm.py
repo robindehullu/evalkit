@@ -1,8 +1,9 @@
 """A stub vLLM for testing its adapter without a GPU: in a test (`make_server(0)`, then conftest.serve), or as the
 program evalkit starts (`fake_vllm.py serve <checkpoint> ... --host H --port P`), which prints its variables as JSON.
 
-`server.chat` names the saved reply (tests/vllm_replies/) it gives to every chat request, `health` the status of
-/health, `drop` a position it leaves out of a score; `seen` lists the requests it got."""
+`server.chat` names the saved reply (tests/vllm_replies/) it gives to every chat request, except one whose max_tokens is
+more than `context`, which it refuses as vLLM does. `health` is the status of /health, `drop` a position it leaves out
+of a score; `seen` lists the requests it got."""
 import json
 import os
 import sys
@@ -40,7 +41,10 @@ class Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.seen.append((self.path, body))
         if self.path == "/v1/chat/completions":
-            reply = saved(self.server.chat)
+            too_many = (body.get("max_tokens") or 0) > self.server.context
+            reply = saved("error_max_tokens_over_context" if too_many else self.server.chat)
+            if too_many:
+                return self.send(reply["status"], reply["body"])
             if body.get("stream"):
                 events = reply["first"] + reply["middle"] + reply["last"]
                 return self.send(200, "".join(e + "\n\n" for e in events).encode(), "text/event-stream")

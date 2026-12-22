@@ -120,6 +120,12 @@ def test_a_reply_in_the_common_form_stays_as_it_is(name):
     assert engines.get(name).common_reply(reply) == before and reply == before
 
 
+@pytest.mark.parametrize("name", [n for n in NAMES if n != "vllm"])
+def test_a_request_is_sent_as_it_was_made(name):
+    body = {"messages": [], "max_tokens": 10**6}
+    assert engines.get(name).chat_request({"settings": {"context": 5}}, body) == {"messages": [], "max_tokens": 10**6}
+
+
 # ---------- grammars ----------
 
 @pytest.mark.parametrize("name", NAMES)

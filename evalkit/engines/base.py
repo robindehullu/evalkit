@@ -166,6 +166,11 @@ class Engine:
         (evalkit/structured.py)."""
         return {}
 
+    def chat_request(self, spec: dict, body: dict) -> dict:
+        """The chat request `body` as this engine takes it, for a server of the setup `spec`: an engine that refuses a
+        max_tokens above its context gets the context. An override returns a changed copy and never changes `body`."""
+        return body
+
     def common_reply(self, reply: dict) -> dict:
         """A chat reply in the form evalkit and the harnesses read, llama.cpp's: the reasoning in
         `choices[0].message.reasoning_content`, and `timings` with prompt_n, prompt_ms, prompt_per_second, predicted_n,

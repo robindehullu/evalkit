@@ -24,8 +24,8 @@ What vLLM would otherwise decide by itself is fixed here: the sampling defaults 
 generation_config.json are not used, nothing is downloaded and nothing is reported. An argument has one spelling
 in `args`: two entries (not --flag=value), with dashes, in full.
 
-A reply cut by the end of the context has `finish_reason: length`, as one cut by max_tokens has: vLLM accepts any
-max_tokens. The prompt cache is always used (`cache_prompt: false` is ignored), so studies send a prompt it never saw.
+A request asks for at most `context` tokens (chat_request). A reply cut by the end of the context has
+`finish_reason: length`, as one cut by max_tokens has. The prompt cache is always used (`cache_prompt: false` is ignored), so studies send a prompt it never saw.
 """
 import copy
 import importlib.metadata
@@ -218,6 +218,12 @@ class Vllm(Engine):
 
     def grammar_fields(self, grammar):
         return {"structured_outputs": {"grammar": grammar}}
+
+    def chat_request(self, spec, body):
+        """vLLM refuses a max_tokens above its context (400), even for a short prompt. One that only does not fit beside
+        the prompt is accepted, and the reply then ends at the context."""
+        context = spec["settings"]["context"]
+        return {**body, "max_tokens": context} if (body.get("max_tokens") or 0) > context else body
 
     def common_reply(self, reply):
         out = dict(reply) if isinstance(reply, dict) else reply

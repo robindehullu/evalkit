@@ -158,7 +158,8 @@ All ✔ measured, unless it says otherwise.
 | Unknown fields | ignored without a word [`extra_unknown_field`] |
 | `cache_prompt: false` | ignored: the cache is used. A `cache_salt` of its own does keep a request off the cache [`extra_cache_prompt`, `cache_salt`] |
 | `seed`, `top_k`, `min_p` | used: the same seed repeats a reply at temperature 1.5, another seed changes it; `top_k: 1` makes the seed irrelevant; `min_p: 2` is a 400 [`extra_*`] |
-| `max_tokens` beyond the context, or none | accepted; the reply runs to the end of the context, `finish_reason: length` [`max_tokens_*`, `context_end_*`]. evalkit records it as any reply cut by its length; that it was the context shows in the stored reply, where `usage.total_tokens` is the context |
+| `max_tokens` above the context | a 400, even for a short prompt [`error_max_tokens_over_context`]. evalkit asks for the context instead |
+| `max_tokens` that does not fit beside the prompt, or none | accepted; the reply runs to the end of the context, `finish_reason: length` [`max_tokens_*`, `context_end_*`]. evalkit records it as any reply cut by its length; that it was the context shows in the stored reply, where `usage.total_tokens` is the context |
 | `/tokenize` | `{"prompt", "add_special_tokens": false}` gives `tokens`, and `<|im_start|>` is one (3). The default puts `<bos>` in front. With `messages` (and `tools`, `chat_template_kwargs`) it renders the template, tool calls and results included: 441 tokens, the count the same chat request reports [`tokenize_*`] |
 | Stream | the first chunk has the role, then `delta.reasoning`, `delta.content` or `delta.tool_calls`, then a chunk without choices that has `usage` and `metrics`, then `[DONE]` [`stream`, `stream_tools`] |
 
@@ -168,6 +169,7 @@ Errors are `{"error": {"message", "type", "param", "code"}}`:
 |---|---|---|---|
 | prompt longer than the context | 400 | `BadRequestError` | `input_tokens` |
 | prompt so long that vLLM does not tokenize it (over 516,096 characters at 28,672 tokens) | 400 | `BadRequestError` | `input_text` |
+| `max_tokens` above the context | 400 | `BadRequestError` | `max_tokens` |
 | broken grammar | 400 | `BadRequestError` | null |
 | `min_p` out of range | 400 | `BadRequestError` | null |
 | field missing | 400 | `Bad Request` | `body.messages` |
