@@ -127,7 +127,7 @@ def parallel_config(cfg: dict, test: dict) -> dict | None:
 
 
 def estimate(con, root: Path, test: dict) -> dict:
-    """{eta_s, basis, requests}: how long a run takes at most, as if an engine gained nothing from several requests at
+    """{eta_s, basis, requests}: how long a run takes about, as if an engine gained nothing from several requests at
     once: every prompt and reply at full length, at the config's speeds in the answers so far."""
     from . import estimate as est
     cfgs, times = configs.load_all(root), est.times(con, before=time.time())   # before: not the dashboard's cache
@@ -144,7 +144,7 @@ def estimate(con, root: Path, test: dict) -> dict:
         asked += n * len(cost)
         eta += (times.loads.get(name) or GUESS_LOAD_S) + n * sum(cost.values()) \
             + max(test["levels"]) * cost[test["workloads"][0]]   # the warm-up
-    basis = f"at most: {asked} requests one after another at each config's own speed"
+    basis = f"{asked} requests as if one after another, each config at its own speed"
     if guessed:
         basis += f"; {', '.join(guessed)} at a guessed {GUESS_GEN_TPS} tok/s"
     return {"eta_s": round(eta), "basis": basis, "requests": asked}
@@ -571,7 +571,7 @@ def _describe(con, root, test, plan, cfgs, run_id):
     """What a dry run prints."""
     have, e = _stored(con, run_id), estimate(con, root, test)
     print(f"parallel test {test['name']}: {len(cfgs)} configs, {' '.join(map(str, test['levels']))} requests at once,"
-          f" {test['context']} tokens each; at most ~{e['eta_s'] // 60} min ({e['basis']})")
+          f" {test['context']} tokens each; ~{e['eta_s'] // 60} min ({e['basis']})")
     for w, x in plan["workloads"].items():
         print(f"  {w}: {WORKLOADS[w]['does']}, a reply of at most {x['max_tokens']} tokens")
     print("  requests per level: " + ", ".join(f"x{n} {k}" for n, k in plan["requests"].items()))

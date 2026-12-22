@@ -347,7 +347,7 @@ def test_a_dry_run_changes_nothing_and_says_what_would_run(root, capsys):
     before = path.read_bytes()
     cli.main(["parallel", "pair", "--dry-run"])
     out = capsys.readouterr().out
-    assert "2 levels to run" in out and "--slots 2" not in out and "x1 4, x2 4" in out and "at most ~" in out
+    assert "2 levels to run" in out and "--slots 2" not in out and "x1 4, x2 4" in out and "as if one after another" in out
     cli.main(["parallel", "pair", "--report"])
     assert "no run of parallel test pair" in capsys.readouterr().out
     cli.main(["parallel"])
