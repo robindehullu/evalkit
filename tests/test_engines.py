@@ -460,7 +460,7 @@ def test_strata_counts_tokens_as_qengine_does(qengine_stub):
 def test_strata_declares_what_it_reads_and_lacks():
     s = engines.get("strata")
     assert s.env_prefixes == ("STRATA_",) and s.studies and s.own_token_count
-    assert not (s.answer_grammar or s.distributions or s.cache_control or s.fit_tool)
+    assert not (s.grammar_fields("g") or s.distributions or s.cache_control or s.fit_tool)
     assert s.scores and s.score_positions == "many"
 
 

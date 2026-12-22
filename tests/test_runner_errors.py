@@ -64,6 +64,14 @@ def stub(replies):
     ("drop", "server_down"),
     ((400, {"error": {"type": "exceed_context_size_error", "message": "too long"}}), "token_limit"),
     ((400, {"error": {"type": "invalid_request_error", "message": "bad"}}), "request"),
+    # vLLM: the parameter that is too long, in error.param
+    ((400, {"error": {"type": "BadRequestError", "param": "input_tokens", "code": 400, "message": "x"}}), "token_limit"),
+    ((400, {"error": {"type": "BadRequestError", "param": "input_text", "code": 400, "message": "x"}}), "token_limit"),
+    ((400, {"error": {"type": "BadRequestError", "param": "temperature", "message": "input_tokens"}}), "request"),
+    ((400, {"error": {"type": "BadRequestError", "param": None, "message": "maximum context length"}}), "request"),
+    ((422, {"error": {"type": "BadRequestError", "param": "input_tokens", "message": "x"}}), "request"),
+    ((500, {"error": {"type": "InternalServerError", "param": None, "code": 500, "message": "x"}}), "server_error"),
+    ((503, {"error": {"type": "InternalServerError", "code": 503, "message": "x"}}), "server_down"),
     ((200, b"<html>not json</html>"), "request"),
     (("sleep", 1.0), "timeout"),
 ])

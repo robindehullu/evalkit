@@ -16,6 +16,7 @@ when hard-python-regex-json-tilings overrides it), h2h3 SINGLE_TOKENS 64000 for 
 for an agent reply. Suite max_tokens is part of the answer key; it is not passed into the harness.
 Structured output (evalkit/structured.py): the long-document recall tasks get the answer-line grammar added to the
 harness's tool-free requests, for every config that enforces it; the harness files themselves stay unchanged.
+Replies: the harness reads chat replies in llama.cpp's form, which the engine's adapter gives (Engine.common_reply).
 Tool calls: a `path` that is no text gets the harness's own error for a bad path (_text_path), in its record too.
 """
 import importlib
@@ -65,6 +66,7 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tup
         if extra:   # the harness builds its own requests: add the grammar where it posts (tool-free requests only)
             post = _with_fields(post, extra)
         eng = engines.of(spec)
+        post = _common(post, eng)
         if h["module"] != "h2h2" and eng.own_token_count:
             post = _counted(post, eng, srv.base)
         last = []   # the error of the last request, [] once a request succeeds
@@ -102,6 +104,16 @@ def _text_path(tool):
             args = {**args, "path": ""}
         return tool(d, name, args, st)
     return checked
+
+
+def _common(post, eng):
+    """The harness's post, with chat replies in the form the harness reads. h2h2 posts (body), always a chat; h2h3
+    posts (path, body), also to llama.cpp's token routes."""
+    def common(*args, **kw):
+        reply = post(*args, **kw)
+        chat = not isinstance(args[0], str) or args[0].endswith("/chat/completions")
+        return eng.common_reply(reply) if chat else reply
+    return common
 
 
 def _counted(post, eng, base):

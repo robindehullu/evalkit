@@ -75,6 +75,7 @@ def test_a_prefill_probe_asks_a_prompt_of_the_named_depth(tmp_path, monkeypatch)
         base, pid, log, load_s = "http://127.0.0.1:9", None, None, 1.0
         engine = CharEngine()
         engine.buffers = lambda log: {}
+        engine.common_reply = lambda r: r
         engine.distributions = False
         engine.cache_control = True
 
