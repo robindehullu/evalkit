@@ -67,6 +67,13 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
 - **The GPU/CPU weight split is not in the server log at its default log level.** The `buffers` field stays empty;
   check VRAM and RAM held instead, or raise the log level in a study that needs the split.
 
+- **A draft length can win on another text, not on speed.** Decode speed with a drafter depends on what is written, and
+  greedy replies change with the draft length. In `qwen3.8-27b-w4a16-vllm-tune` (2026-12-22) 4 drafted tokens were
+  picked (1.05x), because their reply to the Dutch history question counted its own words up to the token limit, at 82
+  tokens/s against 74 for the reference's ordinary prose; with three questions that reply was the median. Read the
+  speed per question and the replies before you adopt a draft length. The race's noise does not show this: a second
+  round writes the same text again. The probes are greedy, so they also say nothing about sampling at temperature 1.0.
+
 ## Findings so far
 
 ### Qwen4-35B-A3B (study `qwen4-35b-a3b`, 2026-12-14, round 1)
@@ -186,6 +193,15 @@ One start of Qwen4 UD-IQ4_XS at 8K context, without the MTP drafter, outside eva
   run config is fine (the server opens it). evalkit passes no ready file: `/health` says when it is ready.
 - **`strata --help` crashes** (segmentation fault) after printing about 200 lines: read the rest of the flags in
   `engine/src/program/generate.cpp`.
+
+### Qwen3.8-27B W4A16 on vLLM 0.35.0 (study `qwen3.8-27b-w4a16-vllm-tune`, run 20, 2026-12-22)
+
+- **The MTP head pays:** 74 tokens/s with 2 drafted tokens, 48 without. One drafted token gives 68.
+- **The config drafts 4 tokens, the study's pick,** though its lead is uncertain (why: above). On identical replies 3 tokens are 6% faster than
+  2 on code and 2 to 3% slower on prose; 4 look faster on code (+17%, another reply) and are 4% slower on prose.
+- **No gain:** sampled drafts (at greedy decoding, which is all the study measures) and prompt chunks of 4,096 tokens
+  (1,265 tokens/s at 16k, against 1,249). Chunks of 8,192 run out of memory on a 16k prompt.
+- **Quality:** 4 drafted tokens score as 2 do (-0.001 ± 0.001 on 10,077 positions).
 
 ### Scoring a fixed text (trial and GPU check, 2026-12-18, Qwen4-35B-A3B, RTX 3090)
 
