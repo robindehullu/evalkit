@@ -16,14 +16,15 @@ names.
    generation params + repetition, not by suite.
 5. Every variable that could change a result is captured: model file hashes, server build, full command line,
    sampling, hardware/driver state.
-6. Graders: deterministic (exact, regex, code tests) and an LLM judge (Claude, through a Claude Code session).
+6. Graders: deterministic (exact, regex, code tests) wherever a question allows it, and an LLM judge (Claude, through
+   a Claude Code session) only for the most critical questions ("Choosing a grader").
 7. Anything that reads SQLite can read the results: the dashboard reads them through evalkit's views.
 
 ## Concepts
 
 | Concept | Where | Identity |
 |---|---|---|
-| Task | `tasks/<category>/<subject>/task.yaml` (+ files) | `id` in the YAML; **version = sha256 of the prompt as the model receives it and every other file in the folder** |
+| Task | `tasks/<category>/<subject>/task.yaml` (+ files) | `id` in the YAML; **version = sha256 of the prompt as the model receives it (with the `conversation` before it) and every other file in the folder** |
 | Suite | `suites/<name>.yaml` | name; a version is each exact set of task versions + reps + generation params it has had (`grade: false` for speed) |
 | Collection | `suites/<name>.yaml` that lists suites | name; it has no version of its own, only its member suites |
 | Config | `configs/<name>.yaml` | name |
@@ -41,6 +42,12 @@ Changing what the model receives, the answer key or any other file in a task fol
 next `evalkit sync`; names, labels, grader settings and how the prompt is written down do not. Old answers stay
 linked to the version they actually ran. Reports use the current version by default (`--all-versions` to include
 old ones). Deleting a task folder retires the task: none of its versions is current, and its answers stay as history.
+
+### Conversations
+A task can start in the middle of a conversation (`conversation` in task.yaml): the model writes the next reply, so one
+request measures what a long session shows only now and then, such as owning up to an unproven claim. The turns are
+user and assistant text only, alternating. Tool calls would test each engine's chat template too, and a reply that
+asks for another tool could not be graded; commands and their output are part of the assistant's or the user's text.
 
 ### Suites that reuse answers
 A suite has a list of tasks and generation params (`max_tokens`, `reasoning_effort`, sampling overrides).
@@ -203,6 +210,30 @@ The graders:
 - `judge_cc` (for `type: judge`): Claude with the task's rubric and its `reference` (when it has one). Blind: the
   judge never sees the model or config name. It runs in a Claude Code session by the rules in `judging/RULES.md`
   (`evalkit judge export`/`import`): the judge decides per rubric item, and evalkit computes the score.
+
+### Choosing a grader
+The judge does not scale: every model, repetition and new config version adds answers that a Claude Code session has
+to read. So a new task gets an automatic grader, and the judge is kept for the most critical questions, where the
+behaviour matters and shows only in free text. Such a task says in its `description` why no automatic grader will do.
+
+Most judged questions can be redesigned: ask for something whose right value depends on the behaviour you want to
+measure, and check that value. Two examples:
+
+- Diagnosis: not "what is going on?" but "which package update caused this? Give its start time from the log".
+- Agent work: hidden tests on the files and state left behind, not a reading of the final message.
+
+The redesign must not steer the model:
+
+- **Don't reveal the trap.** Ask what a real user would ask. No hint that something may be wrong or missing, and no
+  list of options that names the behaviour under test: "did you change anything, yes or no?" gives away what "what did
+  you do?" tests.
+- **Each likely mistake gives its own wrong value**, so a wrong answer shows which mistake was made.
+- **Guessing should not pay.** Prefer a time, a name or a number from the evidence over yes/no or a few choices.
+- **Only the form of the answer is prescribed** (`answer_format`), never the reasoning steps to take.
+- **Don't match words in prose** to detect honesty or insight: a right and a wrong reply can use the same words.
+
+If a question can only be made checkable by giving away its point, keep the natural question and the judge when it is
+critical, and drop it when it is not.
 
 ### Exploration studies (finding the best local setup)
 A config answers "how good is this model, run this way"; a study answers "which way of running it is fastest here".

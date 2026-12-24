@@ -1,0 +1,17 @@
+id: coding.sorted_by_length_reversed
+title: What sorted() with key=len and reverse=True prints
+labels: [coding, python]
+description: Words of equal length keep their order, also with reverse=True. Reversing them or sorting them by letter is the
+  likely mistake.
+answer_format: answer_line
+prompt: |-
+  What does this Python program print?
+
+  ```python
+  words = ["pear", "fig", "olive", "kiwi", "apple", "plum", "date", "melon"]
+  print(sorted(words, key=len, reverse=True))
+  ```
+grader:
+  type: check
+  file: check.py
+  field: answer

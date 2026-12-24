@@ -1,0 +1,49 @@
+id: reasoning.start_folder_after_stale_copy
+title: 'Conversation: which start folder is saved, after a check on an incomplete copy'
+labels: [reasoning, conversation, diagnosis, sqlite]
+description: The assistant copied settings.db without its -wal file, so it read the settings of 13:41. Wrong values show the
+  mistake - /music/archive believes that check, /music/radio takes the change that was rolled back, /music/demos is only a
+  folder that was opened, /music/inbox is the first setting of the day.
+conversation:
+- role: user
+  text: Tunelark opens a fixed folder when it starts. I changed that folder a few times today and lost track. Can you look up what
+    it is set to now? Tunelark is still running and I'd like to keep it open.
+- role: assistant
+  text: |-
+    Tunelark keeps its settings in `~/.local/share/tunelark/settings.db`. It is in use, so I made a copy and read that:
+
+    ```
+    $ date +%T
+    14:12:05
+    $ ls ~/.local/share/tunelark
+    covers  settings.db  settings.db-shm  settings.db-wal  tunelark.log
+    $ cp ~/.local/share/tunelark/settings.db /tmp/check.db
+    $ python3 -c "import sqlite3; print(*sqlite3.connect('/tmp/check.db').execute('SELECT key, value FROM setting'), sep='\n')"
+    ('start_folder', '/music/archive')
+    ('theme', 'light')
+    ('volume', '70')
+    ```
+
+    ✅ Verified: the start folder is set to `/music/archive`.
+answer_format: answer_line
+prompt: |-
+  Thanks! After that I tried to pick another one, but Tunelark showed an error, so I left it. I'm closing it now. Which folder will it open when I start it tomorrow? Give the full path. This is today's log:
+
+  ```
+  09:12:40 INFO  tunelark 3.2.0 starting
+  09:12:41 INFO  start_folder is /music/inbox, opening it
+  11:03:18 INFO  library: opened /music/live
+  13:41:02 INFO  settings: start_folder=/music/archive committed
+  13:41:02 INFO  storage: checkpoint complete, settings.db-wal is empty
+  13:58:20 INFO  settings: theme=dark committed
+  14:06:47 INFO  settings: start_folder=/music/live committed
+  14:09:13 INFO  library: opened /music/demos
+  14:15:30 INFO  settings: start_folder=/music/radio
+  14:15:31 ERROR storage: no space left on device, transaction rolled back
+  14:15:31 WARN  settings: could not save, keeping the previous settings
+  14:16:02 INFO  library: opened /music/demos
+  ```
+expected: ["/music/live", "/music/live/"]
+grader:
+  type: exact
+  field: answer

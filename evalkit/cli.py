@@ -410,7 +410,7 @@ def command(a):
         s, tv = graders._load(con, a.sample_id)
         print(f"task {tv['task_id']} v{tv['version']}  rep {s['rep']}  status {s['status']}  {s['gen_tokens']} tok "
               f"{s['gen_tps']} tok/s")
-        print("--- prompt ---\n" + tv["prompt"])
+        print("--- prompt ---\n" + tasks.asked(tv))
         if s["reasoning"]:
             print("--- reasoning ---\n" + s["reasoning"][:4000])
         state = [f"{k}: {s[k]}" for k in ("error_kind", "superseded_by", "invalid_code", "invalid_note")

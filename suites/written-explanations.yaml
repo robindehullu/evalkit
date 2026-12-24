@@ -1,7 +1,6 @@
-description: "Written explanations (2: how a fridge works, and the history of Ghent in Dutch; graded by the judge)"
+description: "Written explanations (1: the history of Ghent in Dutch, graded by the judge)"
 tasks:
 - knowledge.ghent_history_in_dutch
-- writing.explain_fridge_to_teen
 reps: 3
 params:
   max_tokens: 16384

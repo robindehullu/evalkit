@@ -1,4 +1,4 @@
-description: "Short Python functions (8, checked by tests)"
+description: "Short Python functions (9, checked by tests; plus 1 on what a program prints)"
 tasks:
 - coding.csv_line_parser
 - coding.integer_expression_evaluator
@@ -6,6 +6,8 @@ tasks:
 - coding.lru_cache_with_ttl
 - coding.minimum_window_substring
 - coding.semver_compare
+- coding.snapshot_open_database
+- coding.sorted_by_length_reversed
 - coding.topological_sort_smallest_first
 - coding.word_wrap
 reps: 2

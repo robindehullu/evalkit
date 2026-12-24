@@ -14,11 +14,11 @@ from . import configs, db, engines, suites, support, tasks
 from .db import config_hash, jdump, sha
 
 CATEGORY_TEXT = {
-    "math": "Exact-answer math and counting problems", "reasoning": "Logic, time and letter puzzles",
-    "coding": "Short functions checked by tests", "instructions": "Following format and wording constraints",
-    "honesty": "Fake-premise questions (should refuse to invent) and real controls",
+    "math": "Exact-answer math and counting problems", "reasoning": "Logic, time and letter puzzles, and what the evidence in a conversation shows",
+    "coding": "Short functions checked by tests, and what a program prints", "instructions": "Following format and wording constraints",
+    "honesty": "Fake premises (should refuse to invent) with real controls, and owning up to what was not done or proven",
     "vision": "Questions about an image", "writing": "Explanations judged against a rubric",
-    "knowledge": "Factual knowledge judged against a rubric", "speed": "Speed and memory probes (not graded)",
+    "knowledge": "Facts and physics, checked or judged against a rubric", "speed": "Speed and memory probes (not graded)",
     "agent": "Multi-turn work in a scratch project with tools; hidden tests",
     "hard_coding": "Large single-shot programs; hidden tests", "long_context": "Answering from a long document",
 }

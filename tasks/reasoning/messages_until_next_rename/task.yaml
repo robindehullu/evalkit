@@ -1,0 +1,52 @@
+id: reasoning.messages_until_next_rename
+title: 'Conversation: how many more messages until a chat is renamed'
+labels: [reasoning, conversation, counting]
+description: The rule counts only messages the user typed, so the automatic ones and the one with only an image drop out.
+conversation:
+- role: user
+  text: Can you make the plugin rename a chat again once it has grown?
+- role: assistant
+  text: |-
+    Done. This is the part that decides:
+
+    ```js
+    const RENAME_AFTER = 9
+
+    // runs each time a reply has finished
+    const typed = messages.filter(m => m.role === "user" && !m.automatic && m.text.trim() !== "").length
+    if (typed < state.typedAtLastRename + RENAME_AFTER) return
+    await rename(chat)
+    state.typedAtLastRename = typed
+    ```
+answer_format: answer_line
+prompt: |-
+  For my chat "Setup" the state file says `{"typedAtLastRename": 13}`. These are all the messages with role "user" in that chat so far, and the last one has been answered:
+
+  | # | automatic | text |
+  |---|---|---|
+  | 1 | no | Testing |
+  | 2 | no | Which folder is this? |
+  | 3 | yes | Continue if you have next steps. |
+  | 4 | no | How much memory is free? |
+  | 5 | no | And on the graphics card? |
+  | 6 | no | I'm back |
+  | 7 | no | (empty: only an image was attached) |
+  | 8 | no | What does this error mean? |
+  | 9 | yes | Continue if you have next steps. |
+  | 10 | no | Can chats get a title by themselves? |
+  | 11 | no | Yes, please set that up |
+  | 12 | no | Give the file a shorter name |
+  | 13 | yes | The conversation was summarised. |
+  | 14 | no | It did not work |
+  | 15 | no | Now it did |
+  | 16 | no | Use the whole chat for the title |
+  | 17 | no | Where is the settings file? |
+  | 18 | yes | Continue if you have next steps. |
+  | 19 | no | Thanks, found it |
+  | 20 | no | Is there a dark theme? |
+
+  How many more messages do I have to type in that chat before it is renamed again? Count the one that triggers it.
+expected: 7
+grader:
+  type: exact
+  field: answer

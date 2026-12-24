@@ -126,6 +126,8 @@ there (`ssh -t desktop`, then `claude` in `~/bench/evalkit`), because it loads t
 edit over SSH, read these on the desktop first:
 
 - `CLAUDE.md`: the rules, always.
+- `DESIGN.md`, "Choosing a grader", before writing a task: automatic grading by default, the judge only for the most
+  critical questions.
 - `README.md`, "Adding a task" or "Step 1: find the best way to run a model": the steps.
 - `NAMING.md`: the names.
 

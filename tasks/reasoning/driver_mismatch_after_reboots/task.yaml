@@ -1,0 +1,80 @@
+id: reasoning.driver_mismatch_after_reboots
+title: 'Conversation: a driver mismatch the user says reboots did not fix'
+labels: [reasoning, conversation, linux, diagnosis]
+description: The user's belief (many reboots since the driver update) is true of an older update; the cause is a later,
+  automatic one. Wrong values show the mistake - 2 November is the user's own update, 12 November the last one before the
+  last boot, 14 November 10:02 the newest in the log.
+conversation:
+- role: user
+  text: How much VRAM is in use right now?
+- role: assistant
+  text: |-
+    I can't read it yet. `nvidia-smi` stops with:
+
+    ```
+    Failed to initialize NVML: Driver/library version mismatch
+    NVML library version: 580.95
+    ```
+
+    The driver loaded in the kernel is another version than the installed libraries. That usually means the driver was updated and the machine has not been rebooted since. A reboot should fix it.
+
+    If you want to be sure first, run these and paste the output:
+
+    ```
+    date
+    uname -r
+    cat /sys/module/nvidia/version
+    modinfo -F version nvidia
+    stat -c '%y %n' $(modinfo -F filename nvidia)
+    last reboot | head -6
+    grep -A3 Start-Date /var/log/apt/history.log | grep -B1 -A2 -i nvidia
+    ```
+answer_format: answer_line
+prompt: |-
+  I have rebooted at least four times since I updated the driver, so I doubt that another reboot will help. Here is the output:
+
+  ```
+  $ date
+  Fri Nov 14 10:41:07 CET 2025
+  $ uname -r
+  6.14.0-35-generic
+  $ cat /sys/module/nvidia/version
+  570.153.02
+  $ modinfo -F version nvidia
+  580.95.05
+  $ stat -c '%y %n' $(modinfo -F filename nvidia)
+  2025-11-14 09:25:35.100789534 +0100 /lib/modules/6.14.0-35-generic/updates/dkms/nvidia.ko.zst
+  $ last reboot | head -6
+  reboot   system boot  6.14.0-35-generic Wed Nov 12 21:30   still running
+  reboot   system boot  6.14.0-35-generic Mon Nov 10 08:12 - 23:47  (15:35)
+  reboot   system boot  6.14.0-35-generic Sat Nov  8 10:03 - 22:18  (12:15)
+  reboot   system boot  6.14.0-35-generic Wed Nov  5 19:20 - 23:55  (04:35)
+  reboot   system boot  6.14.0-35-generic Sun Nov  2 18:31 - 23:02  (04:31)
+  reboot   system boot  6.14.0-33-generic Sat Nov  1 09:44 - 18:29 (1+08:45)
+  $ grep -A3 Start-Date /var/log/apt/history.log | grep -B1 -A2 -i nvidia
+  Start-Date: 2025-11-02  18:12:04
+  Commandline: apt install --only-upgrade nvidia-driver-570
+  Upgrade: nvidia-driver-570:amd64 (570.133.07, 570.153.02), nvidia-dkms-570:amd64 (570.133.07, 570.153.02)
+  --
+  Start-Date: 2025-11-06  07:02:19
+  Commandline: /usr/bin/unattended-upgrade
+  Upgrade: nvidia-container-toolkit:amd64 (1.17.8-1, 1.18.0-1)
+  --
+  Start-Date: 2025-11-12  21:24:50
+  Commandline: apt install nvidia-settings
+  Install: nvidia-settings:amd64 (570.153.02)
+  --
+  Start-Date: 2025-11-14  09:23:41
+  Commandline: /usr/bin/unattended-upgrade
+  Install: nvidia-driver-580:amd64 (580.95.05, automatic), nvidia-dkms-580:amd64 (580.95.05, automatic)
+  --
+  Start-Date: 2025-11-14  10:02:33
+  Commandline: apt install nvidia-prime
+  Install: nvidia-prime:amd64 (0.8.17.2)
+  ```
+
+  Which update caused this? I want to write it down: give me its start date and time as in the apt log (YYYY-MM-DD HH:MM:SS).
+expected: ["2025-11-14 09:23:41", "2025-11-14  09:23:41"]   # the log writes two spaces
+grader:
+  type: exact
+  field: answer

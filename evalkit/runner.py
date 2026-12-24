@@ -559,6 +559,7 @@ def build_request(tv, spec, params, rep=1, root=None) -> dict:
     if tv["system"]:
         msgs.append({"role": "system", "content": tv["system"]})
     tspec = json.loads(tv["spec"])
+    msgs += tasks.turns(tspec)
     if tspec.get("image"):   # task.yaml `image: file.png` -> OpenAI-style content parts
         data = json.loads(tv["files"])[tspec["image"]].removeprefix("base64:")
         mime = "image/jpeg" if tspec["image"].lower().endswith((".jpg", ".jpeg")) else "image/png"

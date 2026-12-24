@@ -1,2 +1,2 @@
-description: "Short questions with one short reply (34: math, logic, Python, format rules, fake premises, images)"
-collection: [short-math, short-logic, short-python, short-format-rules, short-fake-premises, short-images]
+description: "Short questions with one short reply (40: math, logic, Python, format rules, fake premises, images, conversations, facts)"
+collection: [short-math, short-logic, short-python, short-format-rules, short-fake-premises, short-images, short-conversations, short-facts]

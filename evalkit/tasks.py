@@ -5,7 +5,8 @@ Suites list the tasks they run; a task says nothing about the suites it is in.
 
 The version hash covers the prompt as the model receives it and every other file in the folder, so editing a test,
 the expected-answer script or the question creates a new version. How the prompt is written down is not part of it:
-inline or in prompt_file, with the ANSWER line spelled out or asked for by `answer_format: answer_line`. Naming
+inline or in prompt_file, with the ANSWER line spelled out or asked for by `answer_format: answer_line`. The turns
+before it (`conversation`) are part of the version. Naming
 metadata (id, title, labels, difficulty, description) is left out too: renaming or relabelling a task keeps its
 version and all its results (see NAMING.md). Nor is the name of the key that holds the answer key: `expected`
 (automatic graders) and `reference` (the judge) hash as the one key `golden` they replaced (HASHED_AS). A task whose
@@ -57,6 +58,20 @@ def render_prompt(spec: dict, read) -> str:
     if spec.get("answer_format") == "answer_line":
         prompt = prompt.rstrip() + ANSWER_SUFFIX
     return prompt
+
+
+def turns(spec: dict) -> list[dict]:
+    """The chat messages before the prompt: the task's `conversation`, [] when it has none."""
+    return [{"role": t["role"], "content": t["text"]} for t in spec.get("conversation") or []]
+
+
+def asked(tv) -> str:
+    """Everything a task version asks, as text for a reader: its prompt, after the turns before it when it has any."""
+    before = turns(json.loads(tv["spec"]))
+    if not before:
+        return tv["prompt"]
+    return "\n\n".join(f"[{m['role']}]\n{m['content'].strip()}"
+                       for m in [*before, {"role": "user", "content": tv["prompt"]}])
 
 
 def _hashed_spec(spec: dict) -> dict:

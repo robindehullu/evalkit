@@ -271,14 +271,29 @@ def check_graders(spec, where="grader") -> list[str]:
 
 # ---------- task.yaml ----------
 
+def _conversation(v, where, errs):
+    """`conversation`: the turns before the prompt. The prompt is the user's next message, so they go user, assistant,
+    ... and end with the assistant (some chat templates refuse any other order)."""
+    turns = v.get("conversation")
+    if not isinstance(turns, list):
+        return
+    roles = [t.get("role") if isinstance(t, dict) else None for t in turns]
+    if roles != ["user", "assistant"] * (len(turns) // 2):
+        errs.append(f"{where}.conversation: turns must alternate user, assistant and end with the assistant (`prompt` is"
+                    f" the user's next message)")
+    if "harness" in v:
+        errs.append(f"{where}: a harness task builds its own conversation: leave out `conversation`")
+
+
+TURN = Obj({"role": Enum("user", "assistant"), "text": Str()}, required=("role", "text"))
 TASK = Obj({
     "id": Str(), "title": Str(), "labels": List(Str()), "difficulty": Str(), "description": Str(),
-    "prompt": Str(), "prompt_file": Str(), "answer_format": Enum("answer_line"),
+    "prompt": Str(), "prompt_file": Str(), "answer_format": Enum("answer_line"), "conversation": List(TURN, min=2),
     "expected": Any(), "reference": Str(),
     "image": Str(),
     "harness": Obj({"module": Str(), "task": Str(), "files": List(Str())}, required=("module", "task")),
     "grader": Any(),
-}, required=("id", "grader"), extra_check=_one_of("prompt", "prompt_file"))
+}, required=("id", "grader"), extra_check=_all(_one_of("prompt", "prompt_file"), _conversation))
 GOLDEN = ("golden", "golden_script")   # the one answer key of task.yaml before `expected` and `reference`
 
 

@@ -1,0 +1,14 @@
+id: knowledge.fridge_door_open_room_temperature
+title: Room temperature after a refrigerator runs with its door open
+labels: [knowledge, physics]
+description: Only the electricity adds heat to the room, 150 W for 4 hours = 2160 kJ, so 12 degrees. Wrong values show the
+  mistake - 20 forgets the work, 56 counts the heat moved as heat added, 68 adds both, below 20 thinks the fridge cools the room.
+answer_format: answer_line
+prompt: A refrigerator stands in a closed room that loses no heat to the outside. The air is 20 °C. Someone leaves the refrigerator
+  door open, and it runs for 4 hours without stopping, drawing 150 W of electricity with a coefficient of performance of 3.
+  Warming the room and everything in it, including the refrigerator and its contents, by 1 °C takes 180 kJ. What is the
+  temperature in °C after those 4 hours, once it is the same everywhere? Give a whole number.
+expected: 32
+grader:
+  type: exact
+  field: answer

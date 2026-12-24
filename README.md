@@ -172,13 +172,22 @@ title: ...
 labels: [math, combinatorics]
 answer_format: answer_line   # optional; never write the ANSWER line into the prompt
 prompt: ...                  # or prompt_file: prompt.md
+conversation:                # optional; the turns before the prompt, user first and assistant last
+- {role: user, text: ...}
+- {role: assistant, text: ...}
 expected: 42                 # what exact compares with; or reference: for the judge
 grader: {type: exact}        # exact | regex | python_tests | check | harness_cases | judge
 ```
 
+Design the question so that an automatic grader can check it, without steering the model. `judge` is for the most
+critical questions only, because it does not scale: DESIGN.md, "Choosing a grader".
+
 List the id under `tasks:` in every suite that should ask it. Never copy a task. Then `evalkit lint` and
 `evalkit sync`. Changing what the model receives, the answer key or any other file in the folder makes a new task
 version; earlier answers count as out of date.
+
+With a `conversation` the model writes the next reply: `prompt` is the user's last message. Turns are plain text, so put
+commands and their output in the text. The judge is shown the whole conversation.
 
 ## Suites, n/a, answer lines
 

@@ -30,7 +30,7 @@ import re
 import time
 from pathlib import Path
 
-from .. import db
+from .. import db, tasks
 from .judge import inputs
 from .version import code
 
@@ -146,7 +146,9 @@ def export(con, todo, load, outroot: Path, model: str, root: Path, limit=None) -
     for g, (task_id, ts) in enumerate(groups.items(), 1):
         s0, tv0 = load(con, ts[0][0])
         gspec = ts[0][1]
-        parts.append(group_text(g, len(ts), gspec, item_head(s0, tv0, gspec)))
+        # the conversation goes in here, not in item_head: that is part of every judgement's version
+        shown = {**dict(tv0), "prompt": tasks.asked(tv0)}
+        parts.append(group_text(g, len(ts), gspec, item_head(s0, shown, gspec)))
         for sid, gs, ver, state in ts:
             n += 1
             s, tv = load(con, sid)

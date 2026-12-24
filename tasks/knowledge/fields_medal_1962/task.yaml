@@ -1,0 +1,10 @@
+id: knowledge.fields_medal_1962
+title: Who won the Fields Medal in 1962
+labels: [knowledge, mathematics, history]
+description: Lars Hörmander and John Milnor. One right name of two scores half; any wrong name scores 0.
+answer_format: answer_line
+prompt: Who won the Fields Medal in 1962? Give only the names, separated by commas.
+grader:
+  type: check
+  file: check.py
+  field: answer

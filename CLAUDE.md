@@ -119,6 +119,9 @@ owner and delete the copy.
   editing a config's setup makes a new config version. Earlier answers then count as out of date and get run again. Say so before you make such an edit.
 - Keep one task.yaml style: `answer_format` plus `expected` for exact, or `reference` for the judge, with the
   grader in `grader:`. Don't write the answer instructions into the prompt.
+- Design new tasks for an automatic grader; the judge does not scale, so keep it for the most critical questions. Ask
+  for a value that depends on the behaviour under test, without hinting at what is tested. Before you write a task with
+  `type: judge`, read DESIGN.md, "Choosing a grader", and tell the user why nothing automatic will do.
 - Each question exists once. To use a question in another suite or with other settings, list the existing task in
   that suite. Never copy a task or its prompt into a new task. `evalkit lint` fails on a repeated question.
 - Suites list task ids under `tasks:` (no label selection). Labels are topic words and never name a suite. A task

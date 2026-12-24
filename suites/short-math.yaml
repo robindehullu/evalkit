@@ -1,10 +1,9 @@
-description: "Math and counting problems (7, one exact answer each)"
+description: "Math and counting problems (6, one exact answer each)"
 tasks:
 - math.banana_no_adjacent_a
 - math.binary_strings_no_adjacent_ones
 - math.chinese_remainder
 - math.coin_flips_until_thth
-- math.digit_sum_3_pow_500
 - math.divisible_3_or_5_not_7
 - math.factorial_trailing_zeros_base12
 reps: 2

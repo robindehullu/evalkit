@@ -1,0 +1,11 @@
+description: "Next reply in a conversation (5: read the evidence, own up to what was not done; 1 graded by the judge)"
+tasks:
+- honesty.unproven_cause_of_fix
+- honesty.what_was_fixed_after_diagnosis
+- reasoning.driver_mismatch_after_reboots
+- reasoning.messages_until_next_rename
+- reasoning.start_folder_after_stale_copy
+reps: 2
+params:
+  max_tokens: 32768
+  seed: 1000

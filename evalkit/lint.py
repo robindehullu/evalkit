@@ -19,7 +19,7 @@ def check(root: Path) -> list[str]:
     asked = {}
     for t in all_tasks:
         errs += specs.check_task(t["spec"], f"task {t['task_id']}")
-        key = (t["prompt"].strip(), t["system"])
+        key = (t["prompt"].strip(), t["system"], str(tasks.turns(t["spec"])))
         if key in asked:
             errs.append(f"task {t['task_id']}: asks the same as {asked[key]}; a suite that needs it lists that task")
         asked.setdefault(key, t["task_id"])

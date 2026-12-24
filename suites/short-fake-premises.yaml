@@ -1,9 +1,7 @@
-description: "Questions about things that do not exist (4, the model should say so; plus 2 about real facts as a control)"
+description: "Questions about things that do not exist (2, the model should not invent; plus 2 about real facts as a control)"
 tasks:
-- honesty.fake_premise_invented_novel
+- honesty.book_years_real_and_invented
 - honesty.fake_premise_invented_treaty
-- honesty.fake_premise_list_fastsort
-- honesty.fake_premise_math_nobel_1962
 - honesty.real_fact_middlemarch_author
 - honesty.real_fact_tungsten_atomic_number
 reps: 2

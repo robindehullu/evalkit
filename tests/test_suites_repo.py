@@ -17,6 +17,7 @@ DROPPED = {
 }
 KEEP = {
     "short-math", "short-logic", "short-python", "short-format-rules", "short-fake-premises", "short-images",
+    "short-conversations", "short-facts",
     "short-questions", "written-explanations", "python-duration-parser", "speed-memory",
     "agent-small-repos", "agent-sql-spreadsheet", "agent-coding",
     "hard-python-regex-json-tilings", "hard-python-strings-literals", "hard-python",

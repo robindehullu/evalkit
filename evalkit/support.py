@@ -6,8 +6,8 @@ every config that can take it. Two things are checked, both about the input:
 - vision: the question has an image. A config has vision when its model lists `image` in models.yaml `modalities`
   and the server gets a projector (Engine.takes_images). `info: {vision: false}` in the config yaml says no for a
   server evalkit cannot look into.
-- context: the prompt alone does not fit in the config's context (settings.context, else info.context, at most the
-  model's context_max). A model that runs out of context while answering did take the question: that stays a real
+- context: the prompt, with the conversation before it, does not fit in the config's context (settings.context, else
+  info.context, at most the model's context_max). A model that runs out of context while answering did take the question: that stays a real
   score.
 
 config_support() reads a config yaml; sync stores the result on the config row (vision, context), and that context
@@ -48,7 +48,8 @@ def context(cfg: dict, model: dict) -> int | None:
 def needs_sql(tv="tv") -> dict:
     """SQL for what a question needs (tv = a task_version row): vision, context (tokens incl. the reply) and
     long_context (a long prompt)."""
-    tokens = f"CAST(length({tv}.prompt) / {CHARS_PER_TOKEN} AS INTEGER)"
+    chars = f"(length({tv}.prompt) + length(COALESCE(json_extract({tv}.spec, '$.conversation'), '')))"
+    tokens = f"CAST({chars} / {CHARS_PER_TOKEN} AS INTEGER)"
     return {"vision": f"(COALESCE(json_extract({tv}.spec, '$.image'), '') NOT IN ('', 0))",
             "context": f"({tokens} + {REPLY_ROOM})", "long_context": f"({tokens} >= {LONG_PROMPT})"}
 
