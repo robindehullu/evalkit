@@ -76,11 +76,18 @@ def check(code: str, extra_allow=()) -> str | None:
     except SyntaxError as e:
         return f"syntax error: {e}"
     allow = ALLOW | set(extra_allow)
+    # getattr(x, "name") with the name written out is x.name, so it is checked as that; any other getattr is refused
+    spelled = {id(n.func): n.args[1].value for n in ast.walk(tree)
+               if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "getattr"
+               and len(n.args) in (2, 3) and not isinstance(n.args[0], ast.Starred)
+               and isinstance(n.args[1], ast.Constant) and isinstance(n.args[1].value, str)}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             bad = [a.name for a in node.names if a.name.split(".")[0] not in allow]
         elif isinstance(node, ast.ImportFrom):
             bad = [node.module] if (node.module or "").split(".")[0] not in allow else []
+        elif id(node) in spelled:
+            bad = [spelled[id(node)]] if spelled[id(node)].startswith("__") else []
         elif isinstance(node, ast.Name) and node.id in BANNED_NAMES:
             bad = [node.id]
         elif isinstance(node, ast.Attribute) and node.attr.startswith("__") and node.attr not in ("__init__", "__name__"):

@@ -124,6 +124,24 @@ def test_only_a_complete_snapshot_of_an_open_database_passes(way):
     assert passed(got) == right, got[2]
 
 
+@pytest.mark.parametrize("code,allowed", [
+    ('import math\nX = getattr(math, "tau", 6.28)', True),
+    ('import math\nX = getattr(math, "tau")', True),
+    ('import math\nX = getattr(math, "__loader__")', False),
+    ('import math\nX = getattr(math, "__load" + "er__")', False),
+    ('import math\nn = "tau"\nX = getattr(math, n)', False),
+    ('import math\nX = getattr(*[math, "__loader__"])', False),
+    ('import math\nX = getattr(math, *["__loader__"])', False),
+    ('import math\ng = getattr\nX = g(math, "__loader__")', False),
+    ('import math\nX = getattr(getattr, "__self__")', False),
+    ('import math\nX = getattr(open, "name", 1)', False),
+    ('import math\nX = setattr(math, "tau", 1)', False),
+])
+def test_getattr_is_allowed_only_with_a_name_the_check_can_read(code, allowed):
+    """With a plain name written out it is the attribute access `x.name`, and the same names are refused."""
+    assert (pycode.check(code) is None) == allowed
+
+
 def test_a_bug_in_a_tasks_check_py_crashes():
     tv = {"task_id": "instructions.broken", "spec": jdump({"grader": {"type": "check"}}),
           "files": jdump({"check.py": "def check(text):\n    raise RuntimeError('bug in the check')\n"})}
