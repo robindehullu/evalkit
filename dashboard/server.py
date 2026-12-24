@@ -41,6 +41,7 @@ from evalkit import estimate as est  # noqa: E402  (time estimates)
 from evalkit import explore  # noqa: E402  (studies: summary)
 from evalkit import graders  # noqa: E402  (what waits for the judge)
 from evalkit import parallel  # noqa: E402  (parallel tests: summary)
+from evalkit import results  # noqa: E402  (the Results tab: a config's answers and why they got their grade)
 from evalkit import site_config  # noqa: E402  (this machine's values: the default port)
 from evalkit import db as edb  # noqa: E402
 from evalkit import views  # noqa: E402
@@ -344,6 +345,18 @@ def combined_board(q):
         raise BadRequest(str(e)) from None
 
 
+def result(read, *args):
+    """What evalkit/results.py's `read` gives; a name it does not know is a 404."""
+    try:
+        return read(request_con(), ROOT, *args)
+    except results.Unknown as e:
+        raise NotFound(str(e)) from None
+
+
+def results_task(q):
+    return result(results.task, text(q, "suite"), text(q, "task"), q.get("config", [None])[0])
+
+
 def labels():
     """config name -> how it is shown (its model variant, configs.display_name), its status and its model, for every
     page."""
@@ -396,6 +409,9 @@ ROUTES = {"/api/history": lambda q: history(number(q, "minutes", 0, 7 * 24 * 60)
           "/api/runs": lambda q: runs(), "/api/studies": lambda q: studies(),
           "/api/study": lambda q: study(integer(q, "run")),
           "/api/parallels": lambda q: parallels(), "/api/parallel": lambda q: parallel_run(integer(q, "run")),
+          "/api/results": lambda q: result(results.tree, q.get("config", [None])[0]),
+          "/api/results/task": results_task,
+          "/api/results/answer": lambda q: result(results.answer, integer(q, "id")),
           "/api/suites": lambda q: suites_list(), "/api/labels": lambda q: labels(),
           "/api/queue": lambda q: queue_api.queue(request_con(), queue_api.fingerprint(ROOT, DB), ROOT),
           "/api/queue/preview": lambda q: queue_api.preview(request_con(), q.get("suite", [""])[0],

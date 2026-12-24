@@ -116,6 +116,9 @@ so that it keeps running after you disconnect:
 ssh desktop 'tmux new-session -d -s evalkit-dashboard -c ~/bench/evalkit ".venv/bin/evalkit dashboard"'
 ```
 
+To let Robin read how a model answered and why it got its score, link the Results tab:
+`http://127.0.0.1:8002/#results/<suite>/<task id>?config=<config>` (leave out parts from the right for a whole suite).
+
 Reading needs no login. The queue buttons ask for the token in `data/dashboard-token` on the desktop. Let Robin read it
 and paste it into the page; don't print it in the chat.
 

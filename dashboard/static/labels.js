@@ -56,6 +56,24 @@ export const WORD = {
   buildsTip: n => `Its answers come from ${n} builds of its engine, accepted as giving the same answers (evalkit builds list). Speed and energy are averages over them.`,
 };
 
+/** the Results tab. RESULT: a row of a grade's reasons (evalkit/graders/explain.py); SHOWS: why a rep has no answer that
+    counts (evalkit/results.py) -> [text, sentence]; ANSWER: what an answer's state and grading mean */
+export const RESULT = {met: "✓ met", partial: "◐ partial", not_met: "✗ not met"};
+export const SHOWS = {
+  na: ["n/a", ""],
+  failed: ["request failed", "The newest try gave no answer; a run tries it again."],
+  not_run: ["not run", "This model has not been asked this yet."],
+};
+export const ANSWER = {
+  grading: {graded: "", awaiting_judge: "Waits for the judge.", awaiting_grader: "Waits for an automatic grader.", not_graded: "Not graded: this suite or task only measures."},
+  pill: {graded: "graded", awaiting_judge: "waits for the judge", awaiting_grader: "to grade", not_graded: "not graded"},
+  state: {error: "the request failed", superseded: "replaced by a later answer", invalid: "set aside"},
+  oldTask: "answers an older version of the question",
+  oldConfig: "made with an older version of the config, and a newer answer exists",
+  newer: "a newer answer exists",
+  oldJudge: "Judged with an older version of the judge: it still counts, but the rubric shown is today's.",
+};
+
 /** the x axes of the quality vs speed chart; `lower`: a lower value is better */
 export const XMETRIC = {
   time: {label: "time per answer (log) ← faster", log: true, lower: true, unit: "seconds"},

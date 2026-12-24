@@ -11,6 +11,7 @@ import {COLUMN} from "./labels.js";
 import {state, xsel} from "./boardstate.js";
 import {barState, gapLine, groupCells, impTag, modelCell, oodTag, supIcons, supTags} from "./model.js";
 import {cfgModel, modelFamily, suiteFamily, suiteName} from "./names.js";
+import {resultsHref} from "./results.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 
 let R = null, selS = null, selC = null, head = "", gen = 0, sort = {key: "score", dir: -1}, shownCols = [];
@@ -92,7 +93,7 @@ export function drawCombined(suiteSel) {
   const unit = state.xmetric;
   h += card("Quality vs speed, on the shared tasks" + xsel(), scatter(C_.filter(r => r.score != null).map(point), state.xmetric, v => ["time", "solved"].includes(unit) ? dur(v) : fmt(v)));
   h += card("Combined leaderboard", `<div class="hs"><table class="heat" data-table="combined"><tr>${header(cols, sort, "combined")}</tr>
-    ${rows.map((r, i) => `<tr><td style="text-align:left">${modelCell(`<b>${i + 1}.</b>`, r.config, r.name, `${supTags(by[r.config].missing)}${impTag(by[r.config].imported)}${oodTag(by[r.config].out_of_date)}`)}</td>
+    ${rows.map((r, i) => `<tr><td style="text-align:left">${modelCell(`<b>${i + 1}.</b>`, r.config, r.name, `${supTags(by[r.config].missing)}${impTag(by[r.config].imported)}${oodTag(by[r.config].out_of_date)}`, resultsHref({config: r.config}))}</td>
       <td style="background:${heat(r.score)}"><b>${pct(r.score)}</b></td>
       ${groupCells(groups, r.groups, r.na_groups, r.categories)}
       <td>${dur(r.wall)}</td><td>${fmt(r.tokens)}</td><td>${fmt(r.tps, 1)}</td><td class="muted" title="${r.reps}/${r.need_all} answers graded (tasks × reps)${r.of < R.pool ? `; ${R.pool - r.of} more tasks are n/a for this model` : ""}">${r.done}/${r.of}</td></tr>`).join("")}</table></div>`, "margin-top:16px");

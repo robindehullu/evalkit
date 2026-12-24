@@ -401,6 +401,10 @@ definitions; the reasons:
   second copy in a script that could drift from the report. A model variant's name is the config's label, which
   `configs.display_name` decides wherever a config row is made (its first run, `db.upsert_config_version`) and sync
   keeps current; the views take it as stored, from `config.label`, so SQL has no copy of that rule.
+- The Results tab reads answers through `evalkit/results.py`, which selects from the same views, so a score there is the
+  leaderboard's score. A task is looked up within a suite, because two suites can ask it with different settings.
+  Each grader writes its details in its own form, and older grades keep theirs; `graders/explain.py` reads them all
+  into one, outside the graders, so that changing how reasons are shown never changes a grader's version.
 - Results are append-only, so an answer's state is a column, never an edit of the answer: a rerun that replaces an
   answer points the old row at the new one (`superseded_by`), an answer made under a bug is set aside with a code
   (`invalid_code`), and a failed request keeps `status = error` with its `error_kind`, which the runner sets where

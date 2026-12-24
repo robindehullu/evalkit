@@ -3,6 +3,7 @@
 import {ago, dur, esc, fmt, pct, plural} from "./format.js";
 import {BASIS, UNIT, WORD} from "./labels.js";
 import {cfgHtml, suiteName} from "./names.js";
+import {resultsHref} from "./results.js";
 
 export function etaBasis(basis, load) {
   const e = Object.entries(basis || {}).sort((x, y) => y[1] - x[1]);
@@ -75,14 +76,14 @@ const rowAttr = (x, r) => x.out_of_date ? ` style="opacity:.75" title="Answered 
 /** rows for byTask(list). A task with one rep is one row; with several, the task name gets its own row and each rep a row
     under it, led by its number. cells(x) gives the other columns, tip(x) an optional tooltip of the first. */
 export function repRows(list, a, cols, cells, tip) {
-  const n = {};
+  const n = {}, name = x => `<a class="plain" href="${esc(resultsHref({scope: a.suite, task: x.task_id, config: a.config}))}" title="Read its answers">${esc(x.task_id)}</a>`;
   for (const x of list) n[x.task_id] = (n[x.task_id] || 0) + 1;
   return list.map((x, i) => {
     const t = tip ? ` title="${esc(tip(x))}"` : "", old = x.out_of_date ? outdatedPill() : "";
     if (n[x.task_id] === 1) {
-      return `<tr${rowAttr(x, a)}><td${t}><div class="one"><span>${esc(x.task_id)}${x.rep > 1 ? ` <span class="muted">#${x.rep}</span>` : ""}</span>${old}</div></td>${cells(x)}</tr>`;
+      return `<tr${rowAttr(x, a)}><td${t}><div class="one"><span>${name(x)}${x.rep > 1 ? ` <span class="muted">#${x.rep}</span>` : ""}</span>${old}</div></td>${cells(x)}</tr>`;
     }
-    return (list[i - 1]?.task_id !== x.task_id ? `<tr class="grp"><td colspan="${cols}">${esc(x.task_id)}</td></tr>` : "") +
+    return (list[i - 1]?.task_id !== x.task_id ? `<tr class="grp"><td colspan="${cols}">${name(x)}</td></tr>` : "") +
       `<tr class="rep"${rowAttr(x, a)}><td class="branch"${t}>#${x.rep} ${old}</td>${cells(x)}</tr>`;
   }).join("");
 }

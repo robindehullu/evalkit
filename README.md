@@ -67,6 +67,13 @@ Queue buttons need the token in `data/dashboard-token`. The page can queue a sui
 `evalkit queue add -e`; the Studies tab is for reading. The page draws what evalkit's owners give it.
 The trash button on an entry under "Queue problems" takes it off that list, as `evalkit queue cancel ID` does for a
 finished item; its log and answers are kept.
+The Results tab is for reading answers. Select a model, then browse from a collection to its suites and their tasks: each
+shows that model's score. A task shows the question, what was expected, every model's score (click one to switch), and for
+each rep the answer and why it got its score: the tests or cases, the value read from the answer, or the judge's note on
+every rubric item. A rep without an answer that counts says why: n/a, the request failed, or not run. Replaced and
+out-of-date answers are under "Other answers to this task". A place in this tab is a link you can keep, and model and task
+names on the Leaderboards, Live and Runs tabs lead to it. A collection lists all its suites directly, also those of a
+collection inside it. For an agent task the answer is the project's final files; the tool calls are not stored.
 On the Leaderboards tab, the quality vs speed card is a chart with the list of its models beside it, best score first. The
 list has each model's score as a bar and its value on the x axis you picked; a model without that value is in the list
 only. Each entry has a number, and the colour of its model, so variants of one model share a colour; both are the same

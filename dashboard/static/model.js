@@ -50,8 +50,9 @@ export function gapLine(who, gaps, matters) {
   return `<div class="gapline">${who ? esc(who) + " · " : ""}${parts.join("; ")}</div>`;
 }
 
-export const modelCell = (lead, config, name, labels) =>
-  `<div class="mdl"><label><span>${lead}</span><span title="config ${esc(config)}">${esc(name)}</span></label><div class="labs">${labels.trim()}</div></div>`;
+/** href: where the name links to (the Results tab), if anywhere */
+export const modelCell = (lead, config, name, labels, href = null) =>
+  `<div class="mdl"><label><span>${lead}</span><span title="config ${esc(config)}">${href ? `<a class="plain" href="${esc(href)}">${esc(name)}</a>` : esc(name)}</span></label><div class="labs">${labels.trim()}</div></div>`;
 /** a model's cells for the category groups (evalkit/catalog.py): a group of several categories has the score of each in
     its tooltip. scores, na: by group; categories: by category */
 export const groupCells = (groups, scores = {}, na = {}, categories = {}) => groups.map(g => {

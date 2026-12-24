@@ -10,6 +10,7 @@ import {dt, dur, esc, fmt, pct} from "./format.js";
 import {COLUMN, XMETRIC} from "./labels.js";
 import {archTag, buildsTag, impTag, modelCell, naCell, oodTag, retTag, supTags, barState, groupCells} from "./model.js";
 import {shared, suiteName, suiteOf} from "./names.js";
+import {resultsHref} from "./results.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 import {ALL, state, xsel} from "./boardstate.js";
 import {drawCombined, leaveCombined, loadCombined, wireCombined} from "./combined.js";
@@ -49,7 +50,7 @@ function tableRows(vs) {
     const r = v.head, many = v.rows.length > 1, isOpen = open.has(v.label);
     const lead = `${many ? `<button class="fold" type="button" data-fold="${esc(v.label)}" aria-expanded="${isOpen}" aria-label="${v.rows.length} configs of ${esc(v.label)}"></button>` : `<span style="width:16px;display:inline-block"></span>`}<b>${i + 1}.</b>`;
     const sub = many && isOpen ? v.rows.map(c => `<tr class="sub"><td><span title="config ${esc(c.config)}">${esc(c.config)}</span> ${c.status ? `<span class="tag">${esc(c.status)}</span>` : ""}${labelsOf(c)}</td>${numbers(c)}</tr>`).join("") : "";
-    return `<tr><td>${modelCell(lead, r.config, v.label + (many ? ` (${v.rows.length} configs)` : ""), labelsOf(r))}</td>${numbers(r)}</tr>${sub}`;
+    return `<tr><td>${modelCell(lead, r.config, v.label + (many ? ` (${v.rows.length} configs)` : ""), labelsOf(r), resultsHref({scope: state.suite, config: r.config}))}</td>${numbers(r)}</tr>${sub}`;
   }).join("");
 }
 
@@ -77,7 +78,7 @@ function draw() {
       ${cs.map(r => `<tr><td style="text-align:left" title="config ${esc(r.config)}">${esc(r.label)}</td>${groupCells(d.groups, d.group_heat[r.config], d.na_groups[r.config], d.heat[r.config])}</tr>`).join("")}</table></div>`, "margin-top:16px");
   }
   h += card("Per task (hardest first)", `<div class="hs"><table class="heat"><tr><th>task</th><th>mean</th>${heads.map(r => `<th title="config ${esc(r.config)}">${esc(r.label)}</th>`).join("")}</tr>
-    ${d.tasks.map(t => `<tr><td style="text-align:left">${esc(t.task_id)}</td><td>${pct(t.mean)}</td>${heads.map(r => (d.na[r.config] || {})[t.task_id] ? naCell(d.na[r.config][t.task_id]) : `<td style="background:${heat(t.by[r.config])}">${pct(t.by[r.config])}</td>`).join("")}</tr>`).join("")}</table></div>`, "margin-top:16px");
+    ${d.tasks.map(t => `<tr><td style="text-align:left"><a class="plain" href="${esc(resultsHref({scope: state.suite, task: t.task_id}))}">${esc(t.task_id)}</a></td><td>${pct(t.mean)}</td>${heads.map(r => (d.na[r.config] || {})[t.task_id] ? naCell(d.na[r.config][t.task_id]) : `<td style="background:${heat(t.by[r.config])}"><a class="plain" href="${esc(resultsHref({scope: state.suite, task: t.task_id, config: r.config}))}" title="Read its answers">${pct(t.by[r.config])}</a></td>`).join("")}</tr>`).join("")}</table></div>`, "margin-top:16px");
   keepScroll($("#board-body"), ".hs", () => { $("#board-body").innerHTML = h; });
 }
 
