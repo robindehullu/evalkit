@@ -1,12 +1,7 @@
-import json
-import re
+"""Four lines whose first letters, after any markup, are W, A, V and E."""
 
 
-def _lines(t): return [l for l in t.strip().splitlines() if l.strip()]
-
-
-def i_acro(t):
-    l=_lines(t); return len(l)==4 and "".join(re.sub(r"^[^A-Za-z]+","",x)[0].upper() for x in l)=="WAVE"
-
-
-check = i_acro
+def check(t):
+    lines = [x for x in t.splitlines() if x.strip()]
+    first = [next((c for c in x if c.isalpha()), "") for x in lines]
+    return "".join(first).upper() == "WAVE" and len(lines) == 4

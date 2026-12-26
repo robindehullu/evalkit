@@ -18,7 +18,7 @@ def errors(spec):
 VALID = [
     {"type": "exact"}, {"type": "exact", "field": "content"},
     {"type": "regex", "pattern": "a+"}, {"type": "regex", "patterns": ["a", "b"], "field": "answer"},
-    {"type": "python_tests", "tests": "tests.py", "allow_imports": ["numpy"], "timeout_s": 10, "per_test_s": 2, "mem_mb": 512},
+    {"type": "python_tests", "tests": "tests.py", "allow_imports": ["numpy"], "allow_names": ["open"], "per_test_s": 2, "mem_mb": 512},
     {"type": "check", "file": "check.py", "field": "content"}, {"type": "harness_cases"},
     {"type": "judge", "rubric": "1. is right", "show_reasoning": True},
     {"type": "original_grade"},
@@ -51,7 +51,7 @@ def test_an_unknown_type_is_an_error_with_a_hint():
 
 
 def test_option_values_are_typed():
-    assert errors({"type": "python_tests", "timeout_s": 0})
+    assert errors({"type": "python_tests", "per_test_s": 0})
     assert errors({"type": "judge", "show_reasoning": "yes"})
     assert errors({"type": "exact", "field": "reply"})
 

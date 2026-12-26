@@ -2,7 +2,7 @@ id: hard_coding.regex_engine_without_re
 title: Write a regex matcher without the re module
 labels:
 - hard_coding
-description: Runs unchanged in harnesses/h2h/h2h2.py (see PATCHES.md); the prompt file is for reading and judging
+description: Runs in harnesses/h2h/h2h2.py (see PATCHES.md); the prompt file is for reading and judging
   only, the harness builds the real conversation.
 prompt_file: prompt.md
 harness:

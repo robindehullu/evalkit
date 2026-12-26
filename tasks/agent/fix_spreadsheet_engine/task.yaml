@@ -2,7 +2,7 @@ id: agent.fix_spreadsheet_engine
 title: 'Agent: fix a spreadsheet engine (columns past Z, staleness, cycles, ...)'
 labels:
 - agent
-description: Runs unchanged in harnesses/h2h/h2h3.py (see PATCHES.md); the prompt file is for reading and judging
+description: Runs in harnesses/h2h/h2h3.py (see PATCHES.md); the prompt file is for reading and judging
   only, the harness builds the real conversation with tools in a scratch project.
 prompt_file: prompt.md
 harness:

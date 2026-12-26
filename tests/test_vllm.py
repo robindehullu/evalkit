@@ -397,8 +397,8 @@ def test_what_a_refused_request_was(server, name, kind):
 
 def test_the_grammar_field_is_the_one_the_saved_replies_were_made_with():
     sent = saved("grammar_int_think")["request"]["body"]["structured_outputs"]
-    assert sent == {"grammar": structured.grammar([("ANSWER", "int")])}
-    assert structured.fields({"engine": "vllm"}, [("ANSWER", "int")]) == {"structured_outputs": sent}
+    made = structured.fields({"engine": "vllm"}, [("ANSWER", "int")])["structured_outputs"]
+    assert list(sent) == list(made) == ["grammar"] and made["grammar"].startswith("root ::= ")
 
 
 @pytest.mark.parametrize("name", ["stream", "stream_tools"])

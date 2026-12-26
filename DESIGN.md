@@ -90,7 +90,7 @@ so a new engine is one adapter file, a full config of it in `setups` of `tests/t
 engine passes), and, for studies, an options catalogue. `settings` (context, vision, drafter, kv) mean the same for
 every engine; `args` and `env` hold what only that engine knows. An argument that repeats a setting is an error in
 lint: one fact, one place. A harness that needs something an engine lacks gets it from the adapter in
-`evalkit/harness.py`, never by editing the harness (which would make new task versions): the 64k harness counts tokens
+`evalkit/harness.py`, not from the harness, which knows no engines: the 64k harness counts tokens
 with llama.cpp's `/apply-template` and `/tokenize`, and on QEngine and Strata those two calls are answered through
 their `/v1/messages/count_tokens`, on vLLM through its own `/tokenize`. The same place keeps a model's malformed tool
 call (a path that is no text) from ending the run: the harness answers it with its own error.

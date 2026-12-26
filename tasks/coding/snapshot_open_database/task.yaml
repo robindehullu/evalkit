@@ -4,13 +4,13 @@ labels: [coding, python, sqlite]
 description: The newest rows are only in the -wal file, so copying the database file alone misses them. Also caught - copying the
   -wal file next to the target, a checkpoint and then a copy while a reader holds the checkpoint back, and VACUUM INTO on a file
   that exists.
+answer_format: python_block
 prompt: |-
   Write a Python function `snapshot(source, target)`. Both arguments are paths (strings). `source` is an SQLite database that another program has open and keeps using while the function runs. The function makes `target` a copy of it, with all the data the other program has committed when the function is called. If `target` already exists, it is replaced. Afterwards I move the file `target` to another computer and open it there.
 
   The other program must be able to carry on as if nothing happened.
-
-  Use only these modules of the Python 3 standard library: sqlite3, os, shutil, pathlib, tempfile, contextlib, time. Put the complete solution in one ```python code block. Do not include tests or example calls in that block.
 grader:
   type: python_tests
   tests: tests.py
   allow_imports: [sqlite3, os, shutil, pathlib, tempfile, contextlib, time]
+  allow_names: [open]

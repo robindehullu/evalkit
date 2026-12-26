@@ -173,8 +173,9 @@ One start of Qwen4 UD-IQ4_XS at 8K context, without the MTP drafter, outside eva
   evalkit matches and stops a server by its session as well as its group (DESIGN.md, Configs).
 - **What the server decides by itself** (`terminal/serve/server.py`, `engine_args`). It sized a conversation cache
   from the free RAM at start (`--conversation-cache-mib 13056`, another run 13312): the engine's flags then depend on
-  the moment, so evalkit sets `STRATA_NO_AUTO_CONVERSATION_CACHE=1`. Its default `max_tokens` handling quietly
-  shortens a request that does not fit the context (`--no-fit-max-tokens` makes it answer 400, as llama.cpp does).
+  the moment, so evalkit sets `STRATA_NO_AUTO_CONVERSATION_CACHE=1`. Its default `max_tokens` handling
+  shortens a reply budget to the room the prompt leaves, as llama.cpp and vLLM do; with `--no-fit-max-tokens`, which
+  evalkit passed until 2026-12-26, it answers 400, and that ended agent tasks early with context to spare.
   With evalkit's run config (engine program named `strata`, no `arch` key) it adds no other flag: checked by calling
   `engine_args` on both configs' run configs.
 - **No network by itself:** neither the server nor the engine downloads or updates on start. `STRATA_NO_ACQUIRE=1`,

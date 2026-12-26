@@ -177,7 +177,7 @@ One folder `tasks/<category>/<subject>/` with a `task.yaml` (names: NAMING.md):
 id: math.coins_in_a_row
 title: ...
 labels: [math, combinatorics]
-answer_format: answer_line   # optional; never write the ANSWER line into the prompt
+answer_format: answer_line   # or python_block, for python_tests; never write out what it adds to the prompt
 prompt: ...                  # or prompt_file: prompt.md
 conversation:                # optional; the turns before the prompt, user first and assistant last
 - {role: user, text: ...}
@@ -186,8 +186,14 @@ expected: 42                 # what exact compares with; or reference: for the j
 grader: {type: exact}        # exact | regex | python_tests | check | harness_cases | judge
 ```
 
+`answer_line` ends the prompt with the ANSWER line. `python_block` ends it with the rules for code, written from what the
+grader refuses (`python_rules` in `evalkit/graders/pycode.py`); `allow_imports` and `allow_names` in the grader change both.
+
 Design the question so that an automatic grader can check it, without steering the model. `judge` is for the most
 critical questions only, because it does not scale: DESIGN.md, "Choosing a grader".
+
+What makes a task fair, how to test its grader and how to read its first failures: [authoring/SKILL.md](authoring/SKILL.md)
+(the skill `evalkit-tasks`).
 
 List the id under `tasks:` in every suite that should ask it. Never copy a task. Then `evalkit lint` and
 `evalkit sync`. Changing what the model receives, the answer key or any other file in the folder makes a new task

@@ -3,11 +3,15 @@
 Task options:
   tests: tests.py            # defines test_* functions; `from solution import ...`
   allow_imports: [...]       # extra modules beyond the default allow-list
-  timeout_s: 20              # whole test run
+  allow_names: [...]         # names of BANNED_NAMES this task may use (open, for a task about files)
+  per_test_s: 5              # each test's own time
   mem_mb: 2048
 
+The model is told what is refused: `answer_format: python_block` ends the prompt with python_rules().
+
 Safety: generated code is checked with an AST import/name allow-list before it runs, then runs in a temp dir
-with a scrubbed environment and CPU/memory/file-size limits. Score = fraction of tests passed.
+with a scrubbed environment and CPU/memory/file-size limits. Score = fraction of tests passed. A test that hangs or
+kills the process fails; the others count.
 """
 import ast
 import json
@@ -24,29 +28,41 @@ ALLOW = {"math", "cmath", "itertools", "functools", "collections", "re", "string
          "abc", "textwrap", "unicodedata", "array", "numbers", "__future__"}
 BANNED_NAMES = {"eval", "exec", "compile", "open", "__import__", "input", "breakpoint", "globals", "vars",
                 "getattr", "setattr", "delattr", "memoryview"}
+PYTHON = "3.12"   # what sys.executable is, as the prompts say it
 BLOCK = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.S)
 
+# Runs the tests not in DONE and writes down each result as it comes. A test Python can't interrupt (one long call in C)
+# uses up its processor time, which ends the process: python_tests goes on after it.
 HARNESS = r'''
-import json, signal, sys
+import json, resource, signal, sys
 sys.path.insert(0, ".")
-res = []
-class T(Exception): pass
+DONE, PER_TEST = json.loads(sys.argv[1])
+class T(BaseException): pass   # not an Exception: a solution's own `except Exception` must not swallow it
 def _alarm(*_): raise T("test timed out")
 signal.signal(signal.SIGALRM, _alarm)
+HARD = resource.getrlimit(resource.RLIMIT_CPU)[1]
+def clock():
+    u = resource.getrusage(resource.RUSAGE_SELF)
+    resource.setrlimit(resource.RLIMIT_CPU, (min(HARD, int(u.ru_utime + u.ru_stime + PER_TEST) + 3), HARD))
+    signal.setitimer(signal.ITIMER_REAL, PER_TEST)
+def save(row):
+    signal.setitimer(signal.ITIMER_REAL, 0)
+    with open("results.jsonl", "a") as f: f.write(json.dumps(row) + "\n")
+clock()
 try:
     import tests
-except Exception as e:
-    print(json.dumps({"import_error": f"{type(e).__name__}: {e}"})); sys.exit(0)
+except BaseException as e:
+    save({"import_error": f"{type(e).__name__}: {e}"}); sys.exit(0)
 names = sorted(n for n in dir(tests) if n.startswith("test_") and callable(getattr(tests, n)))
+save({"names": names})
 for n in names:
-    signal.alarm(PER_TEST)
+    if n in DONE: continue
+    clock()
     try:
-        getattr(tests, n)(); res.append([n, True, None])
+        getattr(tests, n)(); row = [n, True, None]
     except BaseException as e:
-        res.append([n, False, f"{type(e).__name__}: {str(e)[:200]}"])
-    finally:
-        signal.alarm(0)
-print(json.dumps({"results": res}))
+        row = [n, False, f"{type(e).__name__}: {str(e)[:200]}"]
+    save({"result": row})
 '''
 
 
@@ -70,12 +86,22 @@ def strip_main(code: str) -> str:
     return "".join(lines)
 
 
-def check(code: str, extra_allow=()) -> str | None:
+def python_rules(gspec) -> str:
+    """What check() refuses, in the words the model reads."""
+    modules = ", ".join(sorted((ALLOW | set(gspec.get("allow_imports", ()))) - {"__future__"}))
+    names = ", ".join(sorted(BANNED_NAMES - set(gspec.get("allow_names", ()))))
+    return (f"Use only these modules of the Python {PYTHON} standard library if you need any, except those the question"
+            f" forbids: {modules}. The code may not use any of these names: {names}, or attributes that start with two"
+            " underscores. Code that breaks these rules is refused and scores nothing. Put the complete solution in one"
+            " ```python code block. Do not include tests or example calls in that block.")
+
+
+def check(code: str, extra_allow=(), extra_names=()) -> str | None:
     try:
         tree = ast.parse(code)
     except SyntaxError as e:
         return f"syntax error: {e}"
-    allow = ALLOW | set(extra_allow)
+    allow, banned = ALLOW | set(extra_allow), BANNED_NAMES - set(extra_names)
     # getattr(x, "name") with the name written out is x.name, so it is checked as that; any other getattr is refused
     spelled = {id(n.func): n.args[1].value for n in ast.walk(tree)
                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "getattr"
@@ -88,7 +114,7 @@ def check(code: str, extra_allow=()) -> str | None:
             bad = [node.module] if (node.module or "").split(".")[0] not in allow else []
         elif id(node) in spelled:
             bad = [spelled[id(node)]] if spelled[id(node)].startswith("__") else []
-        elif isinstance(node, ast.Name) and node.id in BANNED_NAMES:
+        elif isinstance(node, ast.Name) and node.id in banned:
             bad = [node.id]
         elif isinstance(node, ast.Attribute) and node.attr.startswith("__") and node.attr not in ("__init__", "__name__"):
             bad = [node.attr]
@@ -105,6 +131,7 @@ def _limits(mem_mb, cpu_s):
         resource.setrlimit(resource.RLIMIT_CPU, (cpu_s, cpu_s))
         resource.setrlimit(resource.RLIMIT_FSIZE, (10 * 2**20, 10 * 2**20))
         resource.setrlimit(resource.RLIMIT_NPROC, (256, 256))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         os.setsid()
     return f
 
@@ -115,30 +142,39 @@ def python_tests(sample, tv, gspec):
         return 0.0, False, {"error": "no python code block"}
     code = blocks[-1]
     code = strip_main(code)
-    why = check(code, gspec.get("allow_imports", ()))
+    why = check(code, gspec.get("allow_imports", ()), gspec.get("allow_names", ()))
     if why:
         return 0.0, False, {"error": f"refused: {why}"}
     files = json.loads(tv["files"])
     tests_src = files.get(gspec.get("tests", "tests.py"))
     if tests_src is None:
         return None, None, {"error": "task has no tests file"}
-    timeout = gspec.get("timeout_s", 20)
+    per_test = gspec.get("per_test_s", 5)
+    names, res = None, []
     with tempfile.TemporaryDirectory(prefix="evalkit-") as d:
         Path(d, "solution.py").write_text(code)
         Path(d, "tests.py").write_text(tests_src)
-        Path(d, "harness.py").write_text(HARNESS.replace("PER_TEST", str(gspec.get("per_test_s", 5))))
-        try:
-            r = subprocess.run([sys.executable, "-I", "-S", "harness.py"], cwd=d, capture_output=True, text=True,
-                               timeout=timeout, env={"PATH": "/usr/bin:/bin", "PYTHONHASHSEED": "0"},
-                               preexec_fn=_limits(gspec.get("mem_mb", 2048), timeout))
-        except subprocess.TimeoutExpired:
-            return 0.0, False, {"error": "timeout"}
-    try:
-        out = json.loads(r.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError):
-        return 0.0, False, {"error": "harness crashed", "stderr": r.stderr[-500:]}
-    if "import_error" in out:
-        return 0.0, False, out
-    res = out["results"]
+        Path(d, "harness.py").write_text(HARNESS)
+        results = Path(d, "results.jsonl")
+        while names is None or len(res) < len(names):
+            results.unlink(missing_ok=True)
+            timeout = int((per_test + 3) * (2 + len(names or re.findall(r"^def test_", tests_src, re.M)) - len(res))) + 5
+            try:
+                err = subprocess.run([sys.executable, "-I", "-S", "harness.py", json.dumps([[r[0] for r in res], per_test])],
+                                     cwd=d, capture_output=True, text=True, errors="replace", timeout=timeout,
+                                     env={"PATH": "/usr/bin:/bin", "PYTHONHASHSEED": "0"},
+                                     preexec_fn=_limits(gspec.get("mem_mb", 2048), timeout)).stderr
+            except subprocess.TimeoutExpired:
+                err = ""
+            why = (err.strip().splitlines() or ["it took too long or crashed"])[-1][:200]
+            rows = [json.loads(x) for x in results.read_text().splitlines()] if results.exists() else []
+            if not rows or "import_error" in rows[0]:
+                if names is None:
+                    return 0.0, False, rows[0] if rows else {"import_error": f"the process ended: {why}"}
+                rows = []   # it could be imported before: this start counts as the next test's
+            names = names if names is not None else rows[0]["names"]
+            res += [r["result"] for r in rows[1:]]
+            if len(res) < len(names):   # the tests run in this order, so the next one ended the process
+                res.append([names[len(res)], False, f"the process ended during this test: {why}"])
     passed = sum(1 for _, ok, _ in res if ok)
     return (passed / len(res) if res else 0.0), passed == len(res) > 0, {"tests": res}

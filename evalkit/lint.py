@@ -25,6 +25,11 @@ def check(root: Path) -> list[str]:
         asked.setdefault(key, t["task_id"])
         if t["spec"].get("answer_format") != "answer_line" and str(t["spec"].get("prompt", "")).endswith(tasks.ANSWER_SUFFIX):
             errs.append(f"task {t['task_id']}: write `answer_format: answer_line` instead of the ANSWER line in the prompt")
+        g = t["spec"].get("grader")
+        if t["spec"].get("answer_format") != "python_block" and any(
+                isinstance(x, dict) and x.get("type") == "python_tests" for x in (g if isinstance(g, list) else [g])):
+            errs.append(f"task {t['task_id']}: a python_tests task needs `answer_format: python_block`, which tells the"
+                        " model what the grader refuses")
         for lb in t["labels"]:
             if lb in defs or not LABEL.match(lb):
                 errs.append(f"task {t['task_id']}: label {lb!r} should be a topic word (lowercase, '_' between words),"

@@ -1,6 +1,6 @@
 """Tasks run by an external harness: the multi-turn agentic and large single-shot tasks of the November head-to-head
-(harnesses/h2h/: h2h2.py and h2h3.py, the suites of the collection hard-tasks), run unchanged except for the patches noted
-in harnesses/h2h/PATCHES.md.
+(harnesses/h2h/: h2h2.py and h2h3.py, the suites of the collection hard-tasks), with the changes noted in
+harnesses/h2h/PATCHES.md.
 
 task.yaml:
   harness: {module: h2h3, task: a_sql, files: [harnesses/h2h/*.py]}
@@ -15,7 +15,7 @@ e.g. {MAX_TOKENS: 64000}). The harness files set the reply budget that counts: h
 when hard-python-regex-json-tilings overrides it), h2h3 SINGLE_TOKENS 64000 for a single-shot reply and AGENT_REPLY 48000
 for an agent reply. Suite max_tokens is part of the answer key; it is not passed into the harness.
 Structured output (evalkit/structured.py): the long-document recall tasks get the answer-line grammar added to the
-harness's tool-free requests, for every config that enforces it; the harness files themselves stay unchanged.
+harness's tool-free requests, for every config that enforces it.
 Requests and replies: the engine's adapter makes a chat request one its server takes (Engine.chat_request) and gives
 the reply in llama.cpp's form, which the harness reads (Engine.common_reply).
 Tool calls: a `path` that is no text gets the harness's own error for a bad path (_text_path), in its record too.

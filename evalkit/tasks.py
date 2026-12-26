@@ -5,7 +5,8 @@ Suites list the tasks they run; a task says nothing about the suites it is in.
 
 The version hash covers the prompt as the model receives it and every other file in the folder, so editing a test,
 the expected-answer script or the question creates a new version. How the prompt is written down is not part of it:
-inline or in prompt_file, with the ANSWER line spelled out or asked for by `answer_format: answer_line`. The turns
+inline or in prompt_file, with the ANSWER line spelled out or asked for by `answer_format: answer_line` (and the rules
+for code by `answer_format: python_block`, written from what the grader refuses). The turns
 before it (`conversation`) are part of the version. Naming
 metadata (id, title, labels, difficulty, description) is left out too: renaming or relabelling a task keeps its
 version and all its results (see NAMING.md). Nor is the name of the key that holds the answer key: `expected`
@@ -57,6 +58,11 @@ def render_prompt(spec: dict, read) -> str:
         raise TaskError("task.yaml needs 'prompt' or 'prompt_file'")
     if spec.get("answer_format") == "answer_line":
         prompt = prompt.rstrip() + ANSWER_SUFFIX
+    elif spec.get("answer_format") == "python_block":
+        from .graders.pycode import python_rules   # the graders import this module
+        g = spec["grader"]
+        g = next((x for x in (g if isinstance(g, list) else [g]) if x.get("type") == "python_tests"), {})
+        prompt = prompt.rstrip() + "\n\n" + python_rules(g)
     return prompt
 
 

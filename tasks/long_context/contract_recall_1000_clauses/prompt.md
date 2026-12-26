@@ -1007,7 +1007,7 @@ Questions:
 3. In which place is the vendor of item K-6060 based?
 4. In which place is the current vendor of item K-7070 based?
 
-End your reply with exactly four lines:
+Give a number in digits only, without the unit, and a place by its name only. End your reply with exactly four lines:
 ANSWER1: <value>
 ANSWER2: <value>
 ANSWER3: <value>

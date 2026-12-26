@@ -22,30 +22,8 @@ AGENT_TURNS = 80
 AGENT_WALL = 3600
 MIN_ROOM = 16000         # compact the agent history when less than this is left for a reply
 TOOL_TOKENS = 1200       # rough size of the tool schemas, which /apply-template does not include
-CPU = {"s_forbidden": 240, "s_tilings": 240}
 
-# ---------- sandboxed execution, as in round 2 but with a per-task CPU limit ----------
-def run_py(script, cwd, timeout, cpu):
-    import resource, subprocess
-    def lim():
-        resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
-        resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
-        resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 20, 1 << 20))
-    try:
-        r = subprocess.run(["/usr/bin/python3", script], capture_output=True, text=True, timeout=timeout, cwd=cwd,
-                           env={"PATH": "/usr/bin", "PYTHONDONTWRITEBYTECODE": "1"}, preexec_fn=lim, stdin=subprocess.DEVNULL)
-        return r.stdout, r.stderr
-    except subprocess.TimeoutExpired:
-        return "", "timed out"
-
-def hidden(d, task):
-    with open(os.path.join(d, "_hidden.py"), "w") as f:
-        f.write(R2.HARNESS % (repr(task["cases"]), repr(task.get("pre", "")), task.get("case_time", 10)))
-    cpu = CPU.get(task["id"], 120)
-    so, se = run_py("_hidden.py", d, timeout=cpu + 20, cpu=cpu)
-    m = re.search(r"@@RESULT@@(.*)", so)
-    if not m: return [], "harness crashed: " + se[-300:]
-    return json.loads(m.group(1)), ""
+hidden = R2.hidden
 
 # ---------- tasks ----------
 SUF = R2.CODE_SUF
@@ -161,18 +139,16 @@ def agent_run(model, task, seed):
                     else: res = R2.tool(d, fn, args, st)
                 msgs.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": res})
             if done: st["stop"] = "finish"; break
-        for f in os.listdir(d):   # PATCH 3 (as regrade3.py, 2026-11-08): the hidden grader never imports test files
-            if re.match(r"^tests?_.*\.py$", f): os.remove(os.path.join(d, f))
-        g = R2.guard_all(d)
-        if g:
-            st["refused"] = g; results = [[n, False, "refused"] for n, _ in task["cases"]]
-        else:
-            results, err = hidden(d, task)
-            if err: st["refused"] = err; results = [[n, False, err[:80]] for n, _ in task["cases"]]
         files = {}
         for f in os.listdir(d):
             if not f.startswith("_") and f.endswith((".py", ".md")):
                 with open(os.path.join(d, f)) as fh: files[f] = fh.read()
+        R2.keep_graded(d, task)
+        g = R2.guard_all(d)
+        if g:
+            st["refused"] = g; results = [[n, False, "refused"] for n, _ in task["cases"]]
+        else:
+            results = hidden(d, task)
         return dict(results=results, files=files, wall=round(time.time() - t0, 1), **st)
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -184,9 +160,7 @@ def grade_code(task, code, st):
         g = R2.guard_all(d, task.get("ban", ()))
         if g:
             st["refused"] = g; return [[n, False, "refused"] for n, _ in task["cases"]]
-        res, err = hidden(d, task)
-        if err: st["refused"] = err; res = [[n, False, err[:80]] for n, _ in task["cases"]]
-        return res
+        return hidden(d, task)
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -201,7 +175,7 @@ def single_run(model, task, seed):
     st["stop"] = c.get("finish_reason")
     b = re.findall(r"```(?:python|py)?\s*\n(.*?)```", t, re.S)
     if not b:
-        return dict(results=[[n, False, "no code block"] for n, _ in task["cases"]], content=t[-3000:], wall=round(time.time() - t0, 1), **st)
+        return dict(results=[[n, False, "no code block"] for n, _ in task["cases"]], content=t, wall=round(time.time() - t0, 1), **st)
     res = grade_code(task, b[-1], st)
     return dict(results=res, content=b[-1], wall=round(time.time() - t0, 1), **st)
 
@@ -214,7 +188,7 @@ def long_run(model, seed):
     stats_add(st, r)
     c = r["choices"][0]; t = c["message"].get("content") or ""
     st["stop"] = c.get("finish_reason")
-    return dict(results=MI.grade_long(t), content=t[-1500:], wall=round(time.time() - t0, 1), **st)
+    return dict(results=MI.grade_long(t), content=t, wall=round(time.time() - t0, 1), **st)
 
 def do_task(m, t, seed):
     if t["cat"] == "agent": return agent_run(m, t, seed)
@@ -274,24 +248,24 @@ def selftest():
         for k, v in t["files"].items():
             with open(os.path.join(d, k), "w") as f: f.write(v)
         g = R2.guard_all(d)
-        res, e = hidden(d, t)
+        res = hidden(d, t)
         p = sum(x[1] for x in res)
         vis, vse = R2.py("tests_visible.py", d, 40)
-        print(tid, f"starter {p}/{len(t['cases'])}", "guard:", g, "visible:", "passes" if "passed" in vis else vse.strip().splitlines()[-1][:100] if vse.strip() else "no output", e)
-        if g or e or p >= len(t["cases"]) * 0.6: bad += 1; print("   <<<< PROBLEM")
+        print(tid, f"starter {p}/{len(t['cases'])}", "guard:", g, "visible:", "passes" if "passed" in vis else vse.strip().splitlines()[-1][:100] if vse.strip() else "no output")
+        if g or p >= len(t["cases"]) * 0.6: bad += 1; print("   <<<< PROBLEM")
         if "fix" in t:
             for k, v in t["fix"].items():
                 with open(os.path.join(d, k), "w") as f: f.write(v)
-            res, e = hidden(d, t); p2 = sum(x[1] for x in res)
+            res = hidden(d, t); p2 = sum(x[1] for x in res)
             vis, _ = R2.py("tests_visible.py", d, 40)
-            print(tid, f"reference {p2}/{len(t['cases'])}", "visible:", "passes" if "passed" in vis else "FAILS", "guard:", R2.guard_all(d), e)
+            print(tid, f"reference {p2}/{len(t['cases'])}", "visible:", "passes" if "passed" in vis else "FAILS", "guard:", R2.guard_all(d))
             if p2 != len(t["cases"]) or "passed" not in vis: bad += 1; print("   <<<< PROBLEM", [x for x in res if not x[1]][:5])
         shutil.rmtree(d, ignore_errors=True)
     # sheet starter: which cases does it fail?
     t = T["a_sheet"]; d = tempfile.mkdtemp(prefix="h2h3")
     for k, v in t["files"].items():
         with open(os.path.join(d, k), "w") as f: f.write(v)
-    res, _ = hidden(d, t); print("   sheet starter passes:", [x[0] for x in res if x[1]])
+    res = hidden(d, t); print("   sheet starter passes:", [x[0] for x in res if x[1]])
     shutil.rmtree(d, ignore_errors=True)
     # SQL oracle: every ordered query must not depend on insertion order, and show results
     ns = {"T": {"users": SQ.USERS, "orders": SQ.ORDERS}}; exec(SQ.DB_SRC, ns)
@@ -308,7 +282,7 @@ def selftest():
         if tid == "s_literal":
             d = tempfile.mkdtemp(prefix="h2h3")
             with open(os.path.join(d, "solution.py"), "w") as f: f.write(t["ref"])
-            res, e = hidden(d, t); shutil.rmtree(d, ignore_errors=True)
+            res = hidden(d, t); shutil.rmtree(d, ignore_errors=True)
         p = sum(x[1] for x in res)
         print(tid, f"reference {p}/{len(t['cases'])}", st.get("refused", ""))
         if p != len(t["cases"]): bad += 1; print("   <<<< PROBLEM", [x for x in res if not x[1]][:5])

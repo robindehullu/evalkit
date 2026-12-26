@@ -1,5 +1,6 @@
 """Round 3 single-shot and long-context tasks."""
 import random, re
+import h2h2 as R2
 
 # ---------- literal_eval clone, graded against ast.literal_eval ----------
 LIT_INPUTS = [
@@ -189,13 +190,5 @@ def long_doc():
         "ANSWER1: <value>\nANSWER2: <value>\nANSWER3: <value>\nANSWER4: <value>\nANSWER5: <value>\nANSWER6: <value>")
 
 LONG_KEY = {"1": "515", "2": "Tavi", "3": "40", "4": "Ibsley", "5": "5", "6": "K-9102"}
-def _norm(x):
-    x = re.sub(r"\b(the|depot|units?|region|town|of|item|clauses?)\b", " ", x.lower())
-    return re.sub(r"[^a-z0-9-]", "", x)
 def grade_long(content):
-    out = []
-    for k, v in LONG_KEY.items():
-        m = re.findall(rf"ANSWER{k}:\s*(.+)", content or "")
-        got = m[-1].strip() if m else None
-        out.append([f"question {k}", bool(got) and _norm(got) == _norm(v), str(got)[:60]])
-    return out
+    return R2.grade_long(content, LONG_KEY)

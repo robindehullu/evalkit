@@ -1,11 +1,6 @@
-import json
+"""Twelve words: a word has a letter or digit, so a loose dash is none, and a dash between two words parts them."""
 import re
 
 
-def _lines(t): return [l for l in t.strip().splitlines() if l.strip()]
-
-
-def i_twelve(t): return len(t.split())==12
-
-
-check = i_twelve
+def check(t):
+    return sum(any(c.isalnum() for c in w) for w in re.split(r"[\s\u2013\u2014]+|--+", t)) == 12

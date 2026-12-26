@@ -370,7 +370,7 @@ def test_strata_gets_this_command_and_run_config(files):
     name = argv[argv.index("--config") + 1]
     assert name.startswith("strata-") and name.endswith(".json")
     assert argv == [sys.executable, f"{d}/Strata/terminal/serve/server.py", "--engine", "strata", "--config", name,
-                    "--offline", "--parallel", "1", "--no-fit-max-tokens",
+                    "--offline", "--parallel", "1",
                     "--host", "127.0.0.1", "--port", "5999"]
     assert run_config(spec) == {
         "exe": f"{d}/Strata/build-q4lite/strata", "cwd": f"{d}/Strata", "tokenizer": f"{d}/sp/pack/tokenizer",

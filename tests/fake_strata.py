@@ -26,7 +26,6 @@ ap.add_argument("--host", default="127.0.0.1")
 ap.add_argument("--port", type=int, required=True)
 ap.add_argument("--parallel", type=int)
 ap.add_argument("--offline", action="store_true")
-ap.add_argument("--no-fit-max-tokens", action="store_true")
 a = ap.parse_args()
 if a.ready_file and not os.path.isabs(a.ready_file):
     ap.error("--ready-file must be an absolute path")

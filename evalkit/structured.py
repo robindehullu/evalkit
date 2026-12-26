@@ -6,7 +6,10 @@ GBNF grammar, so the reply cannot end any other way:
 
 - free text first (the working the prompt asks for), then the answer lines, then the end of the reply;
 - a value is an integer (`-?[0-9]+`, no units, commas or markdown) when every accepted answer is an integer,
-  otherwise any text on one line.
+  otherwise any text on one line;
+- this holds from the moment a line starts with an answer label, also in the free text. Were `ANSWER1: 617 units` free
+  text, the reply could not end after it: the model has given its answer, and all that is left to it is to start over,
+  up to the token limit. A model may still correct itself with a later answer line.
 
 Only the reply text is constrained. llama.cpp applies the grammar after the reasoning block, so thinking is unchanged.
 
@@ -62,10 +65,26 @@ def shape(prompt: str | None, expected: dict) -> list[tuple[str, str]]:
     return [(lab, value_kind(expected.get(lab))) for lab in answer_labels(prompt)]
 
 
+def _other_line(labels: list[str]) -> str:
+    """GBNF for a line (without its end) that does not start with one of `labels` and a colon."""
+    words = [f"{lab}:" for lab in labels]
+
+    def after(prefix: str) -> str:
+        nexts = sorted({w[len(prefix)] for w in words if w.startswith(prefix)})
+        ways = [f"[^{''.join(nexts)}\\n] [^\\n]*"]
+        ways += [f'"{c}" {after(prefix + c)}' for c in nexts if prefix + c not in words]
+        return f"({' | '.join(ways)})?"
+
+    return after("")
+
+
 def grammar(lines: list[tuple[str, str]]) -> str:
-    body = ' "\\n" '.join(f'"{lab}: " {kind}' for lab, kind in lines)
-    return (f'root ::= pre {body} "\\n"?\n'
-            'pre ::= ([^\\n]* "\\n")*\n'
+    given = [f'"{lab}: " {kind}' for lab, kind in lines]
+    return (f'root ::= pre {" gap ".join(given)} "\\n"?\n'
+            'pre ::= ((given | other) "\\n")*\n'
+            f'given ::= {" | ".join(given)}\n'
+            f'other ::= {_other_line([lab for lab, _ in lines])}\n'
+            'gap ::= "\\n" "\\n"*\n'
             f'int ::= {VALUE["int"][1]}\n'
             f'line ::= {VALUE["line"][1]}\n')
 

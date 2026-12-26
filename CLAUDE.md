@@ -71,6 +71,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | Hardware readings (`nvidia-smi`, `/proc/meminfo`, `/sys/class/hwmon`) | `evalkit/hw.py` |
 | How far an engine's speeds moved between two rounds of one candidate in earlier studies on this GPU | `evalkit/explore_race.py` (`engine_noise`) |
 | A study's value for a candidate: the weighted speeds against the reference | `explore.merit` |
+| What `python_tests` refuses, and how the prompt says it | `evalkit/graders/pycode.py` (`check`, `python_rules`); for the hard tasks `guard`, `MODULES` and `REFUSED` in `harnesses/h2h/h2h2.py` |
 | Which task.yaml answer key a grader reads (`expected`, `reference`) | `graders.TASK_KEYS` |
 | The task categories and their descriptions, the groups the leaderboards show them in | `evalkit/catalog.py` (`CATEGORIES`, `CATEGORY_TEXT`, `CATEGORY_GROUPS`) |
 
@@ -119,6 +120,7 @@ owner and delete the copy.
 
 - Changing what the model receives, the answer key or any other file in a task folder makes a new task version, and
   editing a config's setup makes a new config version. Earlier answers then count as out of date and get run again. Say so before you make such an edit.
+- Trust in a task and its grading comes before keeping answers: fix the cause, also when that makes answers out of date.
 - Keep one task.yaml style: `answer_format` plus `expected` for exact, or `reference` for the judge, with the
   grader in `grader:`. Don't write the answer instructions into the prompt.
 - Design new tasks for an automatic grader; the judge does not scale, so keep it for the most critical questions. Ask
@@ -170,3 +172,6 @@ grader versions.
 - `client/SKILL.md` is the source of the `evalkit` skill, which tells Claude on other devices how to use evalkit over
   SSH. Update it when a command it names changes, and copy it to `~/.claude/skills/evalkit/` after you edit it: Syncthing
   brings that folder to every device.
+- `authoring/SKILL.md` is the source of the `evalkit-tasks` skill: lessons for writing tasks and graders. Read it before you
+  add or change a task, add to it when an unfair score teaches something new, and copy it to
+  `~/.claude/skills/evalkit-tasks/` after you edit it.

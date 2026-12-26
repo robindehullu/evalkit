@@ -240,7 +240,7 @@ def _regex(v, where, errs):
 GRADERS = {
     "exact": Obj({"type": Any(), "field": FIELD}),
     "regex": Obj({"type": Any(), "field": FIELD, "pattern": Str(), "patterns": _TEXTS}, extra_check=_regex),
-    "python_tests": Obj({"type": Any(), "tests": Str(), "allow_imports": List(Str()), "timeout_s": Num(min=0, min_open=True),
+    "python_tests": Obj({"type": Any(), "tests": Str(), "allow_imports": List(Str()), "allow_names": List(Str()),
                          "per_test_s": Num(min=0, min_open=True), "mem_mb": Int(min=1)}),
     "check": Obj({"type": Any(), "file": Str(), "field": FIELD}),
     "harness_cases": Obj({"type": Any()}),
@@ -288,7 +288,7 @@ def _conversation(v, where, errs):
 TURN = Obj({"role": Enum("user", "assistant"), "text": Str()}, required=("role", "text"))
 TASK = Obj({
     "id": Str(), "title": Str(), "labels": List(Str()), "difficulty": Str(), "description": Str(),
-    "prompt": Str(), "prompt_file": Str(), "answer_format": Enum("answer_line"), "conversation": List(TURN, min=2),
+    "prompt": Str(), "prompt_file": Str(), "answer_format": Enum("answer_line", "python_block"), "conversation": List(TURN, min=2),
     "expected": Any(), "reference": Str(),
     "image": Str(),
     "harness": Obj({"module": Str(), "task": Str(), "files": List(Str())}, required=("module", "task")),

@@ -29,9 +29,9 @@ Strata takes its settings as a run config (JSON), which evalkit writes (launch_f
 (`engine.log` beside the run config) and the switches below. Fixed, so a run is what its config says: no downloads
 and no update check (STRATA_NO_ACQUIRE, STRATA_UPDATE_CHECK), no conversation cache sized from the free RAM at start
 (STRATA_NO_AUTO_CONVERSATION_CACHE), no draft-cost table learned on this machine (draft_costs: false), no image URL
-fetches or MCP children (--offline), one conversation at a time unless settings.parallel says more (--parallel), and
-a request whose prompt and max_tokens do not fit is answered 400 as llama.cpp does instead of having its max_tokens
-shortened (--no-fit-max-tokens). It answers no grammar (answer lines are `unenforced`), its server has no
+fetches or MCP children (--offline), and one conversation at a time unless settings.parallel says more (--parallel).
+A max_tokens that does not fit beside the prompt is shortened to the room left (Strata's default), so a reply ends at
+the context as on llama.cpp and vLLM. It answers no grammar (answer lines are `unenforced`), its server has no
 llama.cpp-style /completion distributions (Engine.distributions, explore's KL check) and keeps its prompt cache
 whatever a request asks (studies send a prompt it never saw).
 
@@ -211,8 +211,7 @@ class Strata(Engine):
     def argv(self, cfg, host, port):
         (name, _), = self.launch_files(cfg).items()   # no --ready-file: it must be absolute, and /health says it
         return [self._python(cfg), str(self._server(cfg)), "--engine", "strata", "--config", name, "--offline",
-                "--parallel", str(self.settings(cfg).get("parallel", 1)), "--no-fit-max-tokens",
-                "--host", host, "--port", str(port)]
+                "--parallel", str(self.settings(cfg).get("parallel", 1)), "--host", host, "--port", str(port)]
 
     def for_parallel(self, cfg, n, context):
         """Every slot is a session of its own with the whole --max-context."""

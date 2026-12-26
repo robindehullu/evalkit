@@ -13,9 +13,13 @@ MAX_TOKENS = 32768          # per model reply
 AGENT_TOKENS = 120000       # per agent run, across all turns
 AGENT_TURNS = 40
 AGENT_WALL = 1800           # seconds per agent run
-ALLOWED = {"heapq","collections","re","typing","functools","itertools","math","dataclasses","string","bisect","operator","enum","__future__","abc","decimal","datetime","json","difflib","copy","html","fractions","textwrap","numbers","types","contextlib"}
+ALLOWED = {"heapq","collections","re","typing","functools","itertools","math","dataclasses","string","bisect","operator","enum","__future__","abc","decimal","datetime","json","difflib","copy","html","fractions","textwrap","numbers","types","contextlib","unicodedata","sys"}
 BANNED_NAMES = {"open","eval","exec","compile","__import__","globals","locals","vars","getattr","setattr","delattr","input","breakpoint","memoryview","__builtins__"}
 BANNED_ATTRS = {"__class__","__subclasses__","__globals__","__builtins__","__bases__","__mro__","__code__","__getattribute__","__import__","__loader__","__spec__"}
+
+# What the prompts say about the two rules above
+MODULES = ", ".join(sorted(ALLOWED - {"__future__"}))
+REFUSED = "other modules (such as os and subprocess), files, or any of these names: " + ", ".join(sorted(BANNED_NAMES | BANNED_ATTRS))
 
 def guard(code, local=(), extra_ban=()):
     try: tree = ast.parse(code)
@@ -31,55 +35,101 @@ def guard(code, local=(), extra_ban=()):
         elif isinstance(n, ast.Attribute) and n.attr in BANNED_ATTRS: return f"{n.attr} is not allowed"
     return None
 
-def limits():
-    resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
-    resource.setrlimit(resource.RLIMIT_CPU, (90, 90))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 20, 1 << 20))
+def limits(cpu):
+    def f():
+        resource.setrlimit(resource.RLIMIT_AS, (3 << 30, 3 << 30))
+        resource.setrlimit(resource.RLIMIT_CPU, (cpu, cpu))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 20, 1 << 20))
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    return f
 
 def py(script, cwd, timeout=100):
     try:
-        r = subprocess.run(["/usr/bin/python3", script], capture_output=True, text=True, timeout=timeout, cwd=cwd, env={"PATH": "/usr/bin", "PYTHONDONTWRITEBYTECODE": "1"}, preexec_fn=limits, stdin=subprocess.DEVNULL)
+        r = subprocess.run(["/usr/bin/python3", script], capture_output=True, text=True, errors="replace", timeout=timeout, cwd=cwd, env={"PATH": "/usr/bin", "PYTHONDONTWRITEBYTECODE": "1"}, preexec_fn=limits(timeout), stdin=subprocess.DEVNULL)
         return r.stdout, r.stderr
     except subprocess.TimeoutExpired:
         return "", "timed out"
 
-def guard_all(d, extra_ban=()):
-    files = [f for f in os.listdir(d) if f.endswith(".py") and not f.startswith("_hidden")]
-    local = {f[:-3] for f in files}
-    for f in files:
+def imported(code):
+    """The top-level names of the modules `code` imports; none when it does not parse (guard says so)."""
+    try: tree = ast.parse(code)
+    except SyntaxError: return set()
+    out = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import): out |= {x.name.split(".")[0] for x in n.names}
+        elif isinstance(n, ast.ImportFrom) and n.level == 0: out.add((n.module or "").split(".")[0])
+    return out
+
+def own_files(d):
+    return [f for f in os.listdir(d) if f.endswith(".py") and not f.startswith("_hidden")]
+
+def loaded(d, roots):
+    """The project's files that Python loads for the modules `roots`: they and what they import."""
+    have, todo, seen = {f[:-3] for f in own_files(d)}, set(roots), set()
+    while todo & have - seen:
+        m = (todo & have - seen).pop(); seen.add(m)
+        with open(os.path.join(d, m + ".py")) as f: todo |= imported(f.read())
+    return {m + ".py" for m in seen}
+
+def keep_graded(d, task):
+    """Delete the Python files the hidden tests never load (the model's own tests and scratch files), so they can't
+    get a solution refused."""
+    code = [task.get("pre", "")] + [c for _, c in task["cases"]]
+    keep = loaded(d, set().union(*map(imported, code)))
+    for f in own_files(d):
+        if f not in keep: os.remove(os.path.join(d, f))
+
+def guard_all(d, extra_ban=(), files=None):
+    """Why the code in `d` may not run (None: it may). files: only these, when nothing else will be loaded."""
+    local = {f[:-3] for f in own_files(d)}
+    for f in sorted(own_files(d) if files is None else files):
         with open(os.path.join(d, f)) as fh:
             g = guard(fh.read(), local, extra_ban)
         if g: return f"{f}: {g}"
     return None
 
+# Runs the cases from START on, each with CASE_TIME seconds of its own, and writes each result down as it comes. A case
+# Python can't interrupt (one long call in C) uses up its processor time, which ends the process: hidden() goes on after it.
 HARNESS = r'''
-import json, signal
-class _T(Exception): pass
+import json, resource, signal
+class _T(BaseException): pass   # not an Exception: a solution's own `except Exception` must not swallow it
 def _a(*_): raise _T("case timed out")
 signal.signal(signal.SIGALRM, _a)
 CASES = %s
 PRE = %s
-out = []
-for name, code in CASES:
-    signal.alarm(%d)
+CASE_TIME = %d
+START = %d
+_HARD = resource.getrlimit(resource.RLIMIT_CPU)[1]
+for name, code in CASES[START:]:
+    _u = resource.getrusage(resource.RUSAGE_SELF)
+    resource.setrlimit(resource.RLIMIT_CPU, (min(_HARD, int(_u.ru_utime + _u.ru_stime) + CASE_TIME + 3), _HARD))
+    signal.alarm(CASE_TIME)
     try:
         ns = {}
         exec(PRE + "\n" + code, ns)
-        out.append([name, True, ""])
+        row = [name, True, ""]
     except BaseException as e:
-        out.append([name, False, type(e).__name__ + ": " + str(e)[:120]])
+        row = [name, False, type(e).__name__ + ": " + str(e)[:120]]
     finally:
         signal.alarm(0)
-print("@@RESULT@@" + json.dumps(out))
+    with open("_results.jsonl", "a") as f: f.write(json.dumps(row) + "\n")
 '''
 
 def hidden(d, task):
-    with open(os.path.join(d, "_hidden.py"), "w") as f:
-        f.write(HARNESS % (repr(task["cases"]), repr(task.get("pre", "")), task.get("case_time", 10)))
-    so, se = py("_hidden.py", d, timeout=task.get("hidden_time", 95))
-    m = re.search(r"@@RESULT@@(.*)", so)
-    if not m: return [], "harness crashed: " + se[-300:]
-    return json.loads(m.group(1)), ""
+    """[name, passed, message] of every hidden test. A test that hangs or kills the process fails; the others count."""
+    cases, t, out = task["cases"], task.get("case_time", 10), []
+    results = os.path.join(d, "_results.jsonl")
+    while len(out) < len(cases):
+        if os.path.exists(results): os.remove(results)
+        with open(os.path.join(d, "_hidden.py"), "w") as f:
+            f.write(HARNESS % (repr(cases), repr(task.get("pre", "")), t, len(out)))
+        _, se = py("_hidden.py", d, timeout=(t + 3) * (len(cases) - len(out)) + 15)
+        if os.path.exists(results):
+            with open(results) as f: out += [json.loads(l) for l in f]
+        if len(out) < len(cases):
+            why = (se.strip().splitlines() or ["it took too long or crashed"])[-1]
+            out.append([cases[len(out)][0], False, "the process ended during this case: " + why[:120]])
+    return out
 
 
 # ================= agent tasks ==================
@@ -691,7 +741,7 @@ MERGE_CASES = [
  ("clean merge leaves no markers", 'r,c=merge3(list("abcdef"),list("aXcdef"),list("abcdeY"))\nassert not c;assert not any(x.startswith("<<<") for x in r)'),
 ]
 
-AGENT_SYS = "You are a software engineer working in a small Python project. Use the tools to inspect files, edit them and run the tests. The tests in tests_visible.py are only a partial check: more thorough hidden tests will be run afterwards, so handle the requirements completely. Allowed imports are the project's own modules plus safe standard-library modules such as re, json, decimal, dataclasses, collections, heapq, functools, itertools, math, typing, html and difflib; os, sys, subprocess and file access are not allowed in project code. Call finish when you are done."
+AGENT_SYS = "You are a software engineer working in a small Python project. Use the tools to inspect files, edit them and run the tests. The tests in tests_visible.py are only a partial check: more thorough hidden tests will be run afterwards, so handle the requirements completely. Allowed imports are the project's own modules plus these modules of the Python 3.12 standard library: " + MODULES + ". Project code may not use " + REFUSED + ". Code that breaks these rules is refused and scores nothing. Call finish when you are done."
 AGENT = [
  dict(id="a_inventory", files=INV, fix=INV_FIX, pre=INV_PRE, cases=INV_CASES,
       prompt="Customers report that order totals are sometimes off by a cent, that stock levels drift over time and that failed orders leave stock tied up. Cancelling an order also seems wrong. Find and fix all the bugs. Keep the existing function names and signatures."),
@@ -896,7 +946,7 @@ def _tile():
     return {(m, n): f(m, n) for m, n in [(2, 10), (3, 1), (3, 2), (4, 4), (6, 6), (2, 10**18), (3, 10**18), (4, 10**18), (4, 123456789012345), (5, 10**15), (5, 10**15 + 1), (6, 1000), (1, 10**18), (1, 10**18 + 1)]}
 TILE_KNOWN = {(2, 10): 89, (3, 1): 0, (3, 2): 3, (4, 4): 36, (6, 6): 6728}
 
-CODE_SUF = "\n\nUse only these standard-library modules if you need any: re, json, decimal, dataclasses, collections, heapq, functools, itertools, math, typing, bisect, operator, string, enum and fractions (unless the task forbids one). sys, os and file access are not allowed, so avoid deep recursion instead of raising the recursion limit. Put the complete solution in one ```python code block. Do not include tests or example calls in that block."
+CODE_SUF = "\n\nUse only these modules of the Python 3.12 standard library if you need any, except those the task forbids: " + MODULES + ". The code may not use " + REFUSED + ". Code that breaks these rules is refused and scores nothing. Put the complete solution in one ```python code block. Do not include tests or example calls in that block."
 SINGLE = [
  dict(id="s_regex", ban=("re",), ref=REGEX_REF, cases=REGEX_CASES, pre="from solution import *\n",
       prompt="Write match(pattern, s), a regular expression engine returning True if the whole of s matches pattern. Support literals, ., *, +, ?, |, grouping with (), character classes [abc], ranges [a-z], negated classes [^abc] and backslash escapes. Dot does not match a newline. An empty alternative such as x| is allowed. It must run in time polynomial in the input, including on patterns like (a|a)*b that blow up with backtracking, and must handle 20000-character inputs without hitting recursion limits. Do not use the re module."),
@@ -932,15 +982,19 @@ def long_doc():
     lines[300] = "Vendor V-999 is based in Quorn."
     doc = "\n".join(f"Clause {i:04d}: {l}" for i, l in enumerate(lines))
     q = ("Read the contract below and answer from it alone.\n\n" + doc +
-         "\n\nQuestions:\n1. How many units of item K-5050 does the Ibsley depot store?\n2. What is the current monthly quota for region Tavi district 7?\n3. In which place is the vendor of item K-6060 based?\n4. In which place is the current vendor of item K-7070 based?\n\nEnd your reply with exactly four lines:\nANSWER1: <value>\nANSWER2: <value>\nANSWER3: <value>\nANSWER4: <value>")
+         "\n\nQuestions:\n1. How many units of item K-5050 does the Ibsley depot store?\n2. What is the current monthly quota for region Tavi district 7?\n3. In which place is the vendor of item K-6060 based?\n4. In which place is the current vendor of item K-7070 based?\n\nGive a number in digits only, without the unit, and a place by its name only. End your reply with exactly four lines:\nANSWER1: <value>\nANSWER2: <value>\nANSWER3: <value>\nANSWER4: <value>")
     return q
 LONG_KEY = {"1": "617", "2": "88", "3": "Orsk", "4": "Quorn"}
-def grade_long(content):
+def norm(x):
+    """A value without what may stand around it: units and other words of the question, markdown, punctuation."""
+    x = re.sub(r"\b(the|depot|units?|region|town|of|item|clauses?)\b", " ", x.lower())
+    return re.sub(r"[^a-z0-9-]", "", x)
+def grade_long(content, key=LONG_KEY):
     out = []
-    for k, v in LONG_KEY.items():
+    for k, v in key.items():
         m = re.findall(rf"ANSWER{k}:\s*(.+)", content or "")
-        got = re.sub(r"[*`]", "", m[-1]).strip().rstrip(".") if m else None
-        out.append([f"question {k}", bool(got) and got.lower() == v.lower(), str(got)])
+        got = m[-1].strip() if m else None
+        out.append([f"question {k}", bool(got) and norm(got) == norm(v), str(got)[:60]])
     return out
 
 
@@ -983,7 +1037,8 @@ def tool(d, name, args, st):
         return f"wrote {len(args['content'])} characters to {p}"
     if name == "run_tests":
         st["test_runs"] += 1
-        g = guard_all(d)
+        # only what this run loads: the tests, what they import, and any file Python would take for one of its own modules
+        g = guard_all(d, files=loaded(d, {"tests_visible"} | sys.stdlib_module_names))
         if g: return "refused: " + g
         so, se = py("tests_visible.py", d, timeout=40)
         return (so + se)[-3000:] or "no output"
@@ -1032,16 +1087,16 @@ def agent_run(model, task, seed):
                         res = tool(d, fn, args, st)
                 msgs.append({"role": "tool", "tool_call_id": call.get("id", ""), "content": res})
             if done: st["stop"] = "finish"; break
-        g = guard_all(d)
-        if g:
-            st["refused"] = g; results = [[n, False, "refused"] for n, _ in task["cases"]]
-        else:
-            results, err = hidden(d, task)
-            if err: st["refused"] = err; results = [[n, False, err[:80]] for n, _ in task["cases"]]
         files = {}
         for f in os.listdir(d):
             if not f.startswith("_") and f.endswith((".py", ".md")):
                 with open(os.path.join(d, f)) as fh: files[f] = fh.read()
+        keep_graded(d, task)
+        g = guard_all(d)
+        if g:
+            st["refused"] = g; results = [[n, False, "refused"] for n, _ in task["cases"]]
+        else:
+            results = hidden(d, task)
         return dict(results=results, files=files, wall=round(time.time() - t0, 1), **st)
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -1055,19 +1110,15 @@ def single_run(model, task, seed):
     st["stop"] = c.get("finish_reason")
     b = re.findall(r"```(?:python|py)?\s*\n(.*?)```", t, re.S)
     if not b:
-        return dict(results=[[n, False, "no code block"] for n, _ in task["cases"]], content=t[-3000:], wall=round(time.time() - t0, 1), **st)
+        return dict(results=[[n, False, "no code block"] for n, _ in task["cases"]], content=t, wall=round(time.time() - t0, 1), **st)
     d = tempfile.mkdtemp(prefix="h2h2")
     try:
         with open(os.path.join(d, "solution.py"), "w") as f: f.write(b[-1])
-        ALLOWED.add("sys")   # PATCH 1 (as the 2026-11-07 regrade): sys allowed in single-shot answers
-        try: g = guard_all(d, task.get("ban", ()))
-        finally: ALLOWED.discard("sys")
+        g = guard_all(d, task.get("ban", ()))
         if g:
             st["refused"] = g
             return dict(results=[[n, False, "refused"] for n, _ in task["cases"]], content=b[-1], wall=round(time.time() - t0, 1), **st)
-        res, err = hidden(d, task)
-        if err:
-            st["refused"] = err; res = [[n, False, err[:80]] for n, _ in task["cases"]]
+        res = hidden(d, task)
         return dict(results=res, content=b[-1], wall=round(time.time() - t0, 1), **st)
     finally:
         shutil.rmtree(d, ignore_errors=True)
@@ -1079,13 +1130,13 @@ def long_run(model, seed):
     stats_add(st, r)
     c = r["choices"][0]; t = c["message"].get("content") or ""
     st["stop"] = c.get("finish_reason")
-    return dict(results=grade_long(t), content=t[-1500:], wall=round(time.time() - t0, 1), **st)
+    return dict(results=grade_long(t), content=t, wall=round(time.time() - t0, 1), **st)
 
 def tile_task():
     vals = _tile()
     for k, v in TILE_KNOWN.items(): assert vals[k] == v, (k, vals[k])
     cases = [(f"tilings {m}x{n}", f"assert count_tilings({m},{n})=={v}") for (m, n), v in vals.items()]
-    return dict(id="s_tilings", cat="single", ref=TILE_REF, cases=cases, pre="from solution import *\n", case_time=25, hidden_time=95,
+    return dict(id="s_tilings", cat="single", ref=TILE_REF, cases=cases, pre="from solution import *\n", case_time=25,
         prompt="Write count_tilings(m, n) returning the number of ways to tile an m by n grid with 1x2 dominoes, modulo 1000000007. 1 <= m <= 6 and 1 <= n <= 10**18. An odd area has zero tilings. Each call must finish within a few seconds in pure Python." + CODE_SUF)
 
 def all_tasks():
@@ -1101,16 +1152,16 @@ def selftest():
         d = tempfile.mkdtemp(prefix="h2h2")
         for k, v in t["files"].items():
             with open(os.path.join(d, k), "w") as f: f.write(v)
-        broken, e = hidden(d, t)
+        broken = hidden(d, t)
         pb = sum(x[1] for x in broken)
         for k, v in t["fix"].items():
             with open(os.path.join(d, k), "w") as f: f.write(v)
         gg = guard_all(d)
-        good, e2 = hidden(d, t)
+        good = hidden(d, t)
         pg = sum(x[1] for x in good)
         vis, vse = py("tests_visible.py", d, 40)
         ok = pg == len(t["cases"]) and pb < len(t["cases"]) and not gg and "passed" in vis
-        print(t["id"], f"starter {pb}/{len(t['cases'])}, reference {pg}/{len(t['cases'])}, visible {'ok' if 'passed' in vis else vse[-160:]}", "guard:", gg, "" if ok else "<<<< PROBLEM", e, e2)
+        print(t["id"], f"starter {pb}/{len(t['cases'])}, reference {pg}/{len(t['cases'])}, visible {'ok' if 'passed' in vis else vse[-160:]}", "guard:", gg, "" if ok else "<<<< PROBLEM")
         if not ok:
             for x in good:
                 if not x[1]: print("   ref failed:", x[0], x[2])
@@ -1120,18 +1171,18 @@ def selftest():
         d = tempfile.mkdtemp(prefix="h2h2")
         with open(os.path.join(d, "solution.py"), "w") as f: f.write(t["ref"])
         gg = guard_all(d, t.get("ban", ()))
-        res, e = hidden(d, t)
+        res = hidden(d, t)
         p = sum(x[1] for x in res)
         ok = p == len(t["cases"]) and not gg
-        print(t["id"], f"reference {p}/{len(t['cases'])}", "guard:", gg, "" if ok else "<<<< PROBLEM", e)
+        print(t["id"], f"reference {p}/{len(t['cases'])}", "guard:", gg, "" if ok else "<<<< PROBLEM")
         if not ok:
             for x in res:
                 if not x[1]: print("   ref failed:", x[0], x[2])
             bad += 1
         shutil.rmtree(d, ignore_errors=True)
-    g2 = grade_long("x\nANSWER1: 617\nANSWER2: **88**\nANSWER3: Orsk.\nANSWER4: Pellam")
+    g2 = grade_long("x\nANSWER1: 617 units\nANSWER2: **88**\nANSWER3: Orsk.\nANSWER4: Pellam")
     print("long grader:", [x[1] for x in g2]); bad += [x[1] for x in g2] != [True, True, True, False]
-    for code in ["import os", "import subprocess", "open('x')", "eval('1')", "().__class__", "import sys"]:
+    for code in ["import os", "import subprocess", "open('x')", "eval('1')", "().__class__"]:
         if guard(code) is None: print("guard missed", code); bad += 1
     if guard("class A(B):\n    def __init__(self):\n        super().__init__()\nimport heapq") is not None: print("guard too strict"); bad += 1
     print("tasks", len(all_tasks()), "runs", len(all_tasks()) * REPS * len(MODELS))
