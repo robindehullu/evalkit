@@ -28,9 +28,11 @@
   <section id="runs" role="tabpanel" aria-label="Runs">
     <div id="runs-error"></div>
     <div id="qstatus"></div>
-    <div class="grid g2" style="margin-top:16px">
-      <div class="card" id="qform">
-        <h3 data-icon="plus">Add a run</h3>
+    <div id="qnow" style="margin-top:16px"></div>
+    <details id="qlog" class="card qlog" hidden><summary>Run log</summary><pre tabindex="0" aria-label="Run log"></pre></details>
+    <dialog id="qform" class="card" aria-labelledby="qform-title" closedby="any">
+      <form method="dialog">
+        <h3 id="qform-title" data-icon="plus">Add a run</h3>
         <div class="form">
           <label for="qsuite">Suite</label>
           <select id="qsuite"><option value="">Choose a suite…</option></select>
@@ -40,19 +42,16 @@
           <input id="qreps" type="number" min="1" max="20" placeholder="suite default">
           <label for="qnotes">Note</label>
           <input id="qnotes" type="text" maxlength="200" placeholder="optional, saved with the run">
-          <span></span><div id="qprev" class="tag" aria-live="polite">Pick a suite and a model variant to see how many answers it adds.</div>
-          <span></span>
-          <div class="qacts">
-            <button class="btn primary" id="qadd" type="button" data-icon="plus" disabled>Add to queue</button>
-            <button class="btn" id="qfront" type="button" data-icon="list-plus" disabled>Run next</button>
-          </div>
         </div>
-      </div>
-      <div>
-        <div id="qnow"></div>
-        <details id="qlog" class="card qlog" hidden><summary>Run log</summary><pre tabindex="0" aria-label="Run log"></pre></details>
-      </div>
-    </div>
+        <div id="qprev" class="tag" aria-live="polite"></div>
+        <div id="qform-error" class="err" role="alert"></div>
+        <div class="qacts">
+          <button class="btn primary" id="qadd" type="submit" data-icon="plus" title="Add it at the end of the queue" disabled>Add to queue</button>
+          <button class="btn" id="qfront" type="submit" data-icon="list-plus" title="Add it at the front of the queue" disabled>Run next</button>
+          <button class="btn" id="qform-cancel" type="button">Cancel</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="qoff" class="card" aria-labelledby="qoff-title">
       <form method="dialog">
         <h3 id="qoff-title" data-icon="power">Power off at this pause</h3>

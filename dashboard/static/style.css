@@ -243,3 +243,6 @@ table.why td{vertical-align:top}table.why{table-layout:fixed}table.why :is(th,td
 @media (max-width:760px){header{flex-wrap:wrap;gap:10px;padding:10px 14px}nav{order:3;width:100%;overflow-x:auto}nav button{flex:none;padding:5px 10px}main{padding:16px 14px 40px}}
 dialog{max-width:420px;color:var(--text);border:.5px solid var(--line)}dialog::backdrop{background:rgb(0 0 0/.5)}
 dialog p{color:var(--muted);margin:0 0 14px}dialog label{display:block;margin-bottom:6px}dialog input{width:100%;padding:8px 10px;border-radius:8px}dialog .err{min-height:20px;margin:6px 0 10px;font-size:13px}
+#qform{width:min(520px,calc(100vw - 28px));max-width:none}dialog .form label{margin:0}#qprev{margin-top:14px;min-height:20px}
+.addrun{float:right;margin-top:-5px}.card h3 .addrun .i{margin:0;color:inherit}
+.addslot{display:block;width:100%;padding:16px;background:none;border:1px dashed var(--line);border-radius:12px;color:var(--muted);white-space:normal}.addslot:hover{background:var(--hover);color:var(--text)}

@@ -1,7 +1,7 @@
 /* The Runs tab: the run queue (add, pause, postpone, reorder, stop), what is running now, and the history of every run.
    The page structure is in index.html; this file fills it. API: dashboard/queue_api.py; the queue's rules: evalkit/runqueue.py.
    Whether a run is running, and who holds the GPU, come from the lease (the API's `state` and `gpu`); nothing is guessed here.
-   The form is filled once so typing survives the 5 s refresh; the other parts are redrawn. */
+   The pop-up that adds a run is filled once and sits outside what the 5 s refresh redraws, so typing survives it. */
 import {ApiError, get, post} from "./api.js";
 import {$, card, showError, statePill, toast} from "./dom.js";
 import {ago, dt, dur, esc, fmt, pct, plural} from "./format.js";
@@ -13,12 +13,14 @@ import {cfgHtml, cfgLabel, cfgStatus, shared, suiteHtml, suiteName} from "./name
 import {elapsed, etaBasis, fact, noAnswer, repDuration, repRows, runAnswers, runBar, runCfg, runFacts, runStats, scoreColor} from "./runs.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 
-let formReady = false, previewKey = "", runningLog = null, histMode = "local", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
+let formReady = false, previewRun = () => {}, previewKey = "", runningLog = null, histMode = "local", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
 const readLog = logView($("#qlog pre"));
 const what = x => x.kind === "pause" ? `Pause the queue${x.poweroff ? ", then power off" : ""}`
   : x.kind === "explore" ? `Study ${esc(x.study)}`
   : x.kind === "parallel" ? `Parallel test <a href="${parallelHref()}">${esc(x.parallel)}</a>`
   : suiteHtml(x.suite) + ` <span class="muted">·</span> ` + cfgHtml(x.config);
+/* an empty part of the queue: click it to add a run */
+const emptySlot = text => `<button class="btn addslot" data-act="new">${icon("plus")}${text} Add a run</button>`;
 /* the button on an item that puts a pause right behind it */
 const pauseAfter = (x, label = "") => `<button class="btn${label ? "" : " icon"}" data-act="add_pause" data-id="${x.id}" title="Pause after this: the queue pauses when it gets there, until you resume it" aria-label="Pause after this">${icon("octagon-pause")}${label}</button>`;
 /* what a pause in the queue does, and the button that lets it power the machine off (powerOff) */
@@ -77,7 +79,7 @@ function initForm(q) {
   $("#qsuite").insertAdjacentHTML("beforeend", q.suites.map(s => `<option value="${esc(s)}" title="suite ${esc(s)}">${esc(suiteName(s))}</option>`).join(""));
   $("#qconfig").insertAdjacentHTML("beforeend", picks.sort((a, b) => cfgLabel(a).localeCompare(cfgLabel(b))).map(c =>
     `<option value="${esc(c)}" title="config ${esc(c)}">${esc(cfgLabel(c))}${dup.has(cfgLabel(c)) ? ` · ${esc(c)}` : ""}</option>`).join(""));
-  const update = async () => {
+  previewRun = async () => {
     const s = $("#qsuite").value, c = $("#qconfig").value, ok = s && c, box = $("#qprev");
     $("#qadd").disabled = $("#qfront").disabled = !ok;
     if (!ok) { box.textContent = "Pick a suite and a model variant to see how many answers it adds."; return; }
@@ -98,16 +100,35 @@ function initForm(q) {
       (p.eta_s ? ` · <span title="${esc(etaBasis(p.basis, p.load_s))}" style="cursor:help">roughly ${dur(p.eta_s)}</span>` : "")) +
       (p.sync_due && p.sync_due.length ? ` <span class="tag warn">${esc(WORD.syncDue(p.sync_due))}</span>` : "");
   };
-  $("#qsuite").onchange = update;
-  $("#qconfig").onchange = update;
-  const add = front => {
-    act("add", {suite: $("#qsuite").value, config: $("#qconfig").value, reps: +$("#qreps").value || null, notes: $("#qnotes").value, front},
-      front ? "Added at the front of the queue" : "Added to the queue");
-    $("#qnotes").value = "";
+  $("#qsuite").onchange = $("#qconfig").onchange = previewRun;
+  const d = $("#qform"), error = $("#qform-error"), buttons = [$("#qadd"), $("#qfront")];
+  $("#qform-cancel").onclick = () => d.close();
+  d.querySelector("form").onsubmit = async e => {
+    e.preventDefault();
+    const front = e.submitter === $("#qfront");
+    error.textContent = "";
+    buttons.forEach(b => { b.disabled = true; });
+    try {
+      await post("add", {suite: $("#qsuite").value, config: $("#qconfig").value, reps: +$("#qreps").value || null, notes: $("#qnotes").value, front});
+      $("#qnotes").value = "";
+      d.close();
+      toast(front ? "Added at the front of the queue" : "Added to the queue");
+      loadRuns().catch(e => showError("runs", e));
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      error.textContent = e.message;
+    } finally {
+      buttons.forEach(b => { b.disabled = false; });
+    }
   };
-  $("#qadd").onclick = () => add(false);
-  $("#qfront").onclick = () => add(true);
   formReady = true;
+}
+
+/** open the pop-up that adds a run. It keeps the last suite and model variant, so what they would add is checked again */
+function newRun() {
+  $("#qform-error").textContent = "";
+  $("#qform").showModal();
+  previewRun();
 }
 
 /** the running run, condensed from the Live tab's run card. suite: also name its suite (the title names a collection) */
@@ -166,7 +187,8 @@ function nowRunning(q, run, wait, lv) {
   if (par) {
     return card(title + `<span class="runfacts">${elapsed(par.run.started_at, "Parallel test")}</span>`, `<div class="now">Parallel test ${esc(par.run.test)}</div>${OUTSIDE}${parallelProgress(par)}`);
   }
-  return card(title, `<div class="empty">${!wait.length ? "Nothing is running from the queue." : q.worker_needed ? "Start the worker to run the queue." : "The next run starts as soon as the GPU is free."}</div>`);
+  return card(title, !wait.length ? emptySlot("Nothing is running.")
+    : `<div class="empty">${q.worker_needed ? "Start the worker to run the queue." : "The next run starts as soon as the GPU is free."}</div>`);
 }
 
 const detail = x => {
@@ -183,8 +205,8 @@ function upNext(wait) {
       <button class="btn icon" data-act="move" data-id="${x.id}" data-step="-1" title="Move up" aria-label="Move up" ${i === 0 ? "disabled" : ""}>${icon("arrow-up")}</button>
       <button class="btn icon" data-act="move" data-id="${x.id}" data-step="1" title="Move down" aria-label="Move down" ${i === wait.length - 1 ? "disabled" : ""}>${icon("arrow-down")}</button>
       <button class="btn icon danger" data-act="cancel" data-id="${x.id}" title="Cancel: take it out of the queue (what it has made stays in the database)" aria-label="Cancel">${icon("x")}</button></div></div>`).join("")
-    : `<div class="empty">The queue is empty.</div>`;
-  return card(`${icon("list-ordered")}Up next <span class="muted" style="font-weight:400">${wait.length || ""}${tot ? ` · ~${dur(tot)} in all${unk ? ` (+${unk} without an estimate)` : ""}` : ""}</span>`, body, "margin-top:16px");
+    : emptySlot("The queue is empty.");
+  return card(`${icon("list-ordered")}Up next <span class="muted" style="font-weight:400">${wait.length || ""}${tot ? ` · ~${dur(tot)} in all${unk ? ` (+${unk} without an estimate)` : ""}` : ""}</span><button class="btn icon addrun" data-act="new" title="Add a run at the end of the queue" aria-label="Add a run">${icon("plus")}</button>`, body, "margin-top:16px");
 }
 
 const postponed = items => items.length ? card(`${icon("calendar-clock")}Postponed <span class="muted" style="font-weight:400">${items.length} · set aside for later, skipped until you requeue it; it then continues from what it has</span>`,
@@ -255,7 +277,8 @@ export function initRuns() {
     const b = e.target.closest("button[data-act]");
     if (!b) return;
     const id = +b.dataset.id, a = b.dataset.act;
-    if (a === "more") { histN += 50; history(); }
+    if (a === "new") newRun();
+    else if (a === "more") { histN += 50; history(); }
     else if (a === "cancel-run") {
       const x = $("#qnow .t").textContent;
       if (confirm(`Stop ${x} for good?\n\nIt leaves the queue. ${kept(b.dataset).all}; to continue later, use Postpone instead.`)) act("cancel", {id}, "Stopping the run…");
