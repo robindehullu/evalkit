@@ -1,15 +1,15 @@
 /* The "Shared tasks, all suites" board. The server (/api/combined, evalkit/combined.py) decides which tasks count and
    scores every model on them; this file sends what the person ticked and draws the answer. A task counts only if every
-   ticked model that can take it has a graded answer to it, so no model is helped or hurt by what it has not run yet; a
-   task a model cannot take is n/a for that model only. Score = mean over categories (each category weighs the same).
+   ticked model has a graded answer to it, so no model is helped or hurt by what it has not run yet. The capabilities
+   switched on (boardstate.js) decide which tasks are asked for, and a model that cannot take one of them is left out. Score = mean over categories (each category weighs the same).
    A selection that is null is the server's choice: every graded suite, the widest fair comparison of models. */
 import {ApiError, get} from "./api.js";
 import {heat, scatter} from "./charts.js";
 import {$, card, clearError, keepScroll, showError} from "./dom.js";
 import {dur, esc, fmt, groupBy, pct, plural} from "./format.js";
 import {COLUMN} from "./labels.js";
-import {state, xsel} from "./boardstate.js";
-import {barState, cfgIcons, gapLine, groupCells, impTag, modelCell, oodTag} from "./model.js";
+import {capSwitches, state, xsel} from "./boardstate.js";
+import {barState, cfgIcons, gapLine, groupCells, impTag, leftOut, modelCell, oodTag} from "./model.js";
 import {cfgModel, modelFamily, suiteFamily, suiteName} from "./names.js";
 import {resultsHref} from "./results.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
@@ -26,6 +26,7 @@ export async function loadCombined(suiteSel, current = () => true) {
   const g = ++gen, ask = async () => {
     const q = new URLSearchParams();
     if (selS) q.set("suites", [...selS].join(","));
+    if (state.asked) q.set("capabilities", state.asked.join(","));
     if (selC) q.set("configs", [...selC].join(","));
     return get("/api/combined?" + q);
   };
@@ -40,9 +41,12 @@ export async function loadCombined(suiteSel, current = () => true) {
   if (g !== gen || !current()) return;   // another request was made, or another board is shown now
   R = r;
   selS = keep(selS, R.suites.map(s => s.name));
-  selC = keep(selC, R.configs.map(c => c.config));
+  selC = keep(selC, [...R.configs, ...R.left_out].map(c => c.config));   // one left out now is back with another capability
   drawCombined(suiteSel);
 }
+
+/** the board shown now, as the server sent it */
+export const combinedBoard = () => R;
 
 /** the person left this board: an answer still on its way is dropped */
 export const leaveCombined = () => { gen++; };
@@ -73,7 +77,7 @@ function picker(cfgs, suites) {
 export function drawCombined(suiteSel) {
   head = suiteSel || head;
   if (!R) return;
-  const graded = R.suites, cfgs = [...R.configs].sort((a, b) => a.name.localeCompare(b.name)), by = Object.fromEntries(R.configs.map(c => [c.config, c]));
+  const graded = R.suites.filter(s => s.counts), cfgs = [...R.configs].sort((a, b) => a.name.localeCompare(b.name)), by = Object.fromEntries(R.configs.map(c => [c.config, c]));
   const C_ = R.models, groups = R.groups;
   const point = r => {
     const c = by[r.config];
@@ -85,19 +89,19 @@ export function drawCombined(suiteSel) {
     {key: "task_duration_s", label: COLUMN.task_duration_s[0], num: true, value: r => r.task_duration_s, tip: COLUMN.task_duration_s[1]},
     {key: "tokens", label: COLUMN.tokens[0], num: true, value: r => r.tokens, tip: COLUMN.tokens[1]},
     {key: "tps", label: COLUMN.tps[0], num: true, value: r => r.tps, tip: COLUMN.tps[1]},
-    {key: "answered", label: "answered", num: true, value: r => r.done, tip: "Tasks with every rep graded / tasks it can take in the ticked suites."}];
+    {key: "answered", label: "answered", num: true, value: r => r.done, tip: "Tasks with every rep graded / tasks that count in the ticked suites."}];
   if (!cols.some(c => c.key === sort.key)) sort = {key: "score", dir: -1};
   const rows = sortRows(C_, cols, sort);
-  let h = `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px">${head}
-    <span class="muted" title="A task counts once every ticked model variant that can take it has answered it.">${plural(C_.length, "model variant")} · ${R.common < R.pool ? `${R.common} of ${plural(R.pool, "task")} shared` : plural(R.common, "shared task")}${R.nobody ? ` (${R.nobody} not answered by any model variant yet)` : ""}</span></div>`;
+  let h = `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px">${head}${capSwitches(R)}
+    <span class="muted" title="A task counts once every ticked model variant has answered it.">${plural(C_.length, "model variant")} · ${R.common < R.pool ? `${R.common} of ${plural(R.pool, "task")} shared` : plural(R.common, "shared task")}${R.nobody ? ` (${R.nobody} not answered by any model variant yet)` : ""}</span></div>${leftOut(R.left_out)}`;
   if (!R.common) h += `<p class="err" role="alert">The ticked model variants share no graded tasks. Leave out those with gaps, under “Model variants and suites to compare”.</p>`;
   const unit = state.xmetric;
   h += card("Quality vs speed, on the shared tasks" + xsel(), scatter(C_.filter(r => r.score != null).map(point), state.xmetric, v => ["duration", "solved"].includes(unit) ? dur(v) : fmt(v)));
   h += card("Combined leaderboard", `<div class="hs"><table class="heat" data-table="combined"><tr>${header(cols, sort, "combined")}</tr>
     ${rows.map((r, i) => `<tr><td style="text-align:left">${modelCell(`<b>${i + 1}.</b>`, r.config, r.name, `${impTag(by[r.config].imported)}${oodTag(by[r.config].out_of_date)}`, resultsHref({config: r.config}))}</td>
       <td style="background:${heat(r.score)}"><b>${pct(r.score)}</b></td>
-      ${groupCells(groups, r.groups, r.na_groups, r.categories)}
-      <td>${dur(r.task_duration_s)}</td><td>${fmt(r.tokens)}</td><td>${fmt(r.tps, 1)}</td><td class="muted" title="${r.reps}/${r.need_all} answers graded (tasks × reps)${r.of < R.pool ? `; ${R.pool - r.of} more tasks are n/a for this model` : ""}">${r.done}/${r.of}</td></tr>`).join("")}</table></div>`, "margin-top:16px");
+      ${groupCells(groups, r.groups, {}, r.categories)}
+      <td>${dur(r.task_duration_s)}</td><td>${fmt(r.tokens)}</td><td>${fmt(r.tps, 1)}</td><td class="muted" title="${r.reps}/${r.need_all} answers graded (tasks × reps)">${r.done}/${r.of}</td></tr>`).join("")}</table></div>`, "margin-top:16px");
   h += card("Model variants and suites to compare", picker(cfgs, graded), "margin-top:16px");
   shownCols = cols;
   keepScroll($("#board-body"), ".hs", () => { $("#board-body").innerHTML = h; });

@@ -32,6 +32,9 @@ export const STATE = {
 };
 
 export const WORD = {
+  /** a switch of the leaderboards (support.CAPABILITIES) */
+  capTip: c => c.fixed ? `Every task here is one of the ${c.text}, so this stays on.` : c.on ? `On: ${c.text} count (${c.questions}), and models that cannot take them are left out. Click to drop them and compare every model.`
+    : `Off: ${c.text} (${c.questions}) are dropped. Click to count them and leave out the models that cannot take them.`,
   outdated: "out of date",
   outdatedTip: "Out of date: made with an older version of the config, or before the current answer format was enforced. A run makes it again; the old answer stays in the database as replaced.",
   outdatedCount: n => `${n} out of date`,

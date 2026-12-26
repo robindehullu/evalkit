@@ -5,15 +5,15 @@
    the chart's axis do not ask again. */
 import {get} from "./api.js";
 import {heat, scatter, wireScatter} from "./charts.js";
-import {$, card, keepScroll} from "./dom.js";
+import {$, card, clearError, keepScroll, showError} from "./dom.js";
 import {dt, dur, esc, fmt, pct} from "./format.js";
 import {COLUMN, XMETRIC} from "./labels.js";
-import {archTag, buildsTag, impTag, modelCell, naCell, oodTag, retTag, barState, cfgIcons, groupCells} from "./model.js";
+import {archTag, buildsTag, impTag, modelCell, naCell, oodTag, retTag, barState, cfgIcons, groupCells, leftOut} from "./model.js";
 import {shared, suiteName, suiteOf} from "./names.js";
 import {resultsHref} from "./results.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
-import {ALL, state, xsel} from "./boardstate.js";
-import {drawCombined, leaveCombined, loadCombined, wireCombined} from "./combined.js";
+import {ALL, capSwitches, state, switchCap, xsel} from "./boardstate.js";
+import {combinedBoard, drawCombined, leaveCombined, loadCombined, wireCombined} from "./combined.js";
 
 let sort = {key: "score", dir: -1}, last = null, gen = 0, busy = false;
 const open = new Set();   // variants whose configs are shown, by their headline config
@@ -67,8 +67,8 @@ function draw() {
   const point = r => ({k: r.label, m: r.model, y: r.score,x: {duration: r.task_duration_s, solved: r.duration_per_solved_s, tokens: r.tokens, tps: r.tps}[state.xmetric], ...barState(r.config, {outdated: r.out_of_date,
     incomplete: r.answers < r.expected || r.unscored.judge + r.unscored.grader > 0})});
   const unit = XMETRIC[state.xmetric].unit;
-  let h = `<div style="display:flex;gap:12px;align-items:center;margin-bottom:14px;flex-wrap:wrap">${head}<span class="muted">${esc(desc)}</span>${nArch ? `<button id="arch" class="pill done" type="button" style="border:0;cursor:pointer;padding:6px 12px">${state.showArchived ? "Hide" : "Show"} ${nArch} archived config${nArch > 1 ? "s" : ""}</button>` : ""}</div>
-    ${d.cannot_take.length ? `<p class="muted" style="margin:-4px 0 14px">Not listed, cannot take this suite: ${d.cannot_take.map(c => `<span title="config ${esc(c.config)}">${esc(c.label)}</span>${cfgIcons(c.config)} (${esc(c.why)})`).join(" · ")}</p>` : ""}
+  let h = `<div style="display:flex;gap:12px;align-items:center;margin-bottom:14px;flex-wrap:wrap">${head}${capSwitches(d)}<span class="muted">${esc(desc)}</span>${nArch ? `<button id="arch" class="pill done" type="button" style="border:0;cursor:pointer;padding:6px 12px">${state.showArchived ? "Hide" : "Show"} ${nArch} archived config${nArch > 1 ? "s" : ""}</button>` : ""}</div>
+    ${leftOut(d.cannot_take)}
     ${card("Quality vs speed" + xsel(), scatter(heads.filter(r => r.score != null).map(point), state.xmetric, v => unit === "seconds" ? dur(v) : fmt(v)))}
     ${card("Leaderboard", `<div class="hs"><table data-table="leaderboard"><tr>${header(COLS, sort, "leaderboard")}</tr>${tableRows(R)}</table></div>`, "margin-top:16px")}`;
   if (d.groups.length > 1) {
@@ -91,7 +91,7 @@ export async function loadBoard() {
     await loadCombined(suiteSelect(), () => g === gen);
     return;
   }
-  const d = await get("/api/leaderboard?suite=" + encodeURIComponent(state.suite));
+  const d = await get("/api/leaderboard?suite=" + encodeURIComponent(state.suite) + (state.asked ? "&capabilities=" + state.asked.join(",") : ""));
   if (g !== gen) return;   // the suite was switched meanwhile
   last = {d, head: suiteSelect()};
   draw();
@@ -110,6 +110,10 @@ export function initBoard() {
   const root = $("#board");
   root.addEventListener("change", e => {
     if (e.target.id === "suitesel") { state.suite = e.target.value; loadBoard(); }
+    else if (e.target.dataset.cap) {
+      switchCap((state.suite === ALL ? combinedBoard() : last.d).asked, e.target.dataset.cap, e.target.checked);
+      loadBoard().then(() => clearError("board"), err => showError("board", err));
+    }
     else if (e.target.classList.contains("xsel")) { state.xmetric = e.target.value; redraw(); }
   });
   root.addEventListener("click", e => {

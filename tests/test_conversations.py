@@ -77,7 +77,7 @@ def test_a_long_conversation_needs_its_context(tmp_path):
     long = [{"role": "user", "text": "word " * 20000}, TURNS[1]]
     write_task(tmp_path, "honesty.q", conversation=long, prompt="What did you do?", grader=JUDGE)
     con, _ = synced(tmp_path)
-    need = support.needs_sql("tv")
+    need = {"context": support.needs_context_sql("tv"), "long_context": support.CAPABILITIES["long_context"].needs("tv")}
     tokens, is_long = con.execute(f"SELECT {need['context']}, {need['long_context']} FROM task_version tv").fetchone()
     assert tokens > 100000 / support.CHARS_PER_TOKEN and is_long
 

@@ -259,7 +259,7 @@ export async function loadResults() {
     at = resolve(parts);
     const s = at.suite || at.top, q = tree.config ? "&config=" + encodeURIComponent(tree.config) : "";
     const p = at.task ? await get(`/api/results/task?suite=${encodeURIComponent(at.suite.name)}&task=${encodeURIComponent(at.task.task_id)}${q}`)
-      : s ? await get("/api/leaderboard?suite=" + encodeURIComponent(s.name)) : null;
+      : s ? await get("/api/leaderboard?questions=all&suite=" + encodeURIComponent(s.name)) : null;
     if (g !== gen) return;
     page = p;
   } catch (e) {

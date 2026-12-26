@@ -18,9 +18,11 @@ const IC = {
 const tag = (kind, text, tip) => `<span class="ic" title="${esc(tip)}"><svg viewBox="0 0 16 16" aria-hidden="true">${IC[kind]}</svg>${esc(text)}</span>`;
 const mark = (kind, text, tip) => `<span class="ic" role="img" aria-label="${esc(text)}" title="${esc(tip)}"><svg viewBox="0 0 16 16" aria-hidden="true">${IC[kind]}</svg></span>`;
 
+/** a capability without an icon of its own yet */
+IC.other = '<circle cx="8" cy="8" r="6"/><path d="M3.8 12.2l8.4-8.4"/>';
 const NOSUP = {vision: "no vision", long_context: "no long context"};
 /** what cannot be taken ({kind: why}), as icons alone: the tooltip has the words */
-const supIcons = missing => Object.entries(missing || {}).map(([k, why]) => " " + mark(k, NOSUP[k], WORD.naTip(why))).join("");
+const supIcons = missing => Object.entries(missing || {}).map(([k, why]) => " " + mark(IC[k] ? k : "other", NOSUP[k] ?? why, WORD.naTip(why))).join("");
 /** the icons after a config's name; they tell apart two model variants with the same name */
 export const cfgIcons = c => supIcons(cfgMissing(c));
 /** the icon after the name of a model variant that takes no images, where a row is a variant and not a config */
@@ -65,3 +67,6 @@ export const groupCells = (groups, scores = {}, na = {}, categories = {}) => gro
   return `<td style="background:${heat(scores[g.name])}" title="${esc(parts)}">${pct(scores[g.name])}</td>`;
 }).join("");
 export const naCell = why => `<td class="na" title="${esc(WORD.naTip(why))}">${WORD.na}</td>`;
+/** the model variants a board leaves out for what they cannot take ([{config, label, why}]), by reason */
+export const leftOut = list => list.length ? `<p class="muted leftout">Left out: ${groupBy(list, c => c.why).map(([why, cs]) =>
+  `<b>${esc(why)}</b>: ${cs.map(c => `<span title="config ${esc(c.config)}">${esc(c.label)}</span>`).join(", ")}`).join(" · ")}</p>` : "";

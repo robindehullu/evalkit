@@ -6,6 +6,7 @@ import subprocess
 import pytest
 
 from evalkit import estimate
+from test_views_board import long_prompt  # noqa: E402
 from test_dashboard_http import client, dash  # noqa: F401  (fixtures)
 
 
@@ -17,7 +18,7 @@ def view_rows(dash, sql, args=()):
 # ---------- leaderboards ----------
 
 def test_leaderboard_rows_are_the_view_rows(client, dash):
-    status, lb = client.get("/api/leaderboard?suite=core")
+    status, lb = client.get("/api/leaderboard?suite=core&questions=all")
     assert status == 200
     want = {r["config"]: r for r in view_rows(dash, "SELECT * FROM leaderboard WHERE scope = 'core'")}
     assert {r["config"] for r in lb["rows"]} == set(want)
@@ -27,7 +28,7 @@ def test_leaderboard_rows_are_the_view_rows(client, dash):
 
 
 def test_vram_is_served_in_gib(client, dash):
-    lb = client.get("/api/leaderboard?suite=core")[1]
+    lb = client.get("/api/leaderboard?suite=core&questions=all")[1]
     beta = next(r for r in lb["rows"] if r["config"] == "beta")
     assert beta["vram"] == 3000 and beta["vram_gib"] == pytest.approx(3000 / 1024)
     gamma = next(r for r in lb["rows"] if r["config"] == "gamma")
@@ -148,7 +149,7 @@ def test_queue_estimates_follow_a_config_yaml(client, dash, plans):
 # ---------- out-of-date answers ----------
 
 def test_leaderboard_rows_say_how_many_answers_are_out_of_date(client, dash):
-    lb = client.get("/api/leaderboard?suite=core")[1]
+    lb = client.get("/api/leaderboard?suite=core&questions=all")[1]
     want = {r["config"]: r["out_of_date"] for r in view_rows(dash, "SELECT config, out_of_date FROM leaderboard"
                                                                 " WHERE scope = 'core'")}
     assert {r["config"]: r["out_of_date"] for r in lb["rows"]} == want
@@ -156,7 +157,8 @@ def test_leaderboard_rows_say_how_many_answers_are_out_of_date(client, dash):
 
 
 def test_the_combined_board_knows_which_suites_have_out_of_date_answers(client, dash):
-    board = client.get("/api/combined")[1]
+    long_prompt(dash)   # short context drops it, so alpha is on the board
+    board = client.get("/api/combined?capabilities=")[1]
     want = {}
     for r in view_rows(dash, "SELECT config, scope, out_of_date FROM leaderboard WHERE out_of_date > 0 AND scope IN"
                              " (SELECT suite FROM benchmark_item)"):
@@ -164,7 +166,7 @@ def test_the_combined_board_knows_which_suites_have_out_of_date_answers(client, 
     assert want
     got = {c["config"]: c["out_of_date"] for c in board["configs"]}
     assert {c: n for c, n in got.items() if n} == want
-    only_core = client.get("/api/combined?suites=core")[1]
+    only_core = client.get("/api/combined?capabilities=&suites=core")[1]
     assert {c["config"]: c["out_of_date"] for c in only_core["configs"]}["alpha"] == 1   # `extra`'s answer is left out
 
 

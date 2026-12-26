@@ -35,7 +35,7 @@ STATIC = paths.CHECKOUT / "dashboard" / "static"
 from . import machine as host  # this machine: GPU, CPU, memory, disks
 from . import queue_api  # run management
 from .errors import BadRequest, HttpError, NotFound, is_busy
-from evalkit import catalog, combined  # noqa: E402  (the category groups; the combined board, the list of suites)
+from evalkit import catalog, combined, support  # noqa: E402  (the category groups; the combined board, the list of suites)
 from evalkit import configs  # noqa: E402  (how a model is named)
 from evalkit import estimate as est  # noqa: E402  (time estimates)
 from evalkit import explore  # noqa: E402  (studies: summary)
@@ -101,12 +101,38 @@ def scope_info(scope):
     return m[0] if m[0]["kind"] == "suite" else {"kind": "collection", "version": "collection", "reps": None}
 
 
-def leaderboard(suite):
+def capabilities(q):
+    """The capabilities in the query (absent: None, the board's defaults)."""
+    raw = q.get("capabilities", [None])[0]
+    return None if raw is None else [x for x in raw.split(",") if x]
+
+
+def suite_board(q):
+    """The leaderboard of a suite for the capabilities in the query; questions=all: every question, n/a where a config
+    cannot take it (the Results tab)."""
+    if q.get("questions", ["all"])[0] != "all":
+        raise BadRequest("questions can only be all")
+    suite = text(q, "suite")
+    if "questions" in q:
+        return leaderboard(suite)
+    needs = [json.loads(r["needs"]) for r in rows("SELECT DISTINCT sl.task_id, t.needs FROM scope_slot sl JOIN"
+                                                  " dim_task_version t ON t.task_version_id = sl.task_version_id"
+                                                  " WHERE sl.scope = ?", (suite,))]
+    try:
+        return leaderboard(suite, support.pick(capabilities(q), needs))
+    except support.UnknownCapability as e:
+        raise BadRequest(str(e)) from None
+
+
+def leaderboard(suite, pick=support.EVERYTHING):
+    """The numbers of a suite or collection. pick (support.Pick): the questions that count; the configs that cannot take
+    one of them are left out (cannot_take). support.EVERYTHING: every question, each config scored on what it can take."""
+    off = pick.off
     info = scope_info(suite)
     if not info:
         raise NotFound(f"unknown suite {suite}")
-    tids = [r["task_id"] for r in rows("SELECT DISTINCT task_id FROM scope_slot WHERE scope = ? ORDER BY task_id",
-                                       (suite,))]
+    tids = [r["task_id"] for r in rows("SELECT DISTINCT task_id FROM scope_slot WHERE scope = ?"
+                                       f"{views.dropped_sql(off, 'task_version_id')} ORDER BY task_id", (suite,))]
     na = {}   # config -> {task: why it cannot take it}, for every config that could be on a leaderboard
     for r in rows(f"SELECT config, task_id, na FROM config_task_na WHERE task_id IN ({place(tids)})"
                   " ORDER BY config, task_id", tids):
@@ -114,10 +140,17 @@ def leaderboard(suite):
     desc = {r["config"]: r for r in rows("SELECT * FROM dim_config")}
     ranks = {r["config"]: r for r in rows("SELECT config, label, variant_rank, head FROM leaderboard_variant"
                                           " WHERE scope = ?", (suite,))}   # test configs have none
+    if pick is support.EVERYTHING:
+        cannot = rows("SELECT config, label, why FROM scope_cannot_take WHERE scope = ? ORDER BY config", (suite,))
+    else:
+        left_out = support.left_out(na, set(tids))
+        ranks = {c: r for c, r in ranks.items() if c not in left_out}
+        cannot = [{"config": c, "label": desc[c]["config_label"], "why": why} for c, why in left_out.items()
+                  if desc[c]["config_status"] not in (None, "test", "archived")]
     with reading() as c:
-        waiting = combined.unscored(c, ROOT, [suite])
+        waiting = combined.unscored(c, ROOT, [suite], off)
     out = []
-    for r in rows("SELECT * FROM leaderboard WHERE scope = ?", (suite,)):
+    for r in rows(f"SELECT * FROM ({views.scope_leaderboard_sql(off)}) WHERE scope = ?", (suite,)):
         if r["config"] not in ranks:
             continue
         ci = desc.get(r["config"], {})
@@ -132,14 +165,18 @@ def leaderboard(suite):
                     "energy_j": r["energy_j"], "last": r["last"],
                     "unscored": waiting.get(r["config"], {}).get(suite, {"judge": 0, "rejudge": 0, "grader": 0})})
     out.sort(key=lambda r: (r["score"] is None, -(r["score"] or 0)))
-    cat_rows = rows("SELECT config, key, score FROM leaderboard_category WHERE scope = ?", (suite,))
+
+    def by_key(by):
+        return rows(f"SELECT config, key, score FROM ({views.leaderboard_sql(by, off=off)}) WHERE scope = ?", (suite,))
+
+    cat_rows = by_key("category")
     heat = {}
     for r in cat_rows:
         if r["score"] is not None:
             heat.setdefault(r["config"], {})[r["key"]] = r["score"]
     groups = catalog.category_groups({r["key"] for r in cat_rows if r["key"]})
     group_heat = {}
-    for r in rows("SELECT config, key, score FROM leaderboard_group WHERE scope = ? AND score IS NOT NULL", (suite,)):
+    for r in (r for r in by_key("group") if r["score"] is not None):
         group_heat.setdefault(r["config"], {})[r["key"]] = r["score"]
     category = {r["id"]: r["category"] for r in rows("SELECT id, category FROM task")}
     na_groups = {}   # config -> {group without a score: why it cannot take it}
@@ -149,16 +186,15 @@ def leaderboard(suite):
             if why and g["name"] not in group_heat.get(config, {}):
                 na_groups.setdefault(config, {})[g["name"]] = why
     by = {}
-    for r in rows("SELECT config, key, score FROM leaderboard_task WHERE scope = ? AND score IS NOT NULL", (suite,)):
+    for r in (r for r in by_key("task") if r["score"] is not None):
         by.setdefault(r["key"], {})[r["config"]] = r["score"]
     hardest = [{"task_id": r["task_id"], "mean": r["mean"], "by": by.get(r["task_id"], {})}
                for r in rows("SELECT task_id, mean FROM leaderboard_task_mean WHERE scope = ? ORDER BY mean, task_id",
-                             (suite,))]
-    return {"suite": suite, "suite_version": info["version"], "reps": info["reps"], "n_tasks": len(tids),
+                             (suite,)) if r["task_id"] in tids]
+    return {"suite": suite, "capabilities": pick.switches, "asked": pick.asked, "suite_version": info["version"], "reps": info["reps"], "n_tasks": len(tids),
             "rows": out, "categories": sorted({r["key"] for r in cat_rows if r["key"]}), "heat": heat,
             "groups": groups, "group_heat": group_heat, "na_groups": na_groups, "tasks": hardest, "na": na,
-            "cannot_take": rows("SELECT config, label, why FROM scope_cannot_take WHERE scope = ? ORDER BY config",
-                                (suite,))}
+            "cannot_take": cannot}
 
 
 def missing_kinds() -> dict:
@@ -342,9 +378,9 @@ def combined_board(q):
     try:
         with reading() as c:
             return combined.board(c, ROOT, suites=names("suites"), configs=names("configs"),
-                                  view=q.get("view", ["all"])[0], weight=q.get("weight", ["category"])[0],
+                                  capabilities=capabilities(q), weight=q.get("weight", ["category"])[0],
                                   archived=archived == "1")
-    except combined.BadSelection as e:
+    except (combined.BadSelection, support.UnknownCapability) as e:
         raise BadRequest(str(e)) from None
 
 
@@ -413,7 +449,7 @@ ROUTES = {"/api/hardware": lambda q: host.hardware(),
           "/api/queue": lambda q: queue_api.queue(request_con(), queue_api.fingerprint(ROOT, DB), ROOT),
           "/api/queue/preview": lambda q: queue_api.preview(request_con(), q.get("suite", [""])[0],
                                                              q.get("config", [""])[0], ROOT),
-          "/api/leaderboard": lambda q: leaderboard(text(q, "suite"))}
+          "/api/leaderboard": suite_board}
 STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
                 ".svg": "image/svg+xml", ".html": "text/html; charset=utf-8"}
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}

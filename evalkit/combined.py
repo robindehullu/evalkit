@@ -2,28 +2,26 @@
 pages offer.
 
 A question (a benchmark item: task x generation settings) counts in the combined score only if every selected config
-that can take it has a graded answer to it, so no model is helped or hurt by what it has not run yet. A question a
-config cannot take (evalkit/support.py: an image without vision, a prompt larger than its context) is n/a for that
-config only: it leaves that config's score and still counts for the others. Score = mean over categories (each
-category weighs the same) or the plain mean over questions. The columns show groups of categories
+has a graded answer to it, so no model is helped or hurt by what it has not run yet. The person picks the capabilities
+to compare on (support.pick: vision, long context): the questions of one that is off are dropped, and a config that
+cannot take one of the remaining questions is left out, so every config on the board is scored on the same questions.
+Score = mean over categories (each category weighs the same) or the plain mean over questions. The columns show groups of categories
 (catalog.CATEGORY_GROUPS), averaged the same way; they do not change the score. This depends on which suites and configs the person
-selects, so it cannot be a view; it reads the benchmark_* views, config_task_na and config_na_kind, and for the answers
+selects, so it cannot be a view; it reads the benchmark_* views and config_task_na, and for the answers
 that wait for a score (`unscored`) scope_answer and graders.judge_waiting.
 The dashboard calls `board` and draws what it returns."""
 import json
 from collections import Counter
 
-from . import catalog, graders
+from . import catalog, graders, support, views
 
 
-VIEWS = ("all", "core", "full", "vision", "long_context")
 WEIGHTS = ("category", "task")
-KINDS = ("vision", "long_context")
 BRUTE_FORCE_LIMIT = 14   # up to this many configs every subset is tried for the widest fair comparison
 
 
 class BadSelection(ValueError):
-    """A request for a view, weight, suite or config the board does not have."""
+    """A request for a weight, suite or config the board does not have."""
 
 
 def listed_suites(con, leaves_only=False) -> list[dict]:
@@ -44,13 +42,13 @@ def listed_suites(con, leaves_only=False) -> list[dict]:
     return out
 
 
-def unscored(con, root, scopes) -> dict:
+def unscored(con, root, scopes, off=()) -> dict:
     """The counting answers of these scopes that wait for a score: {config: {scope: {"judge": n, "rejudge": n,
     "grader": n}}}, only where one waits. judge: never judged; rejudge: judged only by an older judge version or name
-    (both graders.judge_waiting); grader: no automatic grader has graded it (fact_answer.grading)."""
+    (both graders.judge_waiting); grader: no automatic grader has graded it (fact_answer.grading). off: the capabilities whose questions do not count."""
     marks = ",".join("?" * len(scopes))
     answers = con.execute("SELECT DISTINCT config, scope, sample_id, grading FROM scope_answer"
-                          f" WHERE counts AND scope IN ({marks})", list(scopes)).fetchall()
+                          f" WHERE counts AND scope IN ({marks}){views.dropped_sql(off, 'task_version_id')}", list(scopes)).fetchall()
     judge = {sid: state for sid, _spec, _version, state in
              graders.judge_waiting(con, root, sorted({r["sample_id"] for r in answers}))}
     out = {}
@@ -77,19 +75,18 @@ def _mean(xs):
 
 
 class Data:
-    """What the board is computed from: the benchmark items with each config's scores, n/a reasons and coverage."""
+    """What the board is computed from: the benchmark items with each config's scores and n/a reasons."""
 
     def __init__(self, con):
-        self.na = {}   # task -> config -> why
+        self.na = {}   # config -> task -> why
         for r in con.execute("SELECT config, task_id, na FROM config_task_na ORDER BY config"):
-            self.na.setdefault(r["task_id"], {})[r["config"]] = r["na"]
+            self.na.setdefault(r["config"], {})[r["task_id"]] = r["na"]
         self.items = {}
         for r in con.execute("SELECT * FROM benchmark_item ORDER BY suite, task_id"):
             key = f"{r['task_id']}@{r['params_hash']}"
             it = self.items.setdefault(key, {
                 "task_id": r["task_id"], "category": r["category"], "suites": [], "reps": {},
-                "kinds": [k for k in KINDS if r["needs_vision" if k == "vision" else k]],
-                "na": self.na.get(r["task_id"], {}), "scores": {}, "graded": {}, "duration": {}, "tokens": {}})
+                "needs": json.loads(r["needs"]), "scores": {}, "graded": {}, "duration": {}, "tokens": {}})
             it["suites"].append(r["suite"])
             it["reps"][r["suite"]] = r["reps"]
         for r in con.execute("SELECT * FROM benchmark_score"):
@@ -98,32 +95,27 @@ class Data:
             it["graded"][r["config"]] = json.loads(r["reps"])
             it["duration"][r["config"]] = r["task_duration_s"]
             it["tokens"][r["config"]] = r["tokens"]
-        self.coverage = {}   # config -> suite -> (graded, askable) answers; askable 0: it can take none of the suite
-        for r in con.execute("SELECT * FROM benchmark_coverage"):
-            self.coverage.setdefault(r["config"], {})[r["suite"]] = (r["graded"], r["askable"])
-        missing = {}
-        for r in con.execute("SELECT config, kind, why FROM config_na_kind"):
-            missing.setdefault(r["config"], {})[r["kind"]] = r["why"]
         info = {r["config"]: dict(r) for r in con.execute("SELECT * FROM config_summary")}
-        old = {}   # config -> suite -> answers made with an older task, config or answer format
-        for r in con.execute("SELECT config, scope, out_of_date FROM leaderboard WHERE out_of_date > 0 AND scope IN"
-                             " (SELECT suite FROM benchmark_item)"):
-            old.setdefault(r["config"], {})[r["scope"]] = r["out_of_date"]
         self.configs = {}   # config -> description, in name order
         for r in con.execute("SELECT config, tps FROM benchmark_config ORDER BY config"):
-            c = info.get(r["config"], {})
-            self.configs[r["config"]] = {**c, "tps": r["tps"], "missing": missing.get(r["config"], {}),
-                                         "out_of_date": old.get(r["config"], {})}
+            self.configs[r["config"]] = {**info.get(r["config"], {}), "tps": r["tps"]}
+
+    def coverage(self, config, suite, pick=support.EVERYTHING) -> tuple[int, int]:
+        """(graded, askable) answers of a config in a suite, over the questions that count; askable 0: it can take none."""
+        graded = askable = 0
+        for i in self.items.values():
+            if suite in i["reps"] and pick.counts(i["needs"]) and i["task_id"] not in self.na.get(config, {}):
+                askable += i["reps"][suite]
+                graded += sum(rep <= i["reps"][suite] for rep in i["graded"].get(config, []))
+        return graded, askable
 
 
-def board(con, root, suites=None, configs=None, view="all", weight="category", archived=False) -> dict:
+def board(con, root, suites=None, configs=None, capabilities=None, weight="category", archived=False) -> dict:
     """The combined board. root: the repo (the judge's version is a hash of its rules); suites: the suites to include
     (default: every suite with a graded answer or one that waits for a score); configs: the
-    configs to compare (default: the widest fair comparison, see `_best_set`); view: which questions and models
-    (VIEWS); weight: score by category or by question (WEIGHTS); archived: list archived configs too. Raises
-    BadSelection for a name or option the board does not have."""
-    if view not in VIEWS:
-        raise BadSelection(f"view must be one of {', '.join(VIEWS)}")
+    configs to compare (default: the widest fair comparison, see `_best_set`); capabilities: the ones to compare
+    on (support.pick; default: its defaults); weight: score by category or by question (WEIGHTS); archived: list archived configs too. Raises
+    BadSelection for a name or option the board does not have, support.UnknownCapability for such a capability."""
     if weight not in WEIGHTS:
         raise BadSelection(f"weight must be one of {', '.join(WEIGHTS)}")
     d = Data(con)
@@ -140,34 +132,27 @@ def board(con, root, suites=None, configs=None, view="all", weight="category", a
         if unknown:
             raise BadSelection(f"no graded suite {', '.join(unknown)}")
         sel_s = set(suites)
-    kind_view = view in KINDS
+    asked = [i for i in d.items.values() if any(s in sel_s for s in i["suites"])]
+    pick = support.pick(capabilities, [i["needs"] for i in asked])
+    pool = [i for i in asked if pick.counts(i["needs"])]
+    left_out = support.left_out(d.na, {i["task_id"] for i in pool})
+    if pick.off:
+        waiting = unscored(con, root, [s["name"] for s in leaf], pick.off)
+    old = {}   # config -> suite -> answers made with an older task, config or answer format
+    for r in con.execute(f"SELECT config, scope, out_of_date FROM ({views.leaderboard_sql(off=pick.off)}) WHERE"
+                         " out_of_date > 0 AND scope IN (SELECT suite FROM benchmark_item)"):
+        old.setdefault(r["config"], {})[r["scope"]] = r["out_of_date"]
 
-    def can(i, c):
-        return not i["na"].get(c)
-
-    def in_view(i):
-        return not i["kinds"] if view == "core" else view in i["kinds"] if kind_view else True
-
-    def can_view(c):
-        m = d.configs[c]["missing"]
-        return not m if view == "full" else not m.get(view) if kind_view else True
+    def offered(c):
+        st = d.configs[c]["status"]
+        return st != "test" and (archived or st != "archived")
 
     def visible(c):
-        st = d.configs[c]["status"]
-        return can_view(c) and st != "test" and (archived or st != "archived")
+        return offered(c) and c not in left_out
 
-    pool = [i for i in d.items.values() if in_view(i) and any(s in sel_s for s in i["suites"])]
-
-    def shared_by(i, cs):
-        """How many of these configs answered it, 0 when one that can take it has not (answered by every one that
-        can take it, and by at least one)."""
-        n = 0
-        for c in cs:
-            if i["scores"].get(c) is not None:
-                n += 1
-            elif can(i, c):
-                return 0
-        return n
+    def shared_by(i, cs) -> bool:
+        """Whether every one of these configs has a score on it."""
+        return bool(cs) and all(i["scores"].get(c) is not None for c in cs)
 
     def name_of(c):
         """The name of a config; with the config's name too when another shown config is of the same model variant
@@ -177,8 +162,7 @@ def board(con, root, suites=None, configs=None, view="all", weight="category", a
         return f"{d.configs[c]['variant']} · {c}" if len(same) > 1 else d.configs[c]["variant"]
 
     if configs is None:
-        sel_c = _best_set([c for c in d.configs if can_view(c) and d.configs[c]["status"] not in ("archived", "test")],
-                          pool, can)
+        sel_c = _best_set([c for c in d.configs if visible(c) and d.configs[c]["status"] != "archived"], pool)
     else:
         unknown = [c for c in configs if c not in d.configs]
         if unknown:
@@ -201,81 +185,73 @@ def board(con, root, suites=None, configs=None, view="all", weight="category", a
 
     models = []
     for c in chosen:
-        by, mine, own = {}, [i for i in common if can(i, c)], [i for i in pool if can(i, c)]
-        for i in mine:
+        by = {}
+        for i in common:
             by.setdefault(i["category"], []).append(i["scores"][c])
         catm = {k: _mean(v) for k, v in by.items()}
-        if not mine:
+        if not common:
             score = None
         elif weight == "category":
             score = _mean(list(catm.values()))
         else:
-            score = _mean([i["scores"][c] for i in mine])
-        n = len(mine) or 1
-        timed = [i["duration"][c] for i in mine if i["duration"].get(c) is not None]
+            score = _mean([i["scores"][c] for i in common])
+        timed = [i["duration"][c] for i in common if i["duration"].get(c) is not None]
         duration = _mean(timed) if timed else None   # over tasks; over a task's reps: views.reps_duration_sql
-        shown_groups, na_groups = {}, {}
+        shown_groups = {}
         for g in groups:
             has = [k for k in g["categories"] if k in catm]
             if has:
                 shown_groups[g["name"]] = _mean([catm[k] for k in has] if weight == "category" else
                                                 [s for k in has for s in by[k]])
-            else:
-                why = next((i["na"][c] for i in common if i["category"] in g["categories"] and not can(i, c)), None)
-                if why:
-                    na_groups[g["name"]] = why
         models.append({
-            "config": c, "name": name_of(c), "score": score, "categories": catm, "groups": shown_groups, "na_groups": na_groups,
-            "task_duration_s": duration, "tokens": _total(i["tokens"].get(c) or 0 for i in mine) / n,
+            "config": c, "name": name_of(c), "score": score, "categories": catm, "groups": shown_groups,
+            "task_duration_s": duration, "tokens": _total(i["tokens"].get(c) or 0 for i in common) / (len(common) or 1),
             "duration_per_solved_s": duration / score if score and duration is not None else None,
-            "tps": d.configs[c]["tps"], "n": len(mine), "of": len(own), "need_all": _total(need(i) for i in own),
-            "done": sum(1 for i in own if got(i, c) >= need(i)), "reps": _total(got(i, c) for i in own)})
+            "tps": d.configs[c]["tps"], "n": len(common), "of": len(pool), "need_all": _total(need(i) for i in pool),
+            "done": sum(1 for i in pool if got(i, c) >= need(i)), "reps": _total(got(i, c) for i in pool)})
 
-    def cover(c, s):
-        """(graded, askable); nothing askable in a suite that is listed only for answers that wait for a score."""
-        return d.coverage.get(c, {}).get(s, (0, 0))
+    coverage = {c: {s: d.coverage(c, s, pick) for s in graded_names} for c in shown}
 
     def covered(c, s):
         """Every answer this config can give in this suite is graded."""
-        done, askable = cover(c, s)
+        done, askable = coverage[c][s]
         return done >= askable
 
     def gaps(c):
         """The suites where answers are missing or wait for a score, ticked or not: how many of its answers are graded
         and what the others wait for. A suite the config cannot take is no gap."""
         wait = waiting.get(c, {})
-        return [{"suite": s, "graded": cover(c, s)[0], "askable": cover(c, s)[1], "unscored": wait.get(s)}
+        return [{"suite": s, "graded": coverage[c][s][0], "askable": coverage[c][s][1], "unscored": wait.get(s)}
                 for s in graded_names if not covered(c, s) or s in wait]
 
     rows = [{"config": c, "name": name_of(c), "label": d.configs[c]["variant"], "status": d.configs[c]["status"],
              "imported": d.configs[c]["imported"], "selected": c in sel_c,
-             "out_of_date": sum(k for s, k in d.configs[c]["out_of_date"].items() if s in sel_s),
+             "out_of_date": sum(k for s, k in old.get(c, {}).items() if s in sel_s),
              "complete": all(covered(c, s) for s in sel_s), "gaps": gaps(c), "unscored": waiting.get(c, {})} for c in shown]
-    return {"view": view, "weight": weight, "suites": [{"name": s, "selected": s in sel_s} for s in graded_names],
+    counted = {s for i in d.items.values() if pick.counts(i["needs"]) for s in i["suites"]}
+    return {"capabilities": pick.switches, "asked": pick.asked, "weight": weight,
+            # counts: some of its questions count with these capabilities
+            "suites": [{"name": s, "selected": s in sel_s, "counts": s in counted} for s in graded_names],
+            "left_out": [{"config": c, "label": d.configs[c]["variant"], "why": left_out[c]}
+                         for c in d.configs if offered(c) and c in left_out],
             "pool": len(pool), "common": len(common), "nobody": nobody, "categories": cats, "groups": groups, "models": models,
             "configs": rows, "archived_configs": sum(1 for c in d.configs.values() if c["status"] == "archived")}
 
 
-def _best_set(cs, pool, can) -> set:
+def _best_set(cs, pool) -> set:
     """The widest fair comparison: the set of configs with the most scores on shared questions (configs x questions).
     Up to BRUTE_FORCE_LIMIT configs every subset is tried, in the order of the config names: a subset replaces the best
     so far when it scores more, or the same with more configs; beyond that the configs with the least coverage are
     dropped one by one."""
     def signature(i):
-        scored = blocked = 0
-        for k, c in enumerate(cs):
-            if i["scores"].get(c) is not None:
-                scored |= 1 << k
-            elif can(i, c):
-                blocked |= 1 << k
-        return scored, blocked
+        return sum(1 << k for k, c in enumerate(cs) if i["scores"].get(c) is not None)
 
     sigs = Counter(signature(i) for i in pool)
 
     def value(mask):
         if bin(mask).count("1") < 2:
             return 0
-        return sum(bin(scored & mask).count("1") * n for (scored, blocked), n in sigs.items() if not blocked & mask)
+        return bin(mask).count("1") * sum(n for scored, n in sigs.items() if scored & mask == mask)
 
     full = (1 << len(cs)) - 1
     best, best_value = full, value(full)
