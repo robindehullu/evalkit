@@ -227,7 +227,6 @@ def test_runner_to_run(history, suite, config, counts, not_asked):
 def live_run(dash, run_id, monkeypatch):
     run = dict(dash.rows("SELECT * FROM fact_run WHERE run_id=?", (run_id,))[0], state="running")
     monkeypatch.setattr(dash, "runs", lambda limit=30: [run])
-    monkeypatch.setattr(dash, "machine", lambda: {})
     monkeypatch.setattr(dash, "live_studies", lambda: [])
     monkeypatch.setattr(dash, "run_eta", lambda r: None)
     return dash.live()["active"][0]

@@ -5,7 +5,6 @@ import {$, $$, clearError, showError} from "./dom.js";
 import {decorate, icon} from "./icons.js";
 import {initBoard, loadBoard, refreshBoard} from "./board.js";
 import {initHardware} from "./hardware.js";
-import {loadLive} from "./live.js";
 import {initRuns, loadRuns} from "./runs_tab.js";
 import {initStudies, loadStudies} from "./studies.js";
 import {initParallel, loadParallel} from "./parallel.js";
@@ -14,7 +13,6 @@ import {loadUsage} from "./usage.js";
 
 /* tab -> how to load it and how often (ms) to refresh it while it is open; the board waits while a dropdown has focus */
 const TABS = {
-  live: {load: loadLive, every: 5000},
   runs: {load: loadRuns, every: 5000},
   results: {load: loadResults, every: 15000},
   board: {load: loadBoard, refresh: refreshBoard, every: 15000},
@@ -22,8 +20,8 @@ const TABS = {
   parallel: {load: loadParallel, every: 5000},
   usage: {load: loadUsage, every: 60000},
 };
-const ALIAS = {queue: "runs"};   // old links
-const fromHash = () => { const t = location.hash.slice(1).split(/[/?]/)[0]; return TABS[ALIAS[t] || t] ? ALIAS[t] || t : "live"; };
+const ALIAS = {live: "runs", queue: "runs"};   // old links
+const fromHash = () => { const t = location.hash.slice(1).split(/[/?]/)[0]; return TABS[ALIAS[t] || t] ? ALIAS[t] || t : "runs"; };
 let tab = fromHash();
 
 async function run(k, fn = TABS[k].load) {

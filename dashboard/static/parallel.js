@@ -1,7 +1,7 @@
 /* The Parallel tab: one parallel run (evalkit/parallel.py) as parallel.summary gives it: per workload, tokens/s in all
    and per request against the number of requests at once, and every number of every level. It computes nothing of its
    own. #parallel/<id> shows that run, #parallel the newest. API: /api/parallels (the runs), /api/parallel?run=N.
-   The Live and Runs tabs show a running test with parallelProgress(). */
+   The Runs tab shows a running test with parallelProgress(). */
 import {get} from "./api.js";
 import {line, SERIES} from "./charts.js";
 import {$, card, keepScroll, statePill} from "./dom.js";
