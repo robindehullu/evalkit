@@ -25,8 +25,8 @@ Query the database read-only: `sqlite3 -readonly data/evalkit.sqlite`, or from P
 
 - The queue may be running a model right now. Never start, stop or restart a model server or the queue worker
   without asking. That includes `evalkit explore … --survey`, which stops a leftover server and, on llama.cpp,
-  runs llama-fit-params. The worker starts itself: `evalkit queue add`, `resume`, `retry`, `release` and `start`
-  start a run on the GPU unless the queue is on hold, so ask before them as before a run.
+  runs llama-fit-params. The worker starts itself: `evalkit queue add`, `requeue`, `retry`, `resume` and `start`
+  start a run on the GPU unless the queue is paused, so ask before them as before a run.
 - Only `evalkit migrate` changes the schema; every other command refuses a database that is behind. Back up
   `data/evalkit.sqlite` before you run `evalkit migrate`, and ask first: the queue may be running. Until it has run
   on new schema code, the queue's runs and the dashboard's estimates refuse the old database, so say so when you
@@ -112,7 +112,7 @@ owner and delete the copy.
   recon report marks ✔.
 - While you work, run the test files of what you change (`-n0`, or `--lf` for the last failures). "The full pytest"
   before a report or a merge is both commands above, one after the other: `-m 'not slow'`, then `-m slow`. Not
-  one command for both, because under the load of every worker a real run can miss its pause and the test fails.
+  one command for both, because under the load of every worker a real run can miss its Ctrl-C and the test fails.
 - Tests run on every core (pytest-xdist, `addopts` in pyproject.toml), so each test builds its own state: no order
   between tests and no shared files outside `tmp_path`. Start servers with `conftest.serve`, which stops in 10 ms.
   Take the fixture history from `test_fixture.build` or `.synced`: each process makes it once and copies it.
@@ -153,8 +153,8 @@ Use these words in code, the UI and the docs. Database names stay as they are.
 | generation speed / prompt speed | tokens per second written / read | decode, prefill (except as study keys), average speed |
 | weighted speed / text loss | a study's speed by its `objective` / its mean -log p against the reference | weighted score / score |
 | mean | an arithmetic mean | average |
-| paused / on hold | a queue item that is skipped until resumed / a queue that starts nothing | on hold for an item, paused for the queue |
-| hold (in the queue) | a queue item that puts the queue on hold when it is reached | pause |
+| paused / postponed | a queue that starts nothing until it is resumed / a queue item set aside until it is requeued | on hold, suspended; paused for an item |
+| pause (in the queue) | a queue item that pauses the queue when it is reached | hold |
 | failed | a request that gave no answer | error |
 | n/a | a question this config can't take | not supported, skipped, not asked |
 | out of date | made with an older task or config version | stale, superseded (unless you mean exactly that state) |

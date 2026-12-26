@@ -37,8 +37,8 @@ The examples below leave out `ssh <host> 'cd <repo> && …'` and write `evalkit`
 | | Commands |
 |---|---|
 | **Freely**: these change nothing | `list`, `report`, `show`, `corrections`, `lint`, `judge status`, `migrate --status`, `run … --dry-run`, `explore <study> --report`, `explore <study> --adopt <group>`, `parallel <test> --report`, `parallel <test> --dry-run`, the queue's `list`, `sqlite3 -readonly` |
-| **When the user asked for it** | adding, pausing, resuming or cancelling a queue item; grading; editing tasks, suites or configs |
-| **Ask first, every time** | `queue start`, or releasing a queue that is on hold (the waiting items then take the GPU); starting or stopping a model server; `explore --survey`; `migrate` |
+| **When the user asked for it** | adding, postponing, requeueing or cancelling a queue item; grading; editing tasks, suites or configs |
+| **Ask first, every time** | `queue start`, or resuming a queue that is paused (the waiting items then take the GPU); starting or stopping a model server; `explore --survey`; `migrate` |
 | **Never** | `evalkit run`, `explore` or `parallel` by hand for a real run (use the queue); changing the database with SQL; copying the live database file; making the dashboard reachable on the network |
 
 The GPU is shared: a benchmark or another program may be using it. Look at `nvidia-smi` and the queue before you
@@ -91,10 +91,10 @@ Every real run goes through the queue, which runs one item at a time. Its comman
 | see the items and the worker | `evalkit queue list` | update evalkit: the queue is only under `evalkit queue` |
 | add a run | `evalkit queue add -s <suite> -c <config>` | update evalkit |
 | add a parallel test | `evalkit queue add -p <test>` | update evalkit |
-| pause, resume or cancel one item | `evalkit queue pause <id>` | update evalkit |
-| let the running suite finish and start nothing new | `evalkit queue hold` | update evalkit |
-| stop the queue after one item, or at the end | `evalkit queue add --hold [--after <id>]` | update evalkit |
-| let the queue go on (ask first) | `evalkit queue release` | update evalkit |
+| set one item aside, put it back in line, or cancel it | `evalkit queue postpone <id>`, `requeue <id>`, `cancel <id>` | update evalkit |
+| let the running suite finish and start nothing new | `evalkit queue pause` | update evalkit |
+| stop the queue after one item, or at the end | `evalkit queue add --pause [--after <id>]` | update evalkit |
+| let the queue go on (ask first) | `evalkit queue resume` | update evalkit |
 
 To add a run:
 
@@ -102,15 +102,16 @@ To add a run:
    queue.
 2. `git status --short`. If `evalkit/`, `dashboard/`, `harnesses/` or `configs/` have uncommitted changes, tell the
    user before you go on: the run would be recorded under the wrong code.
-3. Add the item, then list the queue. Adding starts the worker by itself unless the queue is on hold. If the list
-   says the queue is on hold, or that a worker is needed, nothing starts: say so, and ask whether to release the
+3. Add the item, then list the queue. Adding starts the worker by itself unless the queue is paused. If the list
+   says the queue is paused, or that a worker is needed, nothing starts: say so, and ask whether to resume the
    queue or start the worker (`evalkit queue start`).
 
-The machine can power off at a hold: `evalkit queue add --hold --poweroff`, or `evalkit queue poweroff <id>` for a hold
+The machine can power off at a pause: `evalkit queue add --pause --poweroff`, or `evalkit queue poweroff <id>` for a pause
 that is there. Both ask for the sudo password, so never run them yourself and never ask for the password: give the user
-the command to run in a terminal (`ssh -t`), or point them to the power button on the hold in the dashboard's Runs tab.
+the command to run in a terminal (`ssh -t`), or point them to the power button on the pause in the dashboard's Runs tab.
 
-An item's output is in `data/logs/queue-item-<id>.log`. Pausing keeps the answers made so far.
+An item's output is in `data/logs/queue-item-<id>.log`. Postponing or stopping a run keeps the answers made so
+far. If `evalkit queue --help` lists `hold` and `release`, that evalkit is older than these names: update it.
 
 ## The dashboard
 

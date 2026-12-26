@@ -115,14 +115,14 @@ def test_the_database_is_opened_read_only(dash):
 # ---------- POST: header, token, body ----------
 
 def test_a_post_needs_the_evalkit_header(client):
-    status, body = client.post("/api/queue/pause", {}, headers={"X-Evalkit": ""})
+    status, body = client.post("/api/queue/postpone", {}, headers={"X-Evalkit": ""})
     assert status == 403
 
 
 def test_a_post_needs_the_token(client):
-    status, body = client.post("/api/queue/pause", {}, authed=False, headers={"X-Evalkit": "1"})
+    status, body = client.post("/api/queue/postpone", {}, authed=False, headers={"X-Evalkit": "1"})
     assert status == 401 and "token" in body["error"]
-    status, body = client.post("/api/queue/pause", {}, headers={"X-Evalkit-Token": "wrong"})
+    status, body = client.post("/api/queue/postpone", {}, headers={"X-Evalkit-Token": "wrong"})
     assert status == 401
 
 
@@ -134,9 +134,9 @@ def test_a_post_with_the_token_works(client):
 
 
 def test_a_post_from_another_site_is_refused(client):
-    status, _ = client.post("/api/queue/hold", {}, headers={"Origin": "http://evil.example"})
+    status, _ = client.post("/api/queue/pause", {}, headers={"Origin": "http://evil.example"})
     assert status == 403
-    status, _ = client.post("/api/queue/hold", {}, headers={"Origin": f"http://127.0.0.1:{client.port}"})
+    status, _ = client.post("/api/queue/pause", {}, headers={"Origin": f"http://127.0.0.1:{client.port}"})
     assert status == 200
 
 
@@ -338,21 +338,21 @@ def test_the_dashboard_has_no_process_lookup_for_liveness(dash):
     assert not hasattr(dash.host, "run_alive") and not hasattr(dash.host, "explore_alive")
 
 
-# ---------- the queue-wide actions: hold, release, stop now ----------
+# ---------- the queue-wide actions: pause, resume, stop now ----------
 
 def paused(client):
     return client.get("/api/queue")[1]["paused"]
 
 
-def test_hold_and_release_round_trip(client):
+def test_pause_and_resume_round_trip(client):
     assert paused(client) is False
-    status, body = client.post("/api/queue/hold", {})
+    status, body = client.post("/api/queue/pause", {})
     assert status == 200 and body["ok"] and paused(client) is True
-    status, body = client.post("/api/queue/release", {})
+    status, body = client.post("/api/queue/resume", {})
     assert status == 200 and body["ok"] and paused(client) is False
 
 
-def test_stop_now_holds_the_queue_and_asks_the_running_item_to_pause(client, dash):
+def test_stop_now_pauses_the_queue_and_asks_the_running_item_back_in_line(client, dash):
     import subprocess
     from conftest import queue_db, set_item
     item = runqueue.add("core", "alpha")["id"]
@@ -363,18 +363,18 @@ def test_stop_now_holds_the_queue_and_asks_the_running_item_to_pause(client, das
         assert status == 200 and body["result"] == item
         q = client.get("/api/queue")[1]
         assert q["paused"] is True
-        assert next(x for x in q["items"] if x["id"] == item)["pause"] is True
+        assert next(x for x in q["items"] if x["id"] == item)["requeue"] is True
     finally:
         child.kill()
         child.wait()
 
 
-def test_stop_now_with_nothing_running_only_holds(client):
+def test_stop_now_with_nothing_running_only_pauses(client):
     status, body = client.post("/api/queue/stop", {})
     assert status == 200 and body["result"] is None and paused(client) is True
 
 
-@pytest.mark.parametrize("action", ["hold", "release", "stop"])
+@pytest.mark.parametrize("action", ["pause", "resume", "stop"])
 def test_a_queue_wide_action_needs_the_token_and_does_nothing_without_it(client, action):
     status, body = client.post(f"/api/queue/{action}", {}, authed=False, headers={"X-Evalkit": "1"})
     assert status == 401 and "token" in body["error"]
@@ -383,31 +383,31 @@ def test_a_queue_wide_action_needs_the_token_and_does_nothing_without_it(client,
     assert paused(client) is False
 
 
-def test_a_hold_can_be_put_after_an_item(client):
+def test_a_pause_can_be_put_after_an_item(client):
     a, b = runqueue.add("core", "alpha")["id"], runqueue.add("core", "alpha")["id"]
-    status, body = client.post("/api/queue/add_hold", {"after": a, "notes": "tonight"})
-    assert status == 200 and body["result"]["kind"] == "hold"
+    status, body = client.post("/api/queue/add_pause", {"after": a, "notes": "tonight"})
+    assert status == 200 and body["result"]["kind"] == "pause"
     items = client.get("/api/queue")[1]["items"]
     assert [x["id"] for x in items] == [a, body["result"]["id"], b]
-    assert client.post("/api/queue/add_hold", {})[0] == 400
-    assert client.post("/api/queue/add_hold", {"after": 99})[0] == 400
+    assert client.post("/api/queue/add_pause", {})[0] == 400
+    assert client.post("/api/queue/add_pause", {"after": 99})[0] == 400
 
 
-def test_a_hold_gets_its_power_off_with_the_sudo_password(client, sudo, capfd):
+def test_a_pause_gets_its_power_off_with_the_sudo_password(client, sudo, capfd):
     a = runqueue.add("core", "alpha")["id"]
-    h = runqueue.add_hold()["id"]
+    h = runqueue.add_pause()["id"]
 
-    def hold():
+    def pause():
         return next(x for x in client.get("/api/queue")[1]["items"] if x["id"] == h)
     status, body = client.post("/api/queue/poweroff", {"id": h, "password": "wrong horse"})
     assert status == 403 and "Sorry" in body["error"] and "wrong horse" not in body["error"]   # 401 is for the token
-    assert "poweroff" not in hold()
+    assert "poweroff" not in pause()
     assert client.post("/api/queue/poweroff", {"id": h})[0] == 400
-    assert client.post("/api/queue/poweroff", {"id": a, "password": "right horse"})[0] == 400   # not a hold
+    assert client.post("/api/queue/poweroff", {"id": a, "password": "right horse"})[0] == 400   # not a pause
     assert client.post("/api/queue/poweroff", {"id": h, "password": "right horse"}, headers={"X-Evalkit-Token": "no"})[0] == 401
     assert not (sudo / "sudo-args").exists()
     status, body = client.post("/api/queue/poweroff", {"id": h, "password": "right horse"})
-    assert status == 200 and hold()["poweroff"] == "authorized"
+    assert status == 200 and pause()["poweroff"] == "authorized"
     assert "right horse" not in json.dumps(body) + "".join(capfd.readouterr())
 
 
@@ -426,10 +426,19 @@ def test_the_page_runs_only_the_dashboards_own_scripts(client, dash):
     assert not re.search(r"<[^>]+\son[a-z]+=", page)   # an inline handler would not run
 
 
-def test_pause_and_resume_are_for_one_item_and_need_its_id(client):
-    assert client.post("/api/queue/pause", {})[0] == 400
-    assert client.post("/api/queue/resume", {})[0] == 400
+def test_postpone_and_requeue_are_for_one_item_and_need_its_id(client):
+    assert client.post("/api/queue/postpone", {})[0] == 400
+    assert client.post("/api/queue/requeue", {})[0] == 400
     assert paused(client) is False
+
+
+def test_a_queue_wide_action_refuses_an_items_id(client):
+    """A page from before the queue's pause and an item's postpone had names of their own sends pause and resume with an
+    id. They must not pause the whole queue, or start it."""
+    status, body = client.post("/api/queue/pause", {"id": 1})
+    assert status == 400 and "id" in body["error"] and paused(client) is False
+    runqueue.pause()
+    assert client.post("/api/queue/resume", {"id": 1})[0] == 400 and paused(client) is True
 
 
 @pytest.mark.parametrize("state", ["failed", "interrupted"])

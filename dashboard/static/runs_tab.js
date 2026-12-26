@@ -1,4 +1,4 @@
-/* The Runs tab: the run queue (add, hold, reorder, stop), what is running now, and the history of every run.
+/* The Runs tab: the run queue (add, pause, postpone, reorder, stop), what is running now, and the history of every run.
    The page structure is in index.html; this file fills it. API: dashboard/queue_api.py; the queue's rules: evalkit/runqueue.py.
    Whether a run is running, and who holds the GPU, come from the lease (the API's `state` and `gpu`); nothing is guessed here.
    The form is filled once so typing survives the 5 s refresh; the other parts are redrawn. */
@@ -15,16 +15,16 @@ import {header, nextSort, onSort, sortRows} from "./table.js";
 
 let formReady = false, previewKey = "", runningLog = null, histMode = "local", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
 const readLog = logView($("#qlog pre"));
-const what = x => x.kind === "hold" ? `Hold the queue${x.poweroff ? ", then power off" : ""}`
+const what = x => x.kind === "pause" ? `Pause the queue${x.poweroff ? ", then power off" : ""}`
   : x.kind === "explore" ? `Study ${esc(x.study)}`
   : x.kind === "parallel" ? `Parallel test <a href="${parallelHref()}">${esc(x.parallel)}</a>`
   : suiteHtml(x.suite) + ` <span class="muted">·</span> ` + cfgHtml(x.config);
-/* the button on an item that puts a hold right behind it */
-const holdAfter = (x, label = "") => `<button class="btn${label ? "" : " icon"}" data-act="add_hold" data-id="${x.id}" title="Hold after this: the queue goes on hold when it gets there, until you release it" aria-label="Hold after this">${icon("octagon-pause")}${label}</button>`;
-/* what a hold does, and the button that lets it power the machine off (powerOff) */
-const holdDetail = x => x.poweroff === "authorized" ? "nothing after it starts; the machine powers off a minute later · "
+/* the button on an item that puts a pause right behind it */
+const pauseAfter = (x, label = "") => `<button class="btn${label ? "" : " icon"}" data-act="add_pause" data-id="${x.id}" title="Pause after this: the queue pauses when it gets there, until you resume it" aria-label="Pause after this">${icon("octagon-pause")}${label}</button>`;
+/* what a pause in the queue does, and the button that lets it power the machine off (powerOff) */
+const pauseDetail = x => x.poweroff === "authorized" ? "nothing after it starts; the machine powers off a minute later · "
   : x.poweroff ? `<span class="tag warn">a reboot ended the power-off's authorization: give it again</span> · `
-  : "nothing after it starts until you release the hold · ";
+  : "nothing after it starts until you resume the queue · ";
 const offButton = x => x.poweroff === "authorized" ? "" : `<button class="btn icon" data-act="poweroff" data-id="${x.id}" title="Power the machine off when the queue gets here…" aria-label="Power off here">${icon("power")}</button>`;
 /* what stopping a running item keeps: a suite run its answers, a parallel test its complete levels */
 const kept = x => x?.kind === "parallel"
@@ -42,7 +42,7 @@ async function act(action, body, message) {
   loadRuns().catch(e => showError("runs", e));
 }
 
-/** ask for the sudo password that lets hold `id` power the machine off. The field is emptied as soon as it is read and
+/** ask for the sudo password that lets pause `id` power the machine off. The field is emptied as soon as it is read and
     whenever the dialog closes; the dialog is outside what the refresh redraws */
 function powerOff(id) {
   const d = $("#qoff"), field = $("#qoff-password"), error = $("#qoff-error"), ok = $("#qoff-ok");
@@ -58,7 +58,7 @@ function powerOff(id) {
     try {
       await post("poweroff", {id, password});
       d.close();
-      toast(`The machine powers off at hold #${id}`);
+      toast(`The machine powers off at pause #${id}`);
       loadRuns().catch(e => showError("runs", e));
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
@@ -122,22 +122,22 @@ function runBody(a, suite) {
     <div class="tag" style="margin-top:8px"><a href="#live">Machine stats on Live →</a></div>`;
 }
 
-/** the worker, the hold and who holds the GPU (q.gpu, from the lease) with the two queue-wide actions: Hold queue
-    (nothing new starts; the running item finishes) and Stop now (hold, and pause the running item).
+/** the worker, whether the queue is paused and who holds the GPU (q.gpu, from the lease) with the two queue-wide actions:
+    Pause queue (nothing new starts; the running item finishes) and Stop now (pause, and put the running item back in line).
     The worker starts itself when a run is queued and stops when none is left, so no worker is the normal idle state;
     q.worker_needed (runqueue.read) is the one case that asks for Start worker: work waits and no worker runs. */
 function status(q, run, wait) {
+  const stopping = run && (run.postpone || run.requeue || run.cancel);
   const g = q.gpu, outside = g && g.queue_item_id == null;   // a lease held for no queue item: a run started by hand
   const text = q.worker_needed ? "Worker not running: the waiting runs will not start until it does."
-    : q.paused ? "Queue on hold: nothing new starts. The running item finishes."
+    : q.paused ? `Queue paused: nothing new starts.${run ? stopping ? " The running item is stopping." : " The running item finishes." : ""}`
     : outside ? "Waiting: a run started outside the queue is using the GPU."
     : run ? "Working through the queue." : wait.length ? "Starting the next run…" : "Idle: adding a run starts the worker.";
-  const state = q.worker_needed ? "stopped" : q.paused ? "on hold" : q.worker_alive ? "on" : "idle";
-  const stopping = run && (run.pause || run.cancel);
+  const state = q.worker_needed ? "stopped" : q.paused ? "paused" : q.worker_alive ? "on" : "idle";
   const btn = q.worker_needed ? `<button class="btn primary" data-act="start">${icon("play")}Start worker</button>`
-    : q.paused ? `<button class="btn primary" data-act="release" title="End the hold: the queue starts its next item (an item the hold stopped continues from the answers it has).">${icon("play")}Release hold</button>`
-    : `<button class="btn" data-act="hold" title="Nothing new starts. The running item finishes.">${icon("pause")}Hold queue</button>`;
-  const stop = run ? `<button class="btn danger" data-act="stop-now" data-kind="${run.kind ?? ""}" ${stopping ? "disabled" : ""} title="Hold the queue and pause the running item now. ${kept(run).all}; Resume continues where it stopped.">${icon("square")}Stop now</button>` : "";
+    : q.paused ? `<button class="btn primary" data-act="resume" title="The queue goes on with its next item. One that Stop now stopped continues from what it has.">${icon("play")}Resume queue</button>`
+    : `<button class="btn" data-act="pause" title="Nothing new starts. The running item finishes.">${icon("pause")}Pause queue</button>`;
+  const stop = run ? `<button class="btn danger" data-act="stop-now" data-kind="${run.kind ?? ""}" ${stopping ? "disabled" : ""} title="Pause the queue and stop the running item now. ${kept(run).all} and it goes back in line: Resume queue continues it.">${icon("square")}Stop now</button>` : "";
   return `<div class="card" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
     <span class="pill ${q.worker_needed ? "failed" : q.paused || !q.worker_alive ? "waiting" : "running"}">Worker ${state}</span><span>${text}</span>
     <span class="muted" style="font-size:12px" title="${g ? esc(g.text) : ""}">GPU: ${g ? esc(g.text.slice(0, 110)) : "free"}</span>
@@ -152,13 +152,13 @@ function nowRunning(q, run, wait, lv) {
   const par = lv.parallels.find(x => run ? x.run.queue_item_id === run.id : x.run.queue_item_id == null);
   const title = run || ext || par ? icon("loader-circle", "spin run") + `Now running<span class="livepill"><i></i>In progress</span>` : icon("play") + "Now running";
   if (run) {
-    const stopping = run.pause || run.cancel;
-    const before = run.starts > 1 ? fact("rotate-ccw", dur(run.ran_s || 0), `Resumed: this is part ${run.starts}; it ran ${dur(run.ran_s || 0)} before`) : "";
+    const stopping = run.postpone || run.requeue || run.cancel;
+    const before = run.starts > 1 ? fact("rotate-ccw", dur(run.ran_s || 0), `Continued: this is part ${run.starts}; it ran ${dur(run.ran_s || 0)} before`) : "";
     const facts = `<span class="runfacts">${before}${elapsed(run.started, `Queue item #${run.id}`)}${fact("list-ordered", `#${run.id}`, `Queue item ${run.id}`)}</span>`;
-    const ending = run.pause ? `<span class="pill partial">pausing…</span>` : run.cancel ? `<span class="pill fail">stopping…</span>` : "";
+    const ending = run.postpone ? `<span class="pill partial">postponing…</span>` : run.requeue ? `<span class="pill partial">stopping…</span>` : run.cancel ? `<span class="pill fail">stopping…</span>` : "";
     return card(title + ending + facts, `<div class="now">${what(run)}</div>${run.notes ? `<div class="tag">${esc(run.notes)}</div>` : ""}
       ${run.kind !== "parallel" ? runBody(a, a && a.suite !== run.suite) : par ? parallelProgress(par) : `<div class="empty">Starting: no run yet.</div>`}
-      <div class="qacts" style="margin-top:12px"><button class="btn" data-act="pause" data-id="${run.id}" ${stopping ? "disabled" : ""} title="Pause this item: it stops now. ${kept(run).all}; Resume continues where it stopped">${icon("pause")}Pause</button>${holdAfter(run, "Hold after this")}<button class="btn danger" data-act="cancel-run" data-kind="${run.kind ?? ""}" data-id="${run.id}" ${stopping ? "disabled" : ""}>${icon("square")}Stop for good</button></div>`);
+      <div class="qacts" style="margin-top:12px"><button class="btn" data-act="postpone" data-id="${run.id}" ${stopping ? "disabled" : ""} title="Postpone this item: it stops now and the queue goes on without it. ${kept(run).all}; Requeue continues where it stopped">${icon("calendar-clock")}Postpone</button>${pauseAfter(run, "Pause after this")}<button class="btn danger" data-act="cancel-run" data-kind="${run.kind ?? ""}" data-id="${run.id}" ${stopping ? "disabled" : ""}>${icon("square")}Stop for good</button></div>`);
   }
   if (ext) {
     return card(title + runFacts(ext), `<div class="now">${suiteHtml(ext.suite)} <span class="muted">·</span> ${cfgHtml(ext.config)}</div>${OUTSIDE}${runBody(ext)}`);
@@ -176,10 +176,10 @@ const detail = x => {
 };
 
 function upNext(wait) {
-  const tot = wait.reduce((s, x) => s + ((x.estimate || {}).eta_s || 0), 0), unk = wait.filter(x => x.kind !== "hold" && !(x.estimate || {}).eta_s && (x.estimate || {}).to_run !== 0).length;
+  const tot = wait.reduce((s, x) => s + ((x.estimate || {}).eta_s || 0), 0), unk = wait.filter(x => x.kind !== "pause" && !(x.estimate || {}).eta_s && (x.estimate || {}).to_run !== 0).length;
   const body = wait.length ? wait.map((x, i) => `<div class="qrow"><span class="qnum">${i + 1}</span><div><div class="t">${what(x)}</div>
-      <div class="s">queue #${x.id} · ${x.kind === "hold" ? holdDetail(x) : detail(x)}added ${ago(x.added)}${x.reps ? ` · ${x.reps} reps` : ""}${x.notes ? ` · ${esc(x.notes)}` : ""}</div></div>
-      <div class="qacts">${x.kind === "hold" ? offButton(x) : holdAfter(x)}<button class="btn icon" data-act="pause" data-id="${x.id}" title="Pause: keep it in the queue but skip it until resumed" aria-label="Pause">${icon("pause")}</button>
+      <div class="s">queue #${x.id} · ${x.kind === "pause" ? pauseDetail(x) : detail(x)}added ${ago(x.added)}${x.reps ? ` · ${x.reps} reps` : ""}${x.notes ? ` · ${esc(x.notes)}` : ""}</div></div>
+      <div class="qacts">${x.kind === "pause" ? offButton(x) : pauseAfter(x)}<button class="btn icon" data-act="postpone" data-id="${x.id}" title="Postpone: set it aside for later, until you requeue it" aria-label="Postpone">${icon("calendar-clock")}</button>
       <button class="btn icon" data-act="move" data-id="${x.id}" data-step="-1" title="Move up" aria-label="Move up" ${i === 0 ? "disabled" : ""}>${icon("arrow-up")}</button>
       <button class="btn icon" data-act="move" data-id="${x.id}" data-step="1" title="Move down" aria-label="Move down" ${i === wait.length - 1 ? "disabled" : ""}>${icon("arrow-down")}</button>
       <button class="btn icon danger" data-act="cancel" data-id="${x.id}" title="Cancel: take it out of the queue (what it has made stays in the database)" aria-label="Cancel">${icon("x")}</button></div></div>`).join("")
@@ -187,15 +187,15 @@ function upNext(wait) {
   return card(`${icon("list-ordered")}Up next <span class="muted" style="font-weight:400">${wait.length || ""}${tot ? ` · ~${dur(tot)} in all${unk ? ` (+${unk} without an estimate)` : ""}` : ""}</span>`, body, "margin-top:16px");
 }
 
-const held = items => items.length ? card(`${icon("pause")}Paused <span class="muted" style="font-weight:400">${items.length} · kept in the queue, skipped until resumed; a resumed item continues from what it has</span>`,
+const postponed = items => items.length ? card(`${icon("calendar-clock")}Postponed <span class="muted" style="font-weight:400">${items.length} · set aside for later, skipped until you requeue it; it then continues from what it has</span>`,
   items.map(x => `<div class="qrow"><span class="qnum"></span><div><div class="t">${what(x)}</div>
-    <div class="s">queue #${x.id} · paused ${ago(x.paused_at)}${x.ran_s ? ` after ${dur(x.ran_s)} of running` : " before it started"}${(x.estimate || {}).to_run != null && !x.ran_s ? ` · ${plural(x.estimate.to_run, "new answer")}` : ""}${x.reps ? ` · ${x.reps} reps` : ""}${x.notes ? ` · ${esc(x.notes)}` : ""}</div></div>
-    <div class="qacts"><button class="btn primary" data-act="resume" data-id="${x.id}">${icon("play")}Resume</button><button class="btn icon danger" data-act="cancel" data-id="${x.id}" title="Cancel: take it out of the queue (what it has made stays in the database)" aria-label="Cancel">${icon("x")}</button></div></div>`).join(""), "margin-top:16px") : "";
+    <div class="s">queue #${x.id} · postponed ${ago(x.postponed_at)}${x.ran_s ? ` after ${dur(x.ran_s)} of running` : " before it started"}${(x.estimate || {}).to_run != null && !x.ran_s ? ` · ${plural(x.estimate.to_run, "new answer")}` : ""}${x.reps ? ` · ${x.reps} reps` : ""}${x.notes ? ` · ${esc(x.notes)}` : ""}</div></div>
+    <div class="qacts"><button class="btn primary" data-act="requeue" data-id="${x.id}" title="Put it back in line at its old place">${icon("list-plus")}Requeue</button><button class="btn icon danger" data-act="cancel" data-id="${x.id}" title="Cancel: take it out of the queue (what it has made stays in the database)" aria-label="Cancel">${icon("x")}</button></div></div>`).join(""), "margin-top:16px") : "";
 
 const problems = items => items.length ? card(`${icon("circle-exclamation-point")}Queue problems <span class="muted" style="font-weight:400">runs the queue could not finish; their logs say why</span>`,
   items.slice(0, 20).map(x => `<div class="qrow"><span class="qnum"></span><div><div class="t">${what(x)}</div>
     <div class="s">${dt(x.started || x.added)}${x.started && x.finished ? ` · took ${dur(x.finished - x.started)}` : ""}${x.rc ? ` · exit ${x.rc}` : ""}${x.log ? ` · ${esc(x.log)}` : ""}</div></div>
-    <div class="qacts">${statePill(x.state)}${x.state === "interrupted" ? `<button class="btn" data-act="resume" data-id="${x.id}">${icon("play")}Resume</button>` : `<button class="btn" data-act="retry" data-id="${x.id}">${icon("rotate-ccw")}Run again</button>`}<button class="btn icon danger" data-act="remove" data-id="${x.id}" title="Remove: take it off this list (its log and results are kept)" aria-label="Remove">${icon("trash")}</button></div></div>`).join(""), "margin-top:16px") : "";
+    <div class="qacts">${statePill(x.state)}${x.state === "interrupted" ? `<button class="btn" data-act="requeue" data-id="${x.id}" title="Put it back in line at its old place">${icon("list-plus")}Requeue</button>` : `<button class="btn" data-act="retry" data-id="${x.id}">${icon("rotate-ccw")}Run again</button>`}<button class="btn icon danger" data-act="remove" data-id="${x.id}" title="Remove: take it off this list (its log and results are kept)" aria-label="Remove">${icon("trash")}</button></div></div>`).join(""), "margin-top:16px") : "";
 
 /* ---- history: every run in the database (/api/runs) ---- */
 const HIST = [
@@ -218,7 +218,7 @@ function history() {
   const sorted = sortRows(rs, HIST, histSort).slice(0, histN);
   $("#qhist").innerHTML = card(`${icon("rotate-ccw-clock")}History <span class="muted" style="font-weight:400">${r.length} runs (${r.filter(x => !imp(x)).length} here, ${r.filter(imp).length} imported) · ${fmt(ans)} answers${n("running") ? ` · ${n("running")} running` : ""}${n("stalled") ? ` · <span style="color:var(--bad)">${n("stalled")} stalled</span>` : ""}</span><span style="float:right;margin-top:-6px">${sel}</span>`,
     `<div style="overflow:auto"><table><tr><th></th>${header(HIST, histSort, "history")}</tr>
-    ${sorted.map(x => `<tr><td>${imp(x) || x.state === "running" ? "" : `<button class="btn icon" data-act="requeue" data-suite="${esc(x.suite)}" data-config="${esc(x.config)}" title="Queue ${esc(suiteName(x.suite))} · ${esc(cfgLabel(x.config))} again (reuses its answers)" aria-label="Queue again">${icon("rotate-ccw")}</button>`}</td>
+    ${sorted.map(x => `<tr><td>${imp(x) || x.state === "running" ? "" : `<button class="btn icon" data-act="again" data-suite="${esc(x.suite)}" data-config="${esc(x.config)}" title="Queue ${esc(suiteName(x.suite))} · ${esc(cfgLabel(x.config))} again (reuses its answers)" aria-label="Queue again">${icon("rotate-ccw")}</button>`}</td>
       <td class="n">${x.run_id}</td><td>${statePill(x.state)}</td><td>${suiteHtml(x.suite)}</td><td>${runCfg(x)}</td>${runAnswers(x)}
       <td class="n">${pct(x.score)}</td><td class="n">${fmt(x.gen_tokens)}</td><td class="n">${dur(x.finished_at ? x.duration_s : (x.last_sample || x.started_at) - x.started_at)}</td>
       <td class="muted">${dt(x.started_at)}</td><td class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis" title="${esc(x.notes || "")}">${esc(x.notes || "")}</td></tr>`).join("")}</table></div>
@@ -234,7 +234,7 @@ export async function loadRuns() {
   $("#qnow").innerHTML = nowRunning(q, run, wait, lv);
   runningLog = run?.log ? run.log.split("/").pop() : null;
   $("#qnext").innerHTML = upNext(wait);
-  $("#qpaused").innerHTML = held(items.filter(x => x.state === "paused"));
+  $("#qpostponed").innerHTML = postponed(items.filter(x => x.state === "postponed"));
   $("#qdone").innerHTML = problems(items.filter(x => ["failed", "interrupted"].includes(x.state)).reverse());
   lastRuns = runs;
   history();
@@ -258,20 +258,20 @@ export function initRuns() {
     if (a === "more") { histN += 50; history(); }
     else if (a === "cancel-run") {
       const x = $("#qnow .t").textContent;
-      if (confirm(`Stop ${x} for good?\n\nIt leaves the queue. ${kept(b.dataset).all}; to continue later, use Pause instead.`)) act("cancel", {id}, "Stopping the run…");
+      if (confirm(`Stop ${x} for good?\n\nIt leaves the queue. ${kept(b.dataset).all}; to continue later, use Postpone instead.`)) act("cancel", {id}, "Stopping the run…");
     }
-    else if (a === "requeue") act("add", {suite: b.dataset.suite, config: b.dataset.config}, `Queued ${suiteName(b.dataset.suite)} · ${cfgLabel(b.dataset.config)}`);
+    else if (a === "again") act("add", {suite: b.dataset.suite, config: b.dataset.config}, `Queued ${suiteName(b.dataset.suite)} · ${cfgLabel(b.dataset.config)}`);
     else if (a === "move") act("move", {id, step: +b.dataset.step});
     else if (a === "poweroff") powerOff(id);
-    else if (a === "add_hold") act("add_hold", {after: id}, "Hold added");
-    else if (a === "hold") act("hold", {}, "Queue on hold");
-    else if (a === "release") act("release", {}, "Hold released");
+    else if (a === "add_pause") act("add_pause", {after: id}, "Pause added");
+    else if (a === "pause") act("pause", {}, "Queue paused");
+    else if (a === "resume") act("resume", {}, "The queue goes on");
     else if (a === "stop-now") {
       const x = $("#qnow .t")?.textContent || "the running item";
-      if (confirm(`Stop now: hold the queue and pause ${x}?\n\n${kept(b.dataset).all} and Resume continues it; ${kept(b.dataset).lost}.`)) act("stop", {}, "Holding the queue and pausing the running item…");
+      if (confirm(`Stop now: pause the queue and stop ${x}?\n\n${kept(b.dataset).all} and it goes back in line, so Resume queue continues it; ${kept(b.dataset).lost}.`)) act("stop", {}, "Pausing the queue and stopping the running item…");
     }
-    else if (a === "pause") act("pause", {id}, "Paused");
-    else if (a === "resume") act("resume", {id}, "Back in the queue");
+    else if (a === "postpone") act("postpone", {id}, "Postponed");
+    else if (a === "requeue") act("requeue", {id}, "Back in the queue");
     else if (a === "cancel") act("cancel", {id}, "Cancelled");
     else if (a === "remove") act("cancel", {id}, "Removed from the list");   // cancelling a finished item takes it off the list
     else if (a === "retry") act("retry", {id}, "Added to the queue again");

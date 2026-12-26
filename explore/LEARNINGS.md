@@ -54,7 +54,8 @@ hold and the numbers to differ.
 - **Change the study file freely while it runs.** A run is identified by its probe settings and group bases;
   candidates are matched by setup (config hash), so dropping or renaming an axis keeps every measurement. Setups
   no longer in the file show as "dropped". Changing the probe settings or a group's base starts a new run.
-- **Hold the queue to change a running study.** It stops between candidates; release it and it continues.
+- **Stop the queue to change a running study** (`evalkit queue stop`). It goes back in line; resume the queue and it
+  continues with what it has not measured. A pause of the queue lets the study finish first.
 
 ## What the measurements mean (and where they mislead)
 

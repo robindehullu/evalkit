@@ -33,7 +33,7 @@ How a level's numbers follow from its requests (`level_numbers`, computed when r
 Level 1 is one request on a server set up for the highest level, not the config's own speed with one request: the
 places for the others take memory, and the context is the test's (`level_1_text`).
 
-A level is stored when it is complete, in one transaction. A run that is paused or stopped loses the level it was in,
+A level is stored when it is complete, in one transaction. A run that is postponed or stopped loses the level it was in,
 because a level finished in two parts would not have had its clients busy throughout; starting it again continues with
 the levels that are missing."""
 import http.client
@@ -218,7 +218,7 @@ class Clients:
         return self.epoch + time.perf_counter()
 
     def run(self, check=lambda: None) -> list[dict]:
-        """check: called first and then every CHECK_S; what it raises (the queue's pause) ends all clients, as Ctrl-C
+        """check: called first and then every CHECK_S; what it raises (the queue's stop) ends all clients, as Ctrl-C
         does."""
         check()
         self.gauge = runner.Sampler()

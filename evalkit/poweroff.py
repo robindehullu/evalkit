@@ -1,13 +1,13 @@
-"""Powering the machine off when the queue reaches a hold (evalkit/runqueue.py), with a password given once per hold.
+"""Powering the machine off when the queue reaches a pause (evalkit/runqueue.py), with a password given once per pause.
 
 Powering off while nobody sits at the machine needs root, and evalkit keeps no root rights and no password. So the
-person gives the right in advance, in a terminal or on the dashboard's Runs tab, for one hold (authorize): `sudo
+person gives the right in advance, in a terminal or on the dashboard's Runs tab, for one pause (authorize): `sudo
 systemd-run` makes a transient path unit that waits for one file and runs `shutdown -h +1` when it appears. The unit is
 root's and runs only that. The file is data/poweroff/<token>, in a folder only this user can write; the worker creates
-it when the queue reaches the hold (fire). shutdown warns everyone who is logged in and waits a minute: `sudo shutdown
+it when the queue reaches the pause (fire). shutdown warns everyone who is logged in and waits a minute: `sudo shutdown
 -c` stops it.
 
-An authorization ends with a reboot, since transient units live in /run. One whose hold was cancelled stays until then,
+An authorization ends with a reboot, since transient units live in /run. One whose pause was cancelled stays until then,
 and does nothing: no one writes its file. `--remain-after-exit` keeps the unit from starting again while its file is
 there."""
 import secrets
@@ -42,9 +42,9 @@ def authorize(root, password: str | None = None) -> str:
     token = secrets.token_hex(8)
     how = {} if password is None else {"input": password + "\n", "text": True, "capture_output": True}
     p = subprocess.run([SUDO, *([] if password is None else ["-k", "-S", "-p", ""]), "systemd-run", f"--unit={UNIT.format(token)}", "--remain-after-exit",
-                        "--description=Power off when the evalkit queue reaches its hold",
+                        "--description=Power off when the evalkit queue reaches its pause",
                         f"--path-property=PathExists={folder / token}",
-                        "shutdown", "-h", "+1", "The evalkit queue reached its hold"], **how)
+                        "shutdown", "-h", "+1", "The evalkit queue reached its pause"], **how)
     if password is not None and p.returncode:
         said = [x.strip() for x in p.stderr.splitlines() if x.strip()]
         raise NotAuthorized("the power-off is not authorized: " + (" ".join(said[-2:]) or "sudo refused"))

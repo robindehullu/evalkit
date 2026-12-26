@@ -70,7 +70,7 @@ def queue_root(tmp_path, monkeypatch):
     configs `a` and `b` need the same model server (one `command`, two sampling temperatures), `o` another, `x` an
     llama-swap style endpoint; `old` is archived. Studies: `grid`."""
     from evalkit import migrations, runqueue
-    for name in ("s1", "s2", "ok", "bad", "held", "slow"):   # a task of the repo: run_root links tasks/ in
+    for name in ("s1", "s2", "ok", "bad", "open", "slow"):   # a task of the repo: run_root links tasks/ in
         write_yaml(tmp_path / "suites" / f"{name}.yaml", {"description": name, "tasks": ["math.divisible_3_or_5_not_7"]})
     server = {"engine": "command", "command": STUB_COMMAND, "port": 5998}
     write_yaml(tmp_path / "configs" / "a.yaml", {**server, "sampling": {"temperature": 0.1}})
@@ -99,13 +99,13 @@ def no_decode_prompts(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_worker_processes(monkeypatch):
-    """No test starts a real queue worker: the queue's own starts (add, resume, release ...) go to a Spawned."""
+    """No test starts a real queue worker: the queue's own starts (add, requeue, resume ...) go to a Spawned."""
     from evalkit import runqueue
     monkeypatch.setattr(runqueue, "_spawn", Spawned(runqueue._spawn))
 
 
 class Spawned:
-    """runqueue._spawn in tests: counts the workers the queue starts by itself (add, resume, release ...) and starts
+    """runqueue._spawn in tests: counts the workers the queue starts by itself (add, requeue, resume ...) and starts
     none, until a test's worker runs (Worker.start): from then on `then` starts each as a thread, as the real one
     would. `real` is the real _spawn."""
 

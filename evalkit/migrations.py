@@ -10,7 +10,8 @@ A new database is schema 0. Step 11 writes the tables of `db.SCHEMA`. Step 12 dr
 reader uses, on a database that reached schema 11 with the code before this squash. Step 13 adds
 `explore_candidate.out_code`. Step 14
 rehashes config versions without the engine build. Step 15 adds the parallel tests' tables and rebuilds `queue_item`
-and `lease` for them; step 17 rebuilds `queue_item` for its holds. A database older than schema 11 is refused: migrate it with an evalkit checkout that
+and `lease` for them; step 17 rebuilds `queue_item` for its holds, and step 18 rebuilds it and `queue_control`
+for the words pause (the queue) and postpone (an item). A database older than schema 11 is refused: migrate it with an evalkit checkout that
 still has those steps (`spike/migrations-1-11`), then migrate with this code.
 
 Adding a migration (take the next free number, one above the highest step below):
@@ -386,17 +387,19 @@ CREATE TABLE lease_15 (
 )"""
 
 
-def _rebuild(con, table: str, create: str):
+def _rebuild(con, table: str, create: str, values: dict[str, str] | None = None, dropped=()):
     """Give `table` the definition `create`, which makes it under a temporary name: copy every row, drop the old
-    table, rename. For what ALTER TABLE cannot change (a CHECK), inside _rebuilding, and with no view left, since a
-    rename checks every view. The next id of an AUTOINCREMENT table stays what it was."""
+    table, rename. A column gets what the old table has under its name, or the SQL that `values` gives for it. An old
+    column the new table lacks is an error unless `dropped` names it. For what ALTER TABLE cannot change (a CHECK),
+    inside _rebuilding, and with no view left, since a rename checks every view. The next id of an AUTOINCREMENT table
+    stays what it was."""
     new = re.search(r"CREATE TABLE (\w+)", create)[1]
     seq = con.execute("SELECT seq FROM sqlite_sequence WHERE name = ?", (table,)).fetchone()
-    cols = ", ".join(r[1] for r in con.execute(f"PRAGMA table_info({table})"))
+    values = {**{c: c for c in _columns(con, table) if c not in dropped}, **(values or {})}
     indexes = [r[0] for r in con.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ?"
                                          " AND sql IS NOT NULL", (table,))]
     con.execute(create)
-    con.execute(f"INSERT INTO {new} ({cols}) SELECT {cols} FROM {table}")
+    con.execute(f"INSERT INTO {new} ({', '.join(values)}) SELECT {', '.join(values.values())} FROM {table}")
     con.execute(f"DROP TABLE {table}")
     con.execute(f"ALTER TABLE {new} RENAME TO {table}")
     for sql in indexes:
@@ -496,6 +499,52 @@ def _hold(con) -> dict:
         _drop_views(con)   # `migrate` stores them again
         _rebuild(con, "queue_item", QUEUE_ITEM_17)
     return {"tables rebuilt": 1}
+
+
+QUEUE_ITEM_18 = """
+CREATE TABLE queue_item_18 (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind        TEXT NOT NULL CHECK (kind IN ('suite_run', 'study', 'parallel', 'pause')),
+  suite       TEXT, config TEXT, study TEXT, parallel TEXT,
+  poweroff    TEXT,                        -- a pause that powers the machine off: the token of its authorization
+  reps        INTEGER, notes TEXT,
+  state       TEXT NOT NULL CHECK (state IN ('waiting', 'postponed', 'running', 'done', 'failed', 'cancelled',
+                                             'interrupted')),
+  position    INTEGER NOT NULL,
+  front       INTEGER NOT NULL DEFAULT 0,
+  stop_asked  TEXT CHECK (stop_asked IN ('postpone', 'requeue', 'cancel')),
+  pid         INTEGER,
+  added_at    REAL NOT NULL, started_at REAL, finished_at REAL, postponed_at REAL, requeued_at REAL,
+  starts      INTEGER NOT NULL DEFAULT 0, ran_s REAL, rc INTEGER,
+  outcome     TEXT CHECK (outcome IN ('done', 'failed', 'interrupted')),
+  log         TEXT, estimate TEXT, removed_at REAL
+)"""
+QUEUE_CONTROL_18 = """
+CREATE TABLE queue_control_18 (   -- the queue as a whole: one row
+  id          INTEGER PRIMARY KEY CHECK (id = 1),
+  paused      INTEGER NOT NULL DEFAULT 0,   -- 1: nothing new starts, the running item finishes
+  changed_at  REAL
+)"""
+
+
+@step(18, "the queue is paused, an item is postponed", own_transaction=True)
+def _postpone(con) -> dict:
+    """Schema 18: a hold is a pause of the queue (kind `pause`, `queue_control.paused`), and a paused item is postponed
+    (its state, `stop_asked`, `postponed_at`, `requeued_at`). A stop of the queue asks `requeue`. An item that an old
+    hold put back in line (outcome held, `held_at`) was interrupted and requeued."""
+    if "paused" in _columns(con, "queue_control"):
+        return {}
+    with _rebuilding(con, 18):
+        _drop_views(con)   # `migrate` stores them again
+        _rebuild(con, "queue_item", QUEUE_ITEM_18, {
+            "kind": "CASE kind WHEN 'hold' THEN 'pause' ELSE kind END",
+            "state": "CASE state WHEN 'paused' THEN 'postponed' ELSE state END",
+            "stop_asked": "CASE stop_asked WHEN 'pause' THEN 'postpone' ELSE stop_asked END",
+            "outcome": "CASE outcome WHEN 'held' THEN 'interrupted' ELSE outcome END",
+            "postponed_at": "paused_at", "requeued_at": "COALESCE(resumed_at, held_at)"},
+            dropped=("paused_at", "resumed_at", "held_at"))
+        _rebuild(con, "queue_control", QUEUE_CONTROL_18, {"paused": "on_hold"}, dropped=("on_hold",))
+    return {"tables rebuilt": 2}
 
 
 def _broken_references(con) -> list:

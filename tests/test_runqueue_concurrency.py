@@ -25,7 +25,7 @@ def queue_write(path, timeout):
     """What the worker or the dashboard does on a click: one short write transaction of its own."""
     c = sqlite3.connect(path, timeout=timeout, isolation_level=None)
     try:
-        c.execute("UPDATE queue_control SET on_hold = 1 - on_hold")   # a real change: a no-op writes nothing
+        c.execute("UPDATE queue_control SET paused = 1 - paused")   # a real change: a no-op writes nothing
         return True
     except sqlite3.OperationalError as e:
         if e.sqlite_errorcode not in BUSY:

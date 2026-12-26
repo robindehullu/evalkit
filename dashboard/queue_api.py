@@ -3,13 +3,13 @@
 GET  /api/queue                          queue, worker state, suites and configs to choose from
 GET  /api/queue/preview?suite=&config=   how many answers a run would add (the to_run view) and how long they take
                                          (evalkit/estimate.py); nothing is started or written
-POST /api/queue/{add,add_hold,poweroff,move,cancel,retry,pause,resume,start,hold,release,stop}   JSON body
-     add_hold {"after": N, "notes"} puts a hold right after an item; poweroff {"id": N, "password"} lets that hold
+POST /api/queue/{add,add_pause,poweroff,move,cancel,retry,postpone,requeue,start,pause,resume,stop}   JSON body
+     add_pause {"after": N, "notes"} puts a pause right after an item; poweroff {"id": N, "password"} lets that pause
      power the machine off. The sudo password goes from the body to sudo (evalkit/poweroff.py) and nowhere else: no
      log, error or answer holds it
-     pause / resume {"id": N} hold or continue one item. The queue-wide actions are named (runqueue.py's docstring):
-     hold (nothing new starts; the running item finishes), release (ends the hold) and stop
-     (hold, and pause the running item now; the result is the item's id, or null when none was running)
+     postpone / requeue {"id": N} set one item aside or put it back in line. The queue-wide actions take no id
+     (runqueue.py's docstring): pause (nothing new starts; the running item finishes), resume (the queue goes on) and
+     stop (pause, and stop the running item now; the result is the item's id, or null when none was running)
 
 POSTs are checked in server.py (header, token, origin). The queue's rules are runqueue.py's; this file validates
 the request body, asks the owners and caches the estimates."""
@@ -106,7 +106,7 @@ def queue(con, fp, root):
     # the model load counts once per group of items on the same server (the runner keeps it loaded in between)
     prev = next((x["config"] for x in q["items"] if x["state"] == "running"), None)
     for x in q["items"]:
-        if x["state"] not in ("waiting", "paused", "running") or not is_suite_run(x):
+        if x["state"] not in ("waiting", "postponed", "running") or not is_suite_run(x):
             continue   # no per-task estimate: a study or parallel test keeps the one it was queued with
         run = x["state"] == "running"
         same = prev is not None and (prev == x["config"] or rq.server_key(prev, cfgs) == rq.server_key(x["config"], cfgs))
@@ -124,18 +124,22 @@ def queue(con, fp, root):
 INT, STR, BOOL = int, str, bool
 BODIES = {"add": {"suite": (STR, True), "config": (STR, True), "reps": (INT, False), "notes": (STR, False),
                   "front": (BOOL, False)},
-          "add_hold": {"after": (INT, True), "notes": (STR, False)},
+          "add_pause": {"after": (INT, True), "notes": (STR, False)},
           "poweroff": {"id": (INT, True), "password": (STR, True)},
           "move": {"id": (INT, True), "step": (INT, True)},
           "cancel": {"id": (INT, True)}, "retry": {"id": (INT, True)},
-          "pause": {"id": (INT, True)}, "resume": {"id": (INT, True)}, "start": {}, "hold": {}, "release": {},
+          "postpone": {"id": (INT, True)}, "requeue": {"id": (INT, True)}, "start": {}, "pause": {}, "resume": {},
           "stop": {}}
 
 
 def check_body(action, body):
-    """The body of a POST, checked against BODIES; a missing or mistyped field is a BadRequest."""
+    """The body of a POST, checked against BODIES; a missing, mistyped or unknown field is a BadRequest. An
+    unknown one is not ignored: an `id` with a queue-wide action was meant for one item."""
     if not isinstance(body, dict):
         raise BadRequest("the body must be a JSON object")
+    unknown = sorted(set(body) - set(BODIES[action]))
+    if unknown:
+        raise BadRequest(f"{action} takes no {', '.join(unknown)}: reload the page if it was open for long")
     for field, (kind, required) in BODIES[action].items():
         v = body.get(field)
         if v is None:
@@ -146,13 +150,13 @@ def check_body(action, body):
 
 
 def is_suite_run(item):
-    """Whether a queue item (runqueue.shape) runs a suite on a config: a study, a parallel test and a hold have a
+    """Whether a queue item (runqueue.shape) runs a suite on a config: a study, a parallel test and a pause have a
     `kind`."""
     return "kind" not in item
 
 
 def counts(con, suite, config):
-    """Answers still to run and already there, saved with an item when it is added or resumed."""
+    """Answers still to run and already there, saved with an item when it is added or requeued."""
     p = est.plan(suite, config, con=con, load=False)
     return {"to_run": p["to_run"], "reused": p["reused"]}
 
@@ -177,23 +181,23 @@ def act(con, action, body):
         check_names(body["suite"], body["config"], BadRequest)
         return rq.add(body["suite"], body["config"], body.get("reps") or None, body.get("notes"),
                       bool(body.get("front")), counts(con, body["suite"], body["config"]))
-    if action == "add_hold":
-        return rq.add_hold(body.get("notes"), after=body["after"])
+    if action == "add_pause":
+        return rq.add_pause(body.get("notes"), after=body["after"])
     if action == "poweroff":
         try:
             return rq.authorize_poweroff(body["id"], body["password"])
         except poweroff.NotAuthorized as e:
             raise HttpError(403, str(e)) from None   # not 401: that is the token's
-    if action in ("hold", "release"):
-        return {"hold": rq.hold, "release": rq.release}[action]()
+    if action in ("pause", "resume"):
+        return {"pause": rq.pause, "resume": rq.resume}[action]()
     if action == "stop":
         return rq.stop()
-    if action == "resume":
+    if action == "requeue":
         x = rq._find(rq.read(), body["id"])
-        return rq.resume(body["id"], counts(con, x["suite"], x["config"]) if is_suite_run(x) else None)
+        return rq.requeue(body["id"], counts(con, x["suite"], x["config"]) if is_suite_run(x) else None)
     if action == "start":
         return {"worker": rq.start_worker()}
-    fn = {"cancel": rq.cancel, "retry": rq.retry, "pause": rq.pause}.get(action)
+    fn = {"cancel": rq.cancel, "retry": rq.retry, "postpone": rq.postpone}.get(action)
     if fn:
         return fn(body["id"])
     if action == "move":

@@ -43,20 +43,20 @@ def all_samples(con):
 
 def _worker_line(rq, q):
     """`evalkit queue list`'s first line: the worker, from runqueue.read()."""
-    hold = " (on hold)" if q["paused"] else ""
+    paused = "; the queue is paused" if q["paused"] else ""
     if rq.worker_alive(q):
-        return f"worker: running, {q['worker'].get('status', '')}{hold}"
+        return f"worker: running, {q['worker'].get('status', '')}{paused}"
     if q["worker_needed"]:
-        return f"worker: not running, though there is work for one: start it with `evalkit queue start`{hold}"
+        return f"worker: not running, though there is work for one: start it with `evalkit queue start`{paused}"
     if q["paused"]:
-        return "worker: none; the queue is on hold: nothing starts until `evalkit queue release`"
+        return "worker: none; the queue is paused: nothing starts until `evalkit queue resume`"
     return "worker: none; one starts by itself when a run is queued"
 
 
-def _hold_line(x):
-    """A hold in `evalkit queue list`, from runqueue.read()."""
+def _pause_line(x):
+    """A pause in `evalkit queue list`, from runqueue.read()."""
     off = x.get("poweroff")
-    return "hold the queue" + (", then power off" if off else "") + (
+    return "pause the queue" + (", then power off" if off else "") + (
         f" (a reboot ended its authorization: `evalkit queue poweroff {x['id']}`)" if off == "expired" else "")
 
 
@@ -65,12 +65,12 @@ def queue_command(a):
     from . import runqueue as rq
     act = a.action
     if act == "add":
-        if a.hold and (a.suite or a.config or a.explore or a.parallel or a.reps):
-            sys.exit("evalkit queue add: --hold goes with --after, --front, --poweroff and --notes only")
-        if not a.hold and (a.after is not None or a.poweroff):
-            sys.exit("evalkit queue add: --after and --poweroff are for a hold (--hold)")
-        if a.hold:
-            print(rq.add_hold(a.notes, a.front, a.after, a.poweroff))
+        if a.pause and (a.suite or a.config or a.explore or a.parallel or a.reps):
+            sys.exit("evalkit queue add: --pause goes with --after, --front, --poweroff and --notes only")
+        if not a.pause and (a.after is not None or a.poweroff):
+            sys.exit("evalkit queue add: --after and --poweroff are for a pause (--pause)")
+        if a.pause:
+            print(rq.add_pause(a.notes, a.front, a.after, a.poweroff))
         elif a.explore:
             print(rq.add_explore(a.explore, a.notes, a.front))
         elif a.parallel:
@@ -78,9 +78,9 @@ def queue_command(a):
         elif a.suite and a.config:
             print(rq.add(a.suite, a.config, a.reps, a.notes, a.front))
         else:
-            sys.exit("evalkit queue add: needs -s SUITE and -c CONFIG, -e STUDY, -p TEST, or --hold")
-        if rq.on_hold():
-            print("the queue is on hold: nothing starts until `evalkit queue release`")
+            sys.exit("evalkit queue add: needs -s SUITE and -c CONFIG, -e STUDY, -p TEST, or --pause")
+        if rq.is_paused():
+            print("the queue is paused: nothing starts until `evalkit queue resume`")
     elif act == "list" and a.json:
         print(json.dumps(rq.status()))
     elif act == "list":
@@ -90,7 +90,7 @@ def queue_command(a):
         if g:
             print(f"GPU: {rq.describe(g)}")
         for x in q["items"]:
-            what = (_hold_line(x) if x.get("kind") == "hold" else
+            what = (_pause_line(x) if x.get("kind") == "pause" else
                     f"study {x['study']}" if x.get("kind") == "explore" else
                     f"parallel test {x['parallel']}" if x.get("kind") == "parallel" else f"{x['suite']:<26} {x['config']}")
             print(f"#{x['id']:<4} {x['state']:<11} {what}")
@@ -101,22 +101,22 @@ def queue_command(a):
             os.execv(str(rq.EVALKIT), [str(rq.EVALKIT), "queue", "work"])
     elif act == "start":
         print(rq.start_worker())
-    elif act in ("hold", "release"):
+    elif act in ("pause", "resume"):
         getattr(rq, act)()
     elif act == "stop":
         iid = rq.stop()
-        print(f"queue on hold; item #{iid} pausing" if iid else "queue on hold; nothing was running")
+        print("queue paused; " + (f"item #{iid} is stopping and goes back in line" if iid else "nothing was running"))
     elif act == "move":
         rq.move(a.id, a.step)
-    elif act == "resume":
-        rq.resume(a.id)
+    elif act == "requeue":
+        rq.requeue(a.id)
     elif act == "retry":
         print(rq.retry(a.id))
     elif act == "poweroff":
         rq.authorize_poweroff(a.id)
-        print(f"the machine powers off when the queue reaches hold #{a.id}; a reboot before that ends it")
+        print(f"the machine powers off when the queue reaches pause #{a.id}; a reboot before that ends it")
     else:
-        {"pause": rq.pause, "cancel": rq.cancel}[act](a.id)
+        {"postpone": rq.postpone, "cancel": rq.cancel}[act](a.id)
 
 
 def main(argv=None):
@@ -191,31 +191,32 @@ def main(argv=None):
     pa.add_argument("--notes")
     qu = sp.add_parser("queue", help="the run queue: every real run goes through it (evalkit/runqueue.py)")
     qs = qu.add_subparsers(dest="action", required=True)
-    qa = qs.add_parser("add", help="queue a suite on a config (-s, -c), a study (-e), a parallel test (-p) or a hold"
-                       " (--hold)")
+    qa = qs.add_parser("add", help="queue a suite on a config (-s, -c), a study (-e), a parallel test (-p) or a pause"
+                       " (--pause)")
     qa.add_argument("-s", "--suite"); qa.add_argument("-c", "--config")
     qa.add_argument("-e", "--explore", help="queue a study (explore/<name>.yaml) instead of a suite")
     qa.add_argument("-p", "--parallel", help="queue a parallel test (parallel/<name>.yaml) instead of a suite")
     qa.add_argument("--reps", type=int); qa.add_argument("--notes"); qa.add_argument("--front", action="store_true")
-    qa.add_argument("--hold", action="store_true", help="instead of a run: the queue goes on hold when it gets there")
-    qa.add_argument("--after", type=int, metavar="ID", help="with --hold: right after this item (default: at the end)")
+    qa.add_argument("--pause", action="store_true", help="instead of a run: the queue pauses when it gets there")
+    qa.add_argument("--after", type=int, metavar="ID", help="with --pause: right after this item (default: at the end)")
     qa.add_argument("--poweroff", action="store_true",
-                    help="with --hold: then power the machine off; asks for your sudo password now")
+                    help="with --pause: then power the machine off; asks for your sudo password now")
     ql = qs.add_parser("list", help="the items, the worker and who holds the GPU")
     ql.add_argument("--json", action="store_true",
-                    help="print it as one JSON object, for programs (runqueue.status: items, paused = on hold,"
+                    help="print it as one JSON object, for programs (runqueue.status: items, paused,"
                          " worker, worker_needed, gpu); reads only")
     qs.add_parser("work", help="be the worker: run the waiting items one at a time, stop when none is left")
     qs.add_parser("start", help="start a worker if there is work and none runs (the queue starts its own; this is"
                   " for after a reboot or a crash)")
-    qs.add_parser("hold", help="nothing new starts; the running item finishes")
-    qs.add_parser("stop", help="hold, and pause the running item now (its answers are kept)")
-    qs.add_parser("release", help="end the hold")
-    for c, h in (("pause", "hold one item (a running one is stopped and keeps its answers)"),
-                 ("resume", "put a paused or interrupted item back in line"),
+    qs.add_parser("pause", help="pause the queue: nothing new starts; the running item finishes")
+    qs.add_parser("stop", help="pause the queue and stop the running item now (it keeps its answers and"
+                  " its place in line)")
+    qs.add_parser("resume", help="the queue goes on after a pause or a stop")
+    for c, h in (("postpone", "set one item aside until it is requeued (a running one is stopped and keeps its answers)"),
+                 ("requeue", "put a postponed or interrupted item back in line"),
                  ("cancel", "stop an item for good, or take a finished one off the list"),
                  ("retry", "queue an item again"),
-                 ("poweroff", "power the machine off when the queue reaches this hold; asks for your sudo password now")):
+                 ("poweroff", "power the machine off when the queue reaches this pause; asks for your sudo password now")):
         qs.add_parser(c, help=h).add_argument("id", type=int)
     mv = qs.add_parser("move", help="move a waiting item up (-1) or down (+1) among the waiting items")
     mv.add_argument("id", type=int); mv.add_argument("step", type=int, choices=[-1, 1])

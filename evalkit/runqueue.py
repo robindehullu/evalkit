@@ -1,7 +1,7 @@
 """Run queue and the GPU lease: one process at a time runs models, and the queue worker works off the items in order.
 
-Everything lives in the database (schema 9, SCHEMA.md "The queue and the GPU"): the items in `queue_item`, the hold in
-`queue_control`, who holds the GPU and who is the worker in `lease`, the model servers evalkit started in
+Everything lives in the database (schema 9, SCHEMA.md "The queue and the GPU"): the items in `queue_item`, whether it is
+paused in `queue_control`, who holds the GPU and who is the worker in `lease`, the model servers evalkit started in
 `model_server` (evalkit/runner.py). The dashboard, the command line and the worker all change it, each in its own short
 write transaction. The commands (`evalkit queue ...`, evalkit/cli.py):
 
@@ -10,15 +10,15 @@ write transaction. The commands (`evalkit queue ...`, evalkit/cli.py):
   evalkit queue add -s short-questions -c flung-8b-bf16 [--front] [--reps N] [--notes ..]
   evalkit queue add -e qwen4-35b-a3b                  # a study (explore/<name>.yaml)
   evalkit queue add -p qwen4-35b-a3b-engines          # a parallel test (parallel/<name>.yaml)
-  evalkit queue add --hold [--after ID] [--poweroff]  # the queue goes on hold there; then the machine powers off
-  evalkit queue poweroff ID                           # give a hold that waits its power-off (asks for sudo)
-  evalkit queue list | cancel ID | retry ID | pause ID | resume ID | move ID -1|+1
-  evalkit queue hold | stop | release                 # the whole queue
+  evalkit queue add --pause [--after ID] [--poweroff] # the queue pauses there; then the machine powers off
+  evalkit queue poweroff ID                           # give a pause that waits its power-off (asks for sudo)
+  evalkit queue list | cancel ID | retry ID | postpone ID | requeue ID | move ID -1|+1
+  evalkit queue pause | stop | resume                 # the whole queue
 
-The worker runs only while there is work, and starts itself. Adding an item, resuming or retrying one and releasing
-the hold start a worker (start_worker) when the queue has something to run and no worker holds the `worker` lease: a
+The worker runs only while there is work, and starts itself. Adding an item, requeueing or retrying one and resuming
+the queue start a worker (start_worker) when the queue has something to run and no worker holds the `worker` lease: a
 process of its own (`evalkit queue work`, output in data/logs/queue-worker.log) that outlives the command or the
-dashboard that started it. It stops when nothing is left to start: no item waits, or the queue is on hold. It decides
+dashboard that started it. It stops when nothing is left to start: no item waits, or the queue is paused. It decides
 that in the same write transaction as it lets the lease go (Lease.release_if), so an item added meanwhile is either
 seen by it or finds no worker and starts one. Before it stops it stops a kept model server, if the GPU is free.
 Between items it compares the checkout's code with the code it started on: when it changed (a merge), it stops and
@@ -43,20 +43,22 @@ before each suite of a collection), so a yaml edited while the item waited does 
 The run records its item in `run.queue_item_id` (a study: `explore_run.queue_item_id`, a parallel test:
 `parallel_run.queue_item_id`).
 
-Pausing an item (pause ID) holds it: a waiting one is skipped, a running one gets Ctrl-C. evalkit then marks that
-database run interrupted, stops the model server and keeps the answers it already has; only the answer being
-generated at that moment is lost. The pause is also written into the item (`stop_asked`), which its process reads at
-each answer or candidate (StopAsked): one Ctrl-C can be lost, and the process then stops there instead. Resuming (resume ID) puts the item back in line at its old place, and its next run
-reuses those answers, so it continues where it stopped. Cancelling stops it for good the same way.
-A hold in the queue (kind `hold`) runs nothing: when the worker reaches it, it is done and the queue is on hold, as
-after `evalkit queue hold`; `release` goes on with what follows it. It is reached when no waiting item is before it and the
-GPU is free, however the items before it ended. With a power-off (evalkit/poweroff.py) the worker then stops as
-always and powers the machine off, unless the queue was released meanwhile; the hold it set keeps the queue from
-starting anything after the next boot.
-The queue-wide actions:
-  hold     nothing new starts. The running item finishes.
-  stop     hold, and pause the running item now (Ctrl-C; its answers are kept and resume continues it).
-  release  ends the hold.
+Postponing an item (postpone ID) sets it aside for later: it is skipped until someone requeues it. A running one gets
+Ctrl-C. evalkit then marks that database run interrupted, stops the model server and keeps the answers it already has;
+only the answer being generated at that moment is lost. What is asked is also written into the item (`stop_asked`),
+which its process reads at each answer or candidate (StopAsked): one Ctrl-C can be lost, and the process then stops
+there instead. Requeueing (requeue ID) puts the item back in line at its old place, and its next run reuses those
+answers, so it continues where it stopped. Cancelling stops it for good the same way.
+A pause in the queue (kind `pause`) runs nothing: when the worker reaches it, it is done and the queue is paused, as
+after `evalkit queue pause`; `resume` goes on with what follows it. It is reached when no waiting item is before it and
+the GPU is free, however the items before it ended. With a power-off (evalkit/poweroff.py) the worker then stops as
+always and powers the machine off, unless the queue was resumed meanwhile; the queue stays paused, so nothing starts
+after the next boot.
+The queue-wide actions, which take no id (postpone and requeue are for one item and need its id):
+  pause    nothing new starts. The running item finishes.
+  stop     pause, and stop the running item now (Ctrl-C). It goes back in line at its place with the answers it has,
+           so resuming the queue continues it.
+  resume   the queue goes on.
 
 A collection shares one model server inside one process. Nothing is kept from one queue item to the next: each
 item starts its own server. The worker stops any leftover server as soon as it has nothing to start and nobody
@@ -78,7 +80,7 @@ ROOT = paths.root()   # the data and repo files; the code and its .venv are path
 LOGDIR = ROOT / "data" / "logs"
 EVALKIT = paths.CHECKOUT / ".venv" / "bin" / "evalkit"
 RESTART = "restart"   # work() returns it when the code changed: `evalkit queue work` runs itself again
-FINISHED = ("done", "failed", "cancelled", "interrupted")  # "paused" is not finished: it can be resumed
+FINISHED = ("done", "failed", "cancelled", "interrupted")  # "postponed" is not finished: it can be requeued
 ITEM_ENV = "EVALKIT_QUEUE_ITEM"   # set by the worker for the process of the item it starts: the item's id
 # The lease's timing. A holder renews every RENEW_S; a renewal that finds the database locked waits at most BUSY_S
 # and tries again at once. The expiry, LEASE_S, only frees a lease whose holder is alive but not renewing (stopped,
@@ -88,6 +90,8 @@ ITEM_ENV = "EVALKIT_QUEUE_ITEM"   # set by the worker for the process of the ite
 LEASE_S = 60.0
 RENEW_S = 5.0
 BUSY_S = 2.0
+# what can be asked of a running item (queue_item.stop_asked): what becomes of it once its process has stopped
+ASKED = {"postpone": "postponed", "requeue": "back in line", "cancel": "cancelled"}
 PURPOSES = {"queue_item": "reserved by the queue worker for queue item {queue_item_id}",
             "run": "evalkit run", "study": "evalkit explore", "survey": "evalkit explore --survey",
             "parallel": "evalkit parallel", "worker": "the queue worker"}
@@ -195,18 +199,19 @@ class LeaseLost(RuntimeError):
         self.resource, self.holder = resource, now
         super().__init__(f"lost the {resource} lease: it was not renewed in time (this process was stopped, or the"
                          f" database stayed locked) and {describe(now) if now else 'another process'} took it. Stopped"
-                         " here; the answers so far are kept, and resuming continues from them")
+                         " here; the answers so far are kept, and its next run continues from them")
 
 
 class StopAsked(KeyboardInterrupt):
-    """The queue asked this item's process to stop (queue_item.stop_asked: pause or cancel), read at a boundary of its
-    run or study. It is the queue's Ctrl-C (runqueue._interrupt sends both), for when that one signal was lost:
+    """The queue asked this item's process to stop (queue_item.stop_asked, ASKED), read at a boundary of its run or
+    study. It is the queue's Ctrl-C (runqueue._interrupt sends both), for when that one signal was lost:
     CPython drops the KeyboardInterrupt its SIGINT handler raises while a finalizer runs ("Exception ignored in"), so
     everything that handles Ctrl-C handles this too."""
 
     def __init__(self, asked: str):
         self.asked = asked
-        super().__init__(f"the queue asked this item to {asked}: stopped here; the answers so far are kept")
+        super().__init__(f"the queue asked this item to stop ({ASKED[asked]}): stopped here; the answers so far are"
+                         " kept")
 
 
 class Lease:
@@ -305,7 +310,7 @@ class Lease:
             con.close()
 
     def release(self, outcome=None):
-        """Let the resource go. An item's process writes how it ended (`outcome`: done, held, failed, interrupted)
+        """Let the resource go. An item's process writes how it ended (`outcome`: done, failed, interrupted)
         into its queue item in the same transaction, so whoever finds the item without a holder knows."""
         self._stop.set()
         if self._thread:
@@ -410,23 +415,23 @@ def queue_item_env() -> int | None:
     return int(v) if v else None
 
 
-def _on_hold(con) -> bool:
-    r = con.execute("SELECT on_hold FROM queue_control WHERE id = 1").fetchone()
+def _is_paused(con) -> bool:
+    r = con.execute("SELECT paused FROM queue_control WHERE id = 1").fetchone()
     return bool(r and r[0])
 
 
-def on_hold(path=None) -> bool:
-    """Is the queue on hold? Read by the worker, and by an item's process at each boundary. Reads only."""
+def is_paused(path=None) -> bool:
+    """Is the queue paused? Reads only."""
     con = connect(path, readonly=True)
     try:
-        return _on_hold(con)
+        return _is_paused(con)
     finally:
         con.close()
 
 
 def _startable(con) -> bool:
-    """The queue would start an item now if the GPU were free: it is not on hold and an item waits."""
-    return not _on_hold(con) and con.execute(
+    """The queue would start an item now if the GPU were free: it is not paused and an item waits."""
+    return not _is_paused(con) and con.execute(
         "SELECT 1 FROM queue_item WHERE state = 'waiting' AND removed_at IS NULL LIMIT 1").fetchone() is not None
 
 
@@ -522,21 +527,21 @@ def _row(con, iid):
 
 def shape(r) -> dict:
     """An item the way read() gives it (the dashboard's shape): a study shows as kind "explore" with suite "explore"
-    and its name as config, a parallel test as kind "parallel" with suite "parallel" and its name as config, a hold as
-    kind "hold" without either, and with `poweroff` when it is to power the machine off: "authorized", or "expired" when
-    a reboot ended that; keys of what has not happened are left out."""
+    and its name as config, a parallel test as kind "parallel" with suite "parallel" and its name as config, a pause
+    as kind "pause" without either, and with `poweroff` when it is to power the machine off: "authorized", or "expired"
+    when a reboot ended that; keys of what has not happened are left out."""
     x = {"id": r["id"], "state": r["state"], "suite": r["suite"], "config": r["config"], "reps": r["reps"],
          "notes": r["notes"], "added": r["added_at"], "estimate": json.loads(r["estimate"]) if r["estimate"] else None}
     if r["kind"] == "study":
         x.update(kind="explore", study=r["study"], suite="explore", config=r["study"])
     if r["kind"] == "parallel":
         x.update(kind="parallel", parallel=r["parallel"], suite="parallel", config=r["parallel"])
-    if r["kind"] == "hold":
-        x["kind"] = "hold"
-        if r["poweroff"] and r["state"] in ("waiting", "paused"):
+    if r["kind"] == "pause":
+        x["kind"] = "pause"
+        if r["poweroff"] and r["state"] in ("waiting", "postponed"):
             x["poweroff"] = "authorized" if poweroff.ready(r["poweroff"]) else "expired"
-    for key, col in (("started", "started_at"), ("finished", "finished_at"), ("paused_at", "paused_at"),
-                     ("resumed", "resumed_at"), ("held_at", "held_at"), ("ran_s", "ran_s"), ("rc", "rc"),
+    for key, col in (("started", "started_at"), ("finished", "finished_at"), ("postponed_at", "postponed_at"),
+                     ("requeued", "requeued_at"), ("ran_s", "ran_s"), ("rc", "rc"),
                      ("log", "log"), ("pid", "pid")):
         if r[col] is not None:
             x[key] = r[col]
@@ -545,11 +550,11 @@ def shape(r) -> dict:
     if r["front"]:
         x["front"] = True
     if r["stop_asked"]:
-        x[r["stop_asked"]] = True   # "pause" or "cancel"
+        x[r["stop_asked"]] = True   # a key of ASKED
     return x
 
 
-def _worker(con, hold):
+def _worker(con, paused):
     """The worker's lease and what it is doing, or {} when no worker holds the lease."""
     w = holder("worker", con=con)
     if not w:
@@ -557,7 +562,7 @@ def _worker(con, hold):
     g = holder("gpu", con=con)
     if g and g["queue_item_id"] is not None:
         status = "running"
-    elif hold:
+    elif paused:
         status = "paused"
     elif g:
         status = "waiting for a run started outside the queue: " + describe(g)
@@ -568,10 +573,10 @@ def _worker(con, hold):
 
 def _read(con, gpu=False):
     con.execute("BEGIN")   # one snapshot
-    hold = _on_hold(con)
+    paused = _is_paused(con)
     seq = con.execute("SELECT seq FROM sqlite_sequence WHERE name = 'queue_item'").fetchone()
-    w = _worker(con, hold)
-    q = {"items": [shape(r) for r in _line(con)], "paused": hold, "worker": w,
+    w = _worker(con, paused)
+    q = {"items": [shape(r) for r in _line(con)], "paused": paused, "worker": w,
          "worker_needed": not w and _needs_work(con), "next_id": (seq[0] if seq else 0) + 1}
     if gpu:
         q["gpu"] = holder("gpu", con=con)
@@ -580,7 +585,7 @@ def _read(con, gpu=False):
 
 
 def read(path=None):
-    """The queue: {items, paused (on hold), worker {pid, seen, expires, status} or {}, worker_needed, next_id}.
+    """The queue: {items, paused, worker {pid, seen, expires, status} or {}, worker_needed, next_id}.
     worker_needed: no worker runs though there is work for one (after a reboot or a crash; `evalkit queue start`)."""
     con = connect(path, readonly=True)
     try:
@@ -591,8 +596,8 @@ def read(path=None):
 
 def status(path=None):
     """read(), plus `gpu`: the GPU lease's row (holder()) or None when the GPU is free, in the same snapshot. This is
-    what `evalkit queue list --json` prints for programs outside evalkit (desk, gamekit's gaming hold): the hold is
-    `paused`, the running items are those with state "running". Reads only."""
+    what `evalkit queue list --json` prints for programs outside evalkit (desk, gamekit's gaming hold): `paused` is
+    the queue's, the running items are those with state "running". Reads only."""
     con = connect(path, readonly=True)
     try:
         return _read(con, gpu=True)
@@ -681,63 +686,63 @@ def add(suite, config, reps=None, notes=None, front=False, estimate=None):
     return x
 
 
-def _hold_place(con, front, after):
-    """Where in the list a new hold goes. Refused where the queue would reach it at once."""
+def _pause_place(con, front, after):
+    """Where in the list a new pause goes. Refused where the queue would reach it at once."""
     items = _line(con)
     if after is not None:
         x = _row(con, after)
         if x["state"] in FINISHED:
-            raise ValueError(f"item is {x['state']}: a hold goes after one that still has to run")
+            raise ValueError(f"item is {x['state']}: a pause goes after one that still has to run")
         pos = next(i for i, y in enumerate(items) if y["id"] == x["id"]) + 1
     else:
         pos = _first_waiting(items) if front else len(items)
-    if not any(x["state"] in ("waiting", "running") and x["kind"] != "hold" for x in items[:pos]):
-        raise ValueError("nothing runs or waits before it, so the queue would be on hold at once: `evalkit queue hold`"
+    if not any(x["state"] in ("waiting", "running") and x["kind"] != "pause" for x in items[:pos]):
+        raise ValueError("nothing runs or waits before it, so the queue would pause at once: `evalkit queue pause`"
                          " does that")
     return pos
 
 
-def add_hold(notes=None, front=False, after=None, poweroff_too=False):
-    """Put a hold in the queue: at the end, before the waiting items (front) or right after item `after`. poweroff_too:
+def add_pause(notes=None, front=False, after=None, poweroff_too=False):
+    """Put a pause in the queue: at the end, before the waiting items (front) or right after item `after`. poweroff_too:
     the machine powers off when the queue reaches it; asks for the sudo password on the terminal first, and adds
     nothing without it (poweroff.NotAuthorized)."""
     token = None
     if poweroff_too:
         con = connect(readonly=True)
         try:
-            _hold_place(con, front, after)   # what is refused does not ask for a password
+            _pause_place(con, front, after)   # what is refused does not ask for a password
         finally:
             con.close()
         token = poweroff.authorize(ROOT)
-    it = {"kind": "hold", "poweroff": token, "notes": _notes(notes), "front": int(bool(front))}
+    it = {"kind": "pause", "poweroff": token, "notes": _notes(notes), "front": int(bool(front))}
     with _tx() as con:
-        x = _insert(con, it, _hold_place(con, front, after))
+        x = _insert(con, it, _pause_place(con, front, after))
     start_worker()
     return x
 
 
-def _hold_ahead(con, iid):
-    """The row of a hold the queue has not reached."""
+def _pause_ahead(con, iid):
+    """The row of a pause the queue has not reached."""
     x = _row(con, iid)
-    if x["kind"] != "hold":
-        raise ValueError(f"item {x['id']} is not a hold: `evalkit queue add --hold --after {x['id']} --poweroff`")
-    if x["state"] not in ("waiting", "paused"):
+    if x["kind"] != "pause":
+        raise ValueError(f"item {x['id']} is not a pause: `evalkit queue add --pause --after {x['id']} --poweroff`")
+    if x["state"] not in ("waiting", "postponed"):
         raise ValueError(f"item is {x['state']}")
     return x
 
 
 def authorize_poweroff(iid, password=None):
-    """Let a hold that is in the queue power the machine off: one added without it, or whose authorization a reboot
+    """Let a pause that is in the queue power the machine off: one added without it, or whose authorization a reboot
     ended. Asks for the sudo password on the terminal, unless the dashboard passes it."""
     con = connect(readonly=True)
     try:
-        x = _hold_ahead(con, iid)
+        x = _pause_ahead(con, iid)
     finally:
         con.close()
     if not (x["poweroff"] and poweroff.ready(x["poweroff"])):
         token = poweroff.authorize(ROOT, password)
         with _tx() as con:
-            _hold_ahead(con, iid)   # the queue may have reached it while the password was asked
+            _pause_ahead(con, iid)   # the queue may have reached it while the password was asked
             con.execute("UPDATE queue_item SET poweroff = ? WHERE id = ?", (token, x["id"]))
 
 
@@ -765,37 +770,39 @@ def move(iid, step):
 
 
 def _interrupt(iid, ask):
-    """Ask the worker to stop a running item: note what is asked (a cancel stays a cancel), send its process Ctrl-C.
-    The process also reads what is asked at its next boundary (Lease.check, StopAsked): one SIGINT can be lost."""
+    """Ask the worker to stop a running item: note what is asked (ASKED) and send its process Ctrl-C. A cancel stays a
+    cancel, and stopping the queue (requeue) does not undo a postpone. The process also reads what is asked at its next
+    boundary (Lease.check, StopAsked): one SIGINT can be lost."""
     with _tx() as con:
         x = _row(con, iid)
-        con.execute("UPDATE queue_item SET stop_asked = CASE WHEN stop_asked = 'cancel' THEN 'cancel' ELSE ? END"
-                    " WHERE id = ?", (ask, x["id"]))
+        con.execute("UPDATE queue_item SET stop_asked = CASE WHEN stop_asked = 'cancel' OR (stop_asked = 'postpone'"
+                    " AND ? = 'requeue') THEN stop_asked ELSE ? END WHERE id = ? AND state = 'running'",
+                    (ask, ask, x["id"]))
         pid = x["pid"]
     if alive(pid):
         os.kill(pid, signal.SIGINT)  # evalkit stops cleanly: run marked interrupted, model server stopped
 
 
-def pause(iid):
-    """Hold an item: a waiting one is skipped until resumed, a running one is stopped and keeps its answers."""
+def postpone(iid):
+    """Set an item aside for later: it is skipped until requeued. A running one is stopped and keeps its answers."""
     with _tx() as con:
         x = _row(con, iid)
         if x["state"] == "waiting":
-            con.execute("UPDATE queue_item SET state = 'paused', paused_at = ? WHERE id = ?", (time.time(), x["id"]))
+            con.execute("UPDATE queue_item SET state = 'postponed', postponed_at = ? WHERE id = ?", (time.time(), x["id"]))
             return
         if x["state"] != "running":
             raise ValueError(f"item is {x['state']}")
-    _interrupt(iid, "pause")
+    _interrupt(iid, "postpone")
 
 
-def resume(iid, estimate=None):
-    """Put a paused (or interrupted) item back in line at its old place; its next run reuses the answers it
+def requeue(iid, estimate=None):
+    """Put a postponed (or interrupted) item back in line at its old place; its next run reuses the answers it
     already has."""
     with _tx() as con:
         x = _row(con, iid)
-        if x["state"] not in ("paused", "interrupted"):
-            raise ValueError(f"item is {x['state']}, not paused")
-        con.execute("UPDATE queue_item SET state = 'waiting', resumed_at = ?, finished_at = NULL, rc = NULL,"
+        if x["state"] not in ("postponed", "interrupted"):
+            raise ValueError(f"item is {x['state']}, not postponed")
+        con.execute("UPDATE queue_item SET state = 'waiting', requeued_at = ?, finished_at = NULL, rc = NULL,"
                     " stop_asked = NULL, estimate = COALESCE(?, estimate) WHERE id = ?",
                     (time.time(), json.dumps(estimate) if estimate else None, x["id"]))
         x = shape(_row(con, x["id"]))
@@ -804,11 +811,11 @@ def resume(iid, estimate=None):
 
 
 def cancel(iid):
-    """Stop an item for good. A waiting or paused one is cancelled; a running one is interrupted and keeps its
+    """Stop an item for good. A waiting or postponed one is cancelled; a running one is interrupted and keeps its
     answers. A finished one is taken off the list (its row stays: runs point at it)."""
     with _tx() as con:
         x = _row(con, iid)
-        if x["state"] in ("waiting", "paused"):
+        if x["state"] in ("waiting", "postponed"):
             con.execute("UPDATE queue_item SET state = 'cancelled', finished_at = ? WHERE id = ?",
                         (time.time(), x["id"]))
             return
@@ -830,27 +837,28 @@ def retry(iid):
         return add_explore(x["study"], x["notes"])
     if x["kind"] == "parallel":
         return add_parallel(x["parallel"], x["notes"])
-    if x["kind"] == "hold":
-        return add_hold(x["notes"])
+    if x["kind"] == "pause":
+        return add_pause(x["notes"])
     return add(x["suite"], x["config"], x["reps"], x["notes"])
 
 
-def hold():
-    """Nothing new starts (until release). The running item finishes."""
+def pause():
+    """Pause the queue: nothing new starts until resume. The running item finishes."""
     with _tx() as con:
-        con.execute("UPDATE queue_control SET on_hold = 1, changed_at = ? WHERE id = 1", (time.time(),))
+        con.execute("UPDATE queue_control SET paused = 1, changed_at = ? WHERE id = 1", (time.time(),))
 
 
-def release():
-    """End the hold; a worker starts if something waits."""
+def resume():
+    """The queue goes on after a pause; a worker starts if something waits."""
     with _tx() as con:
-        con.execute("UPDATE queue_control SET on_hold = 0, changed_at = ? WHERE id = 1", (time.time(),))
+        con.execute("UPDATE queue_control SET paused = 0, changed_at = ? WHERE id = 1", (time.time(),))
     start_worker()
 
 
 def stop():
-    """Hold the queue and pause the running item now. Returns the id of the item paused, or None."""
-    hold()
+    """Pause the queue and stop the running item now. It goes back in line at its place, so resume continues it. Returns
+    its id, or None when none was running."""
+    pause()
     con = connect(readonly=True)
     try:
         r = con.execute("SELECT id FROM queue_item WHERE state = 'running' AND removed_at IS NULL"
@@ -858,13 +866,8 @@ def stop():
     finally:
         con.close()
     if r:
-        pause(r[0])
+        _interrupt(r[0], "requeue")
     return r[0] if r else None
-
-
-def set_paused(p):
-    """Hold (True) or release (False) the queue."""
-    hold() if p else release()
 
 
 def worker_alive(q):
@@ -873,15 +876,15 @@ def worker_alive(q):
 
 
 def start_worker() -> str:
-    """Start a worker when there is work for one and none runs: "started", "already running", "on hold" or "nothing
-    to run". The queue's own actions call it (add, resume, retry, release); `evalkit queue start` and the dashboard's
+    """Start a worker when there is work for one and none runs: "started", "already running", "paused" or "nothing
+    to run". The queue's own actions call it (add, requeue, retry, resume); `evalkit queue start` and the dashboard's
     button too, after a reboot or a crash."""
     con = connect(readonly=True)
     try:
         if holder("worker", con=con):
             return "already running"
         if not _needs_work(con):
-            return "on hold" if _on_hold(con) else "nothing to run"
+            return "paused" if _is_paused(con) else "nothing to run"
     finally:
         con.close()
     _spawn()
@@ -926,19 +929,19 @@ def _end(x, rc) -> tuple[str, dict]:
     """What becomes of an item whose process ended: its state and the columns that go with it. How its process said
     it ended (queue_item.outcome, written as it let the GPU go) decides. Without one (it never took the GPU, or was
     killed outright) its exit code does: 0 done, killed by a signal or unknown (None) interrupted, any other failed.
-    A pause or cancel asked for wins over all but done."""
+    What was asked of it (stop_asked) wins over all but done."""
     o = x["outcome"] or ("done" if rc == 0 else
                          "interrupted" if rc is None or rc < 0 else "failed")
     now = time.time()
     if o == "done":
         return "done", {"finished_at": now}
-    if x["stop_asked"] == "pause":
-        return "paused", {"paused_at": now, "stop_asked": None}
+    if x["stop_asked"] == "postpone":
+        return "postponed", {"postponed_at": now, "stop_asked": None}
+    if x["stop_asked"] == "requeue":
+        return "waiting", {"requeued_at": now, "stop_asked": None}
     if x["stop_asked"] == "cancel":
         return "cancelled", {"finished_at": now}
-    if o == "held":   # rows written before hold stopped meaning "nothing new starts"
-        return "waiting", {"held_at": now}
-    return o, {"finished_at": now}           # failed or interrupted (resume runs it again)
+    return o, {"finished_at": now}           # failed or interrupted (requeue runs it again)
 
 
 def _reap(con, mine=None):
@@ -966,24 +969,24 @@ def _command(x):
 
 
 def _start_next(me):
-    """Start the first waiting item when the queue is not on hold and the GPU is free: reserve the GPU for it and
-    start its process. Returns (item, process, log file, reservation) or None. A hold it reaches is done and puts the
-    queue on hold: (item, None, None, None)."""
+    """Start the first waiting item when the queue is not paused and the GPU is free: reserve the GPU for it and
+    start its process. Returns (item, process, log file, reservation) or None. A pause it reaches is done and
+    pauses the queue: (item, None, None, None)."""
     with _tx() as con:
         _clear_dead(con)
         _reap(con)
-        if _on_hold(con):
+        if _is_paused(con):
             return None
         nxt = next((x for x in _line(con) if x["state"] == "waiting"), None)
         if not nxt:
             return None
-        if nxt["kind"] == "hold":
+        if nxt["kind"] == "pause":
             if holder("gpu", con=con):
                 return None   # a run started outside the queue: its power-off would cut it short
             now = time.time()
             con.execute("UPDATE queue_item SET state = 'done', outcome = 'done', finished_at = ? WHERE id = ?",
                         (now, nxt["id"]))
-            con.execute("UPDATE queue_control SET on_hold = 1, changed_at = ? WHERE id = 1", (now,))
+            con.execute("UPDATE queue_control SET paused = 1, changed_at = ? WHERE id = 1", (now,))
             return nxt, None, None, None
         res = Lease(db_file(), "gpu", "queue_item", queue_item_id=nxt["id"], pid=me)
         if not res.take(con=con):
@@ -991,7 +994,7 @@ def _start_next(me):
         LOGDIR.mkdir(parents=True, exist_ok=True)
         log = LOGDIR / f"queue-item-{nxt['id']}.log"
         cmd = _command(nxt)
-        lf = open(log, "a")  # a resumed item adds to the log of its earlier runs
+        lf = open(log, "a")  # a requeued item adds to the log of its earlier runs
         what = (f"study {nxt['study']}" if nxt["kind"] == "study" else
                 f"parallel test {nxt['parallel']}" if nxt["kind"] == "parallel" else f"{nxt['suite']} {nxt['config']}")
         lf.write(f"=== {time.strftime('%F %T')} {what}{' (resumed)' if nxt['starts'] else ''}\n$ {' '.join(cmd)}\n")
@@ -1008,8 +1011,8 @@ def _start_next(me):
 
 
 def _finish(iid, rc):
-    """The item's process ended with exit code rc: done, paused, back in line (held), cancelled, interrupted or
-    failed (_end). The GPU reserved for it is free again."""
+    """The item's process ended with exit code rc: done, postponed, back in line, cancelled, interrupted or failed
+    (_end). The GPU reserved for it is free again."""
     with _tx() as con:
         x = _row(con, iid)
         state, extra = _end(x, rc)
@@ -1029,7 +1032,7 @@ def _code():
 
 def work(poll=3, stop_when=None, code=_code):
     """The worker: start the waiting items one at a time, and stop when nothing is left to start (none waits, or the
-    queue is on hold). While another worker holds the worker lease it waits, as long as there is work; one whose
+    queue is paused). While another worker holds the worker lease it waits, as long as there is work; one whose
     process is gone frees it at once. Returns RESTART when the code (code()) changed after an item, None otherwise.
     stop_when (a threading.Event) ends the loop between polls."""
     me = os.getpid()
@@ -1044,7 +1047,7 @@ def work(poll=3, stop_when=None, code=_code):
             told = h["holder_pid"]
         time.sleep(poll)
     wl.keep_renewed()
-    off = None   # the power-off of the hold that was reached last
+    off = None   # the power-off of the pause that was reached last
     started_on = code()
     print(f"{time.strftime('%F %T')} queue worker {me} on {db_file()}", flush=True)
     try:
@@ -1056,7 +1059,7 @@ def work(poll=3, stop_when=None, code=_code):
                 if not needs_work() and wl.release_if(lambda con: not _needs_work(con)
                                                       and not (off and holder("gpu", con=con))):
                     print(f"{time.strftime('%T')} nothing left to start: the worker stops", flush=True)
-                    if off and on_hold():   # not released since
+                    if off and is_paused():   # not resumed since
                         print(f"{time.strftime('%T')} " + (
                             "powering off in a minute (`sudo shutdown -c` stops it)" if poweroff.fire(ROOT, off) else
                             "the power-off is no longer authorized (a reboot ends it): the machine stays on"), flush=True)
@@ -1065,8 +1068,8 @@ def work(poll=3, stop_when=None, code=_code):
                 continue
             x, p, lf, res = started
             off = x["poweroff"]   # a run has none: the queue went on
-            if x["kind"] == "hold":
-                print(f"{time.strftime('%T')} reached hold #{x['id']}: the queue is on hold", flush=True)
+            if x["kind"] == "pause":
+                print(f"{time.strftime('%T')} reached pause #{x['id']}: the queue is paused", flush=True)
                 continue
             while p.poll() is None:
                 time.sleep(poll)

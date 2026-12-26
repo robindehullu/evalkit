@@ -58,34 +58,37 @@ Output is in `data/logs/queue-item-<id>.log`. The worker starts itself and stops
 .venv/bin/evalkit queue add -s full-benchmark -c <config> [--reps N] [--notes ".."] [--front]
 .venv/bin/evalkit queue add -e <study>
 .venv/bin/evalkit queue add -p <parallel test>
-.venv/bin/evalkit queue add --hold [--after ID] [--poweroff]   # the queue goes on hold when it gets there
-.venv/bin/evalkit queue poweroff ID   # let a hold that waits also power the machine off
+.venv/bin/evalkit queue add --pause [--after ID] [--poweroff]   # the queue pauses when it gets there
+.venv/bin/evalkit queue poweroff ID   # let a pause that waits also power the machine off
 .venv/bin/evalkit queue list [--json]
-.venv/bin/evalkit queue pause ID | resume ID | cancel ID | retry ID | move ID -1|+1
-.venv/bin/evalkit queue hold      # nothing new starts; the running item finishes
-.venv/bin/evalkit queue stop      # hold, and pause the running item now
-.venv/bin/evalkit queue release
+.venv/bin/evalkit queue postpone ID | requeue ID | cancel ID | retry ID | move ID -1|+1
+.venv/bin/evalkit queue pause     # nothing new starts; the running item finishes
+.venv/bin/evalkit queue stop      # pause, and stop the running item now; it goes back in line
+.venv/bin/evalkit queue resume    # the queue goes on
 .venv/bin/evalkit queue start     # after a reboot or a crash
 ```
 
-**A hold in the queue** makes it stop at a chosen place: at the end, before the waiting items (`--front`) or right after
+**A pause in the queue** makes it stop at a chosen place: at the end, before the waiting items (`--front`) or right after
 one item (`--after ID`). It counts as reached when nothing before it waits, also when a run before it failed. What follows it
-starts after `evalkit queue release`. With `--poweroff` the machine then powers off, a minute after the queue reached the
-hold (`sudo shutdown -c` stops it). It asks for your sudo password when you add it, not when it powers off, so run it in a
-terminal (over SSH: `ssh -t`). The password is good for that one hold and until the next reboot; after one,
-`evalkit queue list` says so and `evalkit queue poweroff ID` asks again. After the next boot the queue is still on hold:
-`evalkit queue release` continues it.
+starts after `evalkit queue resume`. With `--poweroff` the machine then powers off, a minute after the queue reached the
+pause (`sudo shutdown -c` stops it). It asks for your sudo password when you add it, not when it powers off, so run it in a
+terminal (over SSH: `ssh -t`). The password is good for that one pause and until the next reboot; after one,
+`evalkit queue list` says so and `evalkit queue poweroff ID` asks again. After the next boot the queue is still paused:
+`evalkit queue resume` continues it.
 
-Pausing keeps the answers made so far. The members of a collection share one server inside that item. Whoever runs
-models holds the GPU lease; a run by hand refuses while someone else holds it. Check `evalkit queue list` and
-`nvidia-smi` before a run. Details: DESIGN.md, SCHEMA.md "The queue and the GPU".
+`pause`, `stop` and `resume` are for the whole queue and take no id. **Postponing** an item sets it aside for later: the
+queue skips it until `evalkit queue requeue ID` puts it back in line. Postponing or stopping a running item keeps the
+answers made so far, and its next run continues from them.
+
+The members of a collection share one server inside that item. Whoever runs models holds the GPU lease; a run by hand
+refuses while someone else holds it. Check `evalkit queue list` and `nvidia-smi` before a run. Details: DESIGN.md, SCHEMA.md "The queue and the GPU".
 
 ## The dashboard
 
 `.venv/bin/evalkit dashboard` listens on 127.0.0.1 only. Reach it from another device through an SSH tunnel.
 Queue buttons need the token in `data/dashboard-token`. The page can queue a suite. Studies are queued with
 `evalkit queue add -e`; the Studies tab is for reading. The page draws what evalkit's owners give it.
-The octagon button on an item puts a hold right after it. The power button on a hold asks for the sudo password of the
+The octagon button on an item puts a pause right after it. The power button on a pause asks for the sudo password of the
 machine evalkit runs on and lets the queue power that machine off there; it is `evalkit queue poweroff ID` without a
 terminal.
 The trash button on an entry under "Queue problems" takes it off that list, as `evalkit queue cancel ID` does for a

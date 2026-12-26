@@ -1,5 +1,5 @@
 """Parallel tests end to end on temporary databases and tests/fake_server.py: what several clients gain, failures, a
-server that does not start, pause and continue, the dry run and the report."""
+server that does not start, postpone and continue, the dry run and the report."""
 import json
 import threading
 import time
@@ -109,7 +109,7 @@ def test_what_the_check_raises_ends_every_client_at_once(stub, monkeypatch):
     srv, before = stub(30), threading.active_count()
 
     def stop():
-        raise runqueue.StopAsked("pause")
+        raise runqueue.StopAsked("postpone")
     t = time.time()
     with pytest.raises(KeyboardInterrupt):
         level(srv, 4, 8).run(stop)
@@ -419,9 +419,9 @@ def test_a_parallel_test_is_queued_with_an_estimate_and_retried(root):
     con.close()
     assert (row["kind"], row["parallel"], row["suite"], row["config"], row["study"]) == ("parallel", "pair", None, None, None)
     assert rq._command(row) == [str(rq.EVALKIT), "parallel", "pair", "--notes", "why"]
-    rq.pause(it["id"])
-    assert rq.read()["items"][0]["state"] == "paused"
-    assert rq.resume(it["id"])["state"] == "waiting"
+    rq.postpone(it["id"])
+    assert rq.read()["items"][0]["state"] == "postponed"
+    assert rq.requeue(it["id"])["state"] == "waiting"
     assert rq.retry(it["id"])["parallel"] == "pair"
 
 

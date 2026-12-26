@@ -25,9 +25,9 @@ export const STATE = {
   stalled: ["stalled", "circle-exclamation-point", "stalled", "Marked running, but no run process is making progress."],
   done: ["done", "circle-check", "done", "Finished."],
   failed: ["failed", "circle-x", "failed", "The run ended with an error; its log says why."],
-  interrupted: ["interrupted", "circle-exclamation-point", "interrupted", "Stopped before it finished; it can be resumed."],
+  interrupted: ["interrupted", "circle-exclamation-point", "interrupted", "Stopped before it finished; it can be requeued."],
   cancelled: ["cancelled", "circle-x", "cancelled", "Taken out of the queue."],
-  paused: ["paused", "pause", "paused", "Kept in the queue, skipped until resumed."],
+  postponed: ["postponed", "calendar-clock", "postponed", "Set aside for later: skipped until you requeue it."],
   waiting: ["waiting", "clock", "waiting", "Waiting for its turn."],
 };
 

@@ -1,5 +1,6 @@
 """`evalkit migrate` and opening the database: numbered steps, each idempotent and checked by state; db.connect only
 opens, and refuses a database that is not at this code's schema."""
+import os
 import sqlite3
 import time
 
@@ -270,6 +271,18 @@ def test_unfinished_runs_are_checked_inside_the_write_lock(tmp_path, monkeypatch
     assert (12, True) in checked
 
 
+def migrate_to(path, version, monkeypatch) -> dict:
+    """Migrate as the code did whose newest step was `version`; what each step changed."""
+    with monkeypatch.context() as mp:
+        mp.setattr(migrations, "STEPS", {v: s for v, s in migrations.STEPS.items() if v <= version})
+        mp.setattr(migrations, "LATEST", version)
+        con = db.open_raw(path)
+        try:
+            return dict(migrations.migrate(con, **QUIET))
+        finally:
+            con.close()
+
+
 # ---------- step 15: queue_item and lease are rebuilt ----------
 
 @pytest.fixture
@@ -309,11 +322,12 @@ def table_rows(path, *tables):
     return out
 
 
-def test_step_15_keeps_the_queue_its_ids_its_index_and_everything_that_points_at_it(schema_14):
+def test_step_15_keeps_the_queue_its_ids_its_index_and_everything_that_points_at_it(schema_14, monkeypatch):
     tables = ("queue_item", "lease", "run", "explore_run")
     before = table_rows(schema_14, *tables)
-    con = migrations.migrated(schema_14)
-    assert db.schema_version(con) == migrations.LATEST
+    migrate_to(schema_14, 17, monkeypatch)
+    con = db.open_raw(schema_14)
+    assert db.schema_version(con) == 17
     after = table_rows(schema_14, *tables)
     new = {"queue_item": {"parallel": None, "poweroff": None}, "lease": {"parallel_run_id": None}}
     assert after == {t: [{**r, **new.get(t, {})} for r in rows] for t, rows in before.items()}
@@ -417,20 +431,16 @@ def test_step_16_renames_the_durations_and_keeps_every_value(schema_15):
 @pytest.fixture
 def schema_16(schema_14, monkeypatch):
     """The queue of `schema_14` as the code before step 17 stored it."""
-    with monkeypatch.context() as mp:
-        mp.setattr(migrations, "STEPS", {v: s for v, s in migrations.STEPS.items() if v <= 16})
-        mp.setattr(migrations, "LATEST", 16)
-        con = db.open_raw(schema_14)
-        migrations.migrate(con, **QUIET)
-        con.close()
+    migrate_to(schema_14, 16, monkeypatch)
     return schema_14
 
 
-def test_step_17_lets_the_queue_take_holds_and_keeps_every_item(schema_16):
+def test_step_17_lets_the_queue_take_holds_and_keeps_every_item(schema_16, monkeypatch):
     tables = ("queue_item", "lease", "run", "explore_run")
     before = table_rows(schema_16, *tables)
-    con = migrations.migrated(schema_16)
-    assert db.schema_version(con) == migrations.LATEST
+    migrate_to(schema_16, 17, monkeypatch)
+    con = db.open_raw(schema_16)
+    assert db.schema_version(con) == 17
     after = table_rows(schema_16, *tables)
     assert after == {t: [{**r, **({"poweroff": None} if t == "queue_item" else {})} for r in rows]
                      for t, rows in before.items()}
@@ -441,12 +451,82 @@ def test_step_17_lets_the_queue_take_holds_and_keeps_every_item(schema_16):
     con.close()
 
 
-def test_step_17_changes_nothing_the_second_time(schema_16):
-    migrations.migrated(schema_16).close()
+def test_step_17_changes_nothing_the_second_time(schema_16, monkeypatch):
+    migrate_to(schema_16, 17, monkeypatch)
     before = shape(schema_16)
     con = db.open_raw(schema_16)
     migrations.stamp(con, 16)
     con.commit()
-    assert dict(migrations.migrate(con, **QUIET)) == {17: {}}
     con.close()
+    assert migrate_to(schema_16, 17, monkeypatch) == {17: {}}
     assert shape(schema_16) == before
+
+
+# ---------- step 18: the queue is paused, an item is postponed ----------
+
+@pytest.fixture
+def schema_17(schema_16, monkeypatch):
+    """A queue on hold as the code before step 18 stored it: a paused item, one that was asked to pause, a hold, and one
+    that hold put back in line."""
+    migrate_to(schema_16, 17, monkeypatch)
+    con = db.open_raw(schema_16)
+    con.executemany(
+        "INSERT INTO queue_item (id, kind, suite, config, state, position, added_at, stop_asked, paused_at, resumed_at,"
+        " held_at, outcome, poweroff) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)",
+        [(21, "suite_run", "s", "c", "paused", 21, None, 5.0, 4.0, None, "interrupted", None),
+         (22, "suite_run", "s", "c", "interrupted", 22, "pause", None, None, None, None, None),
+         (23, "hold", None, None, "waiting", 23, None, None, None, None, None, "token"),
+         (24, "suite_run", "s", "c", "waiting", 24, None, None, None, 7.0, "held", None)])
+    con.execute("UPDATE queue_control SET on_hold = 1, changed_at = 3.0")
+    con.commit()
+    con.close()
+    return schema_16
+
+
+def test_step_18_renames_the_queues_words_and_keeps_every_row(schema_17):
+    tables = ("queue_item", "queue_control", "lease", "run", "explore_run")
+    before = table_rows(schema_17, *tables)
+    con = migrations.migrated(schema_17)
+    assert db.schema_version(con) == migrations.LATEST
+    after = table_rows(schema_17, *tables)
+    assert after["queue_control"] == [{"id": 1, "paused": 1, "changed_at": 3.0}]
+    assert {t: after[t] for t in tables[2:]} == {t: before[t] for t in tables[2:]}
+    old, new = ({r["id"]: r for r in rows["queue_item"]} for rows in (before, after))
+    assert list(new) == list(old)
+    assert (new[21]["state"], new[21]["postponed_at"], new[21]["requeued_at"]) == ("postponed", 5.0, 4.0)
+    assert new[22]["stop_asked"] == "postpone"
+    assert (new[23]["kind"], new[23]["poweroff"]) == ("pause", "token")
+    assert (new[24]["state"], new[24]["requeued_at"], new[24]["outcome"]) == ("waiting", 7.0, "interrupted")
+    same = set(old[21]) - {"kind", "state", "stop_asked", "outcome", "paused_at", "resumed_at", "held_at"}
+    assert set(new[21]) == same | {"kind", "state", "stop_asked", "outcome", "postponed_at", "requeued_at"}
+    assert all(new[i][c] == old[i][c] for i in old for c in same)
+    assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert con.execute("SELECT tbl_name FROM sqlite_master WHERE name = 'ix_queue_item_line'").fetchone()[0] == "queue_item"
+    iid = con.execute("INSERT INTO queue_item (kind, state, position, added_at, stop_asked)"
+                      " VALUES ('pause', 'waiting', 9, 0, 'requeue')").lastrowid
+    assert iid == 25   # an id is never reused
+    con.close()
+
+
+def test_step_18_changes_nothing_the_second_time(schema_17):
+    migrations.migrated(schema_17).close()
+    before = shape(schema_17)
+    con = db.open_raw(schema_17)
+    migrations.stamp(con, 17)
+    con.commit()
+    assert dict(migrations.migrate(con, **QUIET)) == {18: {}}
+    con.close()
+    assert shape(schema_17) == before
+
+
+def test_step_18_waits_for_a_run_that_goes_on(schema_17):
+    con = db.open_raw(schema_17)
+    con.execute("DELETE FROM lease")
+    con.execute("INSERT INTO lease (resource, holder_pid, purpose, acquired_at, renewed_at, expires_at)"
+                " VALUES ('gpu', ?, 'run', ?, ?, ?)", (os.getppid(), time.time(), time.time(), time.time() + 60))
+    con.commit()
+    con.close()
+    before = shape(schema_17)
+    with pytest.raises(migrations.UnfinishedRuns):
+        migrations.migrated(schema_17)
+    assert shape(schema_17) == before

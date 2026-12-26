@@ -29,7 +29,7 @@ def test_reading_the_queue_changes_no_byte_of_the_database(queue_root, monkeypat
     wal = path.with_name(path.name + "-wal")
     before = digest(path), digest(wal)
     monkeypatch.setenv("EVALKIT_ROOT", str(rq.ROOT))
-    assert rq.read()["items"] and rq.holder("gpu") is None and not rq.on_hold()
+    assert rq.read()["items"] and rq.holder("gpu") is None and not rq.is_paused()
     cli.main(["queue", "list"])
     assert "s1" in capsys.readouterr().out
     assert (digest(path), digest(wal)) == before

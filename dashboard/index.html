@@ -55,8 +55,8 @@
     </div>
     <dialog id="qoff" class="card" aria-labelledby="qoff-title">
       <form method="dialog">
-        <h3 id="qoff-title" data-icon="power">Power off at this hold</h3>
-        <p>When the queue reaches hold #<b id="qoff-id"></b>, the machine powers off a minute later. This needs your sudo
+        <h3 id="qoff-title" data-icon="power">Power off at this pause</h3>
+        <p>When the queue reaches pause #<b id="qoff-id"></b>, the machine powers off a minute later. This needs your sudo
           password on the machine evalkit runs on. It is used once and not kept, and counts until the next reboot.</p>
         <label for="qoff-password">Sudo password</label>
         <input id="qoff-password" type="password" autocomplete="off" required>
@@ -65,7 +65,7 @@
           <button class="btn" type="button" id="qoff-cancel">Cancel</button></div>
       </form>
     </dialog>
-    <div id="qnext"></div><div id="qpaused"></div><div id="qdone"></div><div id="qhist"></div>
+    <div id="qnext"></div><div id="qpostponed"></div><div id="qdone"></div><div id="qhist"></div>
   </section>
 
   <section id="results" role="tabpanel" aria-label="Results">

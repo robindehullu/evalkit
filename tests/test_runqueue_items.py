@@ -1,5 +1,5 @@
-"""The run queue's items and the changes a person (or the dashboard) can make to them: add, list, remove, move, pause,
-resume, cancel, hold. A throwaway evalkit root and database (the `queue_root` fixture); no worker runs."""
+"""The run queue's items and the changes a person (or the dashboard) can make to them: add, list, remove, move,
+postpone, requeue, cancel, pause. A throwaway evalkit root and database (the `queue_root` fixture); no worker runs."""
 import os
 import subprocess
 import sys
@@ -37,7 +37,7 @@ def order(rq, ids):
 
 # ---------- add ----------
 
-def test_an_empty_queue_has_no_items_and_is_not_on_hold(rq):
+def test_an_empty_queue_has_no_items_and_is_not_paused(rq):
     q = rq.read()
     assert q["items"] == [] and q["paused"] is False and q["next_id"] == 1
 
@@ -163,7 +163,7 @@ def test_a_waiting_item_can_be_cancelled(rq):
     assert states(rq) == {a["id"]: "cancelled", b["id"]: "waiting"}
 
 
-@pytest.mark.parametrize("call", ["pause", "resume", "cancel", "retry"])
+@pytest.mark.parametrize("call", ["postpone", "requeue", "cancel", "retry"])
 def test_an_unknown_item_is_an_error(rq, call):
     with pytest.raises(ValueError, match="no queue item 99"):
         getattr(rq, call)(99)
@@ -171,8 +171,8 @@ def test_an_unknown_item_is_an_error(rq, call):
 
 def test_ids_may_be_given_as_text(rq):
     a = rq.add("s1", "a")
-    rq.pause(str(a["id"]))
-    assert states(rq)[a["id"]] == "paused"
+    rq.postpone(str(a["id"]))
+    assert states(rq)[a["id"]] == "postponed"
 
 
 # ---------- move ----------
@@ -193,67 +193,67 @@ def test_moving_past_either_end_changes_nothing(rq):
 
 
 def test_a_move_skips_over_items_that_are_not_waiting(rq):
-    a, held, b = rq.add("s1", "a"), rq.add("s1", "a"), rq.add("s1", "a")
-    rq.pause(held["id"])
+    a, later, b = rq.add("s1", "a"), rq.add("s1", "a"), rq.add("s1", "a")
+    rq.postpone(later["id"])
     rq.move(a["id"], +1)
-    assert [x["id"] for x in rq.read()["items"]] == [b["id"], held["id"], a["id"]]
+    assert [x["id"] for x in rq.read()["items"]] == [b["id"], later["id"], a["id"]]
 
 
 def test_only_waiting_items_can_be_moved(rq):
     a = rq.add("s1", "a")
-    rq.pause(a["id"])
+    rq.postpone(a["id"])
     with pytest.raises(ValueError, match="only waiting items can be moved"):
         rq.move(a["id"], +1)
 
 
-# ---------- pause, resume, cancel ----------
+# ---------- postpone, requeue, cancel ----------
 
-def test_a_waiting_item_can_be_paused_and_is_skipped_until_resumed(rq):
+def test_a_waiting_item_can_be_postponed_and_is_skipped_until_requeued(rq):
     a, b = rq.add("s1", "a"), rq.add("s1", "a")
-    rq.pause(a["id"])
-    assert states(rq) == {a["id"]: "paused", b["id"]: "waiting"}
-    assert "paused_at" in rq.read()["items"][0]
+    rq.postpone(a["id"])
+    assert states(rq) == {a["id"]: "postponed", b["id"]: "waiting"}
+    assert "postponed_at" in rq.read()["items"][0]
 
 
-def test_resuming_puts_a_paused_item_back_at_its_old_place(rq):
+def test_requeueing_puts_a_postponed_item_back_at_its_old_place(rq):
     a, b = rq.add("s1", "a"), rq.add("s1", "a")
-    rq.pause(a["id"])
-    x = rq.resume(a["id"])
-    assert x["state"] == "waiting" and "resumed" in x
+    rq.postpone(a["id"])
+    x = rq.requeue(a["id"])
+    assert x["state"] == "waiting" and "requeued" in x
     assert waiting(rq) == [a["id"], b["id"]]
 
 
-def test_resume_can_replace_the_estimate(rq):
+def test_requeue_can_replace_the_estimate(rq):
     a = rq.add("s1", "a", estimate={"eta_s": 10})
-    rq.pause(a["id"])
-    assert rq.resume(a["id"], estimate={"eta_s": 5})["estimate"] == {"eta_s": 5}
+    rq.postpone(a["id"])
+    assert rq.requeue(a["id"], estimate={"eta_s": 5})["estimate"] == {"eta_s": 5}
 
 
-def test_resuming_an_interrupted_item_clears_how_it_ended(rq):
+def test_requeueing_an_interrupted_item_clears_how_it_ended(rq):
     a = rq.add("s1", "a")
     set_state(rq, a["id"], state="interrupted", finished_at=time.time(), rc=1)
-    x = rq.resume(a["id"])
+    x = rq.requeue(a["id"])
     assert x["state"] == "waiting" and "finished" not in x and "rc" not in x
 
 
 @pytest.mark.parametrize("state", ["waiting", "running", "done", "failed", "cancelled"])
-def test_only_paused_or_interrupted_items_can_be_resumed(rq, state):
+def test_only_postponed_or_interrupted_items_can_be_requeued(rq, state):
     a = rq.add("s1", "a")
     set_state(rq, a["id"], state=state)
-    with pytest.raises(ValueError, match="not paused"):
-        rq.resume(a["id"])
+    with pytest.raises(ValueError, match="not postponed"):
+        rq.requeue(a["id"])
 
 
-@pytest.mark.parametrize("state", ["done", "failed", "cancelled", "interrupted", "paused"])
-def test_only_waiting_or_running_items_can_be_paused(rq, state):
+@pytest.mark.parametrize("state", ["done", "failed", "cancelled", "interrupted", "postponed"])
+def test_only_waiting_or_running_items_can_be_postponed(rq, state):
     a = rq.add("s1", "a")
     set_state(rq, a["id"], state=state)
     with pytest.raises(ValueError, match=f"item is {state}"):
-        rq.pause(a["id"])
+        rq.postpone(a["id"])
 
 
-@pytest.mark.parametrize("state", ["waiting", "paused"])
-def test_a_waiting_or_paused_item_can_be_cancelled(rq, state):
+@pytest.mark.parametrize("state", ["waiting", "postponed"])
+def test_a_waiting_or_postponed_item_can_be_cancelled(rq, state):
     a = rq.add("s1", "a")
     set_state(rq, a["id"], state=state)
     rq.cancel(a["id"])
@@ -269,8 +269,8 @@ def test_a_finished_item_is_taken_off_the_list_when_cancelled(rq, state):
     assert rq.read()["items"] == []
 
 
-@pytest.mark.parametrize("call, flag", [("pause", "pause"), ("cancel", "cancel")])
-def test_pausing_or_cancelling_a_running_item_interrupts_its_process_and_flags_it(rq, call, flag):
+@pytest.mark.parametrize("call, flag", [("postpone", "postpone"), ("cancel", "cancel")])
+def test_postponing_or_cancelling_a_running_item_interrupts_its_process_and_flags_it(rq, call, flag):
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:
         a = rq.add("s1", "a")
@@ -283,11 +283,11 @@ def test_pausing_or_cancelling_a_running_item_interrupts_its_process_and_flags_i
         child.kill()
 
 
-def test_pausing_a_running_item_whose_process_is_gone_only_flags_it(rq):
+def test_postponing_a_running_item_whose_process_is_gone_only_flags_it(rq):
     a = rq.add("s1", "a")
     set_state(rq, a["id"], state="running", pid=2**22 + 1)
-    rq.pause(a["id"])
-    assert rq.read()["items"][0]["pause"] is True
+    rq.postpone(a["id"])
+    assert rq.read()["items"][0]["postpone"] is True
 
 
 # ---------- retry ----------
@@ -308,23 +308,23 @@ def test_retry_refuses_what_is_no_longer_there(rq, tmp_path):
 
 
 def test_cancelling_a_finished_item_takes_it_off_the_list(rq):
-    ids = {s: rq.add("s1", "a")["id"] for s in ("waiting", "running", "paused", "done", "failed", "cancelled", "interrupted")}
+    ids = {s: rq.add("s1", "a")["id"] for s in ("waiting", "running", "postponed", "done", "failed", "cancelled", "interrupted")}
     for s, i in ids.items():
         if s != "waiting":
             set_state(rq, i, state=s)
     for s in ("done", "failed", "cancelled", "interrupted"):
         rq.cancel(ids[s])
-    assert set(states(rq).values()) == {"waiting", "running", "paused"}
+    assert set(states(rq).values()) == {"waiting", "running", "postponed"}
 
 
-# ---------- hold ----------
+# ---------- the queue's pause ----------
 
 def test_holding_the_queue_is_a_flag_on_the_queue_not_on_its_items(rq):
     a = rq.add("s1", "a")
-    rq.set_paused(True)
-    assert rq.read()["paused"] is True and states(rq) == {a["id"]: "waiting"} and rq.on_hold()
-    rq.set_paused(False)
-    assert rq.read()["paused"] is False and not rq.on_hold()
+    rq.pause()
+    assert rq.read()["paused"] is True and states(rq) == {a["id"]: "waiting"} and rq.is_paused()
+    rq.resume()
+    assert rq.read()["paused"] is False and not rq.is_paused()
 
 
 # ---------- process checks ----------
@@ -358,21 +358,21 @@ def queue(*args):
     cli.main(["queue", *map(str, args)])
 
 
-def test_the_command_line_adds_lists_holds_and_releases(rq, capsys):
+def test_the_command_line_adds_lists_pauses_and_resumes(rq, capsys):
     queue("add", "-s", "s1", "-c", "a", "--reps", "2", "--notes", "hello")
     queue("add", "-e", "grid")
-    queue("pause", 1)
+    queue("postpone", 1)
     capsys.readouterr()
     queue("list")
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith("worker: not running, though there is work for one")   # nothing here starts one
-    assert out[1].split() == ["#1", "paused", "s1", "a"] and out[2].split() == ["#2", "waiting", "study", "grid"]
-    queue("hold")
+    assert out[1].split() == ["#1", "postponed", "s1", "a"] and out[2].split() == ["#2", "waiting", "study", "grid"]
+    queue("pause")
     assert rq.read()["paused"] is True
     queue("list")
-    assert "on hold" in capsys.readouterr().out.splitlines()[0]
-    queue("release")
-    queue("resume", 1)
+    assert "paused" in capsys.readouterr().out.splitlines()[0]
+    queue("resume")
+    queue("requeue", 1)
     assert rq.read()["paused"] is False and states(rq)[1] == "waiting"
 
 
@@ -394,7 +394,7 @@ def test_the_command_line_cancels_retries_and_moves(rq, capsys):
 
 
 def test_the_command_line_lists_the_queue_as_json_for_programs(rq, capsys):
-    """desk and gamekit's gaming hold read the hold, the running items and the GPU lease from `queue list --json`."""
+    """desk and gamekit's gaming hold read whether the queue is paused, the running items and the GPU lease from `queue list --json`."""
     import json
     queue("add", "-s", "s1", "-c", "a")
     queue("add", "-s", "s1", "-c", "o")
@@ -405,7 +405,7 @@ def test_the_command_line_lists_the_queue_as_json_for_programs(rq, capsys):
     assert [(x["id"], x["state"]) for x in q["items"]] == [(1, "waiting"), (2, "waiting")]
     set_state(rq, 1, state="running", pid=os.getpid())
     hold_lease(rq, "gpu", "queue_item", queue_item_id=1)
-    queue("hold")
+    queue("pause")
     before = (rq.db_file().stat().st_mtime_ns, rq.read())
     capsys.readouterr()
     queue("list", "--json")
@@ -435,9 +435,9 @@ def test_cancelled_items_keep_their_rows(rq):
     con.close()
 
 
-# ---------- hold, stop, release ----------
+# ---------- pause, stop, resume ----------
 
-def test_stop_holds_the_queue_and_pauses_the_running_item(rq):
+def test_stop_pauses_the_queue_and_asks_the_running_item_back_in_line(rq):
     child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
     try:
         a, b = rq.add("s1", "a"), rq.add("s1", "o")
@@ -445,13 +445,41 @@ def test_stop_holds_the_queue_and_pauses_the_running_item(rq):
         assert rq.stop() == a["id"]
         assert child.wait(timeout=15) != 0            # Ctrl-C now
         q = rq.read()
-        assert q["paused"] is True and q["items"][0]["pause"] is True and states(rq)[b["id"]] == "waiting"
-        rq.release()
+        assert q["paused"] is True and q["items"][0]["requeue"] is True and states(rq)[b["id"]] == "waiting"
+        rq.resume()
         assert rq.read()["paused"] is False
     finally:
         child.kill()
 
 
-def test_stop_with_nothing_running_only_holds(rq):
+def test_stop_with_nothing_running_only_pauses(rq):
     rq.add("s1", "a")
-    assert rq.stop() is None and rq.read()["paused"] is True and rq.on_hold()
+    assert rq.stop() is None and rq.read()["paused"] is True and rq.is_paused()
+
+
+@pytest.mark.parametrize("asked, then, left", [("postpone", "requeue", "postpone"), ("cancel", "requeue", "cancel"),
+                                               ("cancel", "postpone", "cancel"), ("requeue", "postpone", "postpone"),
+                                               ("requeue", "cancel", "cancel")])
+def test_what_a_person_asked_of_an_item_outlasts_a_stop_of_the_queue(rq, asked, then, left):
+    """Stopping the queue asks the running item back in line; it does not undo a postpone or a cancel."""
+    a = rq.add("s1", "a")["id"]
+    set_state(rq, a, state="running", pid=None, stop_asked=asked)
+    {"requeue": rq.stop, "postpone": lambda: rq.postpone(a), "cancel": lambda: rq.cancel(a)}[then]()
+    x = rq.read()["items"][0]
+    assert [k for k in ("postpone", "requeue", "cancel") if k in x] == [left]
+
+
+def test_an_item_that_ended_meanwhile_is_not_asked_to_stop(rq):
+    a = rq.add("s1", "a")["id"]
+    set_state(rq, a, state="done")
+    rq._interrupt(a, "requeue")        # it was running when stop() looked
+    assert "requeue" not in rq.read()["items"][0]
+
+
+@pytest.mark.parametrize("args", [("pause", 1), ("resume", 1), ("postpone",), ("requeue",), ("hold",), ("release",)])
+def test_the_command_line_keeps_the_queue_and_an_item_apart(rq, args):
+    """pause and resume take no id and postpone and requeue need one, so a forgotten or an old id starts nothing."""
+    rq.add("s1", "a")
+    with pytest.raises(SystemExit):
+        queue(*args)
+    assert rq.read()["paused"] is False and states(rq) == {1: "waiting"}

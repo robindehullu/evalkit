@@ -130,7 +130,7 @@ table.heat td.na{color:var(--muted);cursor:help;background:repeating-linear-grad
 @media (prefers-contrast:more){:root{--line:currentColor}.card{outline:1px solid var(--line)}}
 
 /* Runs tab */
-.waiting{background:var(--fill);color:var(--muted)}.cancelled{background:var(--fill);color:var(--muted)}.paused{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.waiting{background:var(--fill);color:var(--muted)}.cancelled{background:var(--fill);color:var(--muted)}.postponed{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
 .btn{background:var(--fill);border:0;border-radius:8px;padding:6px 13px;color:var(--text);font-family:inherit;font-size:13px;font-weight:500;cursor:pointer;
  transition:transform .1s ease-out,background-color .15s ease;white-space:nowrap}
 .btn:hover{background:var(--fill2)}.btn:disabled{opacity:.4;cursor:default;transform:none}

@@ -319,7 +319,7 @@ def test_a_run_that_lost_the_gpu_stops_at_its_next_answer_and_is_interrupted(syn
     assert con.execute("SELECT status FROM run ORDER BY id DESC LIMIT 1").fetchone()[0] == "interrupted"
 
 
-@pytest.mark.parametrize("asked", ["pause", "cancel"])
+@pytest.mark.parametrize("asked", ["postpone", "cancel", "requeue"])
 def test_an_items_run_whose_ctrl_c_was_lost_stops_at_its_next_answer_when_asked(synced, monkeypatch, asked):
     """The queue asks a running item to stop by writing stop_asked and sending Ctrl-C. CPython drops a
     KeyboardInterrupt raised while a finalizer runs ("Exception ignored in: <function Popen.__del__>"), so that one
@@ -336,7 +336,7 @@ def test_an_items_run_whose_ctrl_c_was_lost_stops_at_its_next_answer_when_asked(
     def chat(self, body, timeout):
         asked_n.append(1)
         if len(asked_n) == 2:
-            set_item(rq, iid, stop_asked=asked)   # rq.pause/cancel without the signal: it never arrives
+            set_item(rq, iid, stop_asked=asked)   # rq.postpone/cancel without the signal: it never arrives
         return {"choices": [{"message": {"role": "assistant", "content": "ANSWER: yes"}, "finish_reason": "stop"}],
                 "timings": {"prompt_n": 1, "predicted_n": 1, "predicted_per_second": 1.0}}
     monkeypatch.setattr(runner.Server, "chat", chat)
@@ -345,8 +345,9 @@ def test_an_items_run_whose_ctrl_c_was_lost_stops_at_its_next_answer_when_asked(
     con = db.connect(rq.db_file())
     before = signal.getsignal(signal.SIGINT)
     try:
-        with pytest.raises(rq.StopAsked, match=asked):
+        with pytest.raises(rq.StopAsked, match="asked this item to stop") as e:
             runner.run(con, rq.ROOT, "ok", "a", reps=5, auto_grade=False)
+        assert e.value.asked == asked
         assert signal.getsignal(signal.SIGINT) == signal.SIG_IGN   # the Ctrl-C still on its way can't cut the stop short
     finally:
         signal.signal(signal.SIGINT, before)
@@ -361,7 +362,7 @@ def test_a_run_by_hand_or_the_workers_reservation_has_no_item_stop_to_read(queue
     from conftest import set_item
     rq = queue_root
     iid = rq.add("s1", "a")["id"]
-    set_item(rq, iid, state="running", stop_asked="pause")
+    set_item(rq, iid, state="running", stop_asked="postpone")
     with rq.gpu_lease(rq.db_file(), "run") as lease:   # a run started by hand: no queue item
         lease.check()
     res = rq.Lease(rq.db_file(), "gpu", "queue_item", queue_item_id=iid)

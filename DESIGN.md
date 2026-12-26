@@ -246,7 +246,7 @@ leaderboards.
 Results live in `explore_*` tables, never in `sample`, so candidates do not become configs or leaderboard rows; the
 pick is then written into the real config by hand. `evalkit explore <name> --adopt <group>` prints `key: old → new`
 and the `preferred:` text. A study is one queue item (`evalkit queue add -e <name>`), resumes where it stopped, and
-the queue's hold lets it finish. A run is identified by its probe settings and group bases and candidates by their
+a pause of the queue lets it finish. A run is identified by its probe settings and group bases and candidates by their
 setup, so editing `consider` of a running study keeps its measurements. What studies have taught us, and the traps
 in the measurements: `explore/LEARNINGS.md`; read it before writing a study. Details: `evalkit/explore.py`.
 
@@ -432,7 +432,7 @@ definitions; the reasons:
   a second `migrate` changes nothing.
 - The run queue syncs inside each item (`evalkit run --sync`), not as a separate step of the worker: the worker
   starts an item inside one write transaction, a sync that hashes a new model file can take minutes, and a separate
-  step would be a state pause and cancel would have to know about. The item's log shows what the sync did.
+  step would be a state postpone and cancel would have to know about. The item's log shows what the sync did.
 - One process at a time runs models, and "is it running" has one rule: the GPU lease (`evalkit/runqueue.py`, table
   `lease`). Guesses from `pgrep` matches, a heartbeat file and a freshness window disagree with one another, and a
   crashed run stays "running" until someone notices. A lease is taken with one conditional write (two holders can't
@@ -445,21 +445,24 @@ definitions; the reasons:
   whose run was killed outright. A direct `evalkit run` takes the lease or refuses, rather than queue itself, so the
   commands keep doing what they say; queueing is `evalkit queue add`. The worker reserves the lease for the item it
   starts and the item's process takes it over, so nothing can slip in between.
-- The queue's two queue-wide actions are named for what they do: `hold` starts nothing new and lets the running
-  item finish; `stop` holds and pauses the running item now. Both keep every answer made, and resuming reuses them.
-- A hold in the queue is an item of its own (kind `hold`), not a flag on the item before it: it is moved, paused and
-  cancelled like any item, and that item can fail or be cancelled without taking the hold with it. Reaching it sets the
-  same hold as `evalkit queue hold`, so there is one state in which nothing starts and one way out of it, `release`.
-- Powering off at a hold needs root when nobody is there to type a password (`evalkit/poweroff.py`). evalkit neither
+- The queue is paused, an item is postponed: two words, because they are two things. `pause` starts nothing new and lets
+  the running item finish; `stop` also stops the running item now and puts it back in line at its place, so `resume`
+  alone brings back what was there. `postpone` sets one item aside while the queue goes on, until `requeue`. All of them
+  keep every answer made. The queue's actions take no id and an item's need one, and neither accepts the other's: with
+  one `resume` for both, a forgotten id would start the whole queue on the GPU.
+- A pause in the queue is an item of its own (kind `pause`), not a flag on the item before it: it is moved, postponed and
+  cancelled like any item, and that item can fail or be cancelled without taking the pause with it. Reaching it does the
+  same as `evalkit queue pause`, so there is one state in which nothing starts and one way out of it, `resume`.
+- Powering off at a pause needs root when nobody is there to type a password (`evalkit/poweroff.py`). evalkit neither
   stores the password nor needs a sudoers rule, which would let every program of the user power the machine off for
-  good. The person gives the password when they add the hold, and root's systemd then waits for one file to
+  good. The person gives the password when they add the pause, and root's systemd then waits for one file to
   appear, for one power-off, until the next reboot. No code of this repo runs as root, since the user can write it.
   The dashboard takes the password too, so a power-off can be set from another device. It goes in the body of a POST
   that needs the token, over 127.0.0.1 or the SSH tunnel, to sudo's standard input, with `-k` so that sudo caches
   nothing for the dashboard; no log, error or answer holds it. The page shows text that models wrote, and a script in
   it could read what is typed, so a Content-Security-Policy (`server.POLICY`) lets the browser run only the
   dashboard's own script files and send data nowhere else.
-  The worker first stops as always (servers stopped, leases let go) and leaves the queue on hold, so nothing is cut
+  The worker first stops as always (servers stopped, leases let go) and leaves the queue paused, so nothing is cut
   short and nothing starts by itself after the boot. A run started outside the queue holds it up until that run ends.
 - The worker runs only while there is work, and the queue starts it (`runqueue.start_worker`), as gamekit's queue
   worker plays until its queue is empty and exits. A worker that stays up keeps running the code it started on, so

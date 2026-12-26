@@ -441,7 +441,7 @@ class Server:
     set). The next suite of the same collection, whose server command and variables (argv, env) are identical, takes
     it over instead of loading the model again. A run that fails or is interrupted always stops its server.
 
-    con: the caller's connection. When an error (Ctrl-C, a queue pause) leaves the block while that connection has a
+    con: the caller's connection. When an error (Ctrl-C, the queue's stop) leaves the block while that connection has a
     write open, the write is rolled back before the server's row changes: the row is written through a connection of
     its own, which would otherwise wait for the caller's lock until the busy timeout, and Ctrl-C couldn't stop it."""
 
@@ -518,7 +518,7 @@ class Server:
                 raise ServerStartError(f"the server gives a conversation {served} tokens of context, the config asks"
                                        f" for {asked}; see {self.log}")
         except BaseException:
-            # interrupted (Ctrl-C, queue pause) or failed while loading: __exit__ does not run for a failed
+            # interrupted (Ctrl-C, the queue's stop) or failed while loading: __exit__ does not run for a failed
             # __enter__, so stop the server here instead of leaving it holding the port and the GPU
             _stop_pid(self.pid)
             self._undo_open_write()

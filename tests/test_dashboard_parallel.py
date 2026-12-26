@@ -107,12 +107,12 @@ def test_a_running_test_is_on_live_while_its_lease_is(client, dash):
 def test_the_queue_shows_parallel_items_with_the_estimate_they_were_queued_with(client, dash):
     """A parallel item has no suite or config to estimate from."""
     waiting = queue_item(dash.DB)
-    paused = queue_item(dash.DB, "paused", position=1)
+    postponed = queue_item(dash.DB, "postponed", position=1)
     running = queue_item(dash.DB, "running", position=2, started_at=2.0)
     status, q = client.get("/api/queue")
     assert status == 200, q
     assert [(x["id"], x["kind"], x["parallel"], x["state"]) for x in q["items"]] == [
-        (waiting, "parallel", "pair", "waiting"), (paused, "parallel", "pair", "paused"),
+        (waiting, "parallel", "pair", "waiting"), (postponed, "parallel", "pair", "postponed"),
         (running, "parallel", "pair", "running")]
     assert all(x["estimate"] == {"eta_s": 600, "basis": "48 requests one after another"} for x in q["items"])
 
@@ -124,9 +124,9 @@ def test_the_gpu_says_which_parallel_run_holds_it(client, dash):
     assert gpu["parallel_run_id"] == run and f"parallel run {run}" in gpu["text"]
 
 
-def test_a_paused_parallel_item_can_be_resumed(client, dash):
-    iid = queue_item(dash.DB, "paused")
-    status, body = client.post("/api/queue/resume", {"id": iid})
+def test_a_postponed_parallel_item_can_be_requeued(client, dash):
+    iid = queue_item(dash.DB, "postponed")
+    status, body = client.post("/api/queue/requeue", {"id": iid})
     assert status == 200, body
     assert client.get("/api/queue")[1]["items"][0]["state"] == "waiting"
 

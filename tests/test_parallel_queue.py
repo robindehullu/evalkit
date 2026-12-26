@@ -1,5 +1,5 @@
-"""A parallel test as a queue item, with a real `evalkit parallel` process and a real stub server: pause, resume, and a
-pause whose Ctrl-C is lost."""
+"""A parallel test as a queue item, with a real `evalkit parallel` process and a real stub server: postpone, requeue, and a
+postpone whose Ctrl-C is lost."""
 
 import pytest
 
@@ -32,7 +32,7 @@ def queued(run_root, tmp_path, monkeypatch):  # noqa: F811
 
 
 @pytest.mark.parametrize("lost", [False, True], ids=["ctrl-c", "ctrl-c lost"])
-def test_a_paused_parallel_test_stops_its_server_and_continues_with_the_missing_levels(queued, monkeypatch, lost):
+def test_a_postponed_parallel_test_stops_its_server_and_continues_with_the_missing_levels(queued, monkeypatch, lost):
     w, root, port = queued
     if lost:
         monkeypatch.setenv("LOSE_CTRL_C", "1")
@@ -40,17 +40,17 @@ def test_a_paused_parallel_test_stops_its_server_and_continues_with_the_missing_
     w.start()
     levels = lambda: query(root, "SELECT level, COUNT(*) FROM parallel_request GROUP BY level")
     w.wait_until("the first level", lambda: levels(), limit=60)
-    w.rq.pause(a)
-    x = w.wait(a, "paused", "done", "failed", "cancelled", limit=30)
+    w.rq.postpone(a)
+    x = w.wait(a, "postponed", "done", "failed", "cancelled", limit=30)
     kept = query(root, "SELECT id, started_at FROM parallel_request ORDER BY id")
-    assert x["state"] == "paused", w.log(a)
+    assert x["state"] == "postponed", w.log(a)
     assert query(root, "SELECT status, queue_item_id FROM parallel_run") == [("interrupted", a)]
     assert all(n == (8 if lv < 4 else 16) for lv, n in levels()) and len(levels()) < 3   # whole levels only
     w.wait_until("the server to stop", lambda: not listening(port), limit=30)
     assert query(root, "SELECT COUNT(*) FROM model_server") == [(0,)]
 
     monkeypatch.delenv("LOSE_CTRL_C", raising=False)
-    w.rq.resume(a)
+    w.rq.requeue(a)
     x = w.wait(a, "done", "failed", "cancelled", limit=60)
     assert x["state"] == "done" and x["starts"] == 2, w.log(a)
     assert levels() == [(1, 8), (2, 8), (4, 16)]

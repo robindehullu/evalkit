@@ -42,7 +42,7 @@ def test_survey_shows_the_plan_and_writes_nothing(planned_root, monkeypatch):
     assert con.execute("SELECT COUNT(*) FROM explore_run").fetchone()[0] == 0
 
 
-# ---------- the queue's hold ----------
+# ---------- the queue's pause ----------
 
 def a_study_run(con, names=("c1", "c2", "c3")):
     rid = con.execute("INSERT INTO explore_run(study, study_hash, spec, rounds, started_at, status)"
@@ -53,7 +53,7 @@ def a_study_run(con, names=("c1", "c2", "c3")):
     return rid, ids, [{"group": "g", "name": n, "cfg": {"engine": "llama-server"}} for n in names]
 
 
-def test_the_hold_does_not_stop_a_queued_study_between_candidates(queue_root, monkeypatch):
+def test_pausing_the_queue_does_not_stop_a_queued_study_between_candidates(queue_root, monkeypatch):
     rq = queue_root
     con = migrations.db.connect(rq.db_file())
     rid, ids, cands = a_study_run(con)
@@ -62,7 +62,7 @@ def test_the_hold_does_not_stop_a_queued_study_between_candidates(queue_root, mo
 
     def candidate(con, root, spec, cfg, cid, rnd, params, label, recall=False, **k):
         ran.append(label)
-        rq.hold()                                    # put on hold while the first candidate runs
+        rq.pause()                                   # paused while the first candidate runs
         return "ok"
     monkeypatch.setattr(explore, "run_candidate", candidate)
     monkeypatch.setenv(rq.ITEM_ENV, "7")
@@ -77,7 +77,7 @@ def others_can_write(path):
     import sqlite3
     c = sqlite3.connect(path, timeout=0.2, isolation_level=None)
     try:
-        c.execute("UPDATE queue_control SET on_hold = 1 - on_hold")
+        c.execute("UPDATE queue_control SET paused = 1 - paused")
         return True
     except sqlite3.OperationalError as e:
         if e.sqlite_errorcode != sqlite3.SQLITE_BUSY:

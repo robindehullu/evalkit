@@ -1,5 +1,5 @@
-"""The queue worker with real `evalkit run` processes: pausing, stopping and resuming a run, a run killed outright, one
-model server per group of items (the kept server, table model_server), and the hold between the suites of a collection.
+"""The queue worker with real `evalkit run` processes: postponing, stopping and continuing a run, a run killed outright, one
+model server per group of items (the kept server, table model_server), and a pause of the queue between the suites of a collection.
 
 Everything runs in a throwaway evalkit root (its own new database, queue and logs; tasks are linked from the repo)
 and against stub servers from tests/fake_server.py on free ports, so no GPU and no live database. Each test takes
@@ -111,28 +111,28 @@ def serve_stub(root, delay):
     return serve(fake_server.make_server(0, root, delay=delay))
 
 
-# ---------- pause and resume a running item ----------
+# ---------- postpone and requeue a running item ----------
 
-def test_a_paused_run_keeps_its_answers_and_a_resumed_one_continues_from_them(run_root, tmp_path):
+def test_a_postponed_run_keeps_its_answers_and_a_requeued_one_continues_from_them(run_root, tmp_path):
     w, rq = run_root, run_root.rq
     srv = serve_stub(tmp_path, delay=0.3)
     try:
         stub_openai_config(tmp_path, srv)
         a = rq.add(SUITE, STUB, reps=6)                 # 18 answers
         b = rq.add(SUITE, STUB, reps=2)
-        rq.pause(b["id"])
-        assert w.item(b["id"])["state"] == "paused"
+        rq.postpone(b["id"])
+        assert w.item(b["id"])["state"] == "postponed"
         w.start()
         w.wait(a["id"], "running")
         w.wait_until("the first answers", lambda: answers(tmp_path), limit=120)
-        rq.pause(a["id"])
-        x = w.wait(a["id"], "paused", "done", "failed", "cancelled", limit=60)
+        rq.postpone(a["id"])
+        x = w.wait(a["id"], "postponed", "done", "failed", "cancelled", limit=60)
         kept = answers(tmp_path)
-        assert x["state"] == "paused" and 0 < len(kept) < 18
+        assert x["state"] == "postponed" and 0 < len(kept) < 18
         time.sleep(1)                                   # 20 polls of the test worker
-        assert w.item(a["id"])["state"] == "paused" and w.item(b["id"])["state"] == "paused"    # the worker skips both
+        assert w.item(a["id"])["state"] == "postponed" and w.item(b["id"])["state"] == "postponed"    # the worker skips both
 
-        rq.resume(a["id"])
+        rq.requeue(a["id"])
         x = w.wait(a["id"], "done", "failed", "cancelled", limit=180)
         assert x["state"] == "done" and x["starts"] == 2
         final = answers(tmp_path)
@@ -140,16 +140,16 @@ def test_a_paused_run_keeps_its_answers_and_a_resumed_one_continues_from_them(ru
         log = w.log(a["id"])
         assert log.count("=== ") == 2 and "(resumed)" in log
 
-        assert w.item(b["id"])["state"] == "paused"     # a paused item is not resumed by itself
+        assert w.item(b["id"])["state"] == "postponed"     # a postponed item does not come back by itself
         rq.cancel(b["id"])
         assert w.item(b["id"])["state"] == "cancelled"
         with pytest.raises(ValueError):
-            rq.resume(b["id"])                           # and a cancelled one cannot be resumed
+            rq.requeue(b["id"])                           # and a cancelled one cannot be requeued
     finally:
         srv.shutdown()
 
 
-def test_stop_pauses_the_running_item_and_holds_the_queue_and_resume_continues_it(run_root, tmp_path):
+def test_stop_puts_the_running_item_back_in_line_and_resuming_the_queue_continues_it(run_root, tmp_path):
     w, rq = run_root, run_root.rq
     srv = serve_stub(tmp_path, delay=0.3)
     try:
@@ -160,14 +160,13 @@ def test_stop_pauses_the_running_item_and_holds_the_queue_and_resume_continues_i
         w.wait(a, "running")
         w.wait_until("the first answers", lambda: answers(tmp_path), limit=120)
         assert rq.stop() == a
-        x = w.wait(a, "paused", "done", "failed", "cancelled", limit=60)
+        x = w.wait(a, "waiting", "postponed", "done", "failed", "cancelled", limit=60)
         kept = answers(tmp_path)
-        assert x["state"] == "paused" and 0 < len(kept) < 18
+        assert x["state"] == "waiting" and 0 < len(kept) < 18
         assert fact_runs(tmp_path)[-1]["status"] == "interrupted" and fact_runs(tmp_path)[-1]["notes"] == "first"
         time.sleep(3)
-        assert w.item(b)["state"] == "waiting"            # on hold: the next item does not start either
-        rq.release()
-        rq.resume(a)
+        assert w.item(a)["state"] == w.item(b)["state"] == "waiting"   # paused: neither starts
+        rq.resume()                                       # one action continues it
         x = w.wait(a, "done", "failed", "cancelled", limit=180)
         assert x["state"] == "done" and x["starts"] == 2
         assert len(answers(tmp_path)) == 18 and kept <= answers(tmp_path)   # its answers were reused
@@ -179,7 +178,7 @@ def test_stop_pauses_the_running_item_and_holds_the_queue_and_resume_continues_i
 # ---------- a run killed outright ----------
 
 def test_a_killed_run_is_interrupted_its_server_stopped_and_the_next_item_starts(run_root, tmp_path, monkeypatch):
-    """kill -9 (or the OOM killer) on an item's run: the item can be resumed, the run's row is not live, and the next
+    """kill -9 (or the OOM killer) on an item's run: the item can be requeued, the run's row is not live, and the next
     item's run stops the server the killed one left behind instead of failing on its port."""
     w, rq = run_root, run_root.rq
     monkeypatch.setenv("FAKE_SERVER_DELAY", "0.3")
@@ -205,7 +204,7 @@ def test_a_killed_run_is_interrupted_its_server_stopped_and_the_next_item_starts
     assert x["state"] == "done"
     with pytest.raises(OSError):
         os.killpg(server, 0)                           # the killed run's server was stopped
-    rq.resume(a)
+    rq.requeue(a)
     assert w.wait(a, "done", "failed", limit=180)["state"] == "done"
 
 
@@ -244,7 +243,7 @@ def test_items_that_need_the_same_model_server_load_it_once(run_root, tmp_path):
                  and not kept_row(tmp_path), limit=30)
 
 
-def test_a_paused_run_stops_its_server_instead_of_keeping_it(run_root, tmp_path, monkeypatch):
+def test_a_postponed_run_stops_its_server_instead_of_keeping_it(run_root, tmp_path, monkeypatch):
     w, rq = run_root, run_root.rq
     monkeypatch.setenv("FAKE_SERVER_DELAY", "0.3")      # the stub server inherits it: 30 answers take ~10 s
     port = free_port()
@@ -254,16 +253,16 @@ def test_a_paused_run_stops_its_server_instead_of_keeping_it(run_root, tmp_path,
     w.wait(a, "running")
     w.wait_until("the first answers", lambda: answers(tmp_path), limit=120)
     assert listening(port)
-    rq.pause(a)
-    w.wait(a, "paused", "done", "failed", "cancelled", limit=60)
+    rq.postpone(a)
+    w.wait(a, "postponed", "done", "failed", "cancelled", limit=60)
     w.wait_until("the server to stop", lambda: not listening(port), limit=30)
-    assert w.item(a)["state"] == "paused" and not kept_row(tmp_path)
+    assert w.item(a)["state"] == "postponed" and not kept_row(tmp_path)
 
 
-def test_a_paused_run_whose_ctrl_c_is_lost_still_stops_at_its_next_answer(run_root, tmp_path, monkeypatch):
-    """The pause's one SIGINT can be lost: CPython drops the KeyboardInterrupt when its handler runs inside a
+def test_a_postponed_run_whose_ctrl_c_is_lost_still_stops_at_its_next_answer(run_root, tmp_path, monkeypatch):
+    """The postpone's one SIGINT can be lost: CPython drops the KeyboardInterrupt when its handler runs inside a
     finalizer (seen as "Exception ignored in: <function Popen.__del__>" right after a python_tests grade). The run
-    then reads the pause from its queue item at its next answer."""
+    then reads the postpone from its queue item at its next answer."""
     w, rq = run_root, run_root.rq
     monkeypatch.setenv("FAKE_SERVER_DELAY", "0.3")
     monkeypatch.setenv("LOSE_CTRL_C", "1")
@@ -273,16 +272,16 @@ def test_a_paused_run_whose_ctrl_c_is_lost_still_stops_at_its_next_answer(run_ro
     w.start()
     w.wait(a, "running")
     w.wait_until("the first answers", lambda: answers(tmp_path), limit=120)
-    rq.pause(a)
-    x = w.wait(a, "paused", "done", "failed", "cancelled", limit=60)
-    assert x["state"] == "paused" and len(answers(tmp_path)) < 30
+    rq.postpone(a)
+    x = w.wait(a, "postponed", "done", "failed", "cancelled", limit=60)
+    assert x["state"] == "postponed" and len(answers(tmp_path)) < 30
     w.wait_until("the server to stop", lambda: not listening(port), limit=30)
     assert fact_runs(tmp_path)[-1]["status"] == "interrupted" and not kept_row(tmp_path)
 
 
-# ---------- hold between the suites of a collection ----------
+# ---------- the queue pauses between the suites of a collection ----------
 
-def test_the_hold_lets_the_running_collection_finish_and_starts_nothing_new(run_root, tmp_path, monkeypatch):
+def test_pausing_the_queue_lets_the_running_collection_finish_and_starts_nothing_new(run_root, tmp_path, monkeypatch):
     w, rq = run_root, run_root.rq
     monkeypatch.setenv("FAKE_SERVER_DELAY", "0.3")
     port = free_port()
@@ -292,12 +291,12 @@ def test_the_hold_lets_the_running_collection_finish_and_starts_nothing_new(run_
     w.start()
     w.wait(i, "running")
     w.wait_until("the first answers", lambda: answers(tmp_path), limit=120)
-    rq.hold()
+    rq.pause()
     x = w.wait(i, "done", "failed", "cancelled", limit=180)
     assert x["state"] == "done"
     assert len(answers(tmp_path)) == 24                        # both suites of the collection finished
     time.sleep(1)
     assert w.item(nxt)["state"] == "waiting"                   # nothing new starts
-    rq.release()
+    rq.resume()
     y = w.wait(nxt, "done", "failed", "cancelled", limit=180)
     assert y["state"] == "done"
