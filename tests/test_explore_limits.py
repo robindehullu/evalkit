@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from evalkit import explore, explore_race, migrations, runner
+from conftest import new_db
+from evalkit import explore, explore_race, runner
 from evalkit.engines.base import Engine
 from test_runner_errors import stub
 
@@ -65,7 +66,7 @@ def test_the_adapter_cuts_a_prefix_to_the_named_token_count():
 
 
 def test_a_prefill_probe_asks_a_prompt_of_the_named_depth(tmp_path, monkeypatch):
-    con = migrations.migrated(tmp_path / "e.sqlite")
+    con = new_db(tmp_path / "e.sqlite")
     con.execute("INSERT INTO explore_run(id, study, study_hash, spec, started_at, status) VALUES (1, 's', 'h', '{}', 0, 'running')")
     con.execute("INSERT INTO explore_candidate(id, explore_run_id, grp, name) VALUES (1, 1, 'g', 'c')")
     con.commit()
@@ -109,7 +110,7 @@ def test_a_prefill_probe_asks_a_prompt_of_the_named_depth(tmp_path, monkeypatch)
 
 
 def test_study_progress_counts_only_the_rounds_the_race_will_run(tmp_path):
-    con = migrations.migrated(tmp_path / "e.sqlite")
+    con = new_db(tmp_path / "e.sqlite")
     run_id = con.execute("INSERT INTO explore_run(study, study_hash, spec, rounds, started_at, status)"
                          " VALUES ('s', 'h', '{}', 2, 0, 'running')").lastrowid
     ids = [con.execute("INSERT INTO explore_candidate(explore_run_id, grp, name, is_reference) VALUES (?, 'g', ?, ?)",
@@ -136,6 +137,6 @@ def test_a_study_request_that_fills_the_context_is_context_full():
 
 @pytest.fixture
 def con(tmp_path):
-    c = migrations.migrated(tmp_path / "e.sqlite")
+    c = new_db(tmp_path / "e.sqlite")
     yield c
     c.close()

@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,8 @@ RACER = """
 import sys, time
 sys.path.insert(0, sys.argv[1])
 from evalkit import runqueue
-start = float(sys.argv[3])
+print("ready", flush=True)
+start = float(sys.stdin.readline())   # all are up: the moment to try at
 while time.time() < start:
     pass
 print(runqueue.Lease(sys.argv[2], "gpu", "run").take(), flush=True)
@@ -27,9 +29,14 @@ sys.stdin.read()   # stay alive until every racer has tried: a holder that is go
 
 
 def test_two_processes_taking_the_gpu_lease_at_once_one_wins(queue_root):
-    path, start = str(queue_root.db_file()), time.time() + 1.5
-    ps = [subprocess.Popen([sys.executable, "-c", RACER, str(REPO), path, str(start)], stdin=subprocess.PIPE,
+    path = str(queue_root.db_file())
+    ps = [subprocess.Popen([sys.executable, "-c", RACER, str(REPO), path], stdin=subprocess.PIPE,
                            stdout=subprocess.PIPE, text=True) for _ in range(6)]
+    assert [p.stdout.readline().strip() for p in ps] == ["ready"] * 6
+    start = time.time() + 0.05
+    for p in ps:
+        p.stdin.write(f"{start}\n")
+        p.stdin.flush()
     won = [p.stdout.readline().strip() for p in ps]
     for p in ps:
         p.communicate(timeout=60)
@@ -55,14 +62,15 @@ def test_a_held_lease_is_not_taken_and_an_expired_one_is(queue_root):
 
 def test_renewing_keeps_it_and_a_lease_taken_over_is_lost(queue_root, monkeypatch):
     rq = queue_root
-    monkeypatch.setattr(rq, "LEASE_S", 0.5)
+    now = [time.time()]                                # the queue's clock, moved by hand
+    monkeypatch.setattr(rq, "time", types.SimpleNamespace(time=lambda: now[0]))
     mine = rq.Lease(rq.db_file(), "gpu", "run")
     assert mine.take()
     for _ in range(4):
-        time.sleep(0.2)
+        now[0] += 0.4 * rq.LEASE_S
         assert mine.renew()
     assert rq.holder("gpu") is not None              # held past its first expiry because it was renewed
-    time.sleep(0.6)
+    now[0] += 1.1 * rq.LEASE_S
     assert rq.holder("gpu") is None                   # not renewed: free
     other = rq.Lease(rq.db_file(), "gpu", "study")
     assert other.take()
@@ -73,10 +81,11 @@ def test_renewing_keeps_it_and_a_lease_taken_over_is_lost(queue_root, monkeypatc
 
 def test_the_lease_is_renewed_from_a_thread_while_the_block_runs(queue_root, monkeypatch):
     rq = queue_root
-    monkeypatch.setattr(rq, "LEASE_S", 0.6)
-    monkeypatch.setattr(rq, "RENEW_S", 0.1)
+    monkeypatch.setattr(rq, "LEASE_S", 0.3)
+    monkeypatch.setattr(rq, "RENEW_S", 0.05)
     with rq.gpu_lease(rq.db_file(), "run") as lease:
-        time.sleep(1.5)
+        while time.time() < lease.acquired + 1.5 * rq.LEASE_S:
+            time.sleep(0.01)
         assert rq.holder("gpu")["acquired_at"] == lease.acquired and not lease.lost
     assert rq.holder("gpu") is None                   # released at the end
 
@@ -252,9 +261,9 @@ def test_a_renewal_waits_at_most_a_moment_and_tries_again_while_the_database_is_
     import sqlite3
     import threading
     rq = queue_root
-    monkeypatch.setattr(rq, "LEASE_S", 1.0)
-    monkeypatch.setattr(rq, "RENEW_S", 0.1)
-    monkeypatch.setattr(rq, "BUSY_S", 0.2, raising=False)
+    monkeypatch.setattr(rq, "LEASE_S", 0.4)
+    monkeypatch.setattr(rq, "RENEW_S", 0.05)
+    monkeypatch.setattr(rq, "BUSY_S", 0.1, raising=False)
     tries, real = [], rq.Lease.renew
 
     def timed(self, *a, **k):
@@ -268,11 +277,12 @@ def test_a_renewal_waits_at_most_a_moment_and_tries_again_while_the_database_is_
         busy = sqlite3.connect(rq.db_file(), isolation_level=None)
         busy.execute("BEGIN IMMEDIATE")
         t0 = time.time()
-        time.sleep(2.0)                                # twice the lease's length
+        time.sleep(0.8)                                # twice the lease's length
         busy.execute("ROLLBACK")
         busy.close()
         t1 = time.time()
-        time.sleep(0.5)
+        while (rq.holder("gpu") or {"renewed_at": 0})["renewed_at"] <= t1 and time.time() < t1 + 5:   # expired: None
+            time.sleep(0.01)
         assert not lease.lost
         assert rq.holder("gpu")["renewed_at"] > t1     # renewed once the lock was free
     during = [(a, b) for a, b in tries if t0 < a < t1]

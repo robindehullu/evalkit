@@ -35,7 +35,7 @@ def gone(pid, limit=10):
             os.killpg(pid, 0)
         except OSError:
             return True
-        time.sleep(0.1)
+        time.sleep(0.01)
     return False
 
 
@@ -115,10 +115,10 @@ def test_ctrl_c_between_a_write_and_its_commit_does_not_hang_the_run_on_its_own_
     monkeypatch.setattr(graders, "grade_sample", interrupted_while_grading)
     servers_db = runner._servers_db
 
-    def impatient(datadir):   # fail in 2 s instead of waiting out the 60 s busy timeout
+    def impatient(datadir):   # fail in 0.5 s instead of waiting out the 60 s busy timeout
         c = servers_db(datadir)
         if c is not None:
-            c.execute("PRAGMA busy_timeout = 2000")
+            c.execute("PRAGMA busy_timeout = 500")
         return c
 
     monkeypatch.setattr(runner, "_servers_db", impatient)

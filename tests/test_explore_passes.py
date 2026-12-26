@@ -8,7 +8,8 @@ import types
 
 import pytest
 
-from evalkit import explore, migrations, runner
+from conftest import new_db
+from evalkit import explore, runner
 
 DIST = {"warmup": 0, "tokens": [1, 2], "ids": [[1, 2], [1, 2]], "logprobs": [[-0.1, -3.0], [-0.1, -3.0]]}
 OBJECTIVE = {"decode": 1.0, "prefill": {16384: 0.5}}
@@ -54,7 +55,7 @@ class Quiet:
 
 @pytest.fixture
 def con(tmp_path):
-    return migrations.migrated(tmp_path / "e.sqlite")
+    return new_db(tmp_path / "e.sqlite")
 
 
 @pytest.fixture

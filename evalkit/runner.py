@@ -256,6 +256,8 @@ def foreign_vram(datadir: Path):
     return total - mine, sorted(others, key=lambda x: -x[1])
 
 
+READY_POLL_S = 2.0          # how often a starting server is asked whether it is ready
+STOP_POLL_S = 0.5           # how often a server that is stopping is looked at
 _procs = {}                 # servers started by this process, so stopping one also reaps it
 
 
@@ -286,7 +288,7 @@ def _stop_group(pid, wait):
             os.killpg(pid, 0)
         except OSError:
             return
-        time.sleep(.5)
+        time.sleep(STOP_POLL_S)
     with contextlib.suppress(OSError):
         os.killpg(pid, signal.SIGKILL)
 
@@ -512,7 +514,7 @@ class Server:
                     raise ServerStartError(f"{self.engine.name}: {e}; see {self.log}") from e
                 if time.time() - t0 > self.launch.get("load_timeout", 1200):
                     raise ServerStartError("server did not become healthy in time")
-                time.sleep(2)
+                time.sleep(READY_POLL_S)
             asked, served = (self.spec.get("settings") or {}).get("context"), self.engine.served_context(self.base)
             if asked and served is not None and served < asked:
                 raise ServerStartError(f"the server gives a conversation {served} tokens of context, the config asks"

@@ -1,6 +1,8 @@
 """Shared test setup: the checkout under test comes first on sys.path, temporary files live in RAM, tests never open
 the live database, and the run-path tests (marked `slow`) can be left out with `-m "not slow"`."""
+import contextlib
 import os
+import shutil
 import signal
 import socket
 import sqlite3
@@ -12,6 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))   # the editable install may point at another checkout (a worktree's main repo)
@@ -21,6 +24,11 @@ sys.path.insert(0, str(ROOT))   # the editable install may point at another chec
 # TMPDIR wins.
 if "TMPDIR" not in os.environ and os.access("/dev/shm", os.W_OK):
     os.environ["TMPDIR"] = tempfile.tempdir = "/dev/shm"
+
+# evalkit reads its yaml files with yaml.safe_load, which is pure Python. libyaml's loader builds the same objects about
+# nine times as fast, and the tests read the repo's tasks again and again.
+if yaml.__with_libyaml__:
+    yaml.safe_load = lambda stream: yaml.load(stream, yaml.CSafeLoader)
 
 
 def pytest_configure(config):
@@ -56,8 +64,21 @@ def never_open_the_live_database(tmp_path_factory):
 STUB_COMMAND = [sys.executable, str(ROOT / "tests" / "fake_server.py")]
 
 
+def new_db(path):
+    """A connection to a new database at path, at this code's schema: what `migrations.migrated(path)` makes, copied
+    from one this test process made once. Use migrated itself only to test the migrations."""
+    from evalkit import db, migrations
+    template = TMP.getbasetemp() / "new-db" / "e.sqlite"
+    if not template.exists():
+        template.parent.mkdir()
+        migrations.migrated(template).close()
+    assert not path.exists(), f"{path} exists: open it with db.connect"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(template, path)
+    return db.connect(path)
+
+
 def write_yaml(path, data):
-    import yaml
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(data))
 
@@ -69,7 +90,7 @@ def queue_root(tmp_path, monkeypatch):
 
     configs `a` and `b` need the same model server (one `command`, two sampling temperatures), `o` another, `x` an
     llama-swap style endpoint; `old` is archived. Studies: `grid`."""
-    from evalkit import migrations, runqueue
+    from evalkit import runqueue
     for name in ("s1", "s2", "ok", "bad", "open", "slow"):   # a task of the repo: run_root links tasks/ in
         write_yaml(tmp_path / "suites" / f"{name}.yaml", {"description": name, "tasks": ["math.divisible_3_or_5_not_7"]})
     server = {"engine": "command", "command": STUB_COMMAND, "port": 5998}
@@ -81,8 +102,7 @@ def queue_root(tmp_path, monkeypatch):
                                                     "model": {"file": "/none/m.gguf"}, "settings": {"context": 8192}})
     write_yaml(tmp_path / "configs" / "archive" / "old.yaml", {**server, "archived": "replaced by a"})
     write_yaml(tmp_path / "explore" / "grid.yaml", {"description": "the base setup", "groups": {"g": {"base": "base"}}})
-    (tmp_path / "data").mkdir()
-    migrations.migrated(tmp_path / "data" / "evalkit.sqlite").close()   # `evalkit migrate`: the queue's tables
+    new_db(tmp_path / "data" / "evalkit.sqlite").close()
     monkeypatch.setattr(runqueue, "ROOT", tmp_path)
     monkeypatch.setattr(runqueue, "LOGDIR", tmp_path / "data" / "logs")
     monkeypatch.delenv(runqueue.ITEM_ENV, raising=False)
@@ -95,6 +115,25 @@ def no_decode_prompts(monkeypatch):
     `explore.speed_prompts` (test_explore_decode tests the real one)."""
     from evalkit import explore
     monkeypatch.setattr(explore, "speed_prompts", lambda root: [])
+
+
+@pytest.fixture(autouse=True)
+def quick_server_polls(monkeypatch):
+    """A stub server is up in a tenth of a second; evalkit asks a real one every two seconds whether it is ready."""
+    from evalkit import runner
+    monkeypatch.setattr(runner, "READY_POLL_S", 0.02)
+    monkeypatch.setattr(runner, "STOP_POLL_S", 0.02)
+
+
+@pytest.fixture(autouse=True)
+def no_gpu_readings(monkeypatch):
+    """Tests see a machine without nvidia-smi: each real reading takes tens of ms and says what else the GPU is doing.
+    test_hw overrides this fixture; a test that needs a reading sets the function of hw it is about."""
+    from evalkit import hw
+
+    def missing(*args, timeout):
+        raise FileNotFoundError("nvidia-smi")
+    monkeypatch.setattr(hw, "_smi", missing)
 
 
 @pytest.fixture(autouse=True)
@@ -162,7 +201,7 @@ class Worker:
     def thread(self):
         return self.threads[-1] if self.threads else None
 
-    def start(self, poll=0.05):
+    def start(self, poll=0.02):
         self.rq._spawn.then = lambda: self._thread(poll)
         return self._thread(poll)
 
@@ -181,12 +220,17 @@ class Worker:
             assert not t.is_alive(), "a worker is still running"
 
     def stop(self):
+        """End the workers. A run that is still going would outlive the test, and a worker may be starting one right
+        now, so look again until every worker has ended."""
         self.stopping.set()
-        for x in self.rq.read()["items"]:           # a run that is still going would outlive the test
-            if x["state"] == "running" and self.rq.alive(x.get("pid")):
-                os.killpg(x["pid"], signal.SIGKILL)
-        for t in list(self.threads):
-            t.join(timeout=15)
+        end = time.time() + 15
+        while alive := [t for t in self.threads if t.is_alive()]:
+            assert time.time() < end, "a worker is still running"
+            for x in self.rq.read()["items"]:
+                if x["state"] == "running" and self.rq.alive(x.get("pid")):
+                    with contextlib.suppress(ProcessLookupError):   # it ended meanwhile
+                        os.killpg(x["pid"], signal.SIGKILL)
+            alive[0].join(timeout=0.02)
 
     def item(self, iid):
         return next(x for x in self.rq.read()["items"] if x["id"] == iid)
@@ -195,14 +239,14 @@ class Worker:
         t = time.time()
         while self.item(iid)["state"] not in states:
             assert time.time() - t < limit, f"item {iid} is {self.item(iid)['state']}, not {states}"
-            time.sleep(0.05)
+            time.sleep(0.01)
         return self.item(iid)
 
     def wait_until(self, what, ok, limit=30):
         t = time.time()
         while not ok():
             assert time.time() - t < limit, f"timed out waiting for {what}"
-            time.sleep(0.05)
+            time.sleep(0.01)
 
     def log(self, iid):
         return (self.rq.LOGDIR / f"queue-item-{iid}.log").read_text()

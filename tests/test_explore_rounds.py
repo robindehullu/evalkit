@@ -7,6 +7,7 @@ import json
 
 import pytest
 
+from conftest import new_db
 from evalkit import explore, explore_plan, explore_race, migrations, runner
 from tests.test_explore_passes import DIST, PARAMS, Quiet, Srv, out, probes
 
@@ -26,7 +27,7 @@ GRID = {"objective": OBJECTIVE, "noise": history()}
 
 @pytest.fixture
 def con(tmp_path):
-    return migrations.migrated(tmp_path / "e.sqlite")
+    return new_db(tmp_path / "e.sqlite")
 
 
 @pytest.fixture

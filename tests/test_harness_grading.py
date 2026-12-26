@@ -85,13 +85,16 @@ HANG = {
 }
 
 
-@pytest.mark.parametrize("module", MODULES)
+def test_both_harnesses_run_the_hidden_cases_with_the_same_code():
+    assert H3.hidden is H2.hidden   # so the tests of `hidden` need only one of them
+
+
 @pytest.mark.parametrize("body", HANG.values(), ids=HANG)
-def test_a_case_that_hangs_costs_only_itself(tmp_path, module, body):
+def test_a_case_that_hangs_costs_only_itself(tmp_path, body):
     (tmp_path / "solution.py").write_text(f"def f(x):\n    if x == 1:\n        {body}\n    return x\n")
     t = {"id": "t", "case_time": 1, "pre": "from solution import *\n",
          "cases": [(f"case {i}", f"assert f({i}) == {i}") for i in range(4)]}
-    got = MODULES[module].hidden(str(tmp_path), t)
+    got = H2.hidden(str(tmp_path), t)
     assert [ok for _, ok, _ in got] == [True, False, True, True]
     assert [name for name, _, _ in got] == ["case 0", "case 1", "case 2", "case 3"]
     assert got[1][2], "the case says what happened to it"

@@ -33,6 +33,11 @@ ANSWERS = {   # the part of the command line that tells the queries apart -> wha
 }
 
 
+@pytest.fixture(autouse=True)
+def no_gpu_readings():
+    """Here hw runs the nvidia-smi on PATH: a fake one (`smi`) or none (`no_smi`)."""
+
+
 @pytest.fixture
 def smi(tmp_path, monkeypatch):
     """A fake nvidia-smi first on PATH."""

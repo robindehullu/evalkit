@@ -5,12 +5,13 @@ import zlib
 
 import pytest
 
-from evalkit import explore, migrations
+from conftest import new_db
+from evalkit import explore
 
 
 @pytest.fixture
 def con(tmp_path):
-    return migrations.migrated(tmp_path / "e.sqlite")
+    return new_db(tmp_path / "e.sqlite")
 
 
 @pytest.fixture

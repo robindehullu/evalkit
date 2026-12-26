@@ -230,8 +230,8 @@ class Clients:
                 t.start()
             self.go.set()
             checked = time.monotonic()
-            while any(t.is_alive() for t in threads):
-                next(t for t in threads if t.is_alive()).join(0.1)
+            while alive := [t for t in threads if t.is_alive()]:
+                alive[0].join(0.1)
                 if time.monotonic() - checked > CHECK_S:
                     check()
                     checked = time.monotonic()

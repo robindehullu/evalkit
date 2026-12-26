@@ -28,5 +28,6 @@ packages = ["evalkit"]
 testpaths = ["tests"]
 # Workers on every core (`-n 0` for one process, e.g. with pdb); a worker that finishes early takes tests from the
 # busy ones. Keep the temporary folders of failed tests only: they live in RAM (tests/conftest.py).
-addopts = ["-n", "auto", "--dist", "worksteal"]
+# Each run ends with its slowest tests over 1 s, so a test that waits is seen (tests/SKILL.md).
+addopts = ["-n", "auto", "--dist", "worksteal", "--durations=10", "--durations-min=1"]
 tmp_path_retention_policy = "failed"

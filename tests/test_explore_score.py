@@ -6,7 +6,8 @@ import json
 import pytest
 import yaml
 
-from evalkit import explore, migrations, runner, scoring, server_args
+from conftest import new_db
+from evalkit import explore, runner, scoring, server_args
 
 SPEC = {"engine": "llama-server", "build": "b", "model": {"file": "m"}, "settings": {"context": 131072}}
 KV8 = {**SPEC, "settings": {**SPEC["settings"], "kv": "q8_0"}}
@@ -26,7 +27,7 @@ NOISY = [-1.0 + (0.5 if (i // 20) % 2 else -0.5) for i in range(200)]   # no mea
 
 @pytest.fixture
 def con(tmp_path):
-    c = migrations.migrated(tmp_path / "e.sqlite")
+    c = new_db(tmp_path / "e.sqlite")
     yield c
     c.close()
 
@@ -416,7 +417,7 @@ def study(root, **keys):
 def test_a_base_under_min_context_fails_the_dry_run_and_starts_nothing(root, monkeypatch):
     monkeypatch.setattr(runner, "stop_kept", lambda *a: pytest.fail("a dry run stops nothing"))
     study(root, min_context=65536)
-    con = migrations.migrated(root / "data" / "e.sqlite")
+    con = new_db(root / "data" / "e.sqlite")
     with pytest.raises(explore.specs.SpecError, match="min_context"):
         explore.run(con, root, "s", dry_run=True)
     assert con.execute("SELECT COUNT(*) FROM explore_run").fetchone()[0] == 0
@@ -432,7 +433,7 @@ def test_an_objective_depth_the_study_does_not_measure_is_an_error(root):
 
 def test_the_dry_run_writes_nothing(root, capsys):
     study(root)
-    con = migrations.migrated(root / "data" / "e.sqlite")
+    con = new_db(root / "data" / "e.sqlite")
     assert explore.run(con, root, "s", dry_run=True) is None
     assert sum(con.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
                for t in ("explore_run", "explore_candidate", "explore_measure")) == 0

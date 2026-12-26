@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from evalkit import explore, explore_plan, migrations, runner
+from conftest import new_db
+from evalkit import explore, explore_plan, runner
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -19,7 +20,7 @@ FAR = {**DIST, "logprobs": [[-3.0, -0.1], [-3.0, -0.1]]}
 
 @pytest.fixture
 def con(tmp_path):
-    c = migrations.migrated(tmp_path / "e.sqlite")
+    c = new_db(tmp_path / "e.sqlite")
     yield c
     c.close()
 

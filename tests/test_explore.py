@@ -2,6 +2,7 @@
 import pytest
 import yaml
 
+from conftest import new_db
 from evalkit import explore, explore_plan, migrations, runner
 
 
@@ -22,7 +23,7 @@ def test_dry_run_of_a_planned_study_stops_nothing_and_surveys_nothing(planned_ro
         raise AssertionError("a dry run must not do this")
     monkeypatch.setattr(runner, "stop_kept", forbidden)
     monkeypatch.setattr(explore_plan, "survey", forbidden)
-    con = migrations.migrated(planned_root / "data" / "e.sqlite")
+    con = new_db(planned_root / "data" / "e.sqlite")
     assert explore.run(con, planned_root, "plan", dry_run=True) is None
     assert con.execute("SELECT COUNT(*) FROM explore_run").fetchone()[0] == 0
     assert "survey" in capsys.readouterr().out
@@ -36,7 +37,7 @@ def test_survey_shows_the_plan_and_writes_nothing(planned_root, monkeypatch):
                         lambda study, cfgs, facts, root: {"candidates": [], "notes": {},
                                                           "options": {"g": {}}})
     monkeypatch.setattr(explore_plan, "describe", lambda facts, notes: [])
-    con = migrations.migrated(planned_root / "data" / "e.sqlite")
+    con = new_db(planned_root / "data" / "e.sqlite")
     assert explore.run(con, planned_root, "plan", dry_run=True, survey=True) is None
     assert stopped == [planned_root / "data"]
     assert con.execute("SELECT COUNT(*) FROM explore_run").fetchone()[0] == 0

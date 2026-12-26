@@ -14,7 +14,7 @@ too big for one session into waves of parallel sessions, each in its own worktre
 .venv/bin/evalkit run -s <suite> -c <config> --dry-run
 .venv/bin/evalkit queue list                      # the queue; every real run goes through it
 .venv/bin/python -m pytest -q tests -m 'not slow' # tests (seconds on every core, temporary databases in RAM)
-.venv/bin/python -m pytest -q tests -m slow       # the real-run queue tests (~30 s); a separate command, see below
+.venv/bin/python -m pytest -q tests -m slow       # the real-run queue tests (~15 s); a separate command, see below
 .venv/bin/python -m pytest -q tests/test_x.py -n0 # one file while you work: one process starts faster
 ```
 
@@ -105,6 +105,8 @@ owner and delete the copy.
 
 ## Tests and checks
 
+- Before you write or change a test, read `tests/SKILL.md` (the skill `evalkit-tests`): what to build on, how to wait, how to
+  measure.
 - Every bug fix starts with a check that fails. Every change to a rule in the owner table comes with a check.
 - Checks never open `data/evalkit.sqlite`. Build a temporary database instead. Use `tests/fake_server.py` for
   model replies.
@@ -181,3 +183,5 @@ grader versions.
 - `authoring/SKILL.md` is the source of the `evalkit-tasks` skill: lessons for writing tasks and graders. Read it before you
   add or change a task, add to it when an unfair score teaches something new, and copy it to
   `~/.claude/skills/evalkit-tasks/` after you edit it.
+- `tests/SKILL.md` is the source of the `evalkit-tests` skill: how to write tests of evalkit that are fast and don't flake. Add
+  to it when a slow or flaky test teaches something new, and copy it to `~/.claude/skills/evalkit-tests/` after you edit it.

@@ -43,17 +43,17 @@ def stub(tmp_path):
 
 def test_four_clients_on_a_server_with_a_fixed_delay_finish_about_four_times_as_much(stub):
     srv = stub(0.1)
-    one = parallel.level_numbers(level(srv, 1, 6).run(), 1)
-    four = parallel.level_numbers(level(srv, 4, 24).run(), 4)
+    one = parallel.level_numbers(level(srv, 1, 4).run(), 1)
+    four = parallel.level_numbers(level(srv, 4, 16).run(), 4)
     assert 3.2 < four["total_tps"] / one["total_tps"] < 4.8
-    assert four["ok"] == 24 and four["ttft_p50_s"] == pytest.approx(0.05, abs=0.04)
+    assert four["ok"] == 16 and four["ttft_p50_s"] == pytest.approx(0.05, abs=0.04)
     assert four["gen_tokens"] == len(fake_server.DEFAULT_REPLY.split()) and four["cached_tokens"] == 0
 
 
 def test_a_server_that_takes_one_request_at_a_time_gains_nothing_and_makes_them_wait(stub):
     srv = stub(0.05, threaded=False)
-    one = parallel.level_numbers(level(srv, 1, 6).run(), 1)
-    four = parallel.level_numbers(level(srv, 4, 20).run(), 4)
+    one = parallel.level_numbers(level(srv, 1, 4).run(), 1)
+    four = parallel.level_numbers(level(srv, 4, 12).run(), 4)
     assert 0.7 < four["total_tps"] / one["total_tps"] < 1.3
     assert four["ttft_p50_s"] > 3 * one["ttft_p50_s"]
 
@@ -117,6 +117,20 @@ def test_what_the_check_raises_ends_every_client_at_once(stub, monkeypatch):
     assert not [x for x in threading.enumerate() if x.name.startswith("client-")]
 
 
+def test_the_last_client_may_end_between_two_looks_at_it(stub, monkeypatch):
+    class Ending(threading.Thread):
+        """A client seen alive once and gone at the next look."""
+        looks = 0
+
+        def is_alive(self):
+            if not self.name.startswith("client-"):
+                return super().is_alive()
+            self.looks += 1
+            return self.looks == 1
+    monkeypatch.setattr(threading, "Thread", Ending)
+    assert len(level(stub(0), 1, 1).run()) == 1
+
+
 def test_a_bug_in_a_client_is_raised_not_recorded(stub, monkeypatch):
     monkeypatch.setattr(parallel, "read_stream", lambda *a: 1 / 0)
     with pytest.raises(ZeroDivisionError):
@@ -138,7 +152,7 @@ def root(queue_root, tmp_path, monkeypatch, stub):
         **cfg, "command": [*cfg["command"], "--slots", str(n), "--context", str(context)]}, raising=False)
     monkeypatch.setattr(External, "for_parallel", lambda self, cfg, n, context: None, raising=False)
     monkeypatch.setenv("EVALKIT_ROOT", str(tmp_path))
-    srv = stub(0.02)
+    srv = stub(None)   # answers at once; FAKE_SERVER_DELAY (s) slows it
 
     class FakeServer:
         started, broken = [], {}
@@ -177,8 +191,9 @@ def rows(root, sql, *args):
         con.close()
 
 
-def test_a_run_stores_every_request_and_its_summary_has_every_level(root, capsys):
+def test_a_run_stores_every_request_and_its_summary_has_every_level(root, capsys, monkeypatch):
     root, server = root
+    monkeypatch.setenv("FAKE_SERVER_DELAY", "0.02")   # two clients gain only on a server that takes some time
     rid, s = go(root, notes="hello")
     assert server.started == ["a", "o"]   # one start each, for the highest level
     assert (s["run"]["status"], s["run"]["notes"], s["run"]["live"], s["progress"]) == (

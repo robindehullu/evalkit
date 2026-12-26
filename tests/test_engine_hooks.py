@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from conftest import serve
-from evalkit import engines, explore, harness, migrations, runner, server_args, specs, structured, sync
+from conftest import new_db, serve
+from evalkit import engines, explore, harness, runner, server_args, specs, structured, sync
 from evalkit.engines.external import External
 from test_engines import NAMES, files, resolve, run_config, setup, setups   # noqa: F401 (files: a fixture)
 from test_explore_passes import Quiet
@@ -75,7 +75,7 @@ def test_a_suite_answer_of_another_shape_has_its_speeds_and_reasoning_and_keeps_
 
 def test_a_study_probe_of_another_shape_has_its_speeds_and_reasoning(tmp_path, foreign, monkeypatch):
     monkeypatch.setattr(runner, "Sampler", Quiet)
-    con = migrations.migrated(tmp_path / "e.sqlite")
+    con = new_db(tmp_path / "e.sqlite")
     con.execute("PRAGMA foreign_keys = OFF")
     srv = types.SimpleNamespace(engine=foreign, pid=None, chat=lambda body, timeout: copy.deepcopy(RAW))
     row = explore.Probe(con, srv, {}, 1, 1, {"seed": 1}).ask("decode:x", "p", 10)

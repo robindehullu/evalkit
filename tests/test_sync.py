@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from conftest import new_db
 from evalkit import catalog, cli, configs, migrations, runner, specs, structured, sync, tasks
 from test_runner_errors import stub
 import test_fixture as F
@@ -176,7 +177,7 @@ def test_a_config_whose_checkpoint_folder_is_not_on_this_machine_does_not_stop_t
 @pytest.fixture
 def candidate(tmp_path, monkeypatch):
     from evalkit import explore
-    con = migrations.migrated(tmp_path / "e.sqlite")
+    con = new_db(tmp_path / "e.sqlite")
     con.execute("INSERT INTO explore_run(id, study, study_hash, spec, started_at, status) "
                 "VALUES (1, 's', 'h', '{}', 0, 'running')")
     con.execute("INSERT INTO explore_candidate(id, explore_run_id, grp, name) VALUES (1, 1, 'g', 'c')")

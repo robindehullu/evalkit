@@ -613,7 +613,7 @@ def gone(pid, wait=5.0):
             return True
         if stat[stat.rindex(")") + 2] == "Z":
             return True
-        time.sleep(0.05)
+        time.sleep(0.01)
     return False
 
 
@@ -639,7 +639,7 @@ def test_a_server_that_ignores_sigterm_is_killed_with_its_engine(queue_root, fil
     spec = resolve({**setups(files)["strata"], "port": free_port(), "load_timeout": 20, "env": {"STUB_IGNORE_TERM": 1}})
     with runner.Server(spec, queue_root.ROOT / "data" / "logs") as srv:
         engine = strata_health(srv)["engine_pid"]
-        runner._stop_pid(srv.pid, wait=0.5)
+        runner._stop_pid(srv.pid, wait=0.1)
         assert gone(srv.pid) and gone(engine)
 
 

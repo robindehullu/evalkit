@@ -13,7 +13,7 @@ PATCHED = WRAPPER.replace("from evalkit.cli import main\n", """from evalkit impo
 from evalkit.cli import main
 from evalkit.engines import Command
 Command.for_parallel = lambda self, cfg, n, context: dict(cfg)
-parallel.MIN_REQUESTS = 8
+parallel.MIN_REQUESTS, parallel.CHECK_S = 8, 0.1
 """)
 
 
@@ -22,7 +22,7 @@ def queued(run_root, tmp_path, monkeypatch):  # noqa: F811
     assert "for_parallel" in PATCHED
     run_root.rq.EVALKIT.write_text(PATCHED)
     monkeypatch.setattr(Command, "for_parallel", lambda self, cfg, n, context: dict(cfg), raising=False)   # queue add
-    monkeypatch.setenv("FAKE_SERVER_DELAY", "0.3")   # x1: 8 requests, ~2.4 s; x2: ~1.2 s; x4: ~1.2 s
+    monkeypatch.setenv("FAKE_SERVER_DELAY", "0.15")   # x1: 8 requests, ~1.2 s; x2: ~0.6 s; x4: ~0.6 s
     port = free_port()
     managed_config(tmp_path, "stub-a", port)
     write_yaml(tmp_path / "suites" / "speed-memory.yaml", {"description": "d", "tasks": ["writing.explain_fridge_to_teen"]})

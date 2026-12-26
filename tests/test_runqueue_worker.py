@@ -257,7 +257,7 @@ def test_nothing_starts_while_a_run_outside_the_queue_holds_the_gpu(worker):
     worker.wait_until("the worker to see the outside run",
                       lambda: rq.read()["worker"].get("status", "").startswith("waiting for a run started outside the queue"))
     assert "evalkit run" in rq.read()["worker"]["status"]
-    time.sleep(0.5)
+    time.sleep(0.1)                      # several polls of the worker
     assert worker.item(a["id"])["state"] == "waiting"
     drop_lease(rq)
     worker.wait(a["id"], "done")
@@ -303,7 +303,7 @@ def test_postponed_items_are_skipped(worker):
     rq.postpone(first["id"])
     worker.start()
     worker.wait(second["id"], "done")
-    time.sleep(0.3)
+    time.sleep(0.1)                      # several polls of the worker
     assert worker.item(first["id"])["state"] == "postponed"
 
 
@@ -370,13 +370,13 @@ def test_pausing_the_queue_lets_the_running_item_finish_and_starts_nothing_new(w
     worker.start()
     worker.wait(a["id"], "running")
     rq.pause()
-    time.sleep(0.3)
+    time.sleep(0.1)                      # several polls of the worker
     assert worker.item(a["id"])["state"] == "running"          # a pause does not stop the running item
     assert worker.item(behind["id"])["state"] == "waiting"
     (tmp_path / "data" / "finish").write_text("")            # the running item finishes
     x = worker.wait(a["id"], "done")
     assert x["starts"] == 1 and x["rc"] == 0
-    time.sleep(0.3)
+    time.sleep(0.1)                      # several polls of the worker
     assert worker.item(behind["id"])["state"] == "waiting"    # nothing new starts
     rq.resume()
     worker.wait(behind["id"], "done")
@@ -425,7 +425,7 @@ def test_a_second_worker_waits_while_another_is_alive_and_takes_over_when_it_is_
     a = rq.add("ok", "a")
     worker.start()
     worker.wait_until("the message", lambda: "another worker is running" in capsys.readouterr().out)
-    time.sleep(0.3)
+    time.sleep(0.1)                      # several polls of the worker
     assert worker.thread.is_alive() and worker.item(a["id"])["state"] == "waiting"
     drop_lease(rq, "worker")             # the other worker stopped
     worker.wait(a["id"], "done")

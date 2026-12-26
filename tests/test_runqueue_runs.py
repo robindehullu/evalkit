@@ -27,9 +27,12 @@ import os, signal, sys
 sys.path.insert(0, {str(REPO)!r})
 if os.environ.get("LOSE_CTRL_C"):   # the queue's Ctrl-C never arrives (CPython can drop it while a finalizer runs)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+from evalkit import runner
 from evalkit.cli import main
+runner.READY_POLL_S = runner.STOP_POLL_S = 0.05   # the stub server is up in a tenth of a second
 sys.exit(main())
 """
+DELAY = 0.15   # s per answer: an item of 18 answers runs 2.7 s, time enough to stop it after its first
 SUITE, STUB = "queue-check", "stub-openai"
 QUEUE_SUITE = Path(__file__).resolve().parent / "suites" / "queue-check.yaml"
 
@@ -115,7 +118,7 @@ def serve_stub(root, delay):
 
 def test_a_postponed_run_keeps_its_answers_and_a_requeued_one_continues_from_them(run_root, tmp_path):
     w, rq = run_root, run_root.rq
-    srv = serve_stub(tmp_path, delay=0.3)
+    srv = serve_stub(tmp_path, delay=DELAY)
     try:
         stub_openai_config(tmp_path, srv)
         a = rq.add(SUITE, STUB, reps=6)                 # 18 answers
@@ -129,7 +132,7 @@ def test_a_postponed_run_keeps_its_answers_and_a_requeued_one_continues_from_the
         x = w.wait(a["id"], "postponed", "done", "failed", "cancelled", limit=60)
         kept = answers(tmp_path)
         assert x["state"] == "postponed" and 0 < len(kept) < 18
-        time.sleep(1)                                   # 20 polls of the test worker
+        time.sleep(0.3)                                 # 15 polls of the test worker
         assert w.item(a["id"])["state"] == "postponed" and w.item(b["id"])["state"] == "postponed"    # the worker skips both
 
         rq.requeue(a["id"])
@@ -151,7 +154,7 @@ def test_a_postponed_run_keeps_its_answers_and_a_requeued_one_continues_from_the
 
 def test_stop_puts_the_running_item_back_in_line_and_resuming_the_queue_continues_it(run_root, tmp_path):
     w, rq = run_root, run_root.rq
-    srv = serve_stub(tmp_path, delay=0.3)
+    srv = serve_stub(tmp_path, delay=DELAY)
     try:
         stub_openai_config(tmp_path, srv)
         a = rq.add(SUITE, STUB, reps=6, notes="first")["id"]
@@ -164,7 +167,7 @@ def test_stop_puts_the_running_item_back_in_line_and_resuming_the_queue_continue
         kept = answers(tmp_path)
         assert x["state"] == "waiting" and 0 < len(kept) < 18
         assert fact_runs(tmp_path)[-1]["status"] == "interrupted" and fact_runs(tmp_path)[-1]["notes"] == "first"
-        time.sleep(3)
+        time.sleep(0.3)
         assert w.item(a)["state"] == w.item(b)["state"] == "waiting"   # paused: neither starts
         rq.resume()                                       # one action continues it
         x = w.wait(a, "done", "failed", "cancelled", limit=180)
@@ -181,7 +184,7 @@ def test_a_killed_run_is_interrupted_its_server_stopped_and_the_next_item_starts
     """kill -9 (or the OOM killer) on an item's run: the item can be requeued, the run's row is not live, and the next
     item's run stops the server the killed one left behind instead of failing on its port."""
     w, rq = run_root, run_root.rq
-    monkeypatch.setenv("FAKE_SERVER_DELAY", "0.3")
+    monkeypatch.setenv("FAKE_SERVER_DELAY", str(DELAY))
     port = free_port()
     managed_config(tmp_path, "stub-a", port)
     a = rq.add(SUITE, "stub-a", reps=6)["id"]
@@ -245,7 +248,7 @@ def test_items_that_need_the_same_model_server_load_it_once(run_root, tmp_path):
 
 def test_a_postponed_run_stops_its_server_instead_of_keeping_it(run_root, tmp_path, monkeypatch):
     w, rq = run_root, run_root.rq
-    monkeypatch.setenv("FAKE_SERVER_DELAY", "0.3")      # the stub server inherits it: 30 answers take ~10 s
+    monkeypatch.setenv("FAKE_SERVER_DELAY", str(DELAY))      # the stub server inherits it: 30 answers take ~5 s
     port = free_port()
     managed_config(tmp_path, "stub-a", port)
     a = rq.add(SUITE, "stub-a", reps=10)["id"]
@@ -264,7 +267,7 @@ def test_a_postponed_run_whose_ctrl_c_is_lost_still_stops_at_its_next_answer(run
     finalizer (seen as "Exception ignored in: <function Popen.__del__>" right after a python_tests grade). The run
     then reads the postpone from its queue item at its next answer."""
     w, rq = run_root, run_root.rq
-    monkeypatch.setenv("FAKE_SERVER_DELAY", "0.3")
+    monkeypatch.setenv("FAKE_SERVER_DELAY", str(DELAY))
     monkeypatch.setenv("LOSE_CTRL_C", "1")
     port = free_port()
     managed_config(tmp_path, "stub-a", port)
@@ -283,10 +286,10 @@ def test_a_postponed_run_whose_ctrl_c_is_lost_still_stops_at_its_next_answer(run
 
 def test_pausing_the_queue_lets_the_running_collection_finish_and_starts_nothing_new(run_root, tmp_path, monkeypatch):
     w, rq = run_root, run_root.rq
-    monkeypatch.setenv("FAKE_SERVER_DELAY", "0.3")
+    monkeypatch.setenv("FAKE_SERVER_DELAY", str(DELAY))
     port = free_port()
     managed_config(tmp_path, "stub-a", port)
-    i = rq.add("queue-pair", "stub-a", reps=4)["id"]      # 12 answers per suite, ~4 s
+    i = rq.add("queue-pair", "stub-a", reps=4)["id"]      # 12 answers per suite, ~2 s
     nxt = rq.add("s1", "stub-a")["id"]
     w.start()
     w.wait(i, "running")
@@ -295,7 +298,7 @@ def test_pausing_the_queue_lets_the_running_collection_finish_and_starts_nothing
     x = w.wait(i, "done", "failed", "cancelled", limit=180)
     assert x["state"] == "done"
     assert len(answers(tmp_path)) == 24                        # both suites of the collection finished
-    time.sleep(1)
+    time.sleep(0.3)
     assert w.item(nxt)["state"] == "waiting"                   # nothing new starts
     rq.resume()
     y = w.wait(nxt, "done", "failed", "cancelled", limit=180)

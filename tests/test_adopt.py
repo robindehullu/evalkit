@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 import yaml
 
-from evalkit import adopt, cli, configs, db, explore, explore_plan, migrations, scoring
+from conftest import new_db
+from evalkit import adopt, cli, configs, db, explore, explore_plan, scoring
 
 CONFIG = """\
 description: a test model
@@ -73,7 +74,7 @@ class Study:
             git(root, "add", "explore")
             git(root, "commit", "-qm", "study")
         self.root = root
-        self.con = migrations.migrated(root / "data" / "evalkit.sqlite")
+        self.con = new_db(root / "data" / "evalkit.sqlite")
         st = explore.load_all(root)["s"]
         cfgs = configs.load_all(root)
         facts = {g: {**dict.fromkeys(explore_plan.FACTS), **FACTS} for g in st["groups"]}

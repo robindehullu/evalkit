@@ -108,7 +108,7 @@ SNAPSHOTS = {
     "copy_the_file": (False, "shutil.copy2(source, target)"),
     "copy_the_file_and_its_wal": (False, """shutil.copy2(source, target)
     if os.path.exists(source + "-wal"): shutil.copy2(source + "-wal", target + "-wal")"""),
-    "checkpoint_then_copy": (False, """c = sqlite3.connect(source, timeout=1)
+    "checkpoint_then_copy": (False, """c = sqlite3.connect(source, timeout=0.1)
     c.execute("PRAGMA wal_checkpoint(TRUNCATE)"); c.close(); shutil.copy2(source, target)"""),
     "backup_immutable": (False, """c = sqlite3.connect(f"file:{source}?immutable=1", uri=True); t = sqlite3.connect(target)
     c.backup(t); t.close(); c.close()"""),
@@ -126,6 +126,9 @@ def test_only_a_complete_snapshot_of_an_open_database_passes(way):
     assert passed(got) == right, got[2]
 
 
+HANGS_S = 0.3   # what a test that hangs may take: the tests beside it need a few ms
+
+
 def code_answer(code, tests, **gspec):
     tv = {"files": jdump({"tests.py": "from solution import f\n" + tests})}
     return pycode.python_tests({"content": f"```python\n{code}\n```"}, tv, {"type": "python_tests", **gspec})
@@ -136,21 +139,21 @@ def code_answer(code, tests, **gspec):
 def test_a_test_that_hangs_costs_only_itself(body):
     code = f"def f(x):\n    if x == 2:\n        {body}\n    return x"
     tests = "".join(f"def test_{i}():\n    assert f({i}) == {i}\n" for i in range(1, 5))
-    score, ok, details = code_answer(code, tests, per_test_s=1)
+    score, ok, details = code_answer(code, tests, per_test_s=HANGS_S)
     assert (score, ok) == (0.75, False), details
     assert [(n, good) for n, good, _ in details["tests"]] == [("test_1", True), ("test_2", False), ("test_3", True), ("test_4", True)]
 
 
 def test_every_test_gets_its_own_time():
-    """Ten tests of 0.4 s with 1 s each pass, however long they take together."""
-    code = "import datetime\ndef f(x):\n    t = datetime.datetime.now()\n    while (datetime.datetime.now() - t).total_seconds() < 0.3: pass\n    return x"
+    """Five tests of 0.15 s with 0.6 s each pass, however long they take together."""
+    code = "import datetime\ndef f(x):\n    t = datetime.datetime.now()\n    while (datetime.datetime.now() - t).total_seconds() < 0.15: pass\n    return x"
     tests = "".join(f"def test_{i}():\n    assert f({i}) == {i}\n" for i in range(5))
-    assert code_answer(code, tests, per_test_s=1)[:2] == (1.0, True)
+    assert code_answer(code, tests, per_test_s=0.6)[:2] == (1.0, True)
 
 
 @pytest.mark.parametrize("code", ["def f(x): return x\nraise SystemExit", "raise ValueError('x')", "while True: pass"])
 def test_code_that_cannot_be_imported_says_so(code):
-    score, ok, details = code_answer(code, "def test_a():\n    assert f(1) == 1\n", per_test_s=1)
+    score, ok, details = code_answer(code, "def test_a():\n    assert f(1) == 1\n", per_test_s=HANGS_S)
     assert (score, ok) == (0.0, False) and details["import_error"]
 
 

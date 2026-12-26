@@ -4,7 +4,8 @@ import json
 
 import pytest
 
-from evalkit import engines, explore, migrations, runner
+from conftest import new_db
+from evalkit import engines, explore, runner
 from test_engines import files, scoring_setup   # noqa: F401 (fixtures: the engines' stub tokenizers)
 from test_explore_passes import Quiet
 
@@ -45,7 +46,7 @@ def test_both_passes_cut_the_prefill_prompt_with_the_engines_own_tokenizer(scori
     monkeypatch.setattr(runner, "Server", lambda spec, *a, **k: Srv(spec))
     monkeypatch.setattr(runner, "Sampler", Quiet)
     monkeypatch.setattr(Srv, "asked", [])
-    con = migrations.migrated(tmp_path / "e.sqlite")
+    con = new_db(tmp_path / "e.sqlite")
     study = {"groups": {"g": {"base": "c"}}, "objective": {"decode": 1.0, "prefill": {DEPTHS[0]: 0.5}}}
     con.execute("INSERT INTO explore_run(id, study, study_hash, spec, rounds, started_at, status)"
                 " VALUES (1, 's', 'h', ?, 1, 0, 'running')", (json.dumps(study),))

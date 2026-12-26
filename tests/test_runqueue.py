@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from evalkit import explore, migrations, runqueue
+from conftest import new_db
+from evalkit import explore, runqueue
 
 REPO = Path(__file__).resolve().parent.parent
 
@@ -13,7 +14,7 @@ REPO = Path(__file__).resolve().parent.parent
 def queue(tmp_path, monkeypatch):
     for d in ("suites", "configs", "explore", "tasks", "models.yaml"):
         (tmp_path / d).symlink_to(REPO / d)
-    migrations.migrated(tmp_path / "data" / "evalkit.sqlite").close()
+    new_db(tmp_path / "data" / "evalkit.sqlite").close()
     monkeypatch.setattr(runqueue, "ROOT", tmp_path)
     return runqueue
 

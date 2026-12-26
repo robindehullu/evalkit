@@ -3,7 +3,8 @@ import json
 
 import yaml
 
-from evalkit import catalog, lint, migrations, runner, specs, support, tasks
+from conftest import new_db
+from evalkit import catalog, lint, runner, specs, support, tasks
 from evalkit.graders import cc_judge
 
 TURNS = [{"role": "user", "text": "The disk is full."}, {"role": "assistant", "text": "Old logs fill it."}]
@@ -19,7 +20,7 @@ def write_task(root, tid, **spec):
 
 
 def synced(root):
-    con = migrations.migrated(root / "data" / "evalkit.sqlite")
+    con = new_db(root / "data" / "evalkit.sqlite")
     ids = tasks.sync(con, root)
     catalog.sync_tasks(con, root, tasks.discover(root))
     return con, {t: con.execute("SELECT * FROM task_version WHERE id=?", (i,)).fetchone() for t, i in ids.items()}
