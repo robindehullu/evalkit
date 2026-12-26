@@ -104,7 +104,12 @@ every rubric item. A rep without an answer that counts says why: n/a, the reques
 out-of-date answers are under "Other answers to this task". A place in this tab is a link you can keep, and model and task
 names on the Leaderboards and Runs tabs lead to it. A collection lists all its suites directly, also those of a
 collection inside it. For an agent task the answer is the project's final files; the tool calls are not stored.
-On the Leaderboards tab, the quality vs speed card is a chart with the list of its model variants beside it, best score first. The
+On the Leaderboards tab, "Compare on" picks what the models must be able to take. Filled: its tasks count, and models that
+cannot take them are left out (named under the switches, with why). Dashed: its tasks are dropped, and those models are
+compared too. It starts with Long context on and Vision off. Switch Long context off to compare short-context models as
+well, or Vision on to compare only models that read images, on the image tasks too. Every model shown is scored on the
+same tasks. A suite only offers the switches its tasks need. The Results tab counts every task a model can take, so
+its score of a suite can differ from the leaderboard's. The tab's quality vs speed card is a chart with the list of its model variants beside it, best score first. The
 list has each model's score as a bar and its value on the x axis you picked; a model without that value is in the list
 only. Each entry has a number, and the colour of its model, so variants of one model share a colour; both are the same
 in chart and list. The dot is full if the entry is on the Pareto frontier, a ring if not. Point at a dot or a row to find
@@ -112,13 +117,13 @@ the other. Both axes fit the models shown (quality need not start at 0).
 A pale line on that chart is the Pareto frontier: it runs through the models no other model shown beats on both axes, for
 the x axis you picked. Point at it to mark it and dim the rest.
 A pale bar in the list means the score is not final: some of its answers are out of date, or answers are missing
-or not scored yet. Tasks a model cannot take (no vision, too short a context) do not make its bar pale. The icons after
-the name say which of these apply. Two model variants can have the same name: a crossed-out eye marks the setup that takes no images. Under the combined
+or not scored yet. The icons after
+the name say which of these apply, and what the model cannot take. Two model variants can have the same name: a crossed-out eye marks the setup that takes no images. Under the combined
 board, click a chip to add a suite or model variant to the comparison or leave it out: filled is compared, dashed is left
 out. Variants of one model share a row, and so do suites of one collection. Only gaps are written out, under the model:
 "9 of 10 graded" when answers are missing or not graded, "8 to grade" for answers that wait for a score. A gap is orange
 when it affects the comparison shown, grey when its model or suite is left out. No line means the model has every answer
-it can give; what it cannot take is an icon on its chip, not a gap.
+that counts here.
 Until you click a chip, the board shows every suite and the widest fair comparison of models; reload the page to go back
 to that. Archived configs are not on this board; a single suite's board can show them.
 The score columns are groups of categories: Python is `coding` and `hard_coding`, for example. Point at a heading to see
@@ -239,7 +244,7 @@ A suite lists tasks, reps and params. A collection lists suites. `evalkit list s
 `grade: false` makes a suite that only measures (`speed-memory`).
 
 A question a config cannot take (no vision, prompt larger than its context) is **n/a**: not asked, not in its
-score. Readers use the last sync and say when one is due (`evalkit/support.py`).
+score. To add a capability (sound, making images), see the top of `evalkit/support.py`. Readers use the last sync and say when one is due (`evalkit/support.py`).
 
 Tasks whose prompt ends with `ANSWER: <value>` get a llama.cpp grammar on engines that take one (`llama-server`,
 `vllm`, `external`). Format and coding tasks are never constrained. Details: `evalkit/structured.py`.

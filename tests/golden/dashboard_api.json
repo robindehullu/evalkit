@@ -219,7 +219,9 @@
     "status": "active"
    }
   },
-  "/api/leaderboard?suite=core": {
+  "/api/leaderboard?suite=core&questions=all": {
+   "asked": [],
+   "capabilities": [],
    "cannot_take": [],
    "categories": [
     "knowledge",
@@ -476,7 +478,9 @@
     }
    ]
   },
-  "/api/leaderboard?suite=everything": {
+  "/api/leaderboard?suite=everything&questions=all": {
+   "asked": [],
+   "capabilities": [],
    "cannot_take": [],
    "categories": [
     "knowledge",
@@ -734,7 +738,9 @@
     }
    ]
   },
-  "/api/leaderboard?suite=speed": {
+  "/api/leaderboard?suite=speed&questions=all": {
+   "asked": [],
+   "capabilities": [],
    "cannot_take": [],
    "categories": [
     "speed"

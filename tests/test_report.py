@@ -182,7 +182,7 @@ def test_leaderboard_of_an_ungraded_suite(dash):
 
 def test_combined_view(history):
     ov = combined.Data(history[2])
-    assert ov.coverage == {"alpha": {"core": (7, 10), "extra": (2, 2)}, "beta": {"core": (11, 14), "extra": (2, 2)},
+    assert {c: {s: ov.coverage(c, s) for s in ("core", "extra")} for c in ov.configs} == {"alpha": {"core": (7, 10), "extra": (2, 2)}, "beta": {"core": (11, 14), "extra": (2, 2)},
                               "gamma": {"core": (2, 12), "extra": (2, 2)}}
     items = {i["task_id"]: i for i in ov.items.values()}
     assert sorted(items) == ["knowledge.capital", "long_context.doc", "math.add", "math.mul", "math.old",
@@ -192,9 +192,9 @@ def test_combined_view(history):
     assert items["math.mul"]["scores"] == {"alpha": 1.0, "beta": 0.5, "gamma": 0.0}
     assert items["math.mul"]["graded"] == {"alpha": [1], "beta": [1, 2], "gamma": [1]}
     assert items["writing.essay"]["graded"] == {"alpha": [2], "beta": [1, 2]}
-    assert items["vision.count"]["na"] == {"alpha": "no vision", "gamma": "no vision"}
-    assert items["vision.count"]["kinds"] == ["vision"]
-    assert items["long_context.doc"]["na"] == {"alpha": "prompt does not fit in its 4k context"}
+    assert ov.na == {"alpha": {"vision.count": "no vision", "long_context.doc": "prompt does not fit in its 4k context"},
+                     "gamma": {"vision.count": "no vision"}}
+    assert items["vision.count"]["needs"] == ["vision"] and items["math.add"]["needs"] == []
     assert {c: (v["tps"], v["imported"]) for c, v in ov.configs.items()} == {
         "alpha": (40.0, 0), "beta": (20.0, 0), "gamma": (20.0, 1)}
 

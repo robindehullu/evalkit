@@ -1,5 +1,11 @@
 {
- "all/category": {
+ "both/category": {
+  "query": {
+   "weight": "category",
+   "capabilities": "vision,long_context"
+  },
+  "common": 7,
+  "pool": 7,
   "categories": [
    "knowledge",
    "long_context",
@@ -7,97 +13,9 @@
    "vision",
    "writing"
   ],
-  "common": 7,
-  "complete": {
-   "alpha": false,
-   "beta": false,
-   "gamma": false
-  },
   "models": {
-   "alpha": {
-    "categories": {
-     "knowledge": 0.75,
-     "math": 0.5,
-     "writing": 0.8
-    },
-    "done": 2,
-    "n": 5,
-    "need_all": 10,
-    "of": 5,
-    "reps": 7,
-    "score": 0.683333333,
-    "task_duration_s": 1.0,
-    "tokens": 24.0
-   },
    "beta": {
-    "categories": {
-     "knowledge": 1.0,
-     "long_context": 1.0,
-     "math": 0.833333333,
-     "vision": 0.5,
-     "writing": 0.75
-    },
-    "done": 4,
-    "n": 7,
-    "need_all": 14,
-    "of": 7,
-    "reps": 11,
     "score": 0.816666667,
-    "task_duration_s": 1.0,
-    "tokens": 100.0
-   }
-  },
-  "names": {
-   "alpha": "Textm Q4",
-   "beta": "Visionm Q8",
-   "gamma": "Textm Q2"
-  },
-  "out_of_date": {
-   "alpha": 2,
-   "beta": 0,
-   "gamma": 0
-  },
-  "pool": 7,
-  "query": {
-   "view": "all",
-   "weight": "category"
-  },
-  "selected": [
-   "alpha",
-   "beta"
-  ]
- },
- "all/task": {
-  "categories": [
-   "knowledge",
-   "long_context",
-   "math",
-   "vision",
-   "writing"
-  ],
-  "common": 7,
-  "complete": {
-   "alpha": false,
-   "beta": false,
-   "gamma": false
-  },
-  "models": {
-   "alpha": {
-    "categories": {
-     "knowledge": 0.75,
-     "math": 0.5,
-     "writing": 0.8
-    },
-    "done": 2,
-    "n": 5,
-    "need_all": 10,
-    "of": 5,
-    "reps": 7,
-    "score": 0.61,
-    "task_duration_s": 1.0,
-    "tokens": 24.0
-   },
-   "beta": {
     "categories": {
      "knowledge": 1.0,
      "long_context": 1.0,
@@ -105,620 +23,486 @@
      "vision": 0.5,
      "writing": 0.75
     },
-    "done": 4,
-    "n": 7,
-    "need_all": 14,
-    "of": 7,
-    "reps": 11,
-    "score": 0.821428571,
     "task_duration_s": 1.0,
-    "tokens": 100.0
+    "tokens": 100.0,
+    "n": 7,
+    "of": 7,
+    "need_all": 14,
+    "done": 4,
+    "reps": 11
    }
   },
-  "names": {
-   "alpha": "Textm Q4",
-   "beta": "Visionm Q8",
-   "gamma": "Textm Q2"
-  },
+  "selected": [
+   "beta"
+  ],
   "out_of_date": {
-   "alpha": 2,
-   "beta": 0,
-   "gamma": 0
+   "beta": 0
   },
-  "pool": 7,
+  "complete": {
+   "beta": false
+  },
+  "names": {
+   "beta": "Visionm Q8"
+  }
+ },
+ "both/task": {
   "query": {
-   "view": "all",
-   "weight": "task"
+   "weight": "task",
+   "capabilities": "vision,long_context"
+  },
+  "common": 7,
+  "pool": 7,
+  "categories": [
+   "knowledge",
+   "long_context",
+   "math",
+   "vision",
+   "writing"
+  ],
+  "models": {
+   "beta": {
+    "score": 0.821428571,
+    "categories": {
+     "knowledge": 1.0,
+     "long_context": 1.0,
+     "math": 0.833333333,
+     "vision": 0.5,
+     "writing": 0.75
+    },
+    "task_duration_s": 1.0,
+    "tokens": 100.0,
+    "n": 7,
+    "of": 7,
+    "need_all": 14,
+    "done": 4,
+    "reps": 11
+   }
   },
   "selected": [
-   "alpha",
    "beta"
-  ]
+  ],
+  "out_of_date": {
+   "beta": 0
+  },
+  "complete": {
+   "beta": false
+  },
+  "names": {
+   "beta": "Visionm Q8"
+  }
  },
  "configs=alpha,beta": {
-  "categories": [
-   "knowledge",
-   "long_context",
-   "math",
-   "vision",
-   "writing"
-  ],
-  "common": 7,
-  "complete": {
-   "alpha": false,
-   "beta": false,
-   "gamma": false
-  },
-  "models": {
-   "alpha": {
-    "categories": {
-     "knowledge": 0.75,
-     "math": 0.5,
-     "writing": 0.8
-    },
-    "done": 2,
-    "n": 5,
-    "need_all": 10,
-    "of": 5,
-    "reps": 7,
-    "score": 0.683333333,
-    "task_duration_s": 1.0,
-    "tokens": 24.0
-   },
-   "beta": {
-    "categories": {
-     "knowledge": 1.0,
-     "long_context": 1.0,
-     "math": 0.833333333,
-     "vision": 0.5,
-     "writing": 0.75
-    },
-    "done": 4,
-    "n": 7,
-    "need_all": 14,
-    "of": 7,
-    "reps": 11,
-    "score": 0.816666667,
-    "task_duration_s": 1.0,
-    "tokens": 100.0
-   }
-  },
-  "names": {
-   "alpha": "Textm Q4",
-   "beta": "Visionm Q8",
-   "gamma": "Textm Q2"
-  },
-  "out_of_date": {
-   "alpha": 2,
-   "beta": 0,
-   "gamma": 0
-  },
-  "pool": 7,
   "query": {
    "configs": [
     "alpha",
     "beta"
-   ]
+   ],
+   "capabilities": ""
+  },
+  "common": 5,
+  "pool": 5,
+  "categories": [
+   "knowledge",
+   "math",
+   "writing"
+  ],
+  "models": {
+   "alpha": {
+    "score": 0.683333333,
+    "categories": {
+     "knowledge": 0.75,
+     "math": 0.5,
+     "writing": 0.8
+    },
+    "task_duration_s": 1.0,
+    "tokens": 24.0,
+    "n": 5,
+    "of": 5,
+    "need_all": 10,
+    "done": 2,
+    "reps": 7
+   },
+   "beta": {
+    "score": 0.861111111,
+    "categories": {
+     "knowledge": 1.0,
+     "math": 0.833333333,
+     "writing": 0.75
+    },
+    "task_duration_s": 1.0,
+    "tokens": 100.0,
+    "n": 5,
+    "of": 5,
+    "need_all": 10,
+    "done": 3,
+    "reps": 8
+   }
   },
   "selected": [
    "alpha",
    "beta"
-  ]
- },
- "configs=alpha,gamma/task": {
-  "categories": [
-   "math"
   ],
-  "common": 2,
-  "complete": {
-   "alpha": false,
-   "beta": false,
-   "gamma": false
-  },
-  "models": {
-   "alpha": {
-    "categories": {
-     "math": 0.75
-    },
-    "done": 2,
-    "n": 2,
-    "need_all": 10,
-    "of": 5,
-    "reps": 7,
-    "score": 0.75,
-    "task_duration_s": 1.0,
-    "tokens": 30.0
-   },
-   "gamma": {
-    "categories": {
-     "math": 0.5
-    },
-    "done": 0,
-    "n": 2,
-    "need_all": 12,
-    "of": 6,
-    "reps": 2,
-    "score": 0.5,
-    "task_duration_s": null,
-    "tokens": 15.0
-   }
-  },
-  "names": {
-   "alpha": "Textm Q4",
-   "beta": "Visionm Q8",
-   "gamma": "Textm Q2"
-  },
   "out_of_date": {
    "alpha": 2,
    "beta": 0,
    "gamma": 0
   },
-  "pool": 7,
+  "complete": {
+   "alpha": false,
+   "beta": false,
+   "gamma": false
+  },
+  "names": {
+   "alpha": "Textm Q4",
+   "beta": "Visionm Q8",
+   "gamma": "Textm Q2"
+  }
+ },
+ "configs=alpha,gamma/task": {
   "query": {
    "configs": [
     "alpha",
     "gamma"
    ],
-   "weight": "task"
+   "weight": "task",
+   "capabilities": ""
   },
-  "selected": [
-   "alpha",
-   "gamma"
-  ]
- },
- "core/category": {
-  "categories": [
-   "knowledge",
-   "long_context",
-   "math",
-   "writing"
-  ],
-  "common": 6,
-  "complete": {
-   "alpha": false,
-   "beta": false,
-   "gamma": false
-  },
-  "models": {
-   "alpha": {
-    "categories": {
-     "knowledge": 0.75,
-     "math": 0.5,
-     "writing": 0.8
-    },
-    "done": 2,
-    "n": 5,
-    "need_all": 10,
-    "of": 5,
-    "reps": 7,
-    "score": 0.683333333,
-    "task_duration_s": 1.0,
-    "tokens": 24.0
-   },
-   "beta": {
-    "categories": {
-     "knowledge": 1.0,
-     "long_context": 1.0,
-     "math": 0.833333333,
-     "writing": 0.75
-    },
-    "done": 3,
-    "n": 6,
-    "need_all": 12,
-    "of": 6,
-    "reps": 9,
-    "score": 0.895833333,
-    "task_duration_s": 1.0,
-    "tokens": 100.0
-   }
-  },
-  "names": {
-   "alpha": "Textm Q4",
-   "beta": "Visionm Q8",
-   "gamma": "Textm Q2"
-  },
-  "out_of_date": {
-   "alpha": 2,
-   "beta": 0,
-   "gamma": 0
-  },
-  "pool": 6,
-  "query": {
-   "view": "core",
-   "weight": "category"
-  },
-  "selected": [
-   "alpha",
-   "beta"
-  ]
- },
- "core/task": {
-  "categories": [
-   "knowledge",
-   "long_context",
-   "math",
-   "writing"
-  ],
-  "common": 6,
-  "complete": {
-   "alpha": false,
-   "beta": false,
-   "gamma": false
-  },
-  "models": {
-   "alpha": {
-    "categories": {
-     "knowledge": 0.75,
-     "math": 0.5,
-     "writing": 0.8
-    },
-    "done": 2,
-    "n": 5,
-    "need_all": 10,
-    "of": 5,
-    "reps": 7,
-    "score": 0.61,
-    "task_duration_s": 1.0,
-    "tokens": 24.0
-   },
-   "beta": {
-    "categories": {
-     "knowledge": 1.0,
-     "long_context": 1.0,
-     "math": 0.833333333,
-     "writing": 0.75
-    },
-    "done": 3,
-    "n": 6,
-    "need_all": 12,
-    "of": 6,
-    "reps": 9,
-    "score": 0.875,
-    "task_duration_s": 1.0,
-    "tokens": 100.0
-   }
-  },
-  "names": {
-   "alpha": "Textm Q4",
-   "beta": "Visionm Q8",
-   "gamma": "Textm Q2"
-  },
-  "out_of_date": {
-   "alpha": 2,
-   "beta": 0,
-   "gamma": 0
-  },
-  "pool": 6,
-  "query": {
-   "view": "core",
-   "weight": "task"
-  },
-  "selected": [
-   "alpha",
-   "beta"
-  ]
- },
- "full/category": {
-  "categories": [
-   "knowledge",
-   "long_context",
-   "math",
-   "vision",
-   "writing"
-  ],
-  "common": 7,
-  "complete": {
-   "beta": false
-  },
-  "models": {
-   "beta": {
-    "categories": {
-     "knowledge": 1.0,
-     "long_context": 1.0,
-     "math": 0.833333333,
-     "vision": 0.5,
-     "writing": 0.75
-    },
-    "done": 4,
-    "n": 7,
-    "need_all": 14,
-    "of": 7,
-    "reps": 11,
-    "score": 0.816666667,
-    "task_duration_s": 1.0,
-    "tokens": 100.0
-   }
-  },
-  "names": {
-   "beta": "Visionm Q8"
-  },
-  "out_of_date": {
-   "beta": 0
-  },
-  "pool": 7,
-  "query": {
-   "view": "full",
-   "weight": "category"
-  },
-  "selected": [
-   "beta"
-  ]
- },
- "full/task": {
-  "categories": [
-   "knowledge",
-   "long_context",
-   "math",
-   "vision",
-   "writing"
-  ],
-  "common": 7,
-  "complete": {
-   "beta": false
-  },
-  "models": {
-   "beta": {
-    "categories": {
-     "knowledge": 1.0,
-     "long_context": 1.0,
-     "math": 0.833333333,
-     "vision": 0.5,
-     "writing": 0.75
-    },
-    "done": 4,
-    "n": 7,
-    "need_all": 14,
-    "of": 7,
-    "reps": 11,
-    "score": 0.821428571,
-    "task_duration_s": 1.0,
-    "tokens": 100.0
-   }
-  },
-  "names": {
-   "beta": "Visionm Q8"
-  },
-  "out_of_date": {
-   "beta": 0
-  },
-  "pool": 7,
-  "query": {
-   "view": "full",
-   "weight": "task"
-  },
-  "selected": [
-   "beta"
-  ]
- },
- "long_context/category": {
-  "categories": [],
-  "common": 0,
-  "complete": {
-   "beta": false,
-   "gamma": false
-  },
-  "models": {
-   "beta": {
-    "categories": {},
-    "done": 0,
-    "n": 0,
-    "need_all": 0,
-    "of": 0,
-    "reps": 0,
-    "score": null,
-    "task_duration_s": null,
-    "tokens": 0.0
-   },
-   "gamma": {
-    "categories": {},
-    "done": 0,
-    "n": 0,
-    "need_all": 0,
-    "of": 0,
-    "reps": 0,
-    "score": null,
-    "task_duration_s": null,
-    "tokens": 0.0
-   }
-  },
-  "names": {
-   "beta": "Visionm Q8",
-   "gamma": "Textm Q2"
-  },
-  "out_of_date": {
-   "beta": 0,
-   "gamma": 0
-  },
-  "pool": 0,
-  "query": {
-   "view": "long_context",
-   "weight": "category"
-  },
-  "selected": [
-   "beta",
-   "gamma"
-  ]
- },
- "long_context/task": {
-  "categories": [],
-  "common": 0,
-  "complete": {
-   "beta": false,
-   "gamma": false
-  },
-  "models": {
-   "beta": {
-    "categories": {},
-    "done": 0,
-    "n": 0,
-    "need_all": 0,
-    "of": 0,
-    "reps": 0,
-    "score": null,
-    "task_duration_s": null,
-    "tokens": 0.0
-   },
-   "gamma": {
-    "categories": {},
-    "done": 0,
-    "n": 0,
-    "need_all": 0,
-    "of": 0,
-    "reps": 0,
-    "score": null,
-    "task_duration_s": null,
-    "tokens": 0.0
-   }
-  },
-  "names": {
-   "beta": "Visionm Q8",
-   "gamma": "Textm Q2"
-  },
-  "out_of_date": {
-   "beta": 0,
-   "gamma": 0
-  },
-  "pool": 0,
-  "query": {
-   "view": "long_context",
-   "weight": "task"
-  },
-  "selected": [
-   "beta",
-   "gamma"
-  ]
- },
- "suites=core": {
-  "categories": [
-   "knowledge",
-   "long_context",
-   "math",
-   "vision",
-   "writing"
-  ],
-  "common": 7,
-  "complete": {
-   "alpha": false,
-   "beta": false,
-   "gamma": false
-  },
-  "models": {
-   "alpha": {
-    "categories": {
-     "knowledge": 0.75,
-     "math": 0.5,
-     "writing": 0.8
-    },
-    "done": 2,
-    "n": 5,
-    "need_all": 10,
-    "of": 5,
-    "reps": 7,
-    "score": 0.683333333,
-    "task_duration_s": 1.0,
-    "tokens": 24.0
-   },
-   "beta": {
-    "categories": {
-     "knowledge": 1.0,
-     "long_context": 1.0,
-     "math": 0.833333333,
-     "vision": 0.5,
-     "writing": 0.75
-    },
-    "done": 4,
-    "n": 7,
-    "need_all": 14,
-    "of": 7,
-    "reps": 11,
-    "score": 0.816666667,
-    "task_duration_s": 1.0,
-    "tokens": 100.0
-   }
-  },
-  "names": {
-   "alpha": "Textm Q4",
-   "beta": "Visionm Q8",
-   "gamma": "Textm Q2"
-  },
-  "out_of_date": {
-   "alpha": 1,
-   "beta": 0,
-   "gamma": 0
-  },
-  "pool": 7,
-  "query": {
-   "suites": [
-    "core"
-   ]
-  },
-  "selected": [
-   "alpha",
-   "beta"
-  ]
- },
- "suites=extra,configs=all": {
+  "common": 2,
+  "pool": 5,
   "categories": [
    "math"
   ],
-  "common": 2,
-  "complete": {
-   "alpha": true,
-   "beta": true,
-   "gamma": true
-  },
   "models": {
    "alpha": {
+    "score": 0.75,
     "categories": {
      "math": 0.75
     },
-    "done": 2,
-    "n": 2,
-    "need_all": 2,
-    "of": 2,
-    "reps": 2,
-    "score": 0.75,
     "task_duration_s": 1.0,
-    "tokens": 30.0
-   },
-   "beta": {
-    "categories": {
-     "math": 0.75
-    },
-    "done": 2,
+    "tokens": 30.0,
     "n": 2,
-    "need_all": 2,
-    "of": 2,
-    "reps": 2,
-    "score": 0.75,
-    "task_duration_s": 1.0,
-    "tokens": 100.0
+    "of": 5,
+    "need_all": 10,
+    "done": 2,
+    "reps": 7
    },
    "gamma": {
+    "score": 0.5,
     "categories": {
      "math": 0.5
     },
-    "done": 2,
-    "n": 2,
-    "need_all": 2,
-    "of": 2,
-    "reps": 2,
-    "score": 0.5,
     "task_duration_s": null,
-    "tokens": 15.0
+    "tokens": 15.0,
+    "n": 2,
+    "of": 5,
+    "need_all": 10,
+    "done": 0,
+    "reps": 2
    }
+  },
+  "selected": [
+   "alpha",
+   "gamma"
+  ],
+  "out_of_date": {
+   "alpha": 2,
+   "beta": 0,
+   "gamma": 0
+  },
+  "complete": {
+   "alpha": false,
+   "beta": false,
+   "gamma": false
   },
   "names": {
    "alpha": "Textm Q4",
    "beta": "Visionm Q8",
    "gamma": "Textm Q2"
+  }
+ },
+ "neither/category": {
+  "query": {
+   "weight": "category",
+   "capabilities": ""
   },
+  "common": 5,
+  "pool": 5,
+  "categories": [
+   "knowledge",
+   "math",
+   "writing"
+  ],
+  "models": {
+   "alpha": {
+    "score": 0.683333333,
+    "categories": {
+     "knowledge": 0.75,
+     "math": 0.5,
+     "writing": 0.8
+    },
+    "task_duration_s": 1.0,
+    "tokens": 24.0,
+    "n": 5,
+    "of": 5,
+    "need_all": 10,
+    "done": 2,
+    "reps": 7
+   },
+   "beta": {
+    "score": 0.861111111,
+    "categories": {
+     "knowledge": 1.0,
+     "math": 0.833333333,
+     "writing": 0.75
+    },
+    "task_duration_s": 1.0,
+    "tokens": 100.0,
+    "n": 5,
+    "of": 5,
+    "need_all": 10,
+    "done": 3,
+    "reps": 8
+   }
+  },
+  "selected": [
+   "alpha",
+   "beta"
+  ],
+  "out_of_date": {
+   "alpha": 2,
+   "beta": 0,
+   "gamma": 0
+  },
+  "complete": {
+   "alpha": false,
+   "beta": false,
+   "gamma": false
+  },
+  "names": {
+   "alpha": "Textm Q4",
+   "beta": "Visionm Q8",
+   "gamma": "Textm Q2"
+  }
+ },
+ "neither/task": {
+  "query": {
+   "weight": "task",
+   "capabilities": ""
+  },
+  "common": 5,
+  "pool": 5,
+  "categories": [
+   "knowledge",
+   "math",
+   "writing"
+  ],
+  "models": {
+   "alpha": {
+    "score": 0.61,
+    "categories": {
+     "knowledge": 0.75,
+     "math": 0.5,
+     "writing": 0.8
+    },
+    "task_duration_s": 1.0,
+    "tokens": 24.0,
+    "n": 5,
+    "of": 5,
+    "need_all": 10,
+    "done": 2,
+    "reps": 7
+   },
+   "beta": {
+    "score": 0.85,
+    "categories": {
+     "knowledge": 1.0,
+     "math": 0.833333333,
+     "writing": 0.75
+    },
+    "task_duration_s": 1.0,
+    "tokens": 100.0,
+    "n": 5,
+    "of": 5,
+    "need_all": 10,
+    "done": 3,
+    "reps": 8
+   }
+  },
+  "selected": [
+   "alpha",
+   "beta"
+  ],
+  "out_of_date": {
+   "alpha": 2,
+   "beta": 0,
+   "gamma": 0
+  },
+  "complete": {
+   "alpha": false,
+   "beta": false,
+   "gamma": false
+  },
+  "names": {
+   "alpha": "Textm Q4",
+   "beta": "Visionm Q8",
+   "gamma": "Textm Q2"
+  }
+ },
+ "long_context/category": {
+  "query": {
+   "weight": "category",
+   "capabilities": "long_context"
+  },
+  "common": 6,
+  "pool": 6,
+  "categories": [
+   "knowledge",
+   "long_context",
+   "math",
+   "writing"
+  ],
+  "models": {
+   "beta": {
+    "score": 0.895833333,
+    "categories": {
+     "knowledge": 1.0,
+     "long_context": 1.0,
+     "math": 0.833333333,
+     "writing": 0.75
+    },
+    "task_duration_s": 1.0,
+    "tokens": 100.0,
+    "n": 6,
+    "of": 6,
+    "need_all": 12,
+    "done": 3,
+    "reps": 9
+   }
+  },
+  "selected": [
+   "beta"
+  ],
+  "out_of_date": {
+   "beta": 0
+  },
+  "complete": {
+   "beta": false
+  },
+  "names": {
+   "beta": "Visionm Q8"
+  }
+ },
+ "long_context/task": {
+  "query": {
+   "weight": "task",
+   "capabilities": "long_context"
+  },
+  "common": 6,
+  "pool": 6,
+  "categories": [
+   "knowledge",
+   "long_context",
+   "math",
+   "writing"
+  ],
+  "models": {
+   "beta": {
+    "score": 0.875,
+    "categories": {
+     "knowledge": 1.0,
+     "long_context": 1.0,
+     "math": 0.833333333,
+     "writing": 0.75
+    },
+    "task_duration_s": 1.0,
+    "tokens": 100.0,
+    "n": 6,
+    "of": 6,
+    "need_all": 12,
+    "done": 3,
+    "reps": 9
+   }
+  },
+  "selected": [
+   "beta"
+  ],
+  "out_of_date": {
+   "beta": 0
+  },
+  "complete": {
+   "beta": false
+  },
+  "names": {
+   "beta": "Visionm Q8"
+  }
+ },
+ "suites=core": {
+  "query": {
+   "suites": [
+    "core"
+   ],
+   "capabilities": ""
+  },
+  "common": 5,
+  "pool": 5,
+  "categories": [
+   "knowledge",
+   "math",
+   "writing"
+  ],
+  "models": {
+   "alpha": {
+    "score": 0.683333333,
+    "categories": {
+     "knowledge": 0.75,
+     "math": 0.5,
+     "writing": 0.8
+    },
+    "task_duration_s": 1.0,
+    "tokens": 24.0,
+    "n": 5,
+    "of": 5,
+    "need_all": 10,
+    "done": 2,
+    "reps": 7
+   },
+   "beta": {
+    "score": 0.861111111,
+    "categories": {
+     "knowledge": 1.0,
+     "math": 0.833333333,
+     "writing": 0.75
+    },
+    "task_duration_s": 1.0,
+    "tokens": 100.0,
+    "n": 5,
+    "of": 5,
+    "need_all": 10,
+    "done": 3,
+    "reps": 8
+   }
+  },
+  "selected": [
+   "alpha",
+   "beta"
+  ],
   "out_of_date": {
    "alpha": 1,
    "beta": 0,
    "gamma": 0
   },
-  "pool": 2,
+  "complete": {
+   "alpha": false,
+   "beta": false,
+   "gamma": false
+  },
+  "names": {
+   "alpha": "Textm Q4",
+   "beta": "Visionm Q8",
+   "gamma": "Textm Q2"
+  }
+ },
+ "suites=extra,configs=all": {
   "query": {
    "configs": [
     "alpha",
@@ -727,88 +511,162 @@
    ],
    "suites": [
     "extra"
-   ]
+   ],
+   "capabilities": ""
+  },
+  "common": 2,
+  "pool": 2,
+  "categories": [
+   "math"
+  ],
+  "models": {
+   "alpha": {
+    "score": 0.75,
+    "categories": {
+     "math": 0.75
+    },
+    "task_duration_s": 1.0,
+    "tokens": 30.0,
+    "n": 2,
+    "of": 2,
+    "need_all": 2,
+    "done": 2,
+    "reps": 2
+   },
+   "beta": {
+    "score": 0.75,
+    "categories": {
+     "math": 0.75
+    },
+    "task_duration_s": 1.0,
+    "tokens": 100.0,
+    "n": 2,
+    "of": 2,
+    "need_all": 2,
+    "done": 2,
+    "reps": 2
+   },
+   "gamma": {
+    "score": 0.5,
+    "categories": {
+     "math": 0.5
+    },
+    "task_duration_s": null,
+    "tokens": 15.0,
+    "n": 2,
+    "of": 2,
+    "need_all": 2,
+    "done": 2,
+    "reps": 2
+   }
   },
   "selected": [
    "alpha",
    "beta",
    "gamma"
-  ]
+  ],
+  "out_of_date": {
+   "alpha": 1,
+   "beta": 0,
+   "gamma": 0
+  },
+  "complete": {
+   "alpha": true,
+   "beta": true,
+   "gamma": true
+  },
+  "names": {
+   "alpha": "Textm Q4",
+   "beta": "Visionm Q8",
+   "gamma": "Textm Q2"
+  }
  },
  "vision/category": {
-  "categories": [
-   "vision"
-  ],
-  "common": 1,
-  "complete": {
-   "beta": false
+  "query": {
+   "weight": "category",
+   "capabilities": "vision"
   },
+  "common": 6,
+  "pool": 6,
+  "categories": [
+   "knowledge",
+   "math",
+   "vision",
+   "writing"
+  ],
   "models": {
    "beta": {
+    "score": 0.770833333,
     "categories": {
-     "vision": 0.5
+     "knowledge": 1.0,
+     "math": 0.833333333,
+     "vision": 0.5,
+     "writing": 0.75
     },
-    "done": 1,
-    "n": 1,
-    "need_all": 2,
-    "of": 1,
-    "reps": 2,
-    "score": 0.5,
     "task_duration_s": 1.0,
-    "tokens": 100.0
+    "tokens": 100.0,
+    "n": 6,
+    "of": 6,
+    "need_all": 12,
+    "done": 4,
+    "reps": 10
    }
-  },
-  "names": {
-   "beta": "Visionm Q8"
-  },
-  "out_of_date": {
-   "beta": 0
-  },
-  "pool": 1,
-  "query": {
-   "view": "vision",
-   "weight": "category"
   },
   "selected": [
    "beta"
-  ]
+  ],
+  "out_of_date": {
+   "beta": 0
+  },
+  "complete": {
+   "beta": false
+  },
+  "names": {
+   "beta": "Visionm Q8"
+  }
  },
  "vision/task": {
-  "categories": [
-   "vision"
-  ],
-  "common": 1,
-  "complete": {
-   "beta": false
+  "query": {
+   "weight": "task",
+   "capabilities": "vision"
   },
+  "common": 6,
+  "pool": 6,
+  "categories": [
+   "knowledge",
+   "math",
+   "vision",
+   "writing"
+  ],
   "models": {
    "beta": {
+    "score": 0.791666667,
     "categories": {
-     "vision": 0.5
+     "knowledge": 1.0,
+     "math": 0.833333333,
+     "vision": 0.5,
+     "writing": 0.75
     },
-    "done": 1,
-    "n": 1,
-    "need_all": 2,
-    "of": 1,
-    "reps": 2,
-    "score": 0.5,
     "task_duration_s": 1.0,
-    "tokens": 100.0
+    "tokens": 100.0,
+    "n": 6,
+    "of": 6,
+    "need_all": 12,
+    "done": 4,
+    "reps": 10
    }
-  },
-  "names": {
-   "beta": "Visionm Q8"
-  },
-  "out_of_date": {
-   "beta": 0
-  },
-  "pool": 1,
-  "query": {
-   "view": "vision",
-   "weight": "task"
   },
   "selected": [
    "beta"
-  ]
+  ],
+  "out_of_date": {
+   "beta": 0
+  },
+  "complete": {
+   "beta": false
+  },
+  "names": {
+   "beta": "Visionm Q8"
+  }
  }
 }

@@ -53,7 +53,8 @@ def test_a_duration_that_rounded_to_zero_counts_as_the_shortest_one_stored(timed
 
 def test_the_combined_board_has_the_same_duration(timed):
     root, con = timed
-    m, = combined.board(con, root, suites=["core"], configs=["beta"])["models"]
+    m, = combined.board(con, root, suites=["core"], configs=["beta"],
+                        capabilities=["vision", "long_context"])["models"]
     assert m["task_duration_s"] == pytest.approx(MEAN)
     assert m["duration_per_solved_s"] == pytest.approx(MEAN / m["score"])
 
@@ -61,7 +62,8 @@ def test_the_combined_board_has_the_same_duration(timed):
 def test_a_model_without_a_measured_duration_has_none(timed):
     root, con = timed
     con.execute("UPDATE sample SET duration_s = NULL")
-    m, = combined.board(con, root, suites=["core"], configs=["beta"])["models"]
+    m, = combined.board(con, root, suites=["core"], configs=["beta"],
+                        capabilities=["vision", "long_context"])["models"]
     assert m["task_duration_s"] is None and m["duration_per_solved_s"] is None
 
 

@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from conftest import hold_lease  # noqa: E402
 from evalkit import runqueue  # noqa: E402
 from test_dashboard_http import client, dash  # noqa: E402,F401  (fixtures)
+from test_views_board import long_prompt  # noqa: E402
 
 GOLDEN = Path(__file__).parent / "golden" / "dashboard_api.json"
 LB = ("core", "everything", "speed")
@@ -50,7 +51,7 @@ def running(dash, monkeypatch):
 
 def snapshot(client):
     out = {}
-    for path in ("/api/usage", "/api/suites", "/api/labels", *(f"/api/leaderboard?suite={s}" for s in LB)):
+    for path in ("/api/usage", "/api/suites", "/api/labels", *(f"/api/leaderboard?suite={s}&questions=all" for s in LB)):
         status, body = client.get(path)
         assert status == 200, path
         out[path] = body
@@ -83,9 +84,10 @@ def query(q):
 
 
 @pytest.mark.parametrize("key", sorted(json.loads(COMBINED.read_text())))
-def test_the_combined_board_numbers_are_the_pinned_ones(client, key):
-    """tests/golden/combined.json: what the board computed in the browser before the rule moved to
-    evalkit/combined.py (a line-by-line port of that script run on the fixture's /api/overall)."""
+def test_the_combined_board_numbers_are_the_pinned_ones(client, dash, key):
+    """tests/golden/combined.json: the board per capabilities, weight, suites and configs, with long_context.doc as a
+    long prompt."""
+    long_prompt(dash)
     want = json.loads(COMBINED.read_text())[key]
     status, got = client.get("/api/combined?" + query(want["query"]))
     assert status == 200

@@ -23,8 +23,20 @@ def set_config(dash, name, **cols):
     c.close()
 
 
-def lb(client, suite="core"):
-    status, d = client.get(f"/api/leaderboard?suite={suite}")
+@pytest.fixture(autouse=True)
+def long_doc(dash):
+    """long_context.doc as a long prompt (17k tokens): the short-context board drops it, so all three configs are on it."""
+    long_prompt(dash)
+
+
+def long_prompt(dash):
+    with contextlib.closing(sqlite3.connect(dash.DB)) as con, con:
+        con.execute("UPDATE task_version SET prompt = ? WHERE task_id = 'long_context.doc'", ("x " * 20000,))
+
+
+def lb(client, suite="core", query="questions=all"):
+    """A suite's board: with every question, unless the query picks capabilities (tests/test_capabilities.py)."""
+    status, d = client.get(f"/api/leaderboard?suite={suite}&{query}")
     assert status == 200
     return d
 
@@ -107,7 +119,9 @@ def test_a_config_that_can_take_some_of_a_suite_is_not_listed(client):
 # ---------- the combined board ----------
 
 def board(client, **q):
+    """The combined board: short context and no vision, unless the query says otherwise, so every config is on it."""
     from urllib.parse import urlencode
+    q = {"capabilities": "", **q}
     status, d = client.get("/api/combined?" + urlencode({k: ",".join(v) if isinstance(v, list) else v for k, v in q.items()}))
     assert status == 200, d
     return d
@@ -138,12 +152,12 @@ def test_configs_that_share_a_label_show_their_names(client, dash):
 
 def test_no_models_ticked_is_an_empty_board(client):
     d = board(client, configs="")
-    assert d["models"] == [] and d["common"] == 0 and d["pool"] == 7
+    assert d["models"] == [] and d["common"] == 0 and d["pool"] == 5
     d = board(client, suites="")
     assert d["pool"] == 0 and not any(s["selected"] for s in d["suites"])
 
 
-@pytest.mark.parametrize("q", [{"view": "nope"}, {"weight": "nope"}, {"suites": "nope"}, {"configs": "nope"},
+@pytest.mark.parametrize("q", [{"capabilities": "nope"}, {"weight": "nope"}, {"suites": "nope"}, {"configs": "nope"},
                                {"archived": "2"}])
 def test_a_selection_the_board_does_not_have_is_400(client, q):
     from urllib.parse import urlencode
@@ -157,68 +171,46 @@ def test_collections_are_not_combined_suites(client):
 
 # ---------- the widest fair comparison ----------
 
-def item(scores, can_not=()):
-    return {"scores": dict(scores), "na": {c: "n/a" for c in can_not}}
+def item(scores):
+    return {"scores": dict(scores)}
+
+
+def scores_on_shared(cs, pool):
+    """The rule written out: how many scores these configs have on the questions every one of them answered."""
+    return len(cs) * sum(all(c in i["scores"] for c in cs) for i in pool) if len(cs) >= 2 else 0
 
 
 def brute(cs, pool):
-    """The rule written out: the subset with the most scores on questions every member that can take them answered."""
-    def shared(i, sub):
-        n = 0
-        for c in sub:
-            if c in i["scores"]:
-                n += 1
-            elif not i["na"].get(c):
-                return 0
-        return n
-    best, value = list(cs), sum(shared(i, cs) for i in pool) if len(cs) >= 2 else 0
+    best, value = list(cs), scores_on_shared(cs, pool)
     for k in range(1, len(cs) + 1):
         for sub in itertools.combinations(cs, k):
-            v = sum(shared(i, sub) for i in pool) if len(sub) >= 2 else 0
+            v = scores_on_shared(sub, pool)
             if v > value or (v == value and len(sub) > len(best)):
                 best, value = list(sub), v
     return set(best), value
 
 
-def can(i, c):
-    return not i["na"].get(c)
-
-
 def test_the_widest_fair_comparison_is_the_most_scores_on_shared_questions():
-    cs = ["a", "b", "c", "d"]
     pool = [item({"a": 1, "b": 1, "c": 1, "d": 1}), item({"a": 1, "b": 1, "c": 1}), item({"a": 1, "b": 1}),
-            item({"a": 1, "b": 1, "d": 1}), item({"a": 1, "b": 1, "c": 1}, can_not=["d"])]
-    # {a, b}: 2 scores on each of the 5 questions = 10; adding c leaves out the two questions c could take and has not
-    # answered (3 + 3 + 3 = 9); d likewise
-    assert combined._best_set(cs, pool, can) == {"a", "b"}
+            item({"a": 1, "b": 1, "d": 1}), item({"a": 1, "b": 1, "c": 1})]
+    # {a, b}: 2 scores on each of the 5 questions = 10; adding c leaves out the two it has not answered (3 x 3 = 9)
+    assert combined._best_set(["a", "b", "c", "d"], pool) == {"a", "b"}
 
 
 def test_the_widest_fair_comparison_matches_trying_every_subset():
     rng = random.Random(7)
     for _ in range(25):
         cs = [chr(97 + k) for k in range(rng.randint(2, 7))]
-        pool = [item({c: 1 for c in cs if rng.random() < .7}, [c for c in cs if rng.random() < .15]) for _ in range(12)]
-        pool = [{"scores": {c: s for c, s in i["scores"].items() if c not in i["na"]}, "na": i["na"]} for i in pool]
-        got = combined._best_set(cs, pool, can)
+        pool = [item({c: 1 for c in cs if rng.random() < .7}) for _ in range(12)]
+        got = combined._best_set(cs, pool)
         want, value = brute(cs, pool)
-        assert sum(combined_shared(i, [c for c in cs if c in got]) for i in pool) == value or len(got) < 2 and value == 0
-        assert got == want
-
-
-def combined_shared(i, sub):
-    n = 0
-    for c in sub:
-        if c in i["scores"]:
-            n += 1
-        elif can(i, c):
-            return 0
-    return n
+        assert scores_on_shared(got, pool) == value and len(got) == len(want)   # not which of two equals
 
 
 def test_beyond_fourteen_configs_the_least_covered_are_dropped_first():
     cs = [f"c{k:02d}" for k in range(16)]
     pool = [item({c: 1 for c in cs[: 16 - k]}) for k in range(12)]   # c15 answers the least, c00 the most
-    got = combined._best_set(cs, pool, can)
+    got = combined._best_set(cs, pool)
     assert len(got) >= 2 and "c00" in got and "c15" not in got
 
 
@@ -280,23 +272,13 @@ def test_an_answer_no_grader_has_seen_waits_for_a_score(client, dash):
     assert row["unscored"]["core"]["grader"] == 1
 
 
-def test_the_combined_board_names_only_the_gaps(client, dash):
-    """A suite is in a config's gaps when an answer is missing or waits for a score, ticked or not; a suite it cannot
-    take is not."""
-    set_config(dash, "gamma", context=1)   # no prompt fits: gamma can take none of the questions
-    with contextlib.closing(sqlite3.connect(dash.DB)) as con:
-        cover = {(c, s): (g, a) for s, c, a, g in
-                 con.execute("SELECT suite, config, askable, graded FROM benchmark_coverage")}
+def test_the_combined_board_names_only_the_gaps(client):
+    """A suite is in a config's gaps when an answer that counts here is missing or waits for a score, ticked or not."""
     d = board(client)
-    suites = [s["name"] for s in d["suites"]]
-    assert all(cover["gamma", s][1] == 0 for s in suites)
-    assert cover["alpha", "core"] == (7, 10) and cover["alpha", "extra"] == (2, 2)
-    for c in d["configs"]:
-        want = [s for s in suites if cover[c["config"], s][0] < cover[c["config"], s][1] or s in c["unscored"]]
-        assert [g["suite"] for g in c["gaps"]] == want
-        assert all((g["graded"], g["askable"]) == cover[c["config"], g["suite"]] for g in c["gaps"])
-        assert all(g["unscored"] == c["unscored"].get(g["suite"]) for g in c["gaps"])
-    assert [c["gaps"] for c in board(client, suites=suites[0])["configs"]] == [c["gaps"] for c in d["configs"]]
+    gaps = {c["config"]: {g["suite"]: (g["graded"], g["askable"], g["unscored"]) for g in c["gaps"]} for c in d["configs"]}
+    assert gaps == {"alpha": {"core": (7, 10, waiting(judge=2, rejudge=2))}, "beta": {"core": (8, 10, waiting(judge=1, rejudge=2))},
+                    "gamma": {"core": (2, 10, waiting(judge=1))}}
+    assert [c["gaps"] for c in board(client, suites="core")["configs"]] == [c["gaps"] for c in d["configs"]]
 
 
 def test_every_category_is_in_one_group():
@@ -316,7 +298,6 @@ def test_groups_do_not_change_the_combined_score(client):
                 for g in d["groups"]:
                     has = [cats[c] for c in g["categories"] if c in cats]
                     assert m["groups"].get(g["name"]) == (pytest.approx(sum(has) / len(has)) if has else None)
-            assert not set(m["groups"]) & set(m["na_groups"])
 
 
 def test_a_suite_board_groups_by_answer(client):

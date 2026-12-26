@@ -10,8 +10,7 @@ The answer ledger (one row per answer, see SCHEMA.md "What counts"):
 Studies: study_run (explore_run with live). Parallel tests: parallel_test_run (parallel_run with live)
 Scopes (a suite or a collection) and their numbers:
   suite_version_slot, scope_slot, scope_expected, scope_answer, leaderboard, leaderboard_task,
-  leaderboard_category, leaderboard_group, leaderboard_task_mean, benchmark_item, benchmark_score, benchmark_config,
-  benchmark_coverage
+  leaderboard_category, leaderboard_group, leaderboard_task_mean, benchmark_item, benchmark_score, benchmark_config
 What a config cannot take and what is still to run: config_task_na, config_na_kind, to_run
 What the dashboard shows: config_summary, scope_summary, leaderboard_variant, scope_cannot_take, usage_day,
   usage_total, usage_grader, usage_config, usage_variant, usage_model, run_answer, run_todo, run_progress
@@ -24,7 +23,7 @@ from . import catalog, graders, runqueue, support
 LIVE = runqueue.live_sql("l")   # the lease `l` has not expired (the worker deletes those whose holder is gone)
 NA_WHY, NA_KIND = support.na_sql("cs", "tv")
 VALID = "(s.status = 'ok' AND s.superseded_by IS NULL AND s.invalid_code IS NULL)"
-NEEDS = support.needs_sql("tv")
+NEEDS = support.needs_json_sql("tv")
 # the graders of a task version, one row per grader in spec order (j.key) and its type
 SPEC_GRADERS = ("json_each(CASE json_type({tv}.spec, '$.grader') WHEN 'array' THEN json_extract({tv}.spec, '$.grader')"
                 " ELSE json_array(json_extract({tv}.spec, '$.grader')) END)")
@@ -110,9 +109,19 @@ GROUPS = {None: None, "task": "f.task_id", "category": "f.category", "group": CA
           "label": "COALESCE(lab.value, '(none)')"}
 
 
-def leaderboard_sql(by=None, all_versions=False) -> str:
+def dropped_sql(off, column) -> str:
+    """SQL, for a WHERE: leaves out the answers or slots whose question (task_version id in `column`) needs one of the
+    capabilities `off` (support.Pick.off); '' when nothing is dropped."""
+    if not off:
+        return ""
+    needs = " OR ".join(support.CAPABILITIES[k].needs("dtv") for k in off)
+    return f" AND {column} NOT IN (SELECT dtv.id FROM task_version dtv WHERE {needs})"
+
+
+def leaderboard_sql(by=None, all_versions=False, off=()) -> str:
     """Numbers per scope and config (and per `by`: task, category, category group, suite or label) over the answers that count.
-    all_versions: also answers to older versions of a question (each version's newest), as `report --all-versions`."""
+    all_versions: also answers to older versions of a question (each version's newest), as `report --all-versions`. off: the capabilities whose
+    questions do not count (dropped_sql)."""
     key = GROUPS[by]
     counts = "f.counts_all_versions" if all_versions else "f.counts"
     label = " LEFT JOIN task_version ltv ON ltv.id = f.task_version_id LEFT JOIN json_each(ltv.labels) lab" \
@@ -122,8 +131,25 @@ def leaderboard_sql(by=None, all_versions=False) -> str:
     return (f"SELECT f.scope, f.config_id, f.config, {'f.key, ' if key else ''}{AGGREGATES} FROM"
             f" (SELECT {AGGREGATED}{', ' + key + ' AS key' if key else ''}, {reps_duration_sql('f', ' OVER reps')} AS reps_duration_s,"
             f" CASE WHEN f.duration_s IS NOT NULL THEN COUNT(f.duration_s) OVER reps END AS reps_timed"
-            f" FROM scope_answer f{label} WHERE {counts} WINDOW reps AS ({reps})) f"
+            f" FROM scope_answer f{label} WHERE {counts}{dropped_sql(off, 'f.task_version_id')} WINDOW reps AS ({reps})) f"
             f" GROUP BY f.scope, f.config_id{', f.key' if key else ''}")
+
+
+def scope_leaderboard_sql(off=()) -> str:
+    """The view `leaderboard`: a scope's numbers per config, with how many answers it should have and whether it is
+    retired. off: as in leaderboard_sql."""
+    expected = "scope_expected" if not off else f"({scope_expected_sql(off)})"
+    return f"""
+SELECT b.*, e.expected, COALESCE(c.retired, 0) AS retired FROM ({leaderboard_sql(off=off)}) b
+LEFT JOIN {expected} e ON e.scope = b.scope AND e.config = b.config LEFT JOIN config c ON c.id = b.config_id"""
+
+
+def scope_expected_sql(off=()) -> str:
+    return f"""
+SELECT sl.scope, cs.name AS config, COUNT(*) AS expected, COUNT(DISTINCT sl.task_id) AS tasks
+FROM scope_slot sl CROSS JOIN config cs
+WHERE NOT EXISTS (SELECT 1 FROM config_task_na n WHERE n.config = cs.name AND n.task_id = sl.task_id)
+{dropped_sql(off, 'sl.task_version_id')} GROUP BY sl.scope, cs.name"""
 
 
 VIEWS = {
@@ -156,7 +182,7 @@ SELECT cv.id AS config_version_id, cv.config_id, c.name AS config, cv.version AS
        cv.created_at AS config_version_created_at
 FROM config_version cv JOIN config c ON c.id = cv.config_id
 LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id LEFT JOIN dim_model m ON m.model_id = ci.model_id""",
-    # needs_*: what the question needs as input (evalkit/support.py); gradable: it has a grader that grades.
+    # needs: the capabilities the question needs (a JSON array, support.CAPABILITIES); needs_context: in tokens; gradable: it has a grader that grades.
     # expected / reference: the answer key (what automatic graders compare against / the prose the judge is shown);
     # golden: the one answer key of versions made before schema 8, kept as stored (NULL in later versions)
     "dim_task_version": f"""
@@ -164,7 +190,7 @@ SELECT tv.id AS task_version_id, tv.task_id, tv.version AS task_version, tv.is_c
        t.category, t.title, tv.prompt, tv.golden, tv.expected, tv.reference,
        json_extract(tv.spec, '$.grader') AS grader_spec,
        json_extract(tv.spec, '$.harness.module') AS harness, tv.created_at AS task_version_created_at,
-       {NEEDS['vision']} AS needs_vision, {NEEDS['context']} AS needs_context, {NEEDS['long_context']} AS long_context,
+       {NEEDS} AS needs, {support.needs_context_sql('tv')} AS needs_context,
        EXISTS (SELECT 1 FROM {SPEC_GRADERS.format(tv='tv')} j
                WHERE {kind_sql("json_extract(j.value, '$.type')")} IS NOT NULL) AS gradable
 FROM task_version tv LEFT JOIN task t ON t.id = tv.task_id""",
@@ -326,7 +352,7 @@ FROM parallel_run p""",
 SELECT cs.name AS config, tv.task_id, tv.id AS task_version_id, {NA_WHY} AS na, {NA_KIND} AS na_kind
 FROM config cs JOIN task_version tv ON tv.is_current = 1
 WHERE {NA_WHY} IS NOT NULL""",
-    # per config: the kinds of question (vision, long_context) it cannot take one or more of, and why
+    # per config: the kinds of question (support.CAPABILITIES) it cannot take one or more of, and why
     "config_na_kind": """
 SELECT config, na_kind AS kind, MIN(na) AS why FROM config_task_na GROUP BY config, na_kind""",
     # every (question version, rep) a suite version asks
@@ -357,18 +383,12 @@ FROM (SELECT m.scope, m.kind, m.position, m.suite, sl.suite_version_id, sl.param
       FROM dim_scope_member m JOIN suite_version_slot sl ON sl.suite_version_id = m.suite_version_id)
 WHERE n = 1""",
     # how many answers a config can give in a scope: the slots of the questions it can take
-    "scope_expected": """
-SELECT sl.scope, cs.name AS config, COUNT(*) AS expected, COUNT(DISTINCT sl.task_id) AS tasks
-FROM scope_slot sl CROSS JOIN config cs
-WHERE NOT EXISTS (SELECT 1 FROM config_task_na n WHERE n.config = cs.name AND n.task_id = sl.task_id)
-GROUP BY sl.scope, cs.name""",
+    "scope_expected": scope_expected_sql(),
     # every answer in a scope's slots (any version of the question), once per scope, with the suite that asks it
     "scope_answer": """
 SELECT sl.scope, sl.suite AS scope_suite, sl.position, f.*
 FROM scope_slot sl JOIN fact_answer f ON f.task_id = sl.task_id AND f.params_hash = sl.params_hash AND f.rep = sl.rep""",
-    "leaderboard": f"""
-SELECT b.*, e.expected, COALESCE(c.retired, 0) AS retired FROM ({leaderboard_sql()}) b
-LEFT JOIN scope_expected e ON e.scope = b.scope AND e.config = b.config LEFT JOIN config c ON c.id = b.config_id""",
+    "leaderboard": scope_leaderboard_sql(),
     "leaderboard_task": leaderboard_sql("task"),
     "leaderboard_category": leaderboard_sql("category"),
     # the leaderboards' columns: a group of categories (catalog.CATEGORY_GROUPS)
@@ -378,7 +398,7 @@ LEFT JOIN scope_expected e ON e.scope = b.scope AND e.config = b.config LEFT JOI
 SELECT scope, key AS task_id, AVG(score) AS mean FROM leaderboard_task WHERE score IS NOT NULL GROUP BY scope, key""",
     # benchmark items: a gradable question asked with one set of generation params, from every graded suite
     "benchmark_item": """
-SELECT sl.suite, sl.task_id, sl.params_hash, MAX(sl.rep) AS reps, t.category, t.needs_vision, t.long_context
+SELECT sl.suite, sl.task_id, sl.params_hash, MAX(sl.rep) AS reps, t.category, t.needs
 FROM scope_slot sl JOIN dim_task_version t ON t.task_version_id = sl.task_version_id
 WHERE sl.kind = 'suite' AND sl.grades <> 0 AND t.gradable
 GROUP BY sl.suite, sl.task_id, sl.params_hash""",
@@ -397,18 +417,6 @@ FROM fact_answer f JOIN (SELECT task_id, params_hash, MAX(reps) AS reps FROM ben
   ON i.task_id = f.task_id AND i.params_hash = f.params_hash AND f.rep <= i.reps
 WHERE f.counts AND f.score IS NOT NULL
 GROUP BY f.config""",
-    # per graded suite and config: graded answers out of the answers it can give (askable); askable 0 = it can take
-    # none of the suite's questions
-    "benchmark_coverage": """
-SELECT bi.suite, cs.name AS config, SUM(n.task_id IS NULL) AS askable,
-       SUM(n.task_id IS NULL AND g.config IS NOT NULL) AS graded
-FROM benchmark_item bi
-JOIN scope_slot sl ON sl.scope = bi.suite AND sl.task_id = bi.task_id AND sl.params_hash = bi.params_hash
-CROSS JOIN config cs
-LEFT JOIN config_task_na n ON n.config = cs.name AND n.task_id = sl.task_id
-LEFT JOIN (SELECT DISTINCT config, task_id, params_hash, rep FROM fact_answer WHERE counts AND score IS NOT NULL) g
-  ON g.config = cs.name AND g.task_id = sl.task_id AND g.params_hash = sl.params_hash AND g.rep = sl.rep
-GROUP BY bi.suite, cs.name""",
     # a config's description for the combined board: one row per config over all its versions. imported only when
     # every version is (imported = 1), has_imported when any is; the other columns are those of its newest version
     "config_summary": """

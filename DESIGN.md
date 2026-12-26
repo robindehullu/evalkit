@@ -480,6 +480,13 @@ definitions; the reasons:
   shows how many such answers each row holds (out of date).
 - A question a config cannot take (no vision, a prompt larger than its context: `evalkit/support.py`) is n/a: not
   asked, not in its score, and not counted against it.
+- Leaderboards compare models on the same questions. A score over only what each model can take would favour the models
+  that are also asked the easy image questions. So the person picks the capabilities to compare on
+  (`support.CAPABILITIES`): on, its questions count and the models that cannot take one of them are left out; off, its
+  questions are dropped for every model. No model on a board has an n/a, and task duration and tokens are over the same
+  questions too. The defaults are long context on and vision off: most setups take the long documents, many good ones
+  take no images. A suite whose every question needs a capability keeps it on. The Results tab and `evalkit report`
+  describe one config at a time and keep every question it can take.
 - A collection counts each (question version, params, rep) once, under its first member suite that asks it, so a
   question two member suites share is not counted twice.
 
