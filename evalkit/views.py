@@ -63,6 +63,11 @@ def grades_as_sql(spec_type: str, grader: str) -> str:
 
 # the precedence of grade g for spec j (SPEC_GRADERS), NULL when g does not grade it
 GRADES_SPEC = grades_as_sql("json_extract(j.value, '$.type')", "g.grader")
+# what the Usage page leaves out: test configs (status `test`), evalkit's own pipeline tests
+TEST_CONFIG_IDS = "SELECT id FROM config WHERE status = 'test'"
+USAGE_ANSWER = "config NOT IN (SELECT name FROM config WHERE status = 'test')"   # on fact_answer
+USAGE_GRADES = ("FROM grade g JOIN sample s ON s.id = g.sample_id JOIN config_version cv ON cv.id = s.config_version_id"
+                f" WHERE cv.config_id NOT IN ({TEST_CONFIG_IDS})")
 # the correction of grade {grade} that counts: its latest (table grade_override)
 LATEST_OVERRIDE = ("(SELECT o.id FROM grade_override o WHERE o.grade_id = {grade}.id"
                    " ORDER BY o.created_at DESC, o.id DESC LIMIT 1)")
@@ -447,30 +452,32 @@ WHERE f.first = 1 AND k.n_na = t.n_tasks AND COALESCE(v.status, 'test') NOT IN (
     # Usage. answers: the answers that still count (fact_answer.valid: not failed, replaced or set aside); errors:
     # requests that failed; imported: of the answers. The sums of tokens, time and energy cover every reply a server
     # gave, replaced ones too (the machine made them). active_hours: how long models have been working on tasks, failed
-    # requests included; not loading, idling, studies or parallel tests.
-    "usage_day": """
+    # requests included; not loading, idling, studies or parallel tests. Test configs (status `test`) are in none of them.
+    "usage_day": f"""
 SELECT day, SUM(valid) AS answers, SUM(status = 'error') AS errors, SUM(gen_tokens) AS gen_tokens,
        SUM(prompt_tokens) AS prompt_tokens, SUM(duration_s) / 3600.0 AS active_hours, SUM(gpu_energy_j) / 3.6e6 AS kwh,
        SUM(imported AND valid) AS imported
-FROM fact_answer GROUP BY day""",
+FROM fact_answer WHERE {USAGE_ANSWER} GROUP BY day""",
     # one row: everything the Usage page totals. What waits for the judge is graders.judge_waiting, not a view: its
     # current version is a hash of code and judging/RULES.md
-    "usage_total": """
+    "usage_total": f"""
 SELECT SUM(valid) AS answers, SUM(status = 'error') AS errors, SUM(gen_tokens) AS gen_tokens,
        SUM(prompt_tokens) AS prompt_tokens, SUM(duration_s) / 3600.0 AS active_hours, SUM(gpu_energy_j) / 3.6e6 AS kwh,
        COUNT(DISTINCT config) AS configs, COUNT(DISTINCT task_id) AS tasks, SUM(imported AND valid) AS imported,
-       (SELECT COUNT(*) FROM run) AS runs, (SELECT COUNT(*) FROM grade) AS grades
-FROM fact_answer""",
+       (SELECT COUNT(*) FROM run r JOIN config_version cv ON cv.id = r.config_version_id
+        WHERE cv.config_id NOT IN ({TEST_CONFIG_IDS})) AS runs,
+       (SELECT COUNT(*) {USAGE_GRADES}) AS grades
+FROM fact_answer WHERE {USAGE_ANSWER}""",
     # grades per spec type: the grader names a type's grades are stored under (graders.GRADES_AS) are one line
     "usage_grader": f"""
-SELECT {spec_type_sql('grader')} AS grader, COUNT(*) AS n FROM grade GROUP BY 1""",
+SELECT {spec_type_sql('grader')} AS grader, COUNT(*) AS n {USAGE_GRADES} GROUP BY 1""",
     # per config: answers = those that still count, active_hours as above, and over the replies the servers gave
     # (status ok): replies = how many (the weight of the speed), gen_tokens, tps = their mean speed
-    "usage_config": """
+    "usage_config": f"""
 SELECT config, SUM(valid) AS answers, SUM(status = 'ok') AS replies,
        SUM(gen_tokens) FILTER (WHERE status = 'ok') AS gen_tokens, SUM(duration_s) / 3600.0 AS active_hours,
        AVG(gen_tps) FILTER (WHERE status = 'ok') AS tps
-FROM fact_answer GROUP BY config""",
+FROM fact_answer WHERE {USAGE_ANSWER} GROUP BY config""",
     # per model variant (a config's label): the sums of its configs; its speed is their mean speeds weighted by
     # replies (speed_replies: how many), archived configs not counted; model: the model it runs
     "usage_variant": """

@@ -119,3 +119,31 @@ def test_the_judges_grades_are_one_judge_line(client, dash):
     c.close()
     after = {x["grader"]: x["n"] for x in client.get("/api/usage")[1]["graders"]}
     assert after == {**before, "judge": before["judge"] + 5}
+
+
+def test_a_test_config_is_in_no_usage_number(client, dash):
+    """A config with status `test` is evalkit's own pipeline test: marking gamma one takes its answers, failed
+    requests, runs and grades out of every number on the page."""
+    c = sqlite3.connect(dash.DB)
+    c.execute("UPDATE config SET status = 'test' WHERE name = 'gamma'")
+    c.commit()
+    c.close()
+    real = "config_version_id IN (SELECT v.id FROM config_version v JOIN config g ON g.id = v.config_id" \
+           " WHERE g.name <> 'gamma')"
+    graded = f"FROM grade WHERE sample_id IN (SELECT id FROM sample WHERE {real})"
+    assert count(dash, f"SELECT COUNT(*) FROM sample WHERE NOT ({real})") > 0
+    u = client.get("/api/usage")[1]
+    t = u["total"]
+    assert t["configs"] == count(dash, "SELECT COUNT(DISTINCT v.config_id) FROM sample JOIN config_version v"
+                                       f" ON v.id = sample.config_version_id WHERE sample.{real}")
+    assert t["tasks"] == count(dash, "SELECT COUNT(DISTINCT v.task_id) FROM sample JOIN task_version v"
+                                     f" ON v.id = sample.task_version_id WHERE {real}")
+    assert t["runs"] == count(dash, f"SELECT COUNT(*) FROM run WHERE {real}")
+    assert t["grades"] == count(dash, f"SELECT COUNT(*) {graded}")
+    assert sum(g["n"] for g in u["graders"]) == t["grades"]
+    tokens = count(dash, f"SELECT SUM(gen_tokens) FROM sample WHERE {real}")
+    assert t["gen_tokens"] == sum(d["gen_tokens"] or 0 for d in u["days"]) == tokens
+    assert t["errors"] == sum(d["errors"] for d in u["days"]) \
+        == count(dash, f"SELECT COUNT(*) FROM sample WHERE status = 'error' AND {real}")
+    assert "gamma" not in {r["config"] for r in dash.rows("SELECT * FROM usage_config")}
+    assert "Textm Q2" not in {v["variant"] for v in u["variants"]}
