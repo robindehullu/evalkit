@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from conftest import serve
-from evalkit import estimate, migrations, runqueue
+from evalkit import estimate, hw, migrations, runqueue
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_fixture as F  # noqa: E402
@@ -202,6 +202,25 @@ def test_the_page_has_one_runs_tab_and_no_hidden_run_history(client):
     assert status == 200 and ctype.startswith("text/html")
     assert 'id="runs"' in html and 'data-k="runs"' in html
     assert "Run history" not in html and 'id="queue"' not in html and "display:none" not in html
+
+
+def test_the_hardware_bar_is_on_every_page(client):
+    html = client.call("GET", "/")[1]
+    assert html.count('id="hw"') == 1 and html.index('id="hw"') > html.index("</main>")   # in no tab's section
+
+
+def test_the_hardware_bar_gets_the_readings_and_the_live_tab_does_not(client, monkeypatch):
+    gpu = dict(name="A GPU", util="97", mem_used="18432", mem_total="24576", power="250.5", power_limit="370",
+               temp="61", clock="1695", fan="[N/A]")
+    monkeypatch.setattr(hw, "gpu_status", lambda timeout: [dict(gpu)])
+    monkeypatch.setattr(hw, "temperatures", lambda: {"cpu": 55.0, "ssd": None, "ram": 41.0})
+    status, got = client.get("/api/hardware")
+    assert status == 200
+    g = got["gpus"][0]
+    assert (g["util"], g["mem_used_gib"], g["mem_total_gib"], g["temp"], g["fan"]) == (97, 18, 24, 61, None)
+    assert got["temps"] == {"cpu": 55.0, "ssd": None, "ram": 41.0}
+    assert got["ram"]["total_gib"] >= got["ram"]["used_gib"] > 0 and got["disks"][0]["path"] == "/"
+    assert set(client.get("/api/live")[1]["machine"]) == {"procs", "log"}
 
 
 def test_static_files_are_served_with_their_type(client):

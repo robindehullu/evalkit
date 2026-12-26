@@ -139,8 +139,7 @@ function runBody(a, suite) {
   return `${suite ? `<div class="part">${suiteHtml(a.suite)}${runFacts({...a, collection: null})}</div>` : ""}${runBar(a)}
     ${runStats(a)}
     <table style="margin-top:12px;table-layout:fixed"><tr><th style="width:auto">task</th><th class="n" style="width:58px" title="Generation speed">${UNIT.tps}</th><th class="n" style="width:66px">duration</th><th class="n" style="width:56px">score</th><th class="n" style="width:94px">finished</th></tr>
-    ${repRows(a, 5, cells, x => noAnswer(x) ? x.task_id : `${x.task_id} · rep ${x.rep} · ${fmt(x.gen_tokens)} generated tokens`)}</table>
-    <div class="tag" style="margin-top:8px"><a href="#live">Machine stats on Live →</a></div>`;
+    ${repRows(a, 5, cells, x => noAnswer(x) ? x.task_id : `${x.task_id} · rep ${x.rep} · ${fmt(x.gen_tokens)} generated tokens`)}</table>`;
 }
 
 /** the worker, whether the queue is paused and who holds the GPU (q.gpu, from the lease) with the two queue-wide actions:

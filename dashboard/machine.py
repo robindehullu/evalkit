@@ -27,8 +27,8 @@ EXPECTED_ERRORS = (OSError, subprocess.SubprocessError, ValueError)   # a readin
 _cpu_prev = {}
 
 
-def cpu_pct(key=False):
-    """CPU use since the previous call with the same key (the sampler and the page each keep their own)."""
+def cpu_pct(key):
+    """CPU use since the previous call with the same key (the history and the page each keep their own)."""
     with open("/proc/stat") as f:
         v = [int(x) for x in f.readline().split()[1:]]
     idle, total = v[3] + v[4], sum(v)
@@ -114,20 +114,25 @@ def log_text(root, name, start=0):
     return {"file": name, "start": start, "end": start + len(data) - len(decoder.getstate()[0]), "text": text}
 
 
-def snapshot(root, light=False):
-    """The machine now. light: only what the history records (the sampler's every-5-seconds call)."""
+def readings(reader):
+    """GPU, CPU, temperatures and memory now. `reader` names who asks: cpu_pct measures since that reader's last call."""
     mem = meminfo()
-    out = {"time": time.time(), "gpus": gpus(), "cpu": cpu_pct(light), "temps": temps(), "load": list(os.getloadavg()),
-           "cores": os.cpu_count(),
-           "ram": {"used_gib": (mem["MemTotal"] - mem["MemAvailable"]) / MIB, "total_gib": mem["MemTotal"] / MIB},
-           "swap": {"used_gib": (mem["SwapTotal"] - mem["SwapFree"]) / MIB, "total_gib": mem["SwapTotal"] / MIB}}
-    if light:
-        return out
-    out["disks"] = [{"path": p, "used_gib": (u := shutil.disk_usage(p)).used / 2**30, "total_gib": u.total / 2**30}
-                    for p in site_config.get().disks if os.path.exists(p)]
-    out["procs"] = evalkit_processes(Path(root) / "data")
-    out["log"] = latest_log(root)
-    return out
+    return {"time": time.time(), "gpus": gpus(), "cpu": cpu_pct(reader), "temps": temps(), "load": list(os.getloadavg()),
+            "cores": os.cpu_count(),
+            "ram": {"used_gib": (mem["MemTotal"] - mem["MemAvailable"]) / MIB, "total_gib": mem["MemTotal"] / MIB},
+            "swap": {"used_gib": (mem["SwapTotal"] - mem["SwapFree"]) / MIB, "total_gib": mem["SwapTotal"] / MIB}}
+
+
+def hardware():
+    """What the hardware bar shows: the readings and the disks."""
+    return {**readings("page"),
+            "disks": [{"path": p, "used_gib": (u := shutil.disk_usage(p)).used / 2**30, "total_gib": u.total / 2**30}
+                      for p in site_config.get().disks if os.path.exists(p)]}
+
+
+def activity(root):
+    """What evalkit has going on this machine, for the Live tab: its processes and the newest queue item log."""
+    return {"procs": evalkit_processes(Path(root) / "data"), "log": latest_log(root)}
 
 
 # ---------- history: sampled in the background, kept 7 days in a jsonl file ----------
@@ -168,8 +173,8 @@ class History:
         tmp.write_text("".join(json.dumps(r) + "\n" for r in keep))
         os.replace(tmp, self.path)
 
-    def sample(self, root):
-        m = snapshot(root, light=True)
+    def sample(self):
+        m = readings("history")
         g = (m["gpus"] or [{}])[0]
         r = {"t": round(m["time"], 1), "util": g.get("util"), "power": g.get("power"),
              "mem": g["mem_used_gib"] * MIB if g.get("mem_used_gib") is not None else None, "temp": g.get("temp"),
@@ -182,13 +187,13 @@ class History:
         with open(self.path, "a") as f:
             f.write(json.dumps(r) + "\n")
 
-    def run(self, root):
+    def run(self):
         """The sampler thread's loop. A reading that fails for a machine reason is skipped; anything else is a bug:
         its traceback goes to the log."""
         n = 0
         while True:
             try:
-                self.sample(root)
+                self.sample()
                 n += 1
                 if n % (86400 // EVERY_S) == 0:
                     self.compact()
