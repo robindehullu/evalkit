@@ -83,7 +83,8 @@ models holds the GPU lease; a run by hand refuses while someone else holds it. C
 ## The dashboard
 
 `.venv/bin/evalkit dashboard` listens on 127.0.0.1 only. Reach it from another device through an SSH tunnel.
-Queue buttons need the token in `data/dashboard-token`. The page can queue a suite. Studies are queued with
+Queue buttons need the token in `data/dashboard-token`. To queue a suite, open the Runs tab and
+click + on "Up next", or the empty "Now running" or "Up next" itself. Studies are queued with
 `evalkit queue add -e`; the Studies tab is for reading. The page draws what evalkit's owners give it.
 The octagon button on an item puts a hold right after it. The power button on a hold asks for the sudo password of the
 machine evalkit runs on and lets the queue power that machine off there; it is `evalkit queue poweroff ID` without a
