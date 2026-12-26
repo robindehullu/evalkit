@@ -9,7 +9,7 @@ default_port = 5910
 
 [dashboard]
 port = 8002                     # `evalkit dashboard` listens here unless --port says otherwise
-disks = ["/"]                   # the disks whose use the machine panel shows, by mount point
+disks = ["/"]                   # the disks whose use the hardware bar shows, by mount point
 
 [hwmon]
 # Chip names in /sys/class/hwmon whose temperatures the dashboard shows (`cat /sys/class/hwmon/*/name` lists yours). A

@@ -1,9 +1,10 @@
-/* The dashboard's entry point: tabs, polling, the day/night switch. Each tab is one module that fills the section of
+/* The dashboard's entry point: tabs, polling, the day/night switch, the hardware bar (hardware.js). Each tab is one module that fills the section of
    index.html with its id; a failed request shows its status and message above the tab and leaves the rest as it was. */
 import {loadShared} from "./names.js";
 import {$, $$, clearError, showError} from "./dom.js";
 import {decorate, icon} from "./icons.js";
 import {initBoard, loadBoard, refreshBoard} from "./board.js";
+import {initHardware} from "./hardware.js";
 import {loadLive} from "./live.js";
 import {initRuns, loadRuns} from "./runs_tab.js";
 import {initStudies, loadStudies} from "./studies.js";
@@ -81,6 +82,7 @@ theme.onclick = () => {
 
 decorate();
 paintTheme();
+initHardware();
 initRuns();
 initBoard();
 initStudies();

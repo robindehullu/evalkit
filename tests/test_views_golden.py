@@ -44,7 +44,7 @@ def running(dash, monkeypatch):
     c.close()
     hold_lease(runqueue, "gpu", "run", run_id=rid)   # the run is live: the GPU lease is held for it
     monkeypatch.setattr(dash, "run_eta", lambda r: None)
-    monkeypatch.setattr(dash, "machine", lambda light=False: None)
+    monkeypatch.setattr(dash, "machine", lambda: None)
     monkeypatch.setattr(dash, "live_studies", lambda: [])
     return now
 

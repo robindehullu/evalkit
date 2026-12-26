@@ -94,5 +94,13 @@
     <div id="usage-error"></div><div id="usage-body"></div>
   </section>
 </main>
+<aside id="hw" aria-label="Hardware">
+  <div id="hw-panel"><div class="hw-clip"><div class="hw-body">
+    <div class="hw-top"><span>History</span><div id="hw-range" class="seg" role="group" aria-label="History shown in each chart"></div><span id="hw-from"></span></div>
+    <div id="hw-cards" class="grid gc"></div>
+  </div></div></div>
+  <button id="hw-line" type="button" aria-expanded="false" aria-controls="hw-panel"><span class="sr-only">Hardware:</span>
+    <span id="hw-now"></span><span id="hw-hint"></span><span class="hw-arrow" data-icon="chevron-up"></span></button>
+</aside>
 <script type="module" src="/static/main.js"></script>
 </body></html>

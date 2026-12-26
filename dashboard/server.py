@@ -83,8 +83,8 @@ def rows(sql, args=()):
         return [dict(r) for r in c.execute(sql, args)]
 
 
-def machine(light=False):
-    return host.snapshot(ROOT, light)
+def machine():
+    return host.activity(ROOT)
 
 
 def history(minutes):
@@ -405,7 +405,8 @@ def text(q, name):
     return v
 
 
-ROUTES = {"/api/history": lambda q: history(number(q, "minutes", 0, 7 * 24 * 60)),
+ROUTES = {"/api/hardware": lambda q: host.hardware(),
+          "/api/history": lambda q: history(number(q, "minutes", 0, 7 * 24 * 60)),
           "/api/combined": combined_board, "/api/live": lambda q: live(), "/api/log": log,
           "/api/usage": lambda q: usage(),
           "/api/runs": lambda q: runs(), "/api/studies": lambda q: studies(),
@@ -550,7 +551,7 @@ def serve(port=None):
     port = site_config.get().dashboard_port if port is None else port
     HISTORY = host.History(METRICS)
     HISTORY.load()
-    threading.Thread(target=HISTORY.run, args=(ROOT,), daemon=True).start()
+    threading.Thread(target=HISTORY.run, daemon=True).start()
     httpd = make_server(port)
     print(f"evalkit dashboard on http://127.0.0.1:{port} (database {DB}, read-only); POSTs need the token in "
           f"{token_file()}", flush=True)
