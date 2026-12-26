@@ -66,6 +66,18 @@ def test_sync_when_nothing_changed_does_nothing(synced, monkeypatch):
     assert lines == ["sync: up to date"]
 
 
+def test_a_process_whose_code_was_replaced_syncs_in_a_new_one(synced, monkeypatch):
+    """A collection run that started before a merge still holds the old modules: it must not write what they make."""
+    root, con = synced
+    monkeypatch.setattr(sync, "LOADED", "the code from before a merge", raising=False)
+    monkeypatch.setattr(configs, "display_name", lambda *a: "old name")
+    edit_yaml(root / "configs" / "beta.yaml", description="edited")
+    lines = []
+    assert sync.run(con, root, log=lines.append) == ["configs"]
+    assert con.execute("SELECT COUNT(*) FROM config WHERE label = 'old name'").fetchone()[0] == 0
+    assert sync.due(con, root) == [] and "sync: configs changed" in lines
+
+
 def test_a_run_refuses_to_start_while_a_sync_is_due(synced):
     root, con = synced
     runs = con.execute("SELECT COUNT(*) FROM run").fetchone()[0]

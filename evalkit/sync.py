@@ -21,9 +21,15 @@ What the fingerprint covers, by part:
   machine    the files a config's identity hashes (model files, hash_files) and its engine's program: path, size and
              modification time (a rebuilt server, a replaced model file). site.toml changes nothing a sync writes
   code       the evalkit modules whose rules decide what a sync writes (CODE)
+A process writes with the modules it loaded. When evalkit's code on disk has changed since then (a merge while a
+collection run goes from suite to suite), `run` leaves the sync to a new process: otherwise old rules would be written
+and recorded as the new code's.
+
 Studies (explore/) and parallel tests (parallel/) are checked by a sync but are not in the fingerprint: nothing in the database depends on them.
 """
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import yaml
@@ -34,6 +40,9 @@ PARTS = ("tasks", "suites", "configs", "models", "harnesses", "machine", "code")
 CODE = ("tasks.py", "catalog.py", "suites.py", "configs.py", "support.py", "structured.py", "harness.py", "db.py",
         "server_args.py", "engines/*.py", "graders/pyrules.py")
 SKIP = {"__pycache__", ".pytest_cache"}
+# `python -c` arguments: the database file, the root, "1" to force
+NEW_PROCESS = ("import sys; from pathlib import Path; from evalkit import db, sync; "
+               "sync.run(db.connect(Path(sys.argv[1])), Path(sys.argv[2]), force=sys.argv[3] == '1')")
 
 
 class SyncDue(RuntimeError):
@@ -81,9 +90,19 @@ def _machine(root: Path) -> str:
     return db.sha(out)
 
 
+def _code(names) -> str:
+    code = paths.PACKAGE   # the code that runs, which EVALKIT_ROOT does not move
+    return db.sha([(str(f.relative_to(code)), db.sha(f.read_bytes())) for n in names for f in sorted(code.glob(n))])
+
+
+# the code this process loaded: what decides a sync's writes, and the views it stores (cli imports this module when it
+# starts)
+WRITES = (*CODE, "views.py")
+LOADED = _code(WRITES)
+
+
 def fingerprint(root: Path) -> dict:
     """{part: hash} of everything a sync reads (see the module docstring)."""
-    code = paths.PACKAGE   # the code that runs, which EVALKIT_ROOT does not move
     return {
         "tasks": _tree(root, "tasks/**/*"),
         "suites": _tree(root, "suites/*.yaml"),
@@ -91,7 +110,7 @@ def fingerprint(root: Path) -> dict:
         "models": _tree(root, "models.yaml"),
         "harnesses": _tree(root, "harnesses/**/*"),
         "machine": _machine(root),
-        "code": db.sha([(str(f.relative_to(code)), db.sha(f.read_bytes())) for n in CODE for f in sorted(code.glob(n))]),
+        "code": _code(CODE),
     }
 
 
@@ -114,8 +133,22 @@ def require(con, root: Path):
         raise SyncDue(parts)
 
 
+def _run_in_new_process(con, root: Path, force, log) -> list[str]:
+    changed = due(con, root)
+    log("sync: evalkit's code changed since this process started; syncing in a new one")
+    db_file = con.execute("PRAGMA database_list").fetchone()[2]
+    r = subprocess.run([sys.executable, "-c", NEW_PROCESS, db_file, str(root), "1" if force else "0"],
+                       cwd=paths.PACKAGE.parent, stdout=subprocess.PIPE, text=True)
+    for line in r.stdout.splitlines():
+        log(line)
+    r.check_returncode()
+    return changed
+
+
 def run(con, root: Path, force=False, log=print) -> list[str]:
     """Sync when due (always with force). Returns the parts that had changed ([] when nothing was due)."""
+    if _code(WRITES) != LOADED:
+        return _run_in_new_process(con, root, force, log)
     from . import catalog, explore, parallel, suites, tasks, views
     now = fingerprint(root)
     last = stored(con)
