@@ -70,7 +70,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | Hardware readings (`nvidia-smi`, `/proc/meminfo`, `/sys/class/hwmon`) | `evalkit/hw.py` |
 | How far an engine's speeds moved between two rounds of one candidate in earlier studies on this GPU | `evalkit/explore_race.py` (`engine_noise`) |
 | A study's value for a candidate: the weighted speeds against the reference | `explore.merit` |
-| What `python_tests` refuses, and how the prompt says it | `evalkit/graders/pycode.py` (`check`, `python_rules`); for the hard tasks `guard`, `MODULES` and `REFUSED` in `harnesses/h2h/h2h2.py` |
+| What code a model writes may not do, and how the prompt says it, for `python_tests` and the hard tasks alike | `evalkit/graders/pyrules.py` (`check`, `rules`); a change makes new versions of the coding and the hard tasks |
 | Which task.yaml answer key a grader reads (`expected`, `reference`) | `graders.TASK_KEYS` |
 | The task categories and their descriptions, the groups the leaderboards show them in | `evalkit/catalog.py` (`CATEGORIES`, `CATEGORY_TEXT`, `CATEGORY_GROUPS`) |
 

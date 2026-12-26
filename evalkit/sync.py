@@ -32,7 +32,7 @@ from . import configs, db, paths, specs
 
 PARTS = ("tasks", "suites", "configs", "models", "harnesses", "machine", "code")
 CODE = ("tasks.py", "catalog.py", "suites.py", "configs.py", "support.py", "structured.py", "harness.py", "db.py",
-        "server_args.py", "engines/*.py")
+        "server_args.py", "engines/*.py", "graders/pyrules.py")
 SKIP = {"__pycache__", ".pytest_cache"}
 
 

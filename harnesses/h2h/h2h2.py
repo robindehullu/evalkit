@@ -4,6 +4,8 @@ Agent tasks use real tools in a scratch workspace; hidden tests give partial cre
 Model-written code must pass an allow-list and runs with time and memory limits (no OS sandbox available)."""
 import ast, json, os, random, re, resource, shutil, subprocess, sys, tempfile, time, urllib.request
 
+from evalkit.graders.pyrules import LIMITS, ONE_BLOCK, check, rules
+
 HOME = os.path.expanduser("~/bench/llm-eval")
 RES = f"{HOME}/round2.jsonl"
 URL = "http://localhost:8080/v1/chat/completions"
@@ -13,27 +15,6 @@ MAX_TOKENS = 32768          # per model reply
 AGENT_TOKENS = 120000       # per agent run, across all turns
 AGENT_TURNS = 40
 AGENT_WALL = 1800           # seconds per agent run
-ALLOWED = {"heapq","collections","re","typing","functools","itertools","math","dataclasses","string","bisect","operator","enum","__future__","abc","decimal","datetime","json","difflib","copy","html","fractions","textwrap","numbers","types","contextlib","unicodedata","sys"}
-BANNED_NAMES = {"open","eval","exec","compile","__import__","globals","locals","vars","getattr","setattr","delattr","input","breakpoint","memoryview","__builtins__"}
-BANNED_ATTRS = {"__class__","__subclasses__","__globals__","__builtins__","__bases__","__mro__","__code__","__getattribute__","__import__","__loader__","__spec__"}
-
-# What the prompts say about the two rules above
-MODULES = ", ".join(sorted(ALLOWED - {"__future__"}))
-REFUSED = "other modules (such as os and subprocess), files, or any of these names: " + ", ".join(sorted(BANNED_NAMES | BANNED_ATTRS))
-
-def guard(code, local=(), extra_ban=()):
-    try: tree = ast.parse(code)
-    except SyntaxError as e: return f"syntax error: {e}"
-    ok = (ALLOWED - set(extra_ban)) | set(local)
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Import):
-            for x in n.names:
-                if x.name.split(".")[0] not in ok: return f"import {x.name} is not allowed"
-        elif isinstance(n, ast.ImportFrom):
-            if n.level == 0 and (n.module or "").split(".")[0] not in ok: return f"import from {n.module} is not allowed"
-        elif isinstance(n, ast.Name) and n.id in BANNED_NAMES: return f"{n.id} is not allowed"
-        elif isinstance(n, ast.Attribute) and n.attr in BANNED_ATTRS: return f"{n.attr} is not allowed"
-    return None
 
 def limits(cpu):
     def f():
@@ -51,7 +32,7 @@ def py(script, cwd, timeout=100):
         return "", "timed out"
 
 def imported(code):
-    """The top-level names of the modules `code` imports; none when it does not parse (guard says so)."""
+    """The top-level names of the modules `code` imports; none when it does not parse (check says so)."""
     try: tree = ast.parse(code)
     except SyntaxError: return set()
     out = set()
@@ -84,7 +65,7 @@ def guard_all(d, extra_ban=(), files=None):
     local = {f[:-3] for f in own_files(d)}
     for f in sorted(own_files(d) if files is None else files):
         with open(os.path.join(d, f)) as fh:
-            g = guard(fh.read(), local, extra_ban)
+            g = check(fh.read(), allow=local, forbid=extra_ban)
         if g: return f"{f}: {g}"
     return None
 
@@ -741,7 +722,7 @@ MERGE_CASES = [
  ("clean merge leaves no markers", 'r,c=merge3(list("abcdef"),list("aXcdef"),list("abcdeY"))\nassert not c;assert not any(x.startswith("<<<") for x in r)'),
 ]
 
-AGENT_SYS = "You are a software engineer working in a small Python project. Use the tools to inspect files, edit them and run the tests. The tests in tests_visible.py are only a partial check: more thorough hidden tests will be run afterwards, so handle the requirements completely. Allowed imports are the project's own modules plus these modules of the Python 3.12 standard library: " + MODULES + ". Project code may not use " + REFUSED + ". Code that breaks these rules is refused and scores nothing. Call finish when you are done."
+AGENT_SYS = "You are a software engineer working in a small Python project. Use the tools to inspect files, edit them and run the tests. The tests in tests_visible.py are only a partial check: more thorough hidden tests will be run afterwards, so handle the requirements completely. Project code may use only the project's own modules and " + LIMITS + ". Call finish when you are done."
 AGENT = [
  dict(id="a_inventory", files=INV, fix=INV_FIX, pre=INV_PRE, cases=INV_CASES,
       prompt="Customers report that order totals are sometimes off by a cent, that stock levels drift over time and that failed orders leave stock tied up. Cancelling an order also seems wrong. Find and fix all the bugs. Keep the existing function names and signatures."),
@@ -946,7 +927,7 @@ def _tile():
     return {(m, n): f(m, n) for m, n in [(2, 10), (3, 1), (3, 2), (4, 4), (6, 6), (2, 10**18), (3, 10**18), (4, 10**18), (4, 123456789012345), (5, 10**15), (5, 10**15 + 1), (6, 1000), (1, 10**18), (1, 10**18 + 1)]}
 TILE_KNOWN = {(2, 10): 89, (3, 1): 0, (3, 2): 3, (4, 4): 36, (6, 6): 6728}
 
-CODE_SUF = "\n\nUse only these modules of the Python 3.12 standard library if you need any, except those the task forbids: " + MODULES + ". The code may not use " + REFUSED + ". Code that breaks these rules is refused and scores nothing. Put the complete solution in one ```python code block. Do not include tests or example calls in that block."
+CODE_SUF = f"\n\n{rules()} {ONE_BLOCK}"
 SINGLE = [
  dict(id="s_regex", ban=("re",), ref=REGEX_REF, cases=REGEX_CASES, pre="from solution import *\n",
       prompt="Write match(pattern, s), a regular expression engine returning True if the whole of s matches pattern. Support literals, ., *, +, ?, |, grouping with (), character classes [abc], ranges [a-z], negated classes [^abc] and backslash escapes. Dot does not match a newline. An empty alternative such as x| is allowed. It must run in time polynomial in the input, including on patterns like (a|a)*b that blow up with backtracking, and must handle 20000-character inputs without hitting recursion limits. Do not use the re module."),
@@ -1182,9 +1163,9 @@ def selftest():
         shutil.rmtree(d, ignore_errors=True)
     g2 = grade_long("x\nANSWER1: 617 units\nANSWER2: **88**\nANSWER3: Orsk.\nANSWER4: Pellam")
     print("long grader:", [x[1] for x in g2]); bad += [x[1] for x in g2] != [True, True, True, False]
-    for code in ["import os", "import subprocess", "open('x')", "eval('1')", "().__class__"]:
-        if guard(code) is None: print("guard missed", code); bad += 1
-    if guard("class A(B):\n    def __init__(self):\n        super().__init__()\nimport heapq") is not None: print("guard too strict"); bad += 1
+    for code in ["import os", "import subprocess", "open('x')", "eval('1')", "().__class__.__subclasses__()"]:
+        if check(code) is None: print("guard missed", code); bad += 1
+    if check("class A(B):\n    def __init__(self):\n        super().__init__()\nimport heapq") is not None: print("guard too strict"); bad += 1
     print("tasks", len(all_tasks()), "runs", len(all_tasks()) * REPS * len(MODELS))
     print("SELFTEST", "OK" if not bad else f"FAILED {bad}")
 

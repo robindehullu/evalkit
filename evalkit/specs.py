@@ -241,6 +241,7 @@ GRADERS = {
     "exact": Obj({"type": Any(), "field": FIELD}),
     "regex": Obj({"type": Any(), "field": FIELD, "pattern": Str(), "patterns": _TEXTS}, extra_check=_regex),
     "python_tests": Obj({"type": Any(), "tests": Str(), "allow_imports": List(Str()), "allow_names": List(Str()),
+                         "forbid_imports": List(Str()),
                          "per_test_s": Num(min=0, min_open=True), "mem_mb": Int(min=1)}),
     "check": Obj({"type": Any(), "file": Str(), "field": FIELD}),
     "harness_cases": Obj({"type": Any()}),

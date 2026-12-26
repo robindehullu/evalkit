@@ -26,6 +26,7 @@ import yaml
 
 from . import specs
 from .db import jdump, sha
+from .paths import PACKAGE
 
 ANSWER_SUFFIX = ("\n\nThink it through, then end your reply with a final line in exactly this form:\n"
                  "ANSWER: <value>")
@@ -59,10 +60,10 @@ def render_prompt(spec: dict, read) -> str:
     if spec.get("answer_format") == "answer_line":
         prompt = prompt.rstrip() + ANSWER_SUFFIX
     elif spec.get("answer_format") == "python_block":
-        from .graders.pycode import python_rules   # the graders import this module
+        from .graders.pyrules import ONE_BLOCK, rules   # the graders import this module
         g = spec["grader"]
         g = next((x for x in (g if isinstance(g, list) else [g]) if x.get("type") == "python_tests"), {})
-        prompt = prompt.rstrip() + "\n\n" + python_rules(g)
+        prompt = prompt.rstrip() + f"\n\n{rules(files='open' in g.get('allow_names', ()))} {ONE_BLOCK}"
     return prompt
 
 
@@ -150,6 +151,8 @@ def load_folder(folder: Path, root: Path, check=True) -> dict:
                 raise TaskError(f"{folder}/task.yaml: harness file pattern {pat} matches nothing")
             for p in hits:
                 files["harness:" + str(p.relative_to(root))] = p.read_text()
+        # the rules the harness refuses code by: the file that runs, which need not be the root's
+        files["harness:evalkit/graders/pyrules.py"] = (PACKAGE / "graders" / "pyrules.py").read_text()
     return {**_meta(spec, folder, root), "prompt": prompt, "system": spec.get("system"), "files": files,
             "hash": content_hash(files), "folder": folder}
 

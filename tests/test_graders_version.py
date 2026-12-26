@@ -105,8 +105,8 @@ def test_a_comment_elsewhere_in_deterministic_leaves_the_versions_alone():
     assert names["regex"] == reads_answer | {"regex"}
     assert names["check"] == reads_answer | {"check"}   # follows answer_of into deterministic.py
     assert names["harness_cases"] == {"harness_cases"}
-    assert names["python_tests"] == {"python_tests", "check", "strip_main", "_limits", "ALLOW", "BANNED_NAMES",
-                                     "BLOCK", "HARNESS", "<default 0>", "<default 1>"}   # check(code, extra_allow=(), extra_names=())
+    assert names["python_tests"] == {"python_tests", "check", "python_names", "strip_main", "_limits", "ALLOW", "ATTRIBUTES",
+                                     "BUILTINS", "OPENERS", "BLOCK", "HARNESS", "<default 0>", "<default 1>", "<default 2>"}
     assert all("__doc__" not in n for n in names)
 
 

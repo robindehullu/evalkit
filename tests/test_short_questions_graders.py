@@ -126,24 +126,6 @@ def test_only_a_complete_snapshot_of_an_open_database_passes(way):
     assert passed(got) == right, got[2]
 
 
-@pytest.mark.parametrize("code,allowed", [
-    ('import math\nX = getattr(math, "tau", 6.28)', True),
-    ('import math\nX = getattr(math, "tau")', True),
-    ('import math\nX = getattr(math, "__loader__")', False),
-    ('import math\nX = getattr(math, "__load" + "er__")', False),
-    ('import math\nn = "tau"\nX = getattr(math, n)', False),
-    ('import math\nX = getattr(*[math, "__loader__"])', False),
-    ('import math\nX = getattr(math, *["__loader__"])', False),
-    ('import math\ng = getattr\nX = g(math, "__loader__")', False),
-    ('import math\nX = getattr(getattr, "__self__")', False),
-    ('import math\nX = getattr(open, "name", 1)', False),
-    ('import math\nX = setattr(math, "tau", 1)', False),
-])
-def test_getattr_is_allowed_only_with_a_name_the_check_can_read(code, allowed):
-    """With a plain name written out it is the attribute access `x.name`, and the same names are refused."""
-    assert (pycode.check(code) is None) == allowed
-
-
 def code_answer(code, tests, **gspec):
     tv = {"files": jdump({"tests.py": "from solution import f\n" + tests})}
     return pycode.python_tests({"content": f"```python\n{code}\n```"}, tv, {"type": "python_tests", **gspec})
@@ -170,18 +152,6 @@ def test_every_test_gets_its_own_time():
 def test_code_that_cannot_be_imported_says_so(code):
     score, ok, details = code_answer(code, "def test_a():\n    assert f(1) == 1\n", per_test_s=1)
     assert (score, ok) == (0.0, False) and details["import_error"]
-
-
-@pytest.mark.parametrize("task_id", CODING)
-def test_the_prompt_says_what_the_grader_refuses(task_id):
-    spec = json.loads(CORE[task_id]["spec"])
-    g = spec["grader"]
-    prompt = next(t["prompt"] for t in tasks.discover(ROOT) if t["task_id"] == task_id)
-    words = set(re.findall(r"\w+", prompt.split("Use only these modules")[1]))
-    assert (pycode.ALLOW | set(g.get("allow_imports", ()))) - {"__future__"} <= words
-    assert pycode.BANNED_NAMES - set(g.get("allow_names", ())) <= words
-    assert not set(g.get("allow_names", ())) & words
-    assert f"Python {sys.version_info.major}.{sys.version_info.minor} " in prompt, "the tests run on another Python"
 
 
 def test_open_is_allowed_where_the_task_works_on_files():

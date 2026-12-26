@@ -75,7 +75,7 @@ def test_code_that_would_run_is_still_checked(monkeypatch, files):
     rec, said = agent(monkeypatch, "h2h2", t, {**t["fix"], **files})
     assert said.startswith("refused: ")
     if "pricing.py" in files:
-        assert "import os is not allowed" in rec["refused"] and not any(ok for _, ok, _ in rec["results"])
+        assert "not allowed: os" in rec["refused"] and not any(ok for _, ok, _ in rec["results"])
 
 
 HANG = {
@@ -123,13 +123,6 @@ def test_the_prompt_file_is_the_prompt_the_harness_sends(t):
     sent = task(h["module"], h["task"])
     text = sent.get("prompt") or (H2 if h["module"] == "h2h2" else H3.MI).long_doc()
     assert t["prompt"].strip() == text.strip()
-
-
-@pytest.mark.parametrize("text", [H2.AGENT_SYS, H3.AGENT_SYS, H2.CODE_SUF], ids=["h2h2 agent", "h2h3 agent", "single"])
-def test_the_model_is_told_what_is_refused(text):
-    words = set(re.findall(r"\w+", text))
-    assert H2.BANNED_NAMES <= words and H2.BANNED_ATTRS <= words
-    assert H2.ALLOWED - {"__future__"} <= words
 
 
 @pytest.mark.parametrize("module", MODULES)

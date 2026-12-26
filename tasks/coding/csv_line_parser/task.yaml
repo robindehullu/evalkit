@@ -9,3 +9,4 @@ prompt: |-
 grader:
   type: python_tests
   tests: tests.py
+  forbid_imports: [csv]

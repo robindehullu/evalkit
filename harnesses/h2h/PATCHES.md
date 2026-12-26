@@ -15,8 +15,9 @@ Changes from the originals (sha256 prefixes of the originals: h2h2 168c99830844c
    scratch files are removed first; the record keeps them. The visible tests check what they load (`loaded`). Before,
    h2h3 removed test files only, and h2h2 nothing: a solution that passed everything scored 0 because the model's edited
    test file imported `time`.
-4. Both: the prompts name every module that is allowed and every name that is refused, written from `ALLOWED` and
-   `BANNED_NAMES`, so prompt and guard cannot differ. `unicodedata` is allowed: a task asks for `\N{...}` escapes.
+4. Both: the rules for the model's code are evalkit's own (`evalkit/graders/pyrules.py`), the same as for the short coding
+   tasks: the prompt says them in one sentence, and nothing is refused that the sentence does not cover. The original
+   guard refused harmless code without saying so: `sys`, `unicodedata`, `getattr`, `__class__`, a variable named `open`.
    Agents are not told that there is a turn limit, on purpose: a real agent is not told either.
 5. Both: each hidden test has its own time (`case_time`), and its result is written down as it comes. One that hangs or
    crashes the process costs only itself. Before, a limit on the whole test run could lose every result.

@@ -12,5 +12,5 @@ prompt: |-
 grader:
   type: python_tests
   tests: tests.py
-  allow_imports: [sqlite3, os, shutil, pathlib, tempfile, contextlib, time]
+  allow_imports: [sqlite3, os, shutil, pathlib, tempfile, glob, fcntl]
   allow_names: [open]

@@ -196,8 +196,9 @@ expected: 42                 # what exact compares with; or reference: for the j
 grader: {type: exact}        # exact | regex | python_tests | check | harness_cases | judge
 ```
 
-`answer_line` ends the prompt with the ANSWER line. `python_block` ends it with the rules for code, written from what the
-grader refuses (`python_rules` in `evalkit/graders/pycode.py`); `allow_imports` and `allow_names` in the grader change both.
+`answer_line` ends the prompt with the ANSWER line. `python_block` ends it with the rules for code: one
+sentence that covers what the grader refuses (`evalkit/graders/pyrules.py`). In the grader, `allow_names: [open]` and
+`allow_imports` are for a task about files, and `forbid_imports` refuses a module the question itself rules out.
 
 Design the question so that an automatic grader can check it, without steering the model. `judge` is for the most
 critical questions only, because it does not scale: DESIGN.md, "Choosing a grader".

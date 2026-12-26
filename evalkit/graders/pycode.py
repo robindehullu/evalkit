@@ -2,14 +2,15 @@
 
 Task options:
   tests: tests.py            # defines test_* functions; `from solution import ...`
-  allow_imports: [...]       # extra modules beyond the default allow-list
-  allow_names: [...]         # names of BANNED_NAMES this task may use (open, for a task about files)
+  allow_imports: [...]       # more modules than pyrules.ALLOW
+  allow_names: [...]         # names of pyrules.BUILTINS this task may use (open, for a task about files)
+  forbid_imports: [...]      # modules the question itself rules out
   per_test_s: 5              # each test's own time
   mem_mb: 2048
 
-The model is told what is refused: `answer_format: python_block` ends the prompt with python_rules().
+What is refused, and how the prompt says it: pyrules.py. `answer_format: python_block` ends the prompt with it.
 
-Safety: generated code is checked with an AST import/name allow-list before it runs, then runs in a temp dir
+Safety: generated code is checked before it runs (pyrules.check), then runs in a temp dir
 with a scrubbed environment and CPU/memory/file-size limits. Score = fraction of tests passed. A test that hangs or
 kills the process fails; the others count.
 """
@@ -23,12 +24,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-ALLOW = {"math", "cmath", "itertools", "functools", "collections", "re", "string", "heapq", "bisect", "fractions",
-         "decimal", "datetime", "dataclasses", "typing", "json", "statistics", "random", "operator", "copy", "enum",
-         "abc", "textwrap", "unicodedata", "array", "numbers", "__future__"}
-BANNED_NAMES = {"eval", "exec", "compile", "open", "__import__", "input", "breakpoint", "globals", "vars",
-                "getattr", "setattr", "delattr", "memoryview"}
-PYTHON = "3.12"   # what sys.executable is, as the prompts say it
+from .pyrules import check
+
 BLOCK = re.compile(r"```(?:python|py)?\s*\n(.*?)```", re.S)
 
 # Runs the tests not in DONE and writes down each result as it comes. A test Python can't interrupt (one long call in C)
@@ -86,45 +83,6 @@ def strip_main(code: str) -> str:
     return "".join(lines)
 
 
-def python_rules(gspec) -> str:
-    """What check() refuses, in the words the model reads."""
-    modules = ", ".join(sorted((ALLOW | set(gspec.get("allow_imports", ()))) - {"__future__"}))
-    names = ", ".join(sorted(BANNED_NAMES - set(gspec.get("allow_names", ()))))
-    return (f"Use only these modules of the Python {PYTHON} standard library if you need any, except those the question"
-            f" forbids: {modules}. The code may not use any of these names: {names}, or attributes that start with two"
-            " underscores. Code that breaks these rules is refused and scores nothing. Put the complete solution in one"
-            " ```python code block. Do not include tests or example calls in that block.")
-
-
-def check(code: str, extra_allow=(), extra_names=()) -> str | None:
-    try:
-        tree = ast.parse(code)
-    except SyntaxError as e:
-        return f"syntax error: {e}"
-    allow, banned = ALLOW | set(extra_allow), BANNED_NAMES - set(extra_names)
-    # getattr(x, "name") with the name written out is x.name, so it is checked as that; any other getattr is refused
-    spelled = {id(n.func): n.args[1].value for n in ast.walk(tree)
-               if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "getattr"
-               and len(n.args) in (2, 3) and not isinstance(n.args[0], ast.Starred)
-               and isinstance(n.args[1], ast.Constant) and isinstance(n.args[1].value, str)}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            bad = [a.name for a in node.names if a.name.split(".")[0] not in allow]
-        elif isinstance(node, ast.ImportFrom):
-            bad = [node.module] if (node.module or "").split(".")[0] not in allow else []
-        elif id(node) in spelled:
-            bad = [spelled[id(node)]] if spelled[id(node)].startswith("__") else []
-        elif isinstance(node, ast.Name) and node.id in banned:
-            bad = [node.id]
-        elif isinstance(node, ast.Attribute) and node.attr.startswith("__") and node.attr not in ("__init__", "__name__"):
-            bad = [node.attr]
-        else:
-            continue
-        if bad:
-            return f"not allowed: {', '.join(map(str, bad))}"
-    return None
-
-
 def _limits(mem_mb, cpu_s):
     def f():
         resource.setrlimit(resource.RLIMIT_AS, (mem_mb * 2**20, mem_mb * 2**20))
@@ -142,7 +100,7 @@ def python_tests(sample, tv, gspec):
         return 0.0, False, {"error": "no python code block"}
     code = blocks[-1]
     code = strip_main(code)
-    why = check(code, gspec.get("allow_imports", ()), gspec.get("allow_names", ()))
+    why = check(code, gspec.get("allow_imports", ()), gspec.get("allow_names", ()), gspec.get("forbid_imports", ()))
     if why:
         return 0.0, False, {"error": f"refused: {why}"}
     files = json.loads(tv["files"])
@@ -161,7 +119,7 @@ def python_tests(sample, tv, gspec):
             timeout = int((per_test + 3) * (2 + len(names or re.findall(r"^def test_", tests_src, re.M)) - len(res))) + 5
             try:
                 err = subprocess.run([sys.executable, "-I", "-S", "harness.py", json.dumps([[r[0] for r in res], per_test])],
-                                     cwd=d, capture_output=True, text=True, errors="replace", timeout=timeout,
+                                     cwd=d, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=timeout,
                                      env={"PATH": "/usr/bin:/bin", "PYTHONHASHSEED": "0"},
                                      preexec_fn=_limits(gspec.get("mem_mb", 2048), timeout)).stderr
             except subprocess.TimeoutExpired:

@@ -31,14 +31,20 @@ point away.
 **State every rule that can cost points.** Go through the grader line by line and find the sentence in the prompt that
 announces each condition. Typical gaps:
 
-- *Banned code.* "Use only the standard library" does not say that `open()`, `ast` or `doctest` scores 0. Correct answers
-  were lost to this. `answer_format: python_block` ends the prompt with the rules, written from what the grader refuses,
-  so the two cannot differ. If a task needs more, allow it (`allow_imports`, `allow_names`).
+- *Banned code.* `answer_format: python_block` ends the prompt with the rules for code (`evalkit/graders/pyrules.py`). A task
+  about files allows more (`allow_imports`, `allow_names`). A module the question rules out goes in `forbid_imports`.
 - *Form of the value.* Say "digits only", "a whole number", "in °C", "only the name".
 - *Limits on the solution.* Time per call, size of the input. An agent's turn limit is an exception: see below.
 
-**Don't contradict yourself.** A shared closing paragraph that lists `re` as allowed must say "except those the task
-forbids" when a task forbids `re`. And one rule for all: two harnesses with the same prompt must accept the same code.
+**Say a rule in one sentence, and refuse only what it covers.** Every model reads the text in every task, and a thinking
+model goes back to it again and again. A list of all allowed modules and refused names cost one model 9% of its reasoning,
+and it wondered whether `__init__` was allowed. So don't write the grader's list into the prompt: write the rule a person
+would give ("the standard library, without access to files, the network or the operating system"), then make the grader
+accept everything harmless that the rule leaves out, such as a variable named `open`, `threading.Lock` or
+`self.__class__`. After a change to a shared text, compare the reasoning length before and after it.
+
+**Don't contradict yourself.** A shared closing paragraph must not allow what one task forbids. And one rule for all: two
+harnesses with the same prompt must accept the same code.
 
 ## The answer line
 
