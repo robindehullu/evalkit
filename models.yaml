@@ -9,6 +9,10 @@ developers:
   evalkit: {notes: test stub}
 
 models:
+  dory-2.0-4b:
+    {family: Dory, developer: NVIDIA, architecture: hybrid (looped), params_b: 4, context_max: 262144,
+     modalities: [text], license: openmdw-1.1,
+     source: "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-GGUF (BF16) and -BF16 (safetensors, for vLLM)"}
   qwen4-35b-a3b:
     {family: Qwen4, developer: Alibaba Qwen, architecture: moe, params_b: 35, active_params_b: 3,
      modalities: [text, image], source: "Qwen4-35B-A3B GGUF (unsloth UD quants)"}

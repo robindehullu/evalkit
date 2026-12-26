@@ -1,0 +1,14 @@
+description: NVIDIA Nemotron Labs Dory 2.0 4B, BF16, 2 loops, on the Dory fork of llama.cpp (docs/dory.md)
+info: {model: dory-2.0-4b, quant: BF16, mode: 2 loops}   # descriptive only, not part of the config's identity
+preferred: "provisional: no comparison of the two engines yet; llama.cpp is the one set up first (docs/dory.md)"
+engine: llama-server
+build: ~/src/llama-dory/build/bin/llama-server
+model:
+  file: ~/models/dory2.0-4b-gguf/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16.gguf
+settings:
+  context: 110592
+# the model card's flags; the loop count is fixed when the server starts
+args: ["-ngl", "999", "--parallel", "1", "--flash-attn", "on", "--jinja", "--reasoning", "on",
+       "--override-kv", "dory2.num_loops=int:2,dory2.recurrent_kv_cache_mode=str:per_loop"]
+port: 5910
+sampling: {temperature: 1.0, top_p: 0.95, top_k: 0, min_p: 0.0}

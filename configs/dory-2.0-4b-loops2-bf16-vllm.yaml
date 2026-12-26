@@ -1,0 +1,14 @@
+description: NVIDIA Nemotron Labs Dory 2.0 4B, BF16, 2 loops, on the Dory fork of vLLM (docs/dory.md)
+info: {model: dory-2.0-4b, quant: BF16, engine: vLLM, mode: 2 loops}   # descriptive only, not part of the config's identity
+engine: vllm
+build: ~/src/vllm-dory/.venv
+model:
+  file: ~/models/dory2.0-4b-bf16
+settings:
+  context: 110592
+  # provisional and generous, not measured yet (docs/vllm.md, The size of the KV cache); not part of the config version
+  kv_size: {per_token: 65536, per_request: 1073741824}
+args: [--dtype, bfloat16, --reasoning-parser, nemotron_v3, --tool-call-parser, qwen3_coder,
+       --hf-overrides, '{"n_recurrent_loops": 2, "recurrent_kv_cache_mode": "per_loop"}']
+port: 5910
+sampling: {temperature: 1.0, top_p: 0.95, top_k: 0, min_p: 0.0}
