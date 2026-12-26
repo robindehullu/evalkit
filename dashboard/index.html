@@ -3,8 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/style.css">
-<script>/* dark by default; the choice is remembered in this browser; set before the page paints so it does not flash */
-if (localStorage.getItem("evalkit-theme") == "light") document.documentElement.dataset.theme = "light"</script>
+<script src="/static/theme.js"></script>
 </head><body>
 <header>
   <h1>evalkit</h1>
@@ -54,6 +53,18 @@ if (localStorage.getItem("evalkit-theme") == "light") document.documentElement.d
         <details id="qlog" class="card qlog" hidden><summary>Run log</summary><pre tabindex="0" aria-label="Run log"></pre></details>
       </div>
     </div>
+    <dialog id="qoff" class="card" aria-labelledby="qoff-title">
+      <form method="dialog">
+        <h3 id="qoff-title" data-icon="power">Power off at this hold</h3>
+        <p>When the queue reaches hold #<b id="qoff-id"></b>, the machine powers off a minute later. This needs your sudo
+          password on the machine evalkit runs on. It is used once and not kept, and counts until the next reboot.</p>
+        <label for="qoff-password">Sudo password</label>
+        <input id="qoff-password" type="password" autocomplete="off" required>
+        <div id="qoff-error" class="err" role="alert"></div>
+        <div class="qacts"><button class="btn primary" type="submit" id="qoff-ok">Allow power-off</button>
+          <button class="btn" type="button" id="qoff-cancel">Cancel</button></div>
+      </form>
+    </dialog>
     <div id="qnext"></div><div id="qpaused"></div><div id="qdone"></div><div id="qhist"></div>
   </section>
 

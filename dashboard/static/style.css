@@ -241,3 +241,5 @@ table.why td{vertical-align:top}table.why{table-layout:fixed}table.why :is(th,td
 @media (max-width:900px){.rgrid{grid-template-columns:minmax(0,1fr)}#results-tree{position:static;max-height:300px}}
 /* narrow windows: the tabs get a row of their own and scroll sideways */
 @media (max-width:760px){header{flex-wrap:wrap;gap:10px;padding:10px 14px}nav{order:3;width:100%;overflow-x:auto}nav button{flex:none;padding:5px 10px}main{padding:16px 14px 40px}}
+dialog{max-width:420px;color:var(--text);border:.5px solid var(--line)}dialog::backdrop{background:rgb(0 0 0/.5)}
+dialog p{color:var(--muted);margin:0 0 14px}dialog label{display:block;margin-bottom:6px}dialog input{width:100%;padding:8px 10px;border-radius:8px}dialog .err{min-height:20px;margin:6px 0 10px;font-size:13px}

@@ -424,6 +424,11 @@ STATIC_TYPES = {".js": "text/javascript; charset=utf-8", ".css": "text/css; char
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 TOKEN_HEADER = "X-Evalkit-Token"
 MAX_BODY = 1 << 20
+# The page shows text that models wrote and takes the sudo password of a power-off. It escapes that text; should one place
+# forget to, the browser still runs only the scripts this server serves as files, sends data nowhere else, and shows the
+# page in no other site's frame. Styles may be inline: the page sets widths and colours that way.
+POLICY = ("default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none';"
+          " base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 def token_file():
@@ -485,6 +490,8 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Security-Policy", POLICY)
+        self.send_header("X-Content-Type-Options", "nosniff")
         self.end_headers()
         self.wfile.write(body)
 

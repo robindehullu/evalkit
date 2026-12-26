@@ -21,9 +21,11 @@ const what = x => x.kind === "hold" ? `Hold the queue${x.poweroff ? ", then powe
   : suiteHtml(x.suite) + ` <span class="muted">·</span> ` + cfgHtml(x.config);
 /* the button on an item that puts a hold right behind it */
 const holdAfter = (x, label = "") => `<button class="btn${label ? "" : " icon"}" data-act="add_hold" data-id="${x.id}" title="Hold after this: the queue goes on hold when it gets there, until you release it" aria-label="Hold after this">${icon("octagon-pause")}${label}</button>`;
-/* what a hold does, and the command for its power-off: the sudo password is asked in a terminal, never by this page */
+/* what a hold does, and the button that lets it power the machine off (powerOff) */
 const holdDetail = x => x.poweroff === "authorized" ? "nothing after it starts; the machine powers off a minute later · "
-  : `${x.poweroff ? `<span class="tag warn">a reboot ended the power-off's authorization</span> · to give it again, run` : "nothing after it starts until you release the hold · to power off here, run"} <code>evalkit queue poweroff ${x.id}</code> in a terminal · `;
+  : x.poweroff ? `<span class="tag warn">a reboot ended the power-off's authorization: give it again</span> · `
+  : "nothing after it starts until you release the hold · ";
+const offButton = x => x.poweroff === "authorized" ? "" : `<button class="btn icon" data-act="poweroff" data-id="${x.id}" title="Power the machine off when the queue gets here…" aria-label="Power off here">${icon("power")}</button>`;
 /* what stopping a running item keeps: a suite run its answers, a parallel test its complete levels */
 const kept = x => x?.kind === "parallel"
   ? {all: "The levels it has finished are kept", lost: "only the level being run now is lost"}
@@ -38,6 +40,35 @@ async function act(action, body, message) {
     toast(e.message);
   }
   loadRuns().catch(e => showError("runs", e));
+}
+
+/** ask for the sudo password that lets hold `id` power the machine off. The field is emptied as soon as it is read and
+    whenever the dialog closes; the dialog is outside what the refresh redraws */
+function powerOff(id) {
+  const d = $("#qoff"), field = $("#qoff-password"), error = $("#qoff-error"), ok = $("#qoff-ok");
+  $("#qoff-id").textContent = id;
+  error.textContent = "";
+  d.onclose = () => { field.value = ""; };
+  $("#qoff-cancel").onclick = () => d.close();
+  d.querySelector("form").onsubmit = async e => {
+    e.preventDefault();
+    const password = field.value;
+    field.value = error.textContent = "";
+    ok.disabled = true;
+    try {
+      await post("poweroff", {id, password});
+      d.close();
+      toast(`The machine powers off at hold #${id}`);
+      loadRuns().catch(e => showError("runs", e));
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      error.textContent = e.message;
+      field.focus();
+    } finally {
+      ok.disabled = false;
+    }
+  };
+  d.showModal();
 }
 
 function initForm(q) {
@@ -148,7 +179,7 @@ function upNext(wait) {
   const tot = wait.reduce((s, x) => s + ((x.estimate || {}).eta_s || 0), 0), unk = wait.filter(x => x.kind !== "hold" && !(x.estimate || {}).eta_s && (x.estimate || {}).to_run !== 0).length;
   const body = wait.length ? wait.map((x, i) => `<div class="qrow"><span class="qnum">${i + 1}</span><div><div class="t">${what(x)}</div>
       <div class="s">queue #${x.id} · ${x.kind === "hold" ? holdDetail(x) : detail(x)}added ${ago(x.added)}${x.reps ? ` · ${x.reps} reps` : ""}${x.notes ? ` · ${esc(x.notes)}` : ""}</div></div>
-      <div class="qacts">${x.kind === "hold" ? "" : holdAfter(x)}<button class="btn icon" data-act="pause" data-id="${x.id}" title="Pause: keep it in the queue but skip it until resumed" aria-label="Pause">${icon("pause")}</button>
+      <div class="qacts">${x.kind === "hold" ? offButton(x) : holdAfter(x)}<button class="btn icon" data-act="pause" data-id="${x.id}" title="Pause: keep it in the queue but skip it until resumed" aria-label="Pause">${icon("pause")}</button>
       <button class="btn icon" data-act="move" data-id="${x.id}" data-step="-1" title="Move up" aria-label="Move up" ${i === 0 ? "disabled" : ""}>${icon("arrow-up")}</button>
       <button class="btn icon" data-act="move" data-id="${x.id}" data-step="1" title="Move down" aria-label="Move down" ${i === wait.length - 1 ? "disabled" : ""}>${icon("arrow-down")}</button>
       <button class="btn icon danger" data-act="cancel" data-id="${x.id}" title="Cancel: take it out of the queue (what it has made stays in the database)" aria-label="Cancel">${icon("x")}</button></div></div>`).join("")
@@ -231,6 +262,7 @@ export function initRuns() {
     }
     else if (a === "requeue") act("add", {suite: b.dataset.suite, config: b.dataset.config}, `Queued ${suiteName(b.dataset.suite)} · ${cfgLabel(b.dataset.config)}`);
     else if (a === "move") act("move", {id, step: +b.dataset.step});
+    else if (a === "poweroff") powerOff(id);
     else if (a === "add_hold") act("add_hold", {after: id}, "Hold added");
     else if (a === "hold") act("hold", {}, "Queue on hold");
     else if (a === "release") act("release", {}, "Hold released");

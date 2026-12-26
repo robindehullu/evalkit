@@ -4,7 +4,6 @@ The queue is the throwaway one of `queue_root`. `sudo` is a stand-in that record
 file systemd-run would make, in a temporary folder: no test asks for a password or can power anything off."""
 import json
 import stat
-import sys
 
 import pytest
 
@@ -12,31 +11,7 @@ from conftest import drop_lease, hold_lease, queue_db, set_item
 from evalkit import cli, poweroff
 from test_runqueue_worker import worker  # noqa: F401  (the fixture: a worker whose evalkit is a stand-in)
 
-SUDO = f"""#!{sys.executable}
-import json, sys
-from pathlib import Path
-here = Path(__file__).parent
-if (here / "refuse").exists():
-    sys.exit(1)
-args = sys.argv[1:]
-(here / "sudo-args").write_text(json.dumps(args))
-unit = next(a.split("=", 1)[1] for a in args if a.startswith("--unit="))
-(here / "units" / f"{{unit}}.path").write_text("")
-"""
-
-
-@pytest.fixture(autouse=True)
-def sudo(tmp_path, monkeypatch):
-    """The folder of the stand-in sudo: `sudo-args` is what it was last asked, `refuse` makes it fail."""
-    here = tmp_path / "sudo"
-    (here / "units").mkdir(parents=True)
-    script = here / "sudo"
-    script.write_text(SUDO)
-    script.chmod(script.stat().st_mode | stat.S_IXUSR)
-    monkeypatch.setattr(poweroff, "SUDO", str(script))
-    monkeypatch.setattr(poweroff, "UNITS", here / "units")
-    return here
-
+pytestmark = pytest.mark.usefixtures("sudo")
 
 @pytest.fixture
 def rq(queue_root):
@@ -240,6 +215,38 @@ def test_only_a_hold_that_waits_can_power_off(rq, sudo):
     set_item(rq, h, state="done")
     with pytest.raises(ValueError, match="item is done"):
         rq.authorize_poweroff(h)
+    assert not (sudo / "sudo-args").exists()
+
+
+# ---------- a password from the dashboard ----------
+
+def test_a_password_goes_to_sudo_on_its_standard_input_only(rq, sudo, capfd):
+    rq.add("s1", "a")
+    h = rq.add_hold()["id"]
+    rq.authorize_poweroff(h, password="right horse")
+    args = json.loads((sudo / "sudo-args").read_text())
+    assert args[:4] == ["-k", "-S", "-p", ""]   # -k: neither uses nor leaves a cached password
+    assert args[4] == "systemd-run" and "right horse" not in json.dumps(args)
+    assert item(rq, h)["poweroff"] == "authorized"
+    assert "right horse" not in "".join(capfd.readouterr())
+    assert b"right horse" not in b"".join(f.read_bytes() for f in (rq.ROOT / "data").rglob("*") if f.is_file())
+
+
+def test_a_wrong_password_authorizes_nothing_and_is_not_repeated(rq, sudo):
+    rq.add("s1", "a")
+    h = rq.add_hold()["id"]
+    with pytest.raises(poweroff.NotAuthorized) as e:
+        rq.authorize_poweroff(h, password="wrong horse")
+    assert "wrong horse" not in str(e.value) and "Sorry, try again." in str(e.value)
+    assert "poweroff" not in item(rq, h)
+
+
+@pytest.mark.parametrize("password", ["", "one\ntwo", "nul\0"])
+def test_a_password_that_is_no_single_line_does_not_reach_sudo(rq, sudo, password):
+    rq.add("s1", "a")
+    h = rq.add_hold()["id"]
+    with pytest.raises(poweroff.NotAuthorized):
+        rq.authorize_poweroff(h, password=password)
     assert not (sudo / "sudo-args").exists()
 
 

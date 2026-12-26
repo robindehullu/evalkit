@@ -393,6 +393,39 @@ def test_a_hold_can_be_put_after_an_item(client):
     assert client.post("/api/queue/add_hold", {"after": 99})[0] == 400
 
 
+def test_a_hold_gets_its_power_off_with_the_sudo_password(client, sudo, capfd):
+    a = runqueue.add("core", "alpha")["id"]
+    h = runqueue.add_hold()["id"]
+
+    def hold():
+        return next(x for x in client.get("/api/queue")[1]["items"] if x["id"] == h)
+    status, body = client.post("/api/queue/poweroff", {"id": h, "password": "wrong horse"})
+    assert status == 403 and "Sorry" in body["error"] and "wrong horse" not in body["error"]   # 401 is for the token
+    assert "poweroff" not in hold()
+    assert client.post("/api/queue/poweroff", {"id": h})[0] == 400
+    assert client.post("/api/queue/poweroff", {"id": a, "password": "right horse"})[0] == 400   # not a hold
+    assert client.post("/api/queue/poweroff", {"id": h, "password": "right horse"}, headers={"X-Evalkit-Token": "no"})[0] == 401
+    assert not (sudo / "sudo-args").exists()
+    status, body = client.post("/api/queue/poweroff", {"id": h, "password": "right horse"})
+    assert status == 200 and hold()["poweroff"] == "authorized"
+    assert "right horse" not in json.dumps(body) + "".join(capfd.readouterr())
+
+
+def test_the_page_runs_only_the_dashboards_own_scripts(client, dash):
+    """The page shows text models wrote and takes the sudo password: a script in that text must not run."""
+    r = http.client.HTTPConnection("127.0.0.1", client.port, timeout=30)
+    r.request("GET", "/", headers={"Host": f"127.0.0.1:{client.port}"})
+    resp = r.getresponse()
+    page, policy = resp.read().decode(), dict(p.strip().split(" ", 1) for p in
+                                              resp.getheader("Content-Security-Policy").split(";"))
+    r.close()
+    assert policy["default-src"] == "'self'" and "script-src" not in policy   # scripts: only this server's files
+    assert policy["frame-ancestors"] == policy["form-action"] == policy["base-uri"] == "'none'"
+    import re
+    assert all("src=" in tag and not body.strip() for tag, body in re.findall(r"<script([^>]*)>(.*?)</script>", page, re.S))
+    assert not re.search(r"<[^>]+\son[a-z]+=", page)   # an inline handler would not run
+
+
 def test_pause_and_resume_are_for_one_item_and_need_its_id(client):
     assert client.post("/api/queue/pause", {})[0] == 400
     assert client.post("/api/queue/resume", {})[0] == 400

@@ -454,7 +454,11 @@ definitions; the reasons:
   stores the password nor needs a sudoers rule, which would let every program of the user power the machine off for
   good. The person gives the password when they add the hold, and root's systemd then waits for one file to
   appear, for one power-off, until the next reboot. No code of this repo runs as root, since the user can write it.
-  The dashboard does not take the password: it shows text that models wrote, and its token guards the queue, not root.
+  The dashboard takes the password too, so a power-off can be set from another device. It goes in the body of a POST
+  that needs the token, over 127.0.0.1 or the SSH tunnel, to sudo's standard input, with `-k` so that sudo caches
+  nothing for the dashboard; no log, error or answer holds it. The page shows text that models wrote, and a script in
+  it could read what is typed, so a Content-Security-Policy (`server.POLICY`) lets the browser run only the
+  dashboard's own script files and send data nowhere else.
   The worker first stops as always (servers stopped, leases let go) and leaves the queue on hold, so nothing is cut
   short and nothing starts by itself after the boot. A run started outside the queue holds it up until that run ends.
 - The worker runs only while there is work, and the queue starts it (`runqueue.start_worker`), as gamekit's queue

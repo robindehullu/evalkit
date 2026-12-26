@@ -106,9 +106,9 @@ To add a run:
    says the queue is on hold, or that a worker is needed, nothing starts: say so, and ask whether to release the
    queue or start the worker (`evalkit queue start`).
 
-The machine can power off at a hold: `evalkit queue add --hold --poweroff`, or `evalkit queue poweroff <id>` for
-a hold that is there. Both ask for the sudo password, so give the user the command to run in a terminal (`ssh -t`) and
-never ask for the password.
+The machine can power off at a hold: `evalkit queue add --hold --poweroff`, or `evalkit queue poweroff <id>` for a hold
+that is there. Both ask for the sudo password, so never run them yourself and never ask for the password: give the user
+the command to run in a terminal (`ssh -t`), or point them to the power button on the hold in the dashboard's Runs tab.
 
 An item's output is in `data/logs/queue-item-<id>.log`. Pausing keeps the answers made so far.
 

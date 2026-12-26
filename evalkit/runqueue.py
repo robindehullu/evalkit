@@ -726,16 +726,16 @@ def _hold_ahead(con, iid):
     return x
 
 
-def authorize_poweroff(iid):
+def authorize_poweroff(iid, password=None):
     """Let a hold that is in the queue power the machine off: one added without it, or whose authorization a reboot
-    ended. Asks for the sudo password on the terminal."""
+    ended. Asks for the sudo password on the terminal, unless the dashboard passes it."""
     con = connect(readonly=True)
     try:
         x = _hold_ahead(con, iid)
     finally:
         con.close()
     if not (x["poweroff"] and poweroff.ready(x["poweroff"])):
-        token = poweroff.authorize(ROOT)
+        token = poweroff.authorize(ROOT, password)
         with _tx() as con:
             _hold_ahead(con, iid)   # the queue may have reached it while the password was asked
             con.execute("UPDATE queue_item SET poweroff = ? WHERE id = ?", (token, x["id"]))

@@ -208,6 +208,37 @@ class Worker:
         return (self.rq.LOGDIR / f"queue-item-{iid}.log").read_text()
 
 
+SUDO = f"""#!{sys.executable}
+import json, sys
+from pathlib import Path
+here = Path(__file__).parent
+args = sys.argv[1:]
+if (here / "refuse").exists():
+    sys.exit(1)
+if "-S" in args and sys.stdin.readline() != "right horse\\n":
+    sys.exit("Sorry, try again.")
+(here / "sudo-args").write_text(json.dumps(args))
+unit = next(a.split("=", 1)[1] for a in args if a.startswith("--unit="))
+(here / "units" / f"{{unit}}.path").write_text("")
+"""
+
+
+@pytest.fixture
+def sudo(tmp_path, monkeypatch):
+    """A stand-in for sudo: no test asks for a password or can power anything off. Its folder: `sudo-args` is what it
+    was last asked, `units` holds the unit files systemd-run would make, `refuse` makes it fail. The one password it
+    takes on its standard input is "right horse"."""
+    from evalkit import poweroff
+    here = tmp_path / "sudo"
+    (here / "units").mkdir(parents=True)
+    script = here / "sudo"
+    script.write_text(SUDO)
+    script.chmod(0o700)
+    monkeypatch.setattr(poweroff, "SUDO", str(script))
+    monkeypatch.setattr(poweroff, "UNITS", here / "units")
+    return here
+
+
 @pytest.fixture
 def queue_worker(queue_root):
     w = Worker(queue_root)

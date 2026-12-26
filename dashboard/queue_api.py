@@ -3,9 +3,10 @@
 GET  /api/queue                          queue, worker state, suites and configs to choose from
 GET  /api/queue/preview?suite=&config=   how many answers a run would add (the to_run view) and how long they take
                                          (evalkit/estimate.py); nothing is started or written
-POST /api/queue/{add,add_hold,move,cancel,retry,pause,resume,start,hold,release,stop}   JSON body
-     add_hold {"after": N, "notes"} puts a hold right after an item. Its power-off is given in a terminal (`evalkit
-     queue poweroff ID`): the page never handles the sudo password
+POST /api/queue/{add,add_hold,poweroff,move,cancel,retry,pause,resume,start,hold,release,stop}   JSON body
+     add_hold {"after": N, "notes"} puts a hold right after an item; poweroff {"id": N, "password"} lets that hold
+     power the machine off. The sudo password goes from the body to sudo (evalkit/poweroff.py) and nowhere else: no
+     log, error or answer holds it
      pause / resume {"id": N} hold or continue one item. The queue-wide actions are named (runqueue.py's docstring):
      hold (nothing new starts; the running item finishes), release (ends the hold) and stop
      (hold, and pause the running item now; the result is the item's id, or null when none was running)
@@ -18,6 +19,7 @@ import time
 from pathlib import Path
 
 from evalkit import configs  # noqa: E402
+from evalkit import poweroff  # noqa: E402
 from evalkit import estimate as est  # noqa: E402
 from evalkit import sync  # noqa: E402
 from evalkit import runqueue as rq  # noqa: E402
@@ -123,6 +125,7 @@ INT, STR, BOOL = int, str, bool
 BODIES = {"add": {"suite": (STR, True), "config": (STR, True), "reps": (INT, False), "notes": (STR, False),
                   "front": (BOOL, False)},
           "add_hold": {"after": (INT, True), "notes": (STR, False)},
+          "poweroff": {"id": (INT, True), "password": (STR, True)},
           "move": {"id": (INT, True), "step": (INT, True)},
           "cancel": {"id": (INT, True)}, "retry": {"id": (INT, True)},
           "pause": {"id": (INT, True)}, "resume": {"id": (INT, True)}, "start": {}, "hold": {}, "release": {},
@@ -176,6 +179,11 @@ def act(con, action, body):
                       bool(body.get("front")), counts(con, body["suite"], body["config"]))
     if action == "add_hold":
         return rq.add_hold(body.get("notes"), after=body["after"])
+    if action == "poweroff":
+        try:
+            return rq.authorize_poweroff(body["id"], body["password"])
+        except poweroff.NotAuthorized as e:
+            raise HttpError(403, str(e)) from None   # not 401: that is the token's
     if action in ("hold", "release"):
         return {"hold": rq.hold, "release": rq.release}[action]()
     if action == "stop":
