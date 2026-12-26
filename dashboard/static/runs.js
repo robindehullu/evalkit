@@ -1,4 +1,4 @@
-/* Pieces of a run shared by the Live tab's run card and the Runs tab's "Now running" card and run history.
+/* Pieces of a run for the Runs tab's "Now running" card and run history.
    `a` is one entry of /api/live "active"; the speed and power are means over the run's own answers. */
 import {dt, dur, esc, fmt, pct, plural, since} from "./format.js";
 import {icon} from "./icons.js";
@@ -71,19 +71,19 @@ const rowAttr = (x, r) => x.out_of_date ? ` style="opacity:.75" title="Answered 
 
 /** rows for every task of a run (a.reps, whose reps of a task follow each other). A task with one rep, or whose reps all
     wait, is one row; else the task name gets its own row and each rep a row under it, led by its number. cells(x) gives the
-    other columns, tip(x) an optional tooltip of the first. */
-export function repRows(a, cols, cells, tip) {
+    other columns. */
+export function repRows(a, cols, cells) {
   const started = new Set(a.reps.filter(x => x.status !== "pending").map(x => x.task_id));
   const list = a.reps.filter((x, i) => started.has(x.task_id) || a.reps[i - 1]?.task_id !== x.task_id);
   const n = {}, name = x => `<a class="plain" href="${esc(resultsHref({scope: a.suite, task: x.task_id, config: a.config}))}" title="Read its answers">${esc(x.task_id)}</a>`;
   for (const x of list) n[x.task_id] = (n[x.task_id] || 0) + 1;
   return list.map((x, i) => {
-    const t = tip ? ` title="${esc(tip(x))}"` : "", old = x.out_of_date ? outdatedPill() : "";
+    const old = x.out_of_date ? outdatedPill() : "";
     if (n[x.task_id] === 1) {
-      return `<tr${rowAttr(x, a)}><td${t}><div class="one"><span>${name(x)}${x.rep > 1 && started.has(x.task_id) ? ` <span class="muted">#${x.rep}</span>` : ""}</span>${old}</div></td>${cells(x)}</tr>`;
+      return `<tr${rowAttr(x, a)}><td><div class="one"><span>${name(x)}${x.rep > 1 && started.has(x.task_id) ? ` <span class="muted">#${x.rep}</span>` : ""}</span>${old}</div></td>${cells(x)}</tr>`;
     }
     return (list[i - 1]?.task_id !== x.task_id ? `<tr class="grp"><td colspan="${cols}">${name(x)}</td></tr>` : "") +
-      `<tr class="rep"${rowAttr(x, a)}><td class="branch"${t}>#${x.rep} ${old}</td>${cells(x)}</tr>`;
+      `<tr class="rep"${rowAttr(x, a)}><td class="branch">#${x.rep} ${old}</td>${cells(x)}</tr>`;
   }).join("");
 }
 

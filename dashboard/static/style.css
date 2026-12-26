@@ -54,7 +54,7 @@ main{padding:24px 28px 48px;max-width:1500px;margin:0 auto}section{display:none}
 #hw.open #hw-panel{grid-template-rows:1fr;visibility:visible;opacity:1;transition-delay:0s}
 .hw-clip{min-height:0;overflow:hidden}.hw-body{padding:12px 28px 8px;max-height:calc(100vh - 110px);overflow:auto}
 .hw-top{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-bottom:10px;font-size:12px;color:var(--muted)}.seg button{padding:3px 10px;font-size:12px}
-.gc{grid-template-columns:repeat(4,minmax(0,1fr));align-items:start;gap:12px}.stack{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.gc{grid-template-columns:repeat(4,minmax(0,1fr));align-items:start;gap:12px}
 @media (max-width:1000px){.gc{grid-template-columns:repeat(2,minmax(0,1fr))}}@media (max-width:560px){.gc{grid-template-columns:1fr}}
 .gc .card{padding:12px 14px;border-radius:14px}.gc .card h3{margin-bottom:6px;font-size:14px}
 .gc .card h3 .tag{display:block;font-weight:400;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

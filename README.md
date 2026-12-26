@@ -83,6 +83,7 @@ models holds the GPU lease; a run by hand refuses while someone else holds it. C
 ## The dashboard
 
 `.venv/bin/evalkit dashboard` listens on 127.0.0.1 only. Reach it from another device through an SSH tunnel.
+It opens on the Runs tab: what is running now with its progress and answers, the queue, and every earlier run.
 Queue buttons need the token in `data/dashboard-token`. To queue a suite, open the Runs tab and
 click + on "Up next", or the empty "Now running" or "Up next" itself. Studies are queued with
 `evalkit queue add -e`; the Studies tab is for reading. The page draws what evalkit's owners give it.
@@ -98,7 +99,7 @@ shows that model variant's score. A task shows the question, what was expected, 
 each rep the answer and why it got its score: the tests or cases, the value read from the answer, or the judge's note on
 every rubric item. A rep without an answer that counts says why: n/a, the request failed, or not run. Replaced and
 out-of-date answers are under "Other answers to this task". A place in this tab is a link you can keep, and model and task
-names on the Leaderboards, Live and Runs tabs lead to it. A collection lists all its suites directly, also those of a
+names on the Leaderboards and Runs tabs lead to it. A collection lists all its suites directly, also those of a
 collection inside it. For an agent task the answer is the project's final files; the tool calls are not stored.
 On the Leaderboards tab, the quality vs speed card is a chart with the list of its model variants beside it, best score first. The
 list has each model's score as a bar and its value on the x axis you picked; a model without that value is in the list

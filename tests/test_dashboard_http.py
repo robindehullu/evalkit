@@ -204,12 +204,19 @@ def test_the_page_has_one_runs_tab_and_no_hidden_run_history(client):
     assert "Run history" not in html and 'id="queue"' not in html and "display:none" not in html
 
 
+def test_what_is_running_is_on_the_runs_tab_only(client):
+    html = client.call("GET", "/")[1]
+    assert 'id="live"' not in html and 'data-k="live"' not in html and html.count('id="qnow"') == 1
+    assert client.get("/static/live.js")[0] == 404
+    assert 'live: "runs"' in client.call("GET", "/static/main.js")[1]   # links to the old Live tab open Runs
+
+
 def test_the_hardware_bar_is_on_every_page(client):
     html = client.call("GET", "/")[1]
     assert html.count('id="hw"') == 1 and html.index('id="hw"') > html.index("</main>")   # in no tab's section
 
 
-def test_the_hardware_bar_gets_the_readings_and_the_live_tab_does_not(client, monkeypatch):
+def test_the_hardware_bar_gets_the_readings_and_the_runs_tab_does_not(client, monkeypatch):
     gpu = dict(name="A GPU", util="97", mem_used="18432", mem_total="24576", power="250.5", power_limit="370",
                temp="61", clock="1695", fan="[N/A]")
     monkeypatch.setattr(hw, "gpu_status", lambda timeout: [dict(gpu)])

@@ -3,7 +3,7 @@
    --report` prints them; it ranks, judges and sums nothing. API: /api/studies (the runs), /api/study?run=N. */
 import {get} from "./api.js";
 import {$, card, showError} from "./dom.js";
-import {dt, esc, fmt} from "./format.js";
+import {ago, dt, esc, fmt} from "./format.js";
 import {UNIT} from "./labels.js";
 
 let chosen = null, listKey = "";
@@ -64,6 +64,15 @@ function anchorCard(a) {
   }).join("");
   return card(`Picks against the anchor, ${esc(a.group)}'s pick ${esc(a.pick ?? "(none yet)")}`,
     `<table><tr><th>group</th><th>pick</th><th class="n">text loss vs anchor</th><th class="n">speed vs anchor</th><th class="n">RAM held GiB</th><th>weights</th></tr>${rows}</table>`, "margin-top:16px");
+}
+
+/** how far a study in progress is (one entry of /api/live "studies"): the Runs tab shows it */
+export function studyProgress(e) {
+  const f = e.starts_total ? Math.min(1, e.starts_done / e.starts_total) : 0, l = e.last;
+  return `<div class="prog"><div class="bar"><i style="width:${100 * f}%;background:var(--good)"></i></div><b title="${e.starts_done} of ${e.starts_total} server starts">${e.starts_done}/${e.starts_total}</b></div>
+    <div class="tag" style="margin-top:6px">${e.starts_done} of ${e.starts_total} server starts (${e.candidates} candidates${e.dropped ? `, ${e.dropped} stopped by the race` : ""}; later stages may add more) · study run #${e.id}${l ? ` · last probe ${ago(l.started_at)}` : ""}</div>
+    ${l ? `<div class="tag" style="margin-top:6px">now: ${esc(l.grp)}/${esc(l.name)}, round ${l.round}, ${esc(l.probe)}${l.gen_tps ? ` · ${fmt(l.gen_tps, 1)} ${UNIT.tps}` : ""}</div>` : ""}
+    ${e.notes ? `<div class="muted" style="margin-top:6px">${esc(e.notes)}</div>` : ""}`;
 }
 
 export async function loadStudies() {

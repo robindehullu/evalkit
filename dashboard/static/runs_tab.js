@@ -10,6 +10,7 @@ import {UNIT, WORD} from "./labels.js";
 import {parallelHref, parallelProgress} from "./parallel.js";
 import {cfgHtml, cfgLabel, cfgStatus, shared, suiteHtml, suiteName} from "./names.js";
 import {elapsed, etaBasis, fact, noAnswer, repDuration, repRows, runAnswers, runBar, runCfg, runFacts, runStats, scoreColor} from "./runs.js";
+import {studyProgress} from "./studies.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 
 let formReady = false, previewRun = () => {}, previewKey = "", histMode = "local", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
@@ -129,15 +130,17 @@ function newRun() {
   previewRun();
 }
 
-/** the running run, condensed from the Live tab's run card. suite: also name its suite (the title names a collection) */
+/** a run in progress: how far it is, its numbers, and every task with its reps. suite: also name its suite (the title names a collection) */
 function runBody(a, suite) {
-  if (!a) return `<div class="empty">Starting: no answers yet.</div>`;
-  const cells = x => noAnswer(x) ? `<td></td><td class="n">${repDuration(x)}</td><td></td><td class="n muted">${noAnswer(x)}</td>` :
-    `<td class="n">${fmt(x.gen_tps, 1)}</td><td class="n">${repDuration(x)}</td><td class="n" style="color:${scoreColor(x)}">${x.status !== "ok" ? "failed" : pct(x.score)}</td><td class="n muted">${ago(x.finished_at)}</td>`;
+  const cells = x => noAnswer(x) ? `<td></td><td></td><td class="n">${repDuration(x)}</td><td></td><td></td><td class="muted">${noAnswer(x)}</td>` :
+    `<td class="n">${fmt(x.gen_tokens)}</td><td class="n">${fmt(x.gen_tps, 1)}</td><td class="n">${repDuration(x)}</td>
+     <td class="n">${x.gpu_power_avg_w ? fmt(x.gpu_power_avg_w) + " " + UNIT.watt : "–"}</td>
+     <td class="n" style="color:${scoreColor(x)}">${x.status !== "ok" ? "failed" : pct(x.score)}</td>
+     <td class="muted">${ago(x.finished_at)}${x.run_id !== a.run_id ? ` · run #${x.run_id}` : ""}</td>`;
   return `${suite ? `<div class="part">${suiteHtml(a.suite)}${runFacts({...a, collection: null})}</div>` : ""}${runBar(a)}
     ${runStats(a)}
-    <table style="margin-top:12px;table-layout:fixed"><tr><th style="width:auto">task</th><th class="n" style="width:58px" title="Generation speed">${UNIT.tps}</th><th class="n" style="width:66px">duration</th><th class="n" style="width:56px">score</th><th class="n" style="width:94px">finished</th></tr>
-    ${repRows(a, 5, cells, x => noAnswer(x) ? x.task_id : `${x.task_id} · rep ${x.rep} · ${fmt(x.gen_tokens)} generated tokens`)}</table>`;
+    <div style="overflow:auto"><table style="margin-top:12px"><tr><th>task</th><th class="n">generated tokens</th><th class="n" title="Generation speed">${UNIT.tps}</th><th class="n">duration</th><th class="n">power</th><th class="n">score</th><th>finished</th></tr>
+    ${repRows(a, 7, cells)}</table></div>`;
 }
 
 /** the worker, the hold and who holds the GPU (q.gpu, from the lease) with the two queue-wide actions: Hold queue
@@ -162,28 +165,32 @@ function status(q, run, wait) {
     <span style="margin-left:auto" class="qacts">${btn}${stop}</span></div>`;
 }
 
-const OUTSIDE = `<div class="tag" style="margin-bottom:10px">Started outside the queue</div>`;
+/** what /api/live says is in progress, whatever its kind: {title, facts, body(item)}, or null. Only the holder of the GPU
+    lease is live, so there is at most one. item: the queue item it belongs to, when it has one */
+function inProgress(lv) {
+  const [a] = lv.active, [s] = lv.studies, [p] = lv.parallels;
+  if (a) return {title: `${suiteHtml(a.suite)} <span class="muted">·</span> ${cfgHtml(a.config)}`, facts: runFacts(a), body: item => runBody(a, item && a.suite !== item.suite)};
+  if (s) return {title: `Study ${esc(s.study)}`, facts: `<span class="runfacts">${elapsed(s.started_at, `Study run #${s.id}`)}</span>`, body: () => studyProgress(s)};
+  if (p) return {title: `Parallel test <a href="${parallelHref(p.run.id)}">${esc(p.run.test)}</a>`, facts: `<span class="runfacts">${elapsed(p.run.started_at, "Parallel test")}</span>`, body: () => parallelProgress(p)};
+  return null;
+}
 
+/** the item the queue is running, with its buttons, and what is in progress. The lease (q.gpu) says whether that belongs to
+    the item; when it is held for no item, it was started outside the queue and gets a card of its own, which the item waits for. */
 function nowRunning(q, run, wait, lv) {
-  const act_ = lv.active || [], a = run && (act_.find(r => r.config === run.config && (r.suite === run.suite || r.collection === run.suite)) || act_.find(r => r.config === run.config));
-  const ext = !run && act_[0];
-  const par = lv.parallels.find(x => run ? x.run.queue_item_id === run.id : x.run.queue_item_id == null);
-  const title = run || ext || par ? icon("loader-circle", "spin run") + `Now running<span class="livepill"><i></i>In progress</span>` : icon("play") + "Now running";
+  const live = inProgress(lv), holder = q.gpu?.queue_item_id, own = live && run && holder === run.id;
+  const title = run || live ? icon("loader-circle", "spin run") + `Now running<span class="livepill"><i></i>In progress</span>` : icon("play") + "Now running";
+  const other = live && (run ? holder == null : true) ? card(title + live.facts, `<div class="now">${live.title}</div>${holder == null ? `<div class="tag" style="margin-bottom:10px">Started outside the queue</div>` : ""}${live.body()}`, "", "runcard") : "";
   if (run) {
     const stopping = run.pause || run.cancel;
     const before = run.starts > 1 ? fact("rotate-ccw", dur(run.ran_s || 0), `Resumed: this is part ${run.starts}; it ran ${dur(run.ran_s || 0)} before`) : "";
     const facts = `<span class="runfacts">${before}${elapsed(run.started, `Queue item #${run.id}`)}${fact("list-ordered", `#${run.id}`, `Queue item ${run.id}`)}</span>`;
     const ending = run.pause ? `<span class="pill partial">pausing…</span>` : run.cancel ? `<span class="pill fail">stopping…</span>` : "";
-    return card(title + ending + facts, `<div class="now">${what(run)}</div>${run.notes ? `<div class="tag">${esc(run.notes)}</div>` : ""}
-      ${run.kind !== "parallel" ? runBody(a, a && a.suite !== run.suite) : par ? parallelProgress(par) : `<div class="empty">Starting: no run yet.</div>`}
-      <div class="qacts" style="margin-top:12px"><button class="btn" data-act="pause" data-id="${run.id}" ${stopping ? "disabled" : ""} title="Pause this item: it stops now. ${kept(run).all}; Resume continues where it stopped">${icon("pause")}Pause</button>${holdAfter(run, "Hold after this")}<button class="btn danger" data-act="cancel-run" data-kind="${run.kind ?? ""}" data-id="${run.id}" ${stopping ? "disabled" : ""}>${icon("square")}Stop for good</button></div>`);
+    return other + card((other ? icon("clock") + "Next, when the GPU is free" : title) + ending + facts, `<div class="now t">${what(run)}</div>${run.notes ? `<div class="tag">${esc(run.notes)}</div>` : ""}
+      ${own ? live.body(run) : `<div class="empty">${other ? "Waiting for the GPU." : "Starting: nothing to show yet."}</div>`}
+      <div class="qacts" style="margin-top:12px"><button class="btn" data-act="pause" data-id="${run.id}" ${stopping ? "disabled" : ""} title="Pause this item: it stops now. ${kept(run).all}; Resume continues where it stopped">${icon("pause")}Pause</button>${holdAfter(run, "Hold after this")}<button class="btn danger" data-act="cancel-run" data-kind="${run.kind ?? ""}" data-id="${run.id}" ${stopping ? "disabled" : ""}>${icon("square")}Stop for good</button></div>`, other ? "margin-top:16px" : "", "runcard");
   }
-  if (ext) {
-    return card(title + runFacts(ext), `<div class="now">${suiteHtml(ext.suite)} <span class="muted">·</span> ${cfgHtml(ext.config)}</div>${OUTSIDE}${runBody(ext)}`);
-  }
-  if (par) {
-    return card(title + `<span class="runfacts">${elapsed(par.run.started_at, "Parallel test")}</span>`, `<div class="now">Parallel test ${esc(par.run.test)}</div>${OUTSIDE}${parallelProgress(par)}`);
-  }
+  if (other) return other;
   return card(title, !wait.length ? emptySlot("Nothing is running.")
     : `<div class="empty">${q.worker_needed ? "Start the worker to run the queue." : "The next run starts as soon as the GPU is free."}</div>`);
 }
