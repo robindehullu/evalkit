@@ -105,7 +105,7 @@ out-of-date answers are under "Other answers to this task". A place in this tab 
 names on the Leaderboards and Runs tabs lead to it. A collection lists all its suites directly, also those of a
 collection inside it. For an agent task the answer is the project's final files; the tool calls are not stored.
 On the Leaderboards tab, "Compare on" picks what the models must be able to take. Filled: its tasks count, and models that
-cannot take them are left out (named under the switches, with why). Dashed: its tasks are dropped, and those models are
+cannot take them are left out. Dashed: its tasks are dropped, and those models are
 compared too. It starts with Long context on and Vision off. Switch Long context off to compare short-context models as
 well, or Vision on to compare only models that read images, on the image tasks too. Every model shown is scored on the
 same tasks. A suite only offers the switches its tasks need. The Results tab counts every task a model can take, so

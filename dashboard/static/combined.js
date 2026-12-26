@@ -9,7 +9,7 @@ import {$, card, clearError, keepScroll, showError} from "./dom.js";
 import {dur, esc, fmt, groupBy, pct, plural} from "./format.js";
 import {COLUMN} from "./labels.js";
 import {capSwitches, state, xsel} from "./boardstate.js";
-import {barState, cfgIcons, gapLine, groupCells, impTag, leftOut, modelCell, oodTag} from "./model.js";
+import {barState, cfgIcons, gapLine, groupCells, impTag, modelCell, oodTag} from "./model.js";
 import {cfgModel, modelFamily, suiteFamily, suiteName} from "./names.js";
 import {resultsHref} from "./results.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
@@ -93,7 +93,7 @@ export function drawCombined(suiteSel) {
   if (!cols.some(c => c.key === sort.key)) sort = {key: "score", dir: -1};
   const rows = sortRows(C_, cols, sort);
   let h = `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px">${head}${capSwitches(R)}
-    <span class="muted" title="A task counts once every ticked model variant has answered it.">${plural(C_.length, "model variant")} · ${R.common < R.pool ? `${R.common} of ${plural(R.pool, "task")} shared` : plural(R.common, "shared task")}${R.nobody ? ` (${R.nobody} not answered by any model variant yet)` : ""}</span></div>${leftOut(R.left_out)}`;
+    <span class="muted" title="A task counts once every ticked model variant has answered it.">${plural(C_.length, "model variant")} · ${R.common < R.pool ? `${R.common} of ${plural(R.pool, "task")} shared` : plural(R.common, "shared task")}${R.nobody ? ` (${R.nobody} not answered by any model variant yet)` : ""}</span></div>`;
   if (!R.common) h += `<p class="err" role="alert">The ticked model variants share no graded tasks. Leave out those with gaps, under “Model variants and suites to compare”.</p>`;
   const unit = state.xmetric;
   h += card("Quality vs speed, on the shared tasks" + xsel(), scatter(C_.filter(r => r.score != null).map(point), state.xmetric, v => ["duration", "solved"].includes(unit) ? dur(v) : fmt(v)));

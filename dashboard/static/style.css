@@ -208,7 +208,7 @@ tr.sub td{font-size:12px;color:var(--muted)}tr.sub td:first-child{padding-left:3
 .chip:has(:checked){background:var(--fill2);border:1px solid transparent;color:var(--text)}.chip:hover{border-color:var(--accent)}
 .chip:has(:focus-visible){outline:3px solid color-mix(in srgb,var(--accent) 45%,transparent)}
 .chip.warn:has(:checked){border-color:var(--warn)}.chip.key{cursor:default;padding:0 8px;border-color:var(--muted)}
-.caps{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:13px}.chip:has(:disabled){cursor:default}.leftout{margin:-4px 0 14px;font-size:13px}.leftout b{font-weight:600}
+.caps{display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:13px}.chip:has(:disabled){cursor:default}
 .gapline{margin-top:5px;font-size:12px;color:var(--muted)}.gapline b{font-weight:600}.gapline .on{color:var(--warn)}
 @media (max-width:560px){.pickrow{grid-template-columns:1fr}.fam{padding-top:0}}
 .hbar .k b{flex:none;font-size:11px;font-weight:600;line-height:16px;padding:0 6px;border-radius:99px;background:var(--fill);color:var(--muted)}

@@ -67,6 +67,3 @@ export const groupCells = (groups, scores = {}, na = {}, categories = {}) => gro
   return `<td style="background:${heat(scores[g.name])}" title="${esc(parts)}">${pct(scores[g.name])}</td>`;
 }).join("");
 export const naCell = why => `<td class="na" title="${esc(WORD.naTip(why))}">${WORD.na}</td>`;
-/** the model variants a board leaves out for what they cannot take ([{config, label, why}]), by reason */
-export const leftOut = list => list.length ? `<p class="muted leftout">Left out: ${groupBy(list, c => c.why).map(([why, cs]) =>
-  `<b>${esc(why)}</b>: ${cs.map(c => `<span title="config ${esc(c.config)}">${esc(c.label)}</span>`).join(", ")}`).join(" · ")}</p>` : "";

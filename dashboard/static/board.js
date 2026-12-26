@@ -8,7 +8,7 @@ import {heat, scatter, wireScatter} from "./charts.js";
 import {$, card, clearError, keepScroll, showError} from "./dom.js";
 import {dt, dur, esc, fmt, pct} from "./format.js";
 import {COLUMN, XMETRIC} from "./labels.js";
-import {archTag, buildsTag, impTag, modelCell, naCell, oodTag, retTag, barState, cfgIcons, groupCells, leftOut} from "./model.js";
+import {archTag, buildsTag, impTag, modelCell, naCell, oodTag, retTag, barState, cfgIcons, groupCells} from "./model.js";
 import {shared, suiteName, suiteOf} from "./names.js";
 import {resultsHref} from "./results.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
@@ -68,7 +68,6 @@ function draw() {
     incomplete: r.answers < r.expected || r.unscored.judge + r.unscored.grader > 0})});
   const unit = XMETRIC[state.xmetric].unit;
   let h = `<div style="display:flex;gap:12px;align-items:center;margin-bottom:14px;flex-wrap:wrap">${head}${capSwitches(d)}<span class="muted">${esc(desc)}</span>${nArch ? `<button id="arch" class="pill done" type="button" style="border:0;cursor:pointer;padding:6px 12px">${state.showArchived ? "Hide" : "Show"} ${nArch} archived config${nArch > 1 ? "s" : ""}</button>` : ""}</div>
-    ${leftOut(d.cannot_take)}
     ${card("Quality vs speed" + xsel(), scatter(heads.filter(r => r.score != null).map(point), state.xmetric, v => unit === "seconds" ? dur(v) : fmt(v)))}
     ${card("Leaderboard", `<div class="hs"><table data-table="leaderboard"><tr>${header(COLS, sort, "leaderboard")}</tr>${tableRows(R)}</table></div>`, "margin-top:16px")}`;
   if (d.groups.length > 1) {
