@@ -196,19 +196,21 @@ def live():
         # what is still to run, in the runner's order (all tasks of rep 1 first); an answer that failed in this run
         # is not retried in it
         todo = rows("SELECT * FROM run_todo WHERE run_id = ? ORDER BY rep, task_id", (rid,))
-        r["progress"] = rows("SELECT total, done, reused, out_of_date, score, task_duration_s, last FROM run_progress"
-                             " WHERE run_id = ?", (rid,))[0]
+        r["progress"] = rows("SELECT total, done, reused, out_of_date, score, task_duration_s, last, rep_started_at"
+                             " FROM run_progress WHERE run_id = ?", (rid,))[0]
         # every task of the suite with all its reps: the one being worked on, the answered ones (newest first), the ones
         # still to run, in the runner's order, and the ones this config cannot take (one row each, status na)
         tasks = {}
         for a in allx:
             tasks.setdefault(a["task_id"], []).append(a)
         nxt = next(((t["rep"], t["task_id"]) for t in todo if not t["failed"]), None)
+        started = r["progress"].pop("rep_started_at")
         for t in todo:   # reps still to run get an empty row, so every task shows all its reps
             if not t["failed"] and not t["answered"]:
+                now = (t["rep"], t["task_id"]) == nxt
                 tasks.setdefault(t["task_id"], []).append(
-                    {"task_id": t["task_id"], "rep": t["rep"], "run_id": rid,
-                     "status": "running" if (t["rep"], t["task_id"]) == nxt else "pending"})
+                    {"task_id": t["task_id"], "rep": t["rep"], "run_id": rid, "status": "running" if now else "pending",
+                     "started_at": started if now else None})
         for n in rows("SELECT DISTINCT n.task_id, n.na FROM run r JOIN suite_version_slot sl ON sl.suite_version_id ="
                       " r.suite_version_id JOIN config_task_na n ON n.task_id = sl.task_id AND n.config = ?"
                       " WHERE r.id = ? ORDER BY n.task_id", (r["config"], rid)):

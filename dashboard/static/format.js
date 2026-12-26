@@ -24,9 +24,11 @@ export const clock = t => clockOf(new Date(t * 1000));
 export const shortDt = t => (d => `${two(d.getMonth() + 1)}-${two(d.getDate())} ${clockOf(d)}`)(new Date(t * 1000));
 /** a chart axis label for a day: 2026-12-15 -> 12-15 */
 export const dayShort = d => d.slice(5);
+/** seconds since a moment */
+export const since = t => Date.now() / 1000 - t;
 export const ago = t => {
   if (!t) return "–";
-  const s = Date.now() / 1000 - t;
+  const s = since(t);
   return s < 90 ? fmt(s) + "s ago" : s < 5400 ? fmt(s / 60) + "m ago" : s < 172800 ? fmt(s / 3600, 1) + "h ago" : fmt(s / 86400) + "d ago";
 };
 /** the items in groups, [[key, items]], in the order the keys first appear */

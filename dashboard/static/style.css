@@ -143,6 +143,11 @@ input:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 45%,transp
 .qrow{display:grid;grid-template-columns:28px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-bottom:.5px solid var(--line)}
 .qrow:last-child{border-bottom:0}.qrow .t{font-weight:600}.qrow .s{color:var(--muted);font-size:12px;margin-top:2px}
 .qnum{color:var(--muted);display:grid;place-items:center end;font-variant-numeric:tabular-nums;font-size:13px;text-align:right}
+/* a run card: its facts at the right of the title, the bar with its count, the suite being run of a collection */
+h3:has(>.runfacts),.part{display:flex;align-items:center;flex-wrap:wrap;row-gap:6px}.runfacts{margin-left:auto;padding-left:14px;display:inline-flex;gap:14px}.fact{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:400;color:var(--muted);letter-spacing:0;font-variant-numeric:tabular-nums;cursor:help}
+.fact.warn{color:var(--warn)}.card h3 .fact .i,.fact .i{margin:0;width:13px;height:13px}
+.prog{display:flex;align-items:center;gap:12px}.prog .bar{flex:1;height:12px}.prog b{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.now{font-weight:600;font-size:16px;margin-bottom:10px}.part{margin-bottom:8px;color:var(--text)}td .i.run{color:var(--good);margin-right:5px}h3 .pill{margin-left:8px}
 .qacts{display:flex;gap:6px}.empty{color:var(--muted);padding:6px 0}
 .qlog{margin-top:16px}.qlog summary{cursor:pointer;color:var(--accent);font-size:13px}.qlog pre{margin-top:10px}
 .meta{color:var(--muted);font-size:12px;margin-top:14px;display:flex;gap:6px 14px;flex-wrap:wrap;align-items:baseline}

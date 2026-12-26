@@ -75,6 +75,21 @@ def test_a_runs_progress_has_the_duration_of_its_answers_and_when_the_last_one_f
     assert con.execute("SELECT last FROM leaderboard WHERE scope = 'core' AND config = 'beta'").fetchone()[0] == end
 
 
+def test_the_rep_being_worked_on_started_when_the_one_before_it_finished(timed):
+    """The first rep of a run starts when its model has loaded; until then no rep has started."""
+    _, con = timed
+    started = "SELECT rep_started_at FROM run_progress WHERE run_id = ?"
+    run = con.execute("SELECT run_id FROM sample WHERE id = 20").fetchone()[0]
+    end = con.execute("SELECT MAX(started_at + COALESCE(duration_s, 0)) FROM sample WHERE run_id = ?", (run,)).fetchone()[0]
+    assert con.execute(started, (run,)).fetchone()[0] == end
+    new = con.execute("INSERT INTO run (suite, config_version_id, environment_id, params_hash, started_at, status, suite_version_id)"
+                      " SELECT suite, config_version_id, environment_id, params_hash, 5000, 'running', suite_version_id FROM run"
+                      " WHERE id = ?", (run,)).lastrowid
+    assert con.execute(started, (new,)).fetchone()[0] is None
+    con.execute("UPDATE run SET load_s = 12.5 WHERE id = ?", (new,))
+    assert con.execute(started, (new,)).fetchone()[0] == 5012.5
+
+
 def test_active_time_adds_up_and_has_the_failed_requests(client, dash):   # noqa: F811
     u = client.get("/api/usage")[1]
     c = sqlite3.connect(dash.DB)

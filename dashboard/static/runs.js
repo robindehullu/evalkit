@@ -1,6 +1,7 @@
 /* Pieces of a run shared by the Live tab's run card and the Runs tab's "Now running" card and run history.
    `a` is one entry of /api/live "active"; the speed and power are means over the run's own answers. */
-import {ago, dur, esc, fmt, pct, plural} from "./format.js";
+import {dt, dur, esc, fmt, pct, plural, since} from "./format.js";
+import {icon} from "./icons.js";
 import {BASIS, COLUMN, UNIT, WORD} from "./labels.js";
 import {cfgHtml, suiteName} from "./names.js";
 import {resultsHref} from "./results.js";
@@ -31,7 +32,20 @@ export function runStats(a) {
   return `<div class="dst">${st.map(([l, v, t]) => `<div${t ? ` title="${esc(t)}" style="cursor:help"` : ""}><i>${l}</i><b>${v}</b></div>`).join("")}</div>`;
 }
 
-export const runPart = a => a.collection && a.collection !== a.suite ? ` (in the collection ${esc(suiteName(a.collection))})` : "";
+/** a fact about a run or queue item: an icon and a few words, spelled out in its tooltip */
+export const fact = (ic, text, tip, cls = "") => `<span class="fact ${cls}" title="${esc(tip)}">${icon(ic)}${text}</span>`;
+export const elapsed = (t, what) => fact("clock", dur(since(t)), `${what} started ${dt(t)}`);
+const collectionFact = a => a.collection && a.collection !== a.suite ? fact("layers", esc(suiteName(a.collection)), `Part of the collection ${suiteName(a.collection)}`) : "";
+export const runFacts = a => `<span class="runfacts">${collectionFact(a)}${elapsed(a.started_at, `Run #${a.run_id}`)}<span class="fact" title="Run ${a.run_id}">#${a.run_id}</span></span>`;
+
+/** how far a run is: its bar, the answers it has of those it needs and, when there are any, those it did not have to make or makes again */
+export function runBar(a) {
+  const p = a.progress, f = p.total ? Math.min(1, p.done / p.total) : 0;
+  return `<div class="prog"><div class="bar"><i style="width:${100 * f}%;background:var(--good)"></i></div>
+    <b title="${p.done} of ${plural(p.total, "answer")}">${p.done}/${p.total}</b>
+    ${p.reused ? fact("rotate-ccw-clock", p.reused, `${plural(p.reused, "answer")} reused from earlier runs`) : ""}
+    ${p.out_of_date ? fact("rotate-ccw", p.out_of_date, `${plural(p.out_of_date, "answer")} ${WORD.outdated}, made again in this run`, "warn") : ""}</div>`;
+}
 
 /** a run in a run list: its config, with the version when the config has had more than one */
 export const runCfg = x => cfgHtml(x.config) +
@@ -45,16 +59,12 @@ export function runAnswers(x) {
     `${x.samples - bad}/${x.samples}${rep ? ` <span class="muted">· ${rep} replaced</span>` : ""}${bad ? ` <span style="color:var(--bad)">· ${bad} failed</span>` : ""}</td>`;
 }
 
+/** how long a rep took, or has taken until now */
+export const repDuration = x => x.status === "running" ? (x.started_at ? dur(since(x.started_at)) : "") : noAnswer(x) ? "" : dur(x.duration_s);
 /** what a row without an answer says in its last column: null when there is an answer */
-export const noAnswer = x => x.status === "running" ? "running" : x.status === "pending" ? "waiting"
+export const noAnswer = x => x.status === "running" ? icon("loader-circle", "spin run") + (x.started_at ? "running" : "starting") : x.status === "pending" ? "waiting"
   : x.status === "na" ? `<span title="${esc(WORD.naTip(x.na))}" style="cursor:help">${WORD.na}</span>` : null;
 export const outdatedPill = () => `<span class="pill outdated" title="${esc(WORD.outdatedTip)}">${WORD.outdated}</span> `;
-
-export const earlier = p => {
-  const a = [p.reused ? `${p.reused} reused from earlier runs` : "",
-    p.out_of_date ? `<span class="tag warn">${p.out_of_date} ${WORD.outdated}, made again in this run</span>` : ""].filter(Boolean);
-  return a.length ? ` (${a.join(", ")})` : "";
-};
 
 const rowAttr = (x, r) => x.out_of_date ? ` style="opacity:.75" title="Answered by run #${x.run_id}, ${WORD.outdated}: this run makes it again"`
   : x.run_id !== r.run_id ? ` style="opacity:.6" title="Answered by run #${x.run_id}; this run reuses it"` : "";

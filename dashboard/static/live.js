@@ -8,7 +8,7 @@ import {RANGE, UNIT} from "./labels.js";
 import {logView} from "./log.js";
 import {parallelProgress} from "./parallel.js";
 import {cfgHtml, suiteHtml} from "./names.js";
-import {earlier, noAnswer, repRows, runPart, runStats, scoreColor} from "./runs.js";
+import {noAnswer, repDuration, repRows, runBar, runFacts, runStats, scoreColor} from "./runs.js";
 
 let range = 10, procsOpen = false;   /* minutes shown in the machine history charts */
 const GPU_TEMP_MAX = 95;
@@ -31,7 +31,7 @@ function metric(points, label, v, max, unit, key, {dec = 0, warn = .7, bad = .9,
     <div class="mv" style="color:${v == null ? "var(--muted)" : c}">${v == null ? "–" : fmt(v, dec)}<small> ${unit}</small></div></div>`;
 }
 
-const liveCard = (title, body) => card(icon("loader-circle", "spin run") + title + `<span class="livepill"><i></i>In progress</span>`, body, "margin-top:12px", "runcard");
+const liveCard = (title, body, facts = "") => card(icon("loader-circle", "spin run") + `<span>${title}</span><span class="livepill"><i></i>In progress</span>` + facts, body, "margin-top:12px", "runcard");
 
 function machineCards(m, P, lastTps) {
   const g = m.gpus[0] || {}, T = m.temps || {};
@@ -66,19 +66,16 @@ const parallelCard = x => liveCard(`Parallel test ${esc(x.run.test)}`, parallelP
   `<div class="tag" style="margin-top:6px">started ${ago(x.run.started_at)}${x.run.notes ? ` · ${esc(x.run.notes)}` : ""}</div>`);
 
 function runCard(r) {
-  const p = r.progress, f = p.total ? p.done / p.total : 0;
-  const cells = x => noAnswer(x) ? "<td></td>".repeat(5) + `<td class="muted">${noAnswer(x)}</td>` :
-    `<td class="n">${fmt(x.gen_tokens)}</td><td class="n">${fmt(x.gen_tps, 1)}</td><td class="n">${dur(x.duration_s)}</td>
+  const cells = x => noAnswer(x) ? `<td></td><td></td><td class="n">${repDuration(x)}</td><td></td><td></td><td class="muted">${noAnswer(x)}</td>` :
+    `<td class="n">${fmt(x.gen_tokens)}</td><td class="n">${fmt(x.gen_tps, 1)}</td><td class="n">${repDuration(x)}</td>
      <td class="n">${x.gpu_power_avg_w ? fmt(x.gpu_power_avg_w) + " " + UNIT.watt : "–"}</td>
      <td class="n" style="color:${scoreColor(x)}">${x.status !== "ok" ? "failed" : pct(x.score)}</td>
      <td class="muted">${ago(x.finished_at)}${x.run_id !== r.run_id ? ` · run #${x.run_id}` : ""}</td>`;
   return liveCard(`${suiteHtml(r.suite)} · ${cfgHtml(r.config)}`, `
-    <div style="display:flex;gap:24px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px">
-      <div class="bar" style="height:14px"><i style="width:${100 * f}%;background:var(--good)"></i></div>
-      <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers${runPart(r)}${earlier(p)} · run #${r.run_id} started ${ago(r.started_at)} · last answer ${ago(p.last)}</div></div></div>
+    ${runBar(r)}
     ${runStats(r)}
     <table style="margin-top:10px"><tr><th>task</th><th class="n">generated tokens</th><th class="n" title="Generation speed">${UNIT.tps}</th><th class="n">duration</th><th class="n">power</th><th class="n">score</th><th>finished</th></tr>
-    ${repRows(r, 7, cells)}</table>`);
+    ${repRows(r, 7, cells)}</table>`, runFacts(r));
 }
 
 export async function loadLive() {

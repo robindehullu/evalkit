@@ -10,7 +10,7 @@ import {UNIT, WORD} from "./labels.js";
 import {logView} from "./log.js";
 import {parallelHref, parallelProgress} from "./parallel.js";
 import {cfgHtml, cfgLabel, cfgStatus, shared, suiteHtml, suiteName} from "./names.js";
-import {earlier, etaBasis, noAnswer, repRows, runAnswers, runCfg, runPart, runStats, scoreColor} from "./runs.js";
+import {elapsed, etaBasis, fact, noAnswer, repDuration, repRows, runAnswers, runBar, runCfg, runFacts, runStats, scoreColor} from "./runs.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 
 let formReady = false, previewKey = "", runningLog = null, histMode = "desktop", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
@@ -73,16 +73,14 @@ function initForm(q) {
   formReady = true;
 }
 
-/** the running run, condensed from the Live tab's run card */
-function runBody(a) {
+/** the running run, condensed from the Live tab's run card. suite: also name its suite (the title names a collection) */
+function runBody(a, suite) {
   if (!a) return `<div class="empty">Starting: no answers yet.</div>`;
-  const p = a.progress, f = p.total ? Math.min(1, p.done / p.total) : 0;
-  const cells = x => noAnswer(x) ? "<td></td>".repeat(3) + `<td class="n muted">${noAnswer(x)}</td>` :
-    `<td class="n">${fmt(x.gen_tps, 1)}</td><td class="n">${dur(x.duration_s)}</td><td class="n" style="color:${scoreColor(x)}">${x.status !== "ok" ? "failed" : pct(x.score)}</td><td class="n muted">${ago(x.finished_at)}</td>`;
-  return `<div class="bar" style="height:10px"><i style="width:${100 * f}%;background:var(--good)"></i></div>
-    <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers${runPart(a)}${earlier(p)} · run #${a.run_id} · last answer ${ago(p.last)}</div>
+  const cells = x => noAnswer(x) ? `<td></td><td class="n">${repDuration(x)}</td><td></td><td class="n muted">${noAnswer(x)}</td>` :
+    `<td class="n">${fmt(x.gen_tps, 1)}</td><td class="n">${repDuration(x)}</td><td class="n" style="color:${scoreColor(x)}">${x.status !== "ok" ? "failed" : pct(x.score)}</td><td class="n muted">${ago(x.finished_at)}</td>`;
+  return `${suite ? `<div class="part">${suiteHtml(a.suite)}${runFacts({...a, collection: null})}</div>` : ""}${runBar(a)}
     ${runStats(a)}
-    <table style="margin-top:12px;table-layout:fixed"><tr><th style="width:auto">task</th><th class="n" style="width:58px" title="Generation speed">${UNIT.tps}</th><th class="n" style="width:66px">duration</th><th class="n" style="width:56px">score</th><th class="n" style="width:72px">finished</th></tr>
+    <table style="margin-top:12px;table-layout:fixed"><tr><th style="width:auto">task</th><th class="n" style="width:58px" title="Generation speed">${UNIT.tps}</th><th class="n" style="width:66px">duration</th><th class="n" style="width:56px">score</th><th class="n" style="width:94px">finished</th></tr>
     ${repRows(a, 5, cells, x => noAnswer(x) ? x.task_id : `${x.task_id} · rep ${x.rep} · ${fmt(x.gen_tokens)} generated tokens`)}</table>
     <div class="tag" style="margin-top:8px"><a href="#live">Machine stats on Live →</a></div>`;
 }
@@ -109,6 +107,8 @@ function status(q, run, wait) {
     <span style="margin-left:auto" class="qacts">${btn}${stop}</span></div>`;
 }
 
+const OUTSIDE = `<div class="tag" style="margin-bottom:10px">Started outside the queue</div>`;
+
 function nowRunning(q, run, wait, lv) {
   const act_ = lv.active || [], a = run && (act_.find(r => r.config === run.config && (r.suite === run.suite || r.collection === run.suite)) || act_.find(r => r.config === run.config));
   const ext = !run && act_[0];
@@ -116,18 +116,18 @@ function nowRunning(q, run, wait, lv) {
   const title = run || ext || par ? icon("loader-circle", "spin run") + `Now running<span class="livepill"><i></i>In progress</span>` : icon("play") + "Now running";
   if (run) {
     const stopping = run.pause || run.cancel;
-    return card(title, `<div class="t" style="font-weight:600;font-size:16px">${what(run)}</div>
-      <div class="tag" style="margin:4px 0 12px">queue #${run.id} · started ${dt(run.started)} · running ${dur(q.now - run.started)}${run.starts > 1 ? ` · resumed (part ${run.starts}, ${dur(run.ran_s || 0)} before)` : ""}${run.notes ? ` · ${esc(run.notes)}` : ""}${run.pause ? ` · <b style="color:var(--warn)">pausing…</b>` : run.cancel ? ` · <b style="color:var(--bad)">stopping…</b>` : ""}</div>
-      ${run.kind !== "parallel" ? runBody(a) : par ? parallelProgress(par) : `<div class="empty">Starting: no run yet.</div>`}
+    const before = run.starts > 1 ? fact("rotate-ccw", dur(run.ran_s || 0), `Resumed: this is part ${run.starts}; it ran ${dur(run.ran_s || 0)} before`) : "";
+    const facts = `<span class="runfacts">${before}${elapsed(run.started, `Queue item #${run.id}`)}${fact("list-ordered", `#${run.id}`, `Queue item ${run.id}`)}</span>`;
+    const ending = run.pause ? `<span class="pill partial">pausing…</span>` : run.cancel ? `<span class="pill fail">stopping…</span>` : "";
+    return card(title + ending + facts, `<div class="now">${what(run)}</div>${run.notes ? `<div class="tag">${esc(run.notes)}</div>` : ""}
+      ${run.kind !== "parallel" ? runBody(a, a && a.suite !== run.suite) : par ? parallelProgress(par) : `<div class="empty">Starting: no run yet.</div>`}
       <div class="qacts" style="margin-top:12px"><button class="btn" data-act="pause" data-id="${run.id}" ${stopping ? "disabled" : ""} title="Pause this item: it stops now. ${kept(run).all}; Resume continues where it stopped">${icon("pause")}Pause</button><button class="btn danger" data-act="cancel-run" data-kind="${run.kind ?? ""}" data-id="${run.id}" ${stopping ? "disabled" : ""}>${icon("square")}Stop for good</button></div>`);
   }
   if (ext) {
-    return card(title, `<div class="t" style="font-weight:600;font-size:16px">${suiteHtml(ext.suite)} <span class="muted">·</span> ${cfgHtml(ext.config)}</div>
-      <div class="tag" style="margin:4px 0 12px">run #${ext.run_id} · started outside the queue ${ago(ext.started_at)}</div>${runBody(ext)}`);
+    return card(title + runFacts(ext), `<div class="now">${suiteHtml(ext.suite)} <span class="muted">·</span> ${cfgHtml(ext.config)}</div>${OUTSIDE}${runBody(ext)}`);
   }
   if (par) {
-    return card(title, `<div class="t" style="font-weight:600;font-size:16px">Parallel test ${esc(par.run.test)}</div>
-      <div class="tag" style="margin:4px 0 12px">started outside the queue ${ago(par.run.started_at)}</div>${parallelProgress(par)}`);
+    return card(title + `<span class="runfacts">${elapsed(par.run.started_at, "Parallel test")}</span>`, `<div class="now">Parallel test ${esc(par.run.test)}</div>${OUTSIDE}${parallelProgress(par)}`);
   }
   return card(title, `<div class="empty">${!wait.length ? "Nothing is running from the queue." : q.worker_needed ? "Start the worker to run the queue." : "The next run starts as soon as the GPU is free."}</div>`);
 }

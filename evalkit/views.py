@@ -523,7 +523,8 @@ JOIN to_run t ON t.suite_version_id = r.suite_version_id AND t.config = c.name""
     # to_run: of those, still to run (the to_run view, as the runner counts); done = total - to_run;
     # out_of_date: of to_run, those rerun for the enforced answer format; reused: done by earlier runs and not out
     # of date; score: mean score of its kept answers; task_duration_s: how long their tasks take to do once (as on the
-    # leaderboards); last: when the newest of its answers finished
+    # leaderboards); last: when the newest of its answers finished; rep_started_at: when the rep it is working on
+    # started, which is when its own previous one ended, failed or not, else when its model had loaded (NULL until then)
     "run_progress": f"""
 SELECT r.id AS run_id,
        (SELECT COUNT(*) FROM suite_version_slot sl WHERE sl.suite_version_id = r.suite_version_id AND NOT EXISTS
@@ -539,7 +540,9 @@ SELECT r.id AS run_id,
        (SELECT AVG(a.score) FROM run_answer a WHERE a.for_run = r.id AND a.kept) AS score,
        (SELECT AVG(t.s) FROM (SELECT {reps_duration_sql('a')} AS s FROM run_answer a
                               WHERE a.for_run = r.id AND a.kept GROUP BY a.task_id) t) AS task_duration_s,
-       (SELECT MAX(a.finished_at) FROM run_answer a WHERE a.for_run = r.id) AS last
+       (SELECT MAX(a.finished_at) FROM run_answer a WHERE a.for_run = r.id) AS last,
+       COALESCE((SELECT MAX(s.started_at + COALESCE(s.duration_s, 0)) FROM sample s WHERE s.run_id = r.id),
+                r.started_at + r.load_s) AS rep_started_at
 FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id""",
 }
 
