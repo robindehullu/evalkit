@@ -159,7 +159,7 @@ def test_the_harness_still_reads_the_servers_explanation():
     ("error: list index out of range", [1], "error", "harness"),
 ])
 def test_a_record_without_a_watched_request(stop, results, status, kind):
-    """The November records (tools/history/port_hard_coding.py) carry only the harness's own words for how a task ended."""
+    """The records imported in November carry only the harness's own words for how a task ended."""
     row = runner.harness_row({"stop": stop, "results": results, "tokens": 100})
     assert (row["status"], row["error_kind"]) == (status, kind)
 

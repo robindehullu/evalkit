@@ -1,6 +1,6 @@
-# This machine's values: ports, URLs, disks, sensor names, model lists. Each value is here once and is read only by
-# evalkit/site_config.py. The file is tracked in git on purpose: a run records only the commit it ran at, so the
-# machine values it used are in that commit. A path may start with ~.
+# Defaults for what differs per machine: ports, disks, sensor names, model lists. Read only by evalkit/site_config.py.
+# Don't put your machine's values here: write the keys that differ in site.local.toml beside this file, which git ignores.
+# A path may start with ~.
 
 [server]
 # Where a server that evalkit starts itself listens, unless its config sets a `port`. No part of a config version.
@@ -9,17 +9,19 @@ default_port = 5910
 
 [dashboard]
 port = 8002                     # `evalkit dashboard` listens here unless --port says otherwise
-disks = ["/", "/mnt/nvme"]      # the disks whose use the machine panel shows
+disks = ["/"]                   # the disks whose use the machine panel shows, by mount point
 
 [hwmon]
-# Chip names in /sys/class/hwmon whose temperatures the dashboard shows.
-cpu = "coretemp"
+# Chip names in /sys/class/hwmon whose temperatures the dashboard shows (`cat /sys/class/hwmon/*/name` lists yours). A
+# chip that is not there shows no temperature.
+cpu = "coretemp"                # Intel; k10temp on AMD
 ssd = "nvme"
-ram = "jc42"                    # the DDR5 SPD hub
+ram = "jc42"                    # memory sticks with a sensor; spd5118 on most DDR5
 
 [models]
-# Files of "<name> <file> <size> <sha256>" lines; a hash found there is trusted (it was verified at download).
-hash_lists = ["~/servekit/models*.txt"]
+# Files of "<name> <file> <size> <sha256>" lines (globs are fine); a hash found there is trusted, so write a line only
+# for a file you verified. Without a list, evalkit hashes each model file once itself.
+hash_lists = []
 
 [cuda]
 # The CUDA toolkit: nvcc and its headers. vLLM compiles kernels with it, and guesses the wrong folder by itself.

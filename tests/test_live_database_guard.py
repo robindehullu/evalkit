@@ -7,7 +7,7 @@ import pytest
 from evalkit import migrations
 
 
-@pytest.mark.parametrize("target", ["data/evalkit.sqlite", "/home/someone/bench/evalkit/data/evalkit.sqlite",
+@pytest.mark.parametrize("target", ["data/evalkit.sqlite", "/home/someone/evalkit/data/evalkit.sqlite",
                                     "file:data/evalkit.sqlite?mode=ro"])
 def test_opening_a_data_evalkit_sqlite_outside_the_temp_dir_is_refused(target):
     with pytest.raises(AssertionError, match="live database"):

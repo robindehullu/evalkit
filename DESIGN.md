@@ -374,11 +374,12 @@ forgotten when it changes.
   checkout; the checkout is the folder of the code that runs. No module finds either from its own `__file__`. The
   code's own folder is the checkout, not the root: a sync's code fingerprint, a run's git state and the queue's
   `.venv` are the code that runs, whatever data it was pointed at.
-- **The machine's values** (`site.toml`, read by `evalkit/site_config.py`): ports, URLs, disks, sensor names and
-  model lists are a fact about this desktop, not about evalkit's rules. The file is tracked in git because a run
-  records only the commit it ran at; then the values a run used are recoverable from that commit, and `code_state`
-  marks a run made with an edited `site.toml` as dirty. Nothing in it is part of a config version or makes a sync
-  due. Parsing is strict: a typo must not turn into a default.
+- **The machine's values** (`site.toml` and `site.local.toml`, read by `evalkit/site_config.py`): ports, disks, sensor
+  names and model lists are facts about one machine, not about evalkit's rules. `site.toml` is tracked and holds
+  defaults that work anywhere; `site.local.toml` beside it is ignored by git and replaces single keys, so nobody's
+  machine ends up in the repo or in a merge conflict. `code_state` marks a run made with an edited `site.toml` as
+  dirty, but not one with a `site.local.toml`: no value in either is part of a config version or makes a sync due.
+  Parsing is strict in both: a typo must not turn into a default.
 - **The hardware** (`evalkit/hw.py`): the only caller of `nvidia-smi` and the only reader of `/proc/meminfo` and
   `/sys/class/hwmon`. Separate parsers in the runner, the exploration planner, the environment capture and the
   dashboard would each have their own timeouts and failure behaviour. Those differences are the functions'

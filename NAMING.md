@@ -55,9 +55,8 @@ no such config exists: `<model>-imported-<yyyy-mm>`, described under `imported_c
 ## Studies
 
 `explore/<model>-<quant>[-<question>].yaml`: a study tunes one model variant, so its name says the quant when the
-model has more than one: `qwen4-35b-a3b-iq4xs-engines`, `qwen3.8-flash-next-expert-cache`. Studies that mixed quants
-before that rule are in `explore/history/` (their runs and reports stay in the database). Checked by `evalkit lint` like configs (lowercase words joined by
-`-`, no history names). A study's groups are named for the engine or base setup they compare (`llama`, `strata`, `akf-kv4`); an axis, an
+model has more than one: `qwen4-35b-a3b-iq4xs-engines`, `qwen3.8-flash-next-expert-cache`. Checked by
+`evalkit lint` like configs (lowercase words joined by `-`, no history names). A study's groups are named for the engine or base setup they compare (`llama`, `strata`, `akf-kv4`); an axis, an
 option and a level are named for what they change (`table`, `moe_cache`, `2g`). Quote a level named `on`, `off`,
 `yes`, `no` or a number: yaml turns it into true/false or a number, and lint rejects that.
 

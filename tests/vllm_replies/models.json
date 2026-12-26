@@ -16,7 +16,7 @@
     "object": "model",
     "created": 1797953736,
     "owned_by": "vllm",
-    "root": "/home/robindehullu/models/prelude-sft-v0.2",
+    "root": "/home/user/models/prelude-sft-v0.2",
     "parent": null,
     "max_model_len": 28672,
     "permission": [

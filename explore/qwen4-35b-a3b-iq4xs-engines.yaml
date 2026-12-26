@@ -1,7 +1,7 @@
 description: >-
   Qwen4-35B-A3B UD-IQ4_XS: which engine runs these weights best at the full 110,592 context, llama.cpp or Strata, each
-  as its config stands after its own tuning study (adopt the pick of qwen4-35b-a3b-strata-tune first). Phase B of
-  PLAN-explore-quality.md for this quant: the scores of phase A are reused, so only the speed rounds run. Other
+  as its config stands after its own tuning study (adopt the pick of qwen4-35b-a3b-strata-tune first). The
+  quality scores of the tuning studies are reused, so only the speed rounds run. Other
   quants are other studies: a study never weighs a smaller quant's speed against a bigger one's accuracy.
 groups:
   llama: {base: qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram}

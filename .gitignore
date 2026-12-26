@@ -1,4 +1,5 @@
 data/
+site.local.toml
 .venv/
 .claude/
 __pycache__/

@@ -11,7 +11,7 @@ settings:
   vision: cpu
   drafter: {type: dflash, max_tokens: 2}
   kv: q8_0
-# the llama-swap entry's other flags (~/servekit/config.yaml, 2026-12-18)
+# the llama-swap entry's other flags (2026-12-18)
 args: ["-ngl", "999", "--parallel", "1", "--flash-attn", "auto", "--jinja", "--spec-draft-ngl", "999"]
 port: 5910
 sampling: {temperature: 1.0, top_p: 0.95}

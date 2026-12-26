@@ -1,40 +1,47 @@
 ---
 name: evalkit
-description: Work with evalkit, Robin's benchmark of local LLMs, from any device over SSH to the desktop. Use when Robin asks how a local model scored or how fast it runs on the desktop, which local model is best, to compare models or configs, to read answers or reports, to check, fill or pause the benchmark queue, to open the evalkit dashboard, or to add a task, model or config to evalkit. For grading answers that wait for a judge, use evalkit-judge.
+description: Work with evalkit, a benchmark of local LLMs, from any device over SSH to the machine it runs on. Use when the user asks how a local model scored or how fast it runs there, which local model is best, to compare models or configs, to read answers or reports, to check, fill or pause the benchmark queue, to open the evalkit dashboard, or to add a task, model or config to evalkit. For grading answers that wait for a judge, use evalkit-judge.
 ---
 
 # evalkit from a client device
 
-evalkit lives only on the desktop, in `~/bench/evalkit`: the code, the model servers and the one database with every
-result. A client (the MacBook, the Legions) has no copy of the results and needs no install. It runs commands there
-over SSH.
+evalkit lives on one machine, the **host**: the code, the model servers and the one database with every result. A
+client, such as a laptop, has no copy of the results and needs no install. It runs commands on the host over SSH.
 
-**On the desktop itself** (`~/bench/evalkit/data/evalkit.sqlite` exists), drop the `ssh` part of every command, and
-follow the repo's `CLAUDE.md`.
+Two values differ per user. Replace them in every command below:
+
+| Placeholder | Meaning |
+|---|---|
+| `<host>` | the host's SSH alias or `user@address` |
+| `<repo>` | the evalkit checkout on the host, such as `~/evalkit` |
+
+Look for them in the user's own instructions or memory (a line such as "evalkit: host `gpu-box`, repo `~/evalkit`" in
+`~/.claude/CLAUDE.md`). If they are not there, ask the user and offer to save that line. Never write them into this file.
+
+**On the host itself** (`<repo>/data/evalkit.sqlite` exists), drop the `ssh` part of every command, and follow the
+repo's `CLAUDE.md`.
 
 ## Connect
 
 ```bash
-ssh desktop 'cd ~/bench/evalkit && .venv/bin/evalkit list suites'
+ssh <host> 'cd <repo> && .venv/bin/evalkit list suites'
 ```
 
-- No `desktop` alias, or it points to an old address: use `robindehullu@192.168.0.103`. The current address is in the
-  shared memory note `devices.md`.
-- No answer: the desktop may be off or the address may have changed. Tell Robin; don't guess at other hosts.
+- No answer: the host may be off or its address may have changed. Tell the user; don't guess at other hosts.
 - Use `.venv/bin/evalkit` with its path: it is not on the `PATH`.
 
-The examples below leave out `ssh desktop 'cd ~/bench/evalkit && …'` and write `evalkit` for `.venv/bin/evalkit`.
+The examples below leave out `ssh <host> 'cd <repo> && …'` and write `evalkit` for `.venv/bin/evalkit`.
 
 ## What you may do
 
 | | Commands |
 |---|---|
 | **Freely**: these change nothing | `list`, `report`, `show`, `corrections`, `lint`, `judge status`, `migrate --status`, `run … --dry-run`, `explore <study> --report`, `explore <study> --adopt <group>`, `parallel <test> --report`, `parallel <test> --dry-run`, the queue's `list`, `sqlite3 -readonly` |
-| **When Robin asked for it** | adding, pausing, resuming or cancelling a queue item; grading; editing tasks, suites or configs |
+| **When the user asked for it** | adding, pausing, resuming or cancelling a queue item; grading; editing tasks, suites or configs |
 | **Ask first, every time** | `queue start`, or releasing a queue that is on hold (the waiting items then take the GPU); starting or stopping a model server; `explore --survey`; `migrate` |
 | **Never** | `evalkit run`, `explore` or `parallel` by hand for a real run (use the queue); changing the database with SQL; copying the live database file; making the dashboard reachable on the network |
 
-The GPU is shared: a benchmark, a game stream or Isaac may be using it. Look at `nvidia-smi` and the queue before you
+The GPU is shared: a benchmark or another program may be using it. Look at `nvidia-smi` and the queue before you
 propose a run.
 
 ## Read results
@@ -49,7 +56,7 @@ evalkit show <answer id>                 # one answer in full, with its grades
 For a ranking, ask the `leaderboard` view. Send SQL through stdin, so that it needs no extra quoting:
 
 ```bash
-ssh desktop 'sqlite3 -readonly -box ~/bench/evalkit/data/evalkit.sqlite' <<'SQL'
+ssh <host> 'sqlite3 -readonly -box <repo>/data/evalkit.sqlite' <<'SQL'
 SELECT config, answers, expected, ROUND(score, 3) AS score, ROUND(pass, 3) AS pass
 FROM leaderboard WHERE scope = 'short-questions' ORDER BY score DESC;
 SQL
@@ -92,8 +99,8 @@ To add a run:
 
 1. `evalkit run -s <suite> -c <config> --dry-run` shows how many answers are still to run. At 0, there is nothing to
    queue.
-2. `git status --short`. If `evalkit/`, `dashboard/`, `harnesses/` or `configs/` have uncommitted changes, tell Robin
-   before you go on: the run would be recorded under the wrong code.
+2. `git status --short`. If `evalkit/`, `dashboard/`, `harnesses/` or `configs/` have uncommitted changes, tell the
+   user before you go on: the run would be recorded under the wrong code.
 3. Add the item, then list the queue. Adding starts the worker by itself unless the queue is on hold. If the list
    says the queue is on hold, or that a worker is needed, nothing starts: say so, and ask whether to release the
    queue or start the worker (`evalkit queue start`).
@@ -102,31 +109,31 @@ An item's output is in `data/logs/queue-item-<id>.log`. Pausing keeps the answer
 
 ## The dashboard
 
-It listens only on the desktop itself, on purpose, because its queue buttons control the GPU. Open a tunnel from the
-client, then go to http://127.0.0.1:8002:
+It listens only on the host itself, on purpose, because its queue buttons control the GPU. Open a tunnel from the
+client, then go to http://127.0.0.1:8002 (8002 is the default; the host's `site.toml` or `site.local.toml` sets it):
 
 ```bash
-ssh -N -L 8002:127.0.0.1:8002 desktop
+ssh -N -L 8002:127.0.0.1:8002 <host>
 ```
 
-If the tunnel works but the page doesn't load, the dashboard is not running. Offer to start it on the desktop, in tmux
+If the tunnel works but the page doesn't load, the dashboard is not running. Offer to start it on the host, in tmux
 so that it keeps running after you disconnect:
 
 ```bash
-ssh desktop 'tmux new-session -d -s evalkit-dashboard -c ~/bench/evalkit ".venv/bin/evalkit dashboard"'
+ssh <host> 'tmux new-session -d -s evalkit-dashboard -c <repo> ".venv/bin/evalkit dashboard"'
 ```
 
-To let Robin read how a model answered and why it got its score, link the Results tab:
+To let the user read how a model answered and why it got its score, link the Results tab:
 `http://127.0.0.1:8002/#results/<suite>/<task id>?config=<config>` (leave out parts from the right for a whole suite).
 
-Reading needs no login. The queue buttons ask for the token in `data/dashboard-token` on the desktop. Let Robin read it
-and paste it into the page; don't print it in the chat.
+Reading needs no login. The queue buttons ask for the token in `data/dashboard-token` on the host. Let the user read
+it and paste it into the page; don't print it in the chat.
 
 ## Change evalkit
 
-Adding a task, model or config, or changing code, is work in the repo on the desktop. Best is a Claude Code session
-there (`ssh -t desktop`, then `claude` in `~/bench/evalkit`), because it loads the repo's rules by itself. For a small
-edit over SSH, read these on the desktop first:
+Adding a task, model or config, or changing code, is work in the repo on the host. Best is a Claude Code session
+there (`ssh -t <host>`, then `claude` in `<repo>`), because it loads the repo's rules by itself. For a small
+edit over SSH, read these on the host first:
 
 - `CLAUDE.md`: the rules, always.
 - `DESIGN.md`, "Choosing a grader", before writing a task: automatic grading by default, the judge only for the most
@@ -142,10 +149,9 @@ README.md, "Step 1: find the best way to run a model".
 ## Grading
 
 `evalkit judge status` shows what waits for a judge. Grade with the `evalkit-judge` skill, in a Claude Code session and
-never with an API key. Its commands also run on the desktop.
+never with an API key. Its commands also run on the host.
 
 ## This file
 
-The source is `client/SKILL.md` in the evalkit repo. The installed copy, `~/.claude/skills/evalkit/`, reaches every
-device through the Syncthing folder `claude-skills`. Edit the source and copy it over the installed one; an edit to
-only the installed copy is lost at the next copy.
+The source is `client/SKILL.md` in the evalkit repo. Install it on each client as `~/.claude/skills/evalkit/SKILL.md`.
+Edit the source and copy it over the installed one; an edit to only the installed copy is lost at the next copy.

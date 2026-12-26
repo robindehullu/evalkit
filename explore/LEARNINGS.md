@@ -3,6 +3,9 @@
 Read this before writing a study (`explore/<name>.yaml`, see DESIGN.md and `evalkit/explore.py`). Add to it when a
 study finishes: what mattered, what did not, and what the measurement got wrong.
 
+The numbers come from one machine with an RTX 3090 (24 GB) and 64 GB of RAM. On other hardware, expect the reasoning to
+hold and the numbers to differ.
+
 ## Before you sweep an option
 
 - **Ask whether the option can matter on this setup, and check the reference first.** Every candidate costs a cold
@@ -30,7 +33,7 @@ study finishes: what mattered, what did not, and what the measurement got wrong.
 
 - **One study per model variant (quant).** A smaller quant is faster and less accurate, and a pick by speed
   would always take it: the trade-off is yours, from the leaderboards. The speed comparisons across quants below
-  (IQ4_XS against Q4_K_XL, QEngine's KF4 against both) come from studies that mixed them (`explore/history/`) and
+  (IQ4_XS against Q4_K_XL, QEngine's KF4 against both) come from older studies that mixed them and
   pick nothing.
 - **Plan, don't crawl: write planned studies (`consider:`), not grids.** The planner skips what cannot matter from
   facts measured in seconds before any start, and only combines options that helped alone. For Qwen4 it plans what

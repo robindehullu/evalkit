@@ -1,7 +1,7 @@
 """evalkit dashboard: a web view of data/evalkit.sqlite plus live machine state and the run queue.
 
-  .venv/bin/evalkit dashboard [--port N]                   (N: site.toml [dashboard] port, 8002 on this machine)
-  laptop: ssh -L 8002:127.0.0.1:8002 desktop, then open http://127.0.0.1:8002
+  .venv/bin/evalkit dashboard [--port N]                   (N: the site config's [dashboard] port, 8002 by default)
+  from another device: ssh -L 8002:127.0.0.1:8002 <host>, then open http://127.0.0.1:8002
 
 Only the Python standard library; the database is opened read-only. Listens on 127.0.0.1 only and answers only
 requests addressed to a local host name. Every number comes from evalkit's views (evalkit/views.py), its estimate

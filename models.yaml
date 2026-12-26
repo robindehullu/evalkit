@@ -11,29 +11,29 @@ developers:
 models:
   qwen4-35b-a3b:
     {family: Qwen4, developer: Alibaba Qwen, architecture: moe, params_b: 35, active_params_b: 3,
-     modalities: [text, image], source: "Qwen4-35B-A3B GGUF (unsloth UD quants), see ~/servekit/models*.txt"}
+     modalities: [text, image], source: "Qwen4-35B-A3B GGUF (unsloth UD quants)"}
   # context_max and license below: from the GGUF metadata (context_length, general.license), read 2026-12-14
   qwen3.8-27b:
     {family: Qwen3.8, developer: Alibaba Qwen, architecture: dense, params_b: 27, context_max: 262144,
      modalities: [text, image], license: apache-2.0,
-     source: "unsloth/Qwen3.8-27B-GGUF UD-Q4_K_M + MTP head Q4_0 + mmproj F16 (base Qwen/Qwen3.8-27B), sha256 in ~/servekit/models.txt; for vLLM philbert440/Qwen3.8-27B-W4A16-AWQ, HF revision 7908d42a71077a5e4dc458f273682b12dfe384a0"}
+     source: "unsloth/Qwen3.8-27B-GGUF UD-Q4_K_M + MTP head Q4_0 + mmproj F16 (base Qwen/Qwen3.8-27B); for vLLM philbert440/Qwen3.8-27B-W4A16-AWQ, HF revision 7908d42a71077a5e4dc458f273682b12dfe384a0"}
   qwen3.8-flash-next:
     {family: Qwen3.8, developer: Alibaba Qwen, architecture: moe, context_max: 262144,
      license: apache-2.0,
-     source: "ISTA-DASLab GSQ-RCO Q2_0 GGUF, 2 shards, 66 GB (base Qwen/Qwen3.8-Flash-Next), sha256 in ~/models/flashnext-q2.sha256",
+     source: "ISTA-DASLab GSQ-RCO Q2_0 GGUF, 2 shards, 66 GB (base Qwen/Qwen3.8-Flash-Next)",
      notes: "512 experts, 10 active (GGUF); size_label 512x56B, so total/active parameter counts are not confirmed"}
   gemma-4-26b-a4b:
     {family: Gemma 4, developer: Google DeepMind, architecture: moe, params_b: 26,
      active_params_b: 4, context_max: 262144, modalities: [text, image], license: apache-2.0,
-     source: "unsloth/gemma-4-26B-A4B-it-GGUF UD-Q4_K_M + MTP head + mmproj F16 (base google/gemma-4-26B-A4B-it), sha256 in ~/servekit/models.txt"}
+     source: "unsloth/gemma-4-26B-A4B-it-GGUF UD-Q4_K_M + MTP head + mmproj F16 (base google/gemma-4-26B-A4B-it)"}
   muse-glimmer-1.5-30b:
     {family: Muse Glimmer, developer: Meta, architecture: dense, params_b: 30, context_max: 1048576,
      modalities: [text, image, video], license: apache-2.0,
-     source: "unsloth/Muse-Glimmer-1.5-30B-GGUF UD-Q4_K_XL + DFlash-2 drafter Q4_K_M + mmproj Q8_0 (base meta-models/Muse-Glimmer-1.5-30B), sha256 in ~/servekit/models.txt"}
+     source: "unsloth/Muse-Glimmer-1.5-30B-GGUF UD-Q4_K_XL + DFlash-2 drafter Q4_K_M + mmproj Q8_0 (base meta-models/Muse-Glimmer-1.5-30B)"}
   nemotron-3.5-bolt-74b-a9b:
     {family: Nemotron 3.5, developer: NVIDIA, architecture: moe, params_b: 74, active_params_b: 9, context_max: 262144,
      modalities: [text, image],
-     source: "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF + mmproj (sha256 in ~/servekit/models.txt) + LiLiCorr dflash draft",
+     source: "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF + mmproj + LiLiCorr dflash draft",
      notes: "served as the 24GB GGUF"}
   prelude-9b-sft-v0.2:
     {family: Prelude, developer: OpenEuroLLM, architecture: dense (Qwen3 architecture), params_b: 9,
@@ -46,5 +46,5 @@ models:
     {family: test stub, developer: evalkit, notes: tests/fake_server.py}
 
 # Answers imported from elsewhere are filed under the config that reproduces their setup: see the `imported:` block
-# in configs/*.yaml (since 2026-12-14, tools/history/merge_imported_2026_12.py). Imported answers with no such config would
+# in configs/*.yaml (since 2026-12-14). Imported answers with no such config would
 # be listed here instead, as `imported_configs: {<model>-imported-<yyyy-mm>: {model: ..., quant: ..., variant: ...}}`.

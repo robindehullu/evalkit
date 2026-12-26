@@ -1,10 +1,9 @@
 # evalkit: instructions for agents
 
-evalkit benchmarks local LLMs on this desktop. Tasks, suites, configs and graders are versioned, and every result
+evalkit benchmarks local LLMs on one machine with a GPU. Tasks, suites, configs and graders are versioned, and every result
 lives in one SQLite database, `data/evalkit.sqlite`. Read README.md (how to use it), DESIGN.md (concepts),
-SCHEMA.md (tables and views) and NAMING.md (names) before changing behaviour. History lives in `docs/history/`.
-For a change too big for one session, follow `docs/history/WORKING.md` (waves of parallel sessions, one owner per
-file).
+SCHEMA.md (tables and views) and NAMING.md (names) before changing behaviour. Split a change
+too big for one session into waves of parallel sessions, each in its own worktree, with one owner per file.
 
 ## Commands
 
@@ -67,7 +66,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | Speed with several requests at once: how a request is timed, a level's numbers, how a config's test ended | `evalkit/parallel.py` (`level_numbers`, `summary`, `OUTCOMES`); setting a config up for n requests, how many its server takes: its adapter (`Engine.for_parallel`, `Engine.served_parallel`) |
 | Names | NAMING.md, checked by `evalkit/lint.py` |
 | Where the repo root and the running checkout are | `evalkit/paths.py` (`root()`, `CHECKOUT`, `PACKAGE`) |
-| This machine's values (default port and host, dashboard port and disks, hwmon chips, model hash lists, the CUDA folder) | `site.toml`, read only by `evalkit/site_config.py` |
+| This machine's values (default port and host, dashboard port and disks, hwmon chips, model hash lists, the CUDA folder) | `site.toml` (defaults) and `site.local.toml` (this machine's), read only by `evalkit/site_config.py` |
 | Hardware readings (`nvidia-smi`, `/proc/meminfo`, `/sys/class/hwmon`) | `evalkit/hw.py` |
 | How far an engine's speeds moved between two rounds of one candidate in earlier studies on this GPU | `evalkit/explore_race.py` (`engine_noise`) |
 | A study's value for a candidate: the weighted speeds against the reference | `explore.merit` |
@@ -94,8 +93,9 @@ owner and delete the copy.
   processes.
 - **Catch narrowly.** Don't turn `except Exception` into data ("failed candidate", "condition does not hold"). A
   bug should crash with a traceback.
-- **Machine-specific values** (paths like `/mnt/nvme`, ports, hwmon names, model list files)
-  belong in `site.toml` (read through `evalkit/site_config.py`). Don't add another copy of port 5910 or the repo
+- **Machine-specific values** (mount points, ports, hwmon names, model list files)
+  belong in `site.local.toml`, which git ignores; `site.toml` holds the general defaults (both read through
+  `evalkit/site_config.py`). Don't add another copy of port 5910 or the repo
   root; take the root from `evalkit/paths.py`.
 - **One way in.** New commands go under `evalkit` (`evalkit/cli.py`), not into a new `python -m` entry point.
 - **The dashboard computes nothing of its own.** `dashboard/server.py` returns what evalkit's owners give it.
@@ -162,16 +162,20 @@ grader versions.
 
 ## Files
 
-- One-off scripts go in `tools/oneoff/<yyyy-mm-dd>-<name>.py`. Nothing imports them. Move them to `tools/history/`
-  once they have run. Live tools stay directly in `tools/`.
+- One-off scripts go in `tools/oneoff/<yyyy-mm-dd>-<name>.py`. Nothing imports them. Delete them once they
+  have run; git keeps them. Live tools stay directly in `tools/`.
+- The repo is public. Keep people's names, user names, host names, addresses and private paths out of tracked files:
+  machine values go in `site.local.toml`, and docs say "the machine evalkit runs on" or "the user".
+- Plans and reviews are not kept in the repo once they are carried out: what stays true goes in DESIGN.md, `docs/` or
+  `explore/LEARNINGS.md`.
 - Docs change in the same change as the code. One fact goes in one place: README says how to use it, DESIGN why
   it works this way, SCHEMA the tables, NAMING the names.
 - `judging/SKILL.md` is the source of the judge skill. Copy it to `~/.claude/skills/evalkit-judge/` after you
   edit it. The judging rules are `judging/RULES.md`, read from the repo and hashed into `judge_cc`'s version: edit
   them only to change how answers are judged, because every judgement then counts as out of date.
 - `client/SKILL.md` is the source of the `evalkit` skill, which tells Claude on other devices how to use evalkit over
-  SSH. Update it when a command it names changes, and copy it to `~/.claude/skills/evalkit/` after you edit it: Syncthing
-  brings that folder to every device.
+  SSH. Update it when a command it names changes, and copy it to `~/.claude/skills/evalkit/` on each client after you
+  edit it.
 - `authoring/SKILL.md` is the source of the `evalkit-tasks` skill: lessons for writing tasks and graders. Read it before you
   add or change a task, add to it when an unfair score teaches something new, and copy it to
   `~/.claude/skills/evalkit-tasks/` after you edit it.

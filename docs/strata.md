@@ -1,14 +1,14 @@
 # A model on Strata
 
 Strata (github.com/Niko1221/Strata) keeps a MoE model's experts in RAM with a cache of them in VRAM. evalkit runs it
-from a source checkout at a release tag, `~/src/Strata` (v0.2.34 here), never through Strata's own setup or updater.
+from a source checkout at a release tag, `~/src/Strata` (tested with v0.2.34), never through Strata's own setup or updater.
 The engine's geometry is fixed when it is built, so there is one build per model shape, and a config's `build:` names
 that engine program. Its keys are in `evalkit/engines/strata.py`; the configs `qwen4-35b-a3b-iq4xs-strata` and
 `qwen3.8-flash-next-gsq-rco-q2-strata` are examples.
 
 A GGUF is not a file Strata starts from: its own tools make a pack from it once, on the CPU and the disk (Qwen4
 about 30 s, a 20 GB trunk and a 0.8 GB pack). evalkit builds no packs: the step is Strata's and changes with its
-versions. As it was run here, from the checkout, with `P=.venv/bin/python` and `M=~/models/strata`:
+versions. As it was run for the example configs, from the checkout, with `P=.venv/bin/python` and `M=~/models/strata`:
 
 ```sh
 # the engines, one per model shape

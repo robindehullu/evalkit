@@ -1,7 +1,7 @@
 """Which evalkit code produced a result: the git commit, and whether that code had uncommitted changes.
 
 Only the code that can change an answer or a measurement counts (CODE_PATHS), site.toml included: it holds the
-port, the host and the model lists a run used. Tasks, suites and configs are not in it: they have versions of their
+default port, host and model lists (site.local.toml, which git ignores, does not count). Tasks, suites and configs are not in it: they have versions of their
 own in the database.
 """
 import hashlib

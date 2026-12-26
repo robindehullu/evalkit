@@ -1,6 +1,6 @@
 # harnesses/h2h
 
-Copies of the November head-to-head harnesses from ~/bench/llm-eval (2026-12-13): h2h2.py ran round 2
+Copies of the November head-to-head harnesses that came before evalkit (2026-12-13): h2h2.py ran round 2
 (now suites agent-small-repos, contract-recall-1000-clauses and hard-python-regex-json-tilings), h2h3.py ran round 3
 (now agent-sql-spreadsheet, hard-python-strings-literals and contract-recall-2000-clauses); the tasks3_*.py files are
 round 3 task definitions. evalkit runs them through evalkit/harness.py.

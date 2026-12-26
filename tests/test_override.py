@@ -26,42 +26,42 @@ def test_a_correction_changes_what_counts_and_keeps_the_grade(history):
     _, con = history
     before = grades(con)
     assert primary(con, 5) == ("exact", 1.0, 1, 0)
-    graders.override(con, 5, 0.0, None, "the expected answer was wrong for this rep", "robin")
+    graders.override(con, 5, 0.0, None, "the expected answer was wrong for this rep", "alice")
     assert grades(con) == before                                     # the grade itself is never changed
     assert primary(con, 5) == ("exact", 0.0, 0, 1)
     fg = con.execute("SELECT score, passed, override_reason FROM fact_grade WHERE sample_id = 5").fetchone()
     assert tuple(fg) == (0.0, 0, "the expected answer was wrong for this rep")
     assert con.execute("SELECT score FROM fact_answer WHERE sample_id = 5").fetchone()[0] == 0.0
-    graders.override(con, 5, 1.0, None, "no, it was right", "robin")   # the latest correction counts
+    graders.override(con, 5, 1.0, None, "no, it was right", "alice")   # the latest correction counts
     assert primary(con, 5) == ("exact", 1.0, 1, 1)
 
 
 def test_a_verdict_needs_passed_and_every_correction_a_reason(history):
     _, con = history
     with pytest.raises(graders.OverrideError, match="verdict"):
-        graders.override(con, 11, 0.4, None, "too generous", "robin")     # the old judge grade passes by verdict
+        graders.override(con, 11, 0.4, None, "too generous", "alice")     # the old judge grade passes by verdict
     with pytest.raises(graders.OverrideError, match="reason"):
-        graders.override(con, 11, 0.4, False, "  ", "robin")
+        graders.override(con, 11, 0.4, False, "  ", "alice")
     with pytest.raises(graders.OverrideError, match="no grade"):
-        graders.override(con, 10, 0.4, False, "x", "robin")              # awaits the judge: nothing to correct
+        graders.override(con, 10, 0.4, False, "x", "alice")              # awaits the judge: nothing to correct
     with pytest.raises(graders.OverrideError, match="between 0 and 1"):
-        graders.override(con, 11, 4, False, "x", "robin")
+        graders.override(con, 11, 4, False, "x", "alice")
     with pytest.raises(sqlite3.IntegrityError):                          # the table refuses it too
         con.execute("INSERT INTO grade_override(grade_id, score, reason, made_by, created_at) VALUES (1, 0, '', 'x', 0)")
-    graders.override(con, 11, 0.4, False, "item 1 is not met", "robin")
+    graders.override(con, 11, 0.4, False, "item 1 is not met", "alice")
     assert primary(con, 11) == ("judge", 0.4, 0, 1)
 
 
 def test_the_override_command(history, capsys):
     _, con = history
-    cli.main(["override", "12", "--score", "0.2", "--passed", "no", "--reason", "misread the rubric", "--by", "robin"])
+    cli.main(["override", "12", "--score", "0.2", "--passed", "no", "--reason", "misread the rubric", "--by", "alice"])
     assert "correction 1 recorded for answer 12" in capsys.readouterr().out
     con2 = db.connect(Path(db.db_path(con)))
     assert primary(con2, 12) == ("judge", 0.2, 0, 1)
     o = con2.execute("SELECT * FROM grade_override").fetchone()
-    assert (o["made_by"], o["reason"]) == ("robin", "misread the rubric")
+    assert (o["made_by"], o["reason"]) == ("alice", "misread the rubric")
     cli.main(["show", "12"])
-    assert "corrected by robin: score=0.2 passed=0  misread the rubric" in capsys.readouterr().out
+    assert "corrected by alice: score=0.2 passed=0  misread the rubric" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="verdict"):
         cli.main(["override", "12", "--score", "0.2", "--reason", "x"])
     cli.main(["override", "12", "--grader", "regex", "--score", "0", "--reason", "pattern too loose"])

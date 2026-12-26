@@ -44,9 +44,10 @@ def test_root_is_evalkit_root_else_the_checkout(tmp_path, monkeypatch, env_root)
 
 
 def test_a_machine_value_is_in_site_toml_only():
-    """The default port, the disks, the hwmon chip names and the CUDA folder are written once: in site.toml.
+    """The default port, the disks, the hwmon chip names and the CUDA folder are written once: in site.toml
+    (or a machine's own site.local.toml).
     Code may mention one in a docstring (a bare string statement) or a comment, never as a value."""
-    numbers, texts = {5910}, ("/mnt/nvme", "coretemp", "jc42", "models*.txt", ":5910", "/usr/local/cuda")
+    numbers, texts = {5910}, ("/mnt/", "coretemp", "jc42", "models*.txt", ":5910", "/usr/local/cuda")
     for p in LIVE_CODE:
         tree = ast.parse(p.read_text())
         prose = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}

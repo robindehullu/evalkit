@@ -435,7 +435,7 @@ def measure_dist(pr, srv, root, params):
 # ---------- the long-context recall task: for options that change the KV cache, the context or positions ----------
 #
 # A score on ordinary text cannot clear such an option: most of a text can be predicted from nearby words, so damage
-# far back in the context does not show (PLAN-explore-quality.md, section 3). The candidate, and its group's
+# far back in the context does not show (explore/LEARNINGS.md, "Scoring a fixed text"). The candidate, and its group's
 # reference, answer the suite's recall task in pass 2, and pass or fail it by the task's own grader.
 
 RECALL_SUITE = "contract-recall-2000-clauses"

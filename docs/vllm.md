@@ -1,7 +1,7 @@
 # A model on vLLM
 
 vLLM (github.com/vllm-project/vllm) runs Hugging Face checkpoints (a directory of safetensors, no GGUF) wholly on the
-GPU. This page says how it was installed here, what fits on the RTX 3090 and how the server behaves. Everything marked
+GPU. This page says how to install it, what fits on an RTX 3090 (24 GB) and how the server behaves. Everything marked
 ✔ was measured on 2026-12-22 with vLLM 0.35.0 and `prelude-sft-v0.2` (Qwen3 architecture, 9B, BF16); the rest was read
 in its source. The replies themselves are in `tests/vllm_replies/`, one file per request, and named here in brackets.
 
@@ -13,7 +13,7 @@ uv pip install --python ~/src/vllm/.venv/bin/python vllm==0.35.0      # 8.8 GB o
 uv pip freeze --python ~/src/vllm/.venv/bin/python > ~/src/vllm/requirements.lock
 ```
 
-That gives torch 2.14.0 (CUDA 13.0 build, which has this card's `sm_86`), transformers 5.25.1, xgrammar 0.2.9,
+That gives torch 2.14.0 (CUDA 13.0 build, which has the RTX 3090's `sm_86`), transformers 5.25.1, xgrammar 0.2.9,
 llguidance 1.7.6 and flashinfer 0.7.6.post1. To get the same versions again, install from `requirements.lock`.
 
 **`CUDA_HOME=/usr/local/cuda` is needed.** FlashInfer compiles its sampler with `nvcc` at the first start. It takes the
@@ -93,7 +93,7 @@ set, such as `--max-num-batched-tokens`. A candidate that changes `kv` or `draft
 is no KL check against llama.cpp's `/completion` and no `llama-fit-params`, so memory facts are unknown. The
 prompt cache is always on: prefill probes start with a line no prompt had.
 
-## What fits on this card
+## What fits on an RTX 3090
 
 The weights take 17.04 GiB of the 23.58 GiB. One token of context takes 147,456 bytes in BF16 and half of that in fp8
 (2 × 36 layers × 8 heads × 128 × 2 bytes), and the cache needs one block of 64 tokens more than the context.
@@ -126,13 +126,28 @@ tokens were scored. The largest context was not searched between the rows.
 | 64,000 | off | 3,899,392,000 | 81,454 tokens of cache, 1.27x |
 | 65,536 | off | 3,226,468,352 | works, 1.02x; 22,934 MiB with the context full, 23,420 MiB after scoring |
 
-- **`kv_size: {per_token: 34816, per_request: 942538752}`**, with blocks of 1,600 tokens. The arithmetic in
-  `docs/history/PLAN-qwen3.8-vllm.md` gave exactly these logs, so its rows for other drafts and for BF16 are used as they are.
+- **`kv_size: {per_token: 34816, per_request: 942538752}`**, with blocks of 1,600 tokens. The arithmetic predicted
+  exactly these logs, so its values for other drafts and for BF16 (below) are used as they are.
 - **No vision beside the MTP head.** While loading, vLLM gives the head its own embeddings and output layer (2.37 GiB
   each) and shares the main model's only afterwards. A smaller context does not help: this is before the KV cache exists.
 - The weights take 17.6 GiB. A prompt of 65,081 tokens was read in 65 s (about 1,000 tokens/s) and a code word at its
   start was repeated correctly. Decoding ran at 66 tokens/s there and at 71 to 83 with a short prompt (one reply each).
 - Tool calls (`qwen3_coder`) and reasoning (`qwen3`) come out in their own fields.
+
+`kv_size` for this checkpoint. Only the row for fp8 with 2 drafted tokens was measured; the others are calculated.
+
+| `kv` | Drafted tokens | `per_token` | `per_request` | Needed at 65,536 |
+|---|---|---|---|---|
+| fp8 | none | 32768 | 572522496 | 2.49 GiB |
+| fp8 | 1 | 34816 | 775421952 | 2.80 GiB |
+| fp8 | 2 | 34816 | 942538752 | 2.96 GiB |
+| fp8 | 3 | 34816 | 1109655552 | 3.11 GiB |
+| fp8 | 4 | 34816 | 1328021504 | 3.35 GiB |
+| BF16 | none | 65536 | 591396864 | 4.52 GiB |
+| BF16 | 1 | 69632 | 802160640 | 4.96 GiB |
+| BF16 | 2 | 69632 | 975962112 | 5.13 GiB |
+| BF16 | 3 | 69632 | 1149763584 | 5.29 GiB |
+| BF16 | 4 | 69632 | 1323565056 | 5.45 GiB |
 
 What the log says, to read weights and KV memory from:
 

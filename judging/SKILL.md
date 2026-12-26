@@ -1,6 +1,6 @@
 ---
 name: evalkit-judge
-description: Grade evalkit benchmark answers as the LLM judge, consistently, through this Claude Code session (no API key). Use whenever evalkit answers wait for a judge (`evalkit judge status` on the desktop shows any), when Robin asks to grade, judge or regrade benchmark answers, or after a benchmark run that included judge-graded tasks (honesty fake premises, writing, knowledge).
+description: Grade evalkit benchmark answers as the LLM judge, consistently, through this Claude Code session (no API key). Use whenever evalkit answers wait for a judge (`evalkit judge status` shows any), when the user asks to grade, judge or regrade benchmark answers, or after a benchmark run that included judge-graded tasks (honesty fake premises, writing, knowledge).
 ---
 
 # evalkit judge
@@ -8,14 +8,13 @@ description: Grade evalkit benchmark answers as the LLM judge, consistently, thr
 You are the judge for answers that evalkit cannot check with a script. **Read `judging/RULES.md` in the evalkit repo
 before grading, and grade by it.** This file says only how to run a batch.
 
-The canonical copy of this file is `judging/SKILL.md` in the evalkit repo (`~/bench/evalkit` on the desktop, SSH
-alias `desktop`); it is installed as the skill `~/.claude/skills/evalkit-judge/`. The rules are read from the repo
-itself, so the installed skill can never judge by other rules than the ones the grades' versions record
-(`judge_cc@…` hashes `RULES.md`, not this file).
+The canonical copy of this file is `judging/SKILL.md` in the evalkit repo; it is installed as the skill
+`~/.claude/skills/evalkit-judge/`. The rules are read from the repo itself, so the installed skill can never judge by
+other rules than the ones the grades' versions record (`judge_cc@…` hashes `RULES.md`, not this file).
 
 ## Workflow
 
-Run on the desktop: `cd ~/bench/evalkit && E=.venv/bin/evalkit`.
+Run in the evalkit checkout, on the machine that holds its database: `E=.venv/bin/evalkit`.
 
 1. `$E judge status`: answers never judged, and answers judged only by an older version (older rules, or a
    judgement from before the grader name `judge_cc`). An old judgement keeps counting until the answer is judged
@@ -27,7 +26,7 @@ Run on the desktop: `cd ~/bench/evalkit && E=.venv/bin/evalkit`.
 4. Consistency pass: `$E judge preview data/judge/<batch>` prints each group sorted by computed score; fix lines as
    RULES.md says, then preview again.
 5. `$E judge import data/judge/<batch> --model <your model id>`. It refuses lines that miss an item or a note.
-6. Report to Robin: per task, pass count and the notable faults.
+6. Report to the user: per task, pass count and the notable faults.
 
 A grade found wrong after import: correct the line in `grades.jsonl` and run import again with
 `--fix --reason "<why>"`. It records a correction (table `grade_override`, made by `claude-code:<model>`) for each

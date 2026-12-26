@@ -1,24 +1,34 @@
 # evalkit
 
-Benchmarks for the local LLMs on this desktop. Tasks, suites, configs and graders are versioned; every result lives
+Benchmarks for local LLMs on your own machine. Tasks, suites, configs and graders are versioned; every result lives
 in one SQLite database, `data/evalkit.sqlite`.
 
-evalkit has two steps: **(1)** find the best way to run a model on this machine, **(2)** benchmark that setup and
+evalkit has two steps: **(1)** find the best way to run a model on your machine, **(2)** benchmark that setup and
 compare models. Design: [DESIGN.md](DESIGN.md). Tables and views: [SCHEMA.md](SCHEMA.md). Names: [NAMING.md](NAMING.md).
-From another device, Claude Code uses evalkit over SSH with the `evalkit` skill ([client/SKILL.md](client/SKILL.md)).
+From another device, Claude Code can use evalkit over SSH with the `evalkit` skill ([client/SKILL.md](client/SKILL.md)).
+
+You need Linux, [uv](https://docs.astral.sh/uv/), an NVIDIA GPU with `nvidia-smi`, and at least one engine: llama.cpp's
+`llama-server`, vLLM, QEngine, Strata, or any server with an OpenAI-compatible API.
+
+The files in `configs/`, `explore/` and `parallel/` are worked examples, made on one machine with an RTX 3090 (24 GB) and
+64 GB of RAM. Their `build:` and `model:` paths (`~/src/…`, `~/models/…`) and tuned settings are that machine's. Copy
+one, point it at your own files and tune it (Step 1). No results come with the repo.
 
 ## Quick start
 
 ```bash
-cd ~/bench/evalkit
+git clone https://github.com/robindehullu/evalkit.git && cd evalkit
 uv sync --extra ui                                     # once
-.venv/bin/evalkit migrate                              # after pulling new code
+.venv/bin/evalkit migrate                              # once, and after pulling new code
 .venv/bin/evalkit sync                                 # after editing tasks, suites, configs or models.yaml
 .venv/bin/evalkit list suites
-.venv/bin/evalkit queue add -s written-explanations -c qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram
+.venv/bin/evalkit queue add -s written-explanations -c <config>
 .venv/bin/evalkit queue list
 .venv/bin/evalkit dashboard                            # 127.0.0.1, site.toml dashboard port
 ```
+
+The first sync reports `FileNotFoundError` for each example config whose model you don't have. That is expected: those
+configs can't run, and everything else works.
 
 Every real run goes through the queue. `evalkit run … --dry-run` shows how many answers are still to run.
 
@@ -226,6 +236,13 @@ A judgement found wrong after import: correct its line in `grades.jsonl` and run
 
 ## Site config
 
-`site.toml` holds this machine's values (ports, disks, hwmon chips, model hash lists, the CUDA folder). Only
-`evalkit/site_config.py` reads it. Hardware readings come from `evalkit/hw.py`. The repo root comes from
+`site.toml` holds the defaults for what differs per machine (ports, disks, hwmon chips, model hash lists, the CUDA
+folder). To change one, write only that key in `site.local.toml` beside it, which git ignores:
+
+```toml
+[dashboard]
+disks = ["/", "/mnt/models"]
+```
+
+Only `evalkit/site_config.py` reads the two files. Hardware readings come from `evalkit/hw.py`. The repo root comes from
 `evalkit/paths.py`.

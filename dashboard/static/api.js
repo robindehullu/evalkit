@@ -1,5 +1,5 @@
 /* The server's API. A failed request throws ApiError with the HTTP status and the server's message; nothing else is
-   caught here. POSTs carry the dashboard token (data/dashboard-token on the desktop), asked for once and kept in this
+   caught here. POSTs carry the dashboard token (data/dashboard-token on the machine evalkit runs on), asked for once and kept in this
    browser. */
 const TOKEN_KEY = "evalkit-token";
 
@@ -32,7 +32,7 @@ export const get = path => request(path);
 
 function askToken(again) {
   const t = window.prompt((again ? "That token was not accepted.\n\n" : "") +
-    "Queue changes need the dashboard token: the file data/dashboard-token on the desktop.\nPaste it here (kept in this browser).");
+    "Queue changes need the dashboard token: the file data/dashboard-token on the machine evalkit runs on.\nPaste it here (kept in this browser).");
   if (!t) throw new ApiError(401, "no token entered");
   localStorage.setItem(TOKEN_KEY, t.trim());
   return t.trim();

@@ -1,4 +1,5 @@
-"""site.toml, the one file of this machine's values, and the one module that reads it (evalkit/site_config.py)."""
+"""site.toml (defaults), site.local.toml (this machine's values) and the one module that reads them
+(evalkit/site_config.py)."""
 import subprocess
 from pathlib import Path
 
@@ -28,18 +29,52 @@ def root(tmp_path, monkeypatch):
     return tmp_path / "root"
 
 
-def test_the_repo_site_toml_holds_the_values_the_code_used_to_carry():
+def test_the_repo_site_toml_holds_defaults_for_any_machine():
     s = site_config.parse(REPO_SITE)
     assert (s.server_host, s.server_port) == ("127.0.0.1", 5910)
-    assert (s.dashboard_port, s.disks) == (8002, ("/", "/mnt/nvme"))
+    assert (s.dashboard_port, s.disks) == (8002, ("/",))
     assert (s.hwmon_cpu, s.hwmon_ssd, s.hwmon_ram) == ("coretemp", "nvme", "jc42")
-    assert s.model_hash_lists == ("~/servekit/models*.txt",)
+    assert s.model_hash_lists == ()
     assert s.cuda_home == "/usr/local/cuda"
 
 
 def test_a_root_without_site_toml_uses_the_checkouts(root):
     assert site_config.path() == CHECKOUT / "site.toml"
-    assert site_config.get().server_port == 5910
+
+
+def test_site_local_toml_replaces_only_the_keys_it_names(root):
+    site_at(root)
+    (root / "site.local.toml").write_text('[dashboard]\ndisks = ["/", "/data"]\n')
+    s = site_config.get()
+    assert (s.disks, s.dashboard_port, s.server_port) == (("/", "/data"), 8002, 5910)
+
+
+def test_an_edited_or_removed_site_local_toml_is_read_again(root):
+    site_at(root)
+    local = root / "site.local.toml"
+    local.write_text("[dashboard]\nport = 8003\n")
+    assert site_config.get().dashboard_port == 8003
+    local.write_text("[dashboard]\nport = 18004\n")
+    assert site_config.get().dashboard_port == 18004
+    local.unlink()
+    assert site_config.get().dashboard_port == 8002
+
+
+@pytest.mark.parametrize("text,message", [
+    ("[dashboard]\nprot = 8003", r"site.local.toml: \[dashboard\] unknown key prot"),
+    ("[dashbord]\nport = 8003", r"site.local.toml: unknown table \[dashbord\]"),
+    ('[dashboard]\nport = "8003"', r"site.local.toml: \[dashboard\] port must be a int"),
+    ("dashboard = 1", r"site.local.toml: missing table \[dashboard\]"),
+])
+def test_a_wrong_site_local_toml_is_a_site_error_not_a_default(root, text, message):
+    site_at(root)
+    (root / "site.local.toml").write_text(text)
+    with pytest.raises(site_config.SiteError, match=message):
+        site_config.get()
+
+
+def test_git_ignores_site_local_toml():
+    assert "site.local.toml" in (CHECKOUT / ".gitignore").read_text().split()
 
 
 def test_the_roots_site_toml_wins_over_the_checkouts(root):
@@ -66,7 +101,7 @@ def test_an_edited_file_is_read_again(root):
     ("default_port = 5910", 'default_port = "5910"', r"default_port must be a int"),
     ("default_port = 5910", "default_port = true", r"default_port must be a int"),
     ("default_port = 5910", "default_port = 5910\nport = 1", r"\[server\] unknown key port"),
-    ('disks = ["/", "/mnt/nvme"]', 'disks = ["/", 3]', r"disks must be a list of strings"),
+    ('disks = ["/"]', 'disks = ["/", 3]', r"disks must be a list of strings"),
     ("[hwmon]", "[hwmons]", r"unknown table \[hwmons\].*missing table \[hwmon\]"),
     ("[models]", "[models]\nextra = 1\n[unknown]", r"unknown table \[unknown\]"),
     ('cpu = "coretemp"', 'cpu = coretemp', r"site.toml"),
@@ -84,7 +119,8 @@ def test_a_config_without_a_port_gets_the_site_port_and_host(root):
     assert configs.resolve(None, cfg)["launch"]["argv"][-1] == "5999"
 
 
-def test_this_machines_site_toml_gives_this_argv(root):
+def test_the_default_site_gives_this_argv(root):
+    site_at(root)
     cfg = {"name": "x", "engine": "command", "command": ["srv", "-m", "x"]}
     assert configs.resolve(None, cfg)["launch"]["argv"] == ["srv", "-m", "x", "--host", "127.0.0.1", "--port", "5910"]
 
@@ -93,7 +129,7 @@ def test_the_known_hashes_come_from_the_lists_site_toml_names(root, tmp_path):
     (tmp_path / "lists").mkdir()
     (tmp_path / "lists" / "models-a.txt").write_text("x a.gguf 10 aaa\nnot a line\n")
     (tmp_path / "lists" / "models-b.txt").write_text("x b.gguf 20 bbb\n")
-    site_at(root, **{'["~/servekit/models*.txt"]': f'["{tmp_path}/lists/models-*.txt"]'})
+    site_at(root, **{'hash_lists = []': f'hash_lists = ["{tmp_path}/lists/models-*.txt"]'})
     assert configs._known_hashes() == {"a.gguf": (10, "aaa"), "b.gguf": (20, "bbb")}
 
 
@@ -119,7 +155,7 @@ def test_a_sync_is_not_due_for_a_site_value_no_config_version_depends_on(root):
             "[dashboard]": "# a comment\n[dashboard]",
             "port = 8002": "port = 8003",
             'cpu = "coretemp"': 'cpu = "k10temp"',
-            '["~/servekit/models*.txt"]': '["~/servekit/other*.txt"]',
+            'hash_lists = []': 'hash_lists = ["~/models/other*.txt"]',
         },
     )
     assert sync.fingerprint(root) == before

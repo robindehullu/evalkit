@@ -13,7 +13,7 @@ import {cfgHtml, cfgLabel, cfgStatus, shared, suiteHtml, suiteName} from "./name
 import {elapsed, etaBasis, fact, noAnswer, repDuration, repRows, runAnswers, runBar, runCfg, runFacts, runStats, scoreColor} from "./runs.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 
-let formReady = false, previewKey = "", runningLog = null, histMode = "desktop", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
+let formReady = false, previewKey = "", runningLog = null, histMode = "local", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
 const readLog = logView($("#qlog pre"));
 const what = x => x.kind === "explore" ? `Study ${esc(x.study)}`
   : x.kind === "parallel" ? `Parallel test <a href="${parallelHref()}">${esc(x.parallel)}</a>`
@@ -177,7 +177,7 @@ const HIST = [
 function history() {
   const r = lastRuns, imp = x => !!x.imported, rs = r.filter(x => histMode === "all" || (histMode === "imported") === imp(x));
   const n = k => r.filter(x => x.state === k).length, ans = r.reduce((a, x) => a + (x.samples || 0), 0);
-  const sel = `<select id="hmode" aria-label="Which runs">${[["desktop", "Run on this desktop"], ["imported", "Imported"], ["all", "All runs"]].map(([k, l]) => `<option value="${k}" ${k === histMode ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  const sel = `<select id="hmode" aria-label="Which runs">${[["local", "Run on this machine"], ["imported", "Imported"], ["all", "All runs"]].map(([k, l]) => `<option value="${k}" ${k === histMode ? "selected" : ""}>${l}</option>`).join("")}</select>`;
   const sorted = sortRows(rs, HIST, histSort).slice(0, histN);
   $("#qhist").innerHTML = card(`${icon("rotate-ccw-clock")}History <span class="muted" style="font-weight:400">${r.length} runs (${r.filter(x => !imp(x)).length} here, ${r.filter(imp).length} imported) · ${fmt(ans)} answers${n("running") ? ` · ${n("running")} running` : ""}${n("stalled") ? ` · <span style="color:var(--bad)">${n("stalled")} stalled</span>` : ""}</span><span style="float:right;margin-top:-6px">${sel}</span>`,
     `<div style="overflow:auto"><table><tr><th></th>${header(HIST, histSort, "history")}</tr>
