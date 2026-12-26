@@ -81,10 +81,10 @@ def test_one_config_per_variant_needs_no_preferred_and_archived_ones_do_not_coun
     assert _variant_errors(root) == []
 
 
-def test_a_setup_that_takes_no_images_is_a_text_only_variant_of_its_own(tmp_path):
+def test_a_setup_that_takes_no_images_is_a_variant_of_its_own_with_the_same_name(tmp_path):
     """Strata cannot take images, llama.cpp with a projector can: one `preferred` between them would hide the faster
-    text-only setup or the image questions, so each heads its own variant (configs.display_name, support.text_only).
-    The weights are the same, which is what a study compares (configs.weights_name)."""
+    text-only setup or the image questions, so each heads its own variant (configs.variant).
+    Both have the same name (configs.display_name), which is what a study compares."""
     from evalkit import configs
     root = repo(tmp_path, [{"id": "math.a", "prompt": "A?"}], ["math.a"])
     (root / "models.yaml").write_text(yaml.safe_dump({"models": {"m-8b": {"modalities": ["text", "image"]}}}))
@@ -96,11 +96,12 @@ def test_a_setup_that_takes_no_images_is_a_text_only_variant_of_its_own(tmp_path
     assert _variant_errors(root) == []
     cfgs, models = configs.load_all(root), configs.load_models(root)
     assert configs.display_name(cfgs["m-8b-q4-llama"], models) == "M-8B Q4"
-    assert configs.display_name(cfgs["m-8b-q4-strata"], models) == "M-8B Q4 · text only"
-    assert configs.weights_name(cfgs["m-8b-q4-strata"], models) == "M-8B Q4"
+    assert configs.display_name(cfgs["m-8b-q4-strata"], models) == "M-8B Q4"
+    assert configs.variant(cfgs["m-8b-q4-llama"], models) == ("M-8B Q4", True)
+    assert configs.variant(cfgs["m-8b-q4-strata"], models) == ("M-8B Q4", False)
 
 
-def test_a_text_model_has_no_text_only_variant(tmp_path):
+def test_a_text_model_has_one_variant(tmp_path):
     """A model that reads no images has one variant however it is run."""
     from evalkit import configs
     root = repo(tmp_path, [{"id": "math.a", "prompt": "A?"}], ["math.a"])

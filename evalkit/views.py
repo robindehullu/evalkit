@@ -414,7 +414,7 @@ GROUP BY bi.suite, cs.name""",
     "config_summary": """
 SELECT d.config, MAX(d.model) AS model, MAX(d.developer) AS developer, MAX(d.quant) AS quant,
        MIN(COALESCE(d.imported, 0)) AS imported, MAX(COALESCE(d.imported, 0)) AS has_imported,
-       MAX(d.config_status) AS status, MAX(c.label) AS variant
+       MAX(d.config_status) AS status, MAX(c.label) AS variant, MAX(c.vision) AS vision
 FROM dim_config_version d JOIN config c ON c.name = d.config GROUP BY d.config""",
     # a scope as the pages list it: its description, reps (suites), number of questions and, for a collection, its
     # suites in order (a JSON array)
@@ -426,16 +426,17 @@ SELECT s.name AS scope, s.kind, s.description, sv.reps,
                                                   WHERE m.scope = s.name ORDER BY m.position)) END AS collection
 FROM suite s LEFT JOIN suite_version sv ON sv.id = s.current_version_id
 WHERE NOT s.retired""",
-    # the model variants of a scope's leaderboard: a variant is a config's label. The
-    # config that heads a variant (variant_rank 1) is the preferred one, else any other not archived, else an
+    # the model variants of a scope's leaderboard: a variant is a config's label and
+    # whether it takes images (configs.variant), so two variants can share a label. The config that heads a variant
+    # (variant_rank 1, and `head` on each of its rows) is the preferred one, else any other not archived, else an
     # archived one; ties by config name. Test configs are not on the leaderboards.
     "leaderboard_variant": """
-SELECT scope, config, variant AS label, ROW_NUMBER() OVER (
-         PARTITION BY scope, variant
-         ORDER BY CASE status WHEN 'preferred' THEN 0 WHEN 'archived' THEN 2 ELSE 1 END, config) AS variant_rank
-FROM (SELECT DISTINCT b.scope, b.config, c.label AS variant, c.status
+SELECT scope, config, label, ROW_NUMBER() OVER heads AS variant_rank, FIRST_VALUE(config) OVER heads AS head
+FROM (SELECT DISTINCT b.scope, b.config, c.label, c.vision, c.status
       FROM leaderboard b JOIN config c ON c.name = b.config
-      WHERE COALESCE(c.status, '') <> 'test')""",
+      WHERE COALESCE(c.status, '') <> 'test')
+WINDOW heads AS (PARTITION BY scope, label, vision
+                 ORDER BY CASE status WHEN 'preferred' THEN 0 WHEN 'archived' THEN 2 ELSE 1 END, config)""",
     # the configs that cannot take any question of a scope (so they are not on its leaderboard), with why: the
     # reason of its first question, and their variant. Test and archived configs are left out.
     "scope_cannot_take": """
@@ -478,18 +479,18 @@ SELECT config, SUM(valid) AS answers, SUM(status = 'ok') AS replies,
        SUM(gen_tokens) FILTER (WHERE status = 'ok') AS gen_tokens, SUM(duration_s) / 3600.0 AS active_hours,
        AVG(gen_tps) FILTER (WHERE status = 'ok') AS tps
 FROM fact_answer WHERE {USAGE_ANSWER} GROUP BY config""",
-    # per model variant (a config's label): the sums of its configs; its speed is their mean speeds weighted by
+    # per model variant (a config's label and vision): the sums of its configs; its speed is their mean speeds weighted by
     # replies (speed_replies: how many), archived configs not counted; model: the model it runs
     "usage_variant": """
-SELECT variant, model, answers, gen_tokens, active_hours, speed_replies,
+SELECT variant, vision, model, answers, gen_tokens, active_hours, speed_replies,
        CASE WHEN speed_replies > 0 THEN speed_sum / speed_replies END AS tps
-FROM (SELECT c.label AS variant, MAX(cs.model) AS model, COALESCE(SUM(u.answers), 0) AS answers,
+FROM (SELECT c.label AS variant, c.vision, MAX(cs.model) AS model, COALESCE(SUM(u.answers), 0) AS answers,
              COALESCE(SUM(u.gen_tokens), 0) AS gen_tokens, COALESCE(SUM(u.active_hours), 0) AS active_hours,
              COALESCE(SUM(u.replies) FILTER (WHERE u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived'), 0)
                AS speed_replies,
              SUM(u.tps * u.replies) FILTER (WHERE COALESCE(c.status, '') <> 'archived') AS speed_sum
       FROM usage_config u JOIN config c ON c.name = u.config LEFT JOIN config_summary cs ON cs.config = u.config
-      GROUP BY c.label)""",
+      GROUP BY c.label, c.vision)""",
     # per model: the sums of its variants; its speed is theirs weighted by speed_replies. Variants whose model is not
     # recorded are one row with model NULL
     "usage_model": """

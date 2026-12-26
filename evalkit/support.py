@@ -33,12 +33,6 @@ def config_support(cfg: dict, models: dict) -> dict:
     return {"vision": vision, "context": context(cfg, m)}
 
 
-def text_only(cfg: dict, models: dict) -> bool:
-    """Whether the config's model reads images and its setup takes none: the image questions are n/a for it."""
-    m = models.get((cfg.get("info") or {}).get("model")) or {}
-    return "image" in (m.get("modalities") or []) and not config_support(cfg, models)["vision"]
-
-
 def context(cfg: dict, model: dict) -> int | None:
     """The context of a config yaml (or of {info, settings} of a version), in tokens; None when unknown."""
     asked = (cfg.get("settings") or {}).get("context") or (cfg.get("info") or {}).get("context")

@@ -197,16 +197,24 @@
   "/api/labels": {
    "alpha": {
     "label": "Textm Q4",
+    "missing": {
+     "long_context": "prompt does not fit in its 4k context",
+     "vision": "no vision"
+    },
     "model": "textm",
     "status": "active"
    },
    "beta": {
     "label": "Visionm Q8",
+    "missing": {},
     "model": "visionm",
     "status": "active"
    },
    "gamma": {
     "label": "Textm Q2",
+    "missing": {
+     "vision": "no vision"
+    },
     "model": "textm",
     "status": "active"
    }
@@ -314,11 +322,11 @@
      "engine": "external endpoint",
      "expected": 14,
      "graded": 11,
+     "head": "beta",
      "imported": 0,
      "imported_answers": 0,
      "label": "Visionm Q8",
      "last": 1000032.0,
-     "missing": {},
      "model": "visionm",
      "out_of_date": 0,
      "pass": 0.727272727,
@@ -348,14 +356,11 @@
      "engine": "external endpoint",
      "expected": 10,
      "graded": 7,
+     "head": "alpha",
      "imported": 0,
      "imported_answers": 0,
      "label": "Textm Q4",
      "last": 1000016.0,
-     "missing": {
-      "long_context": "prompt does not fit in its 4k context",
-      "vision": "no vision"
-     },
      "model": "textm",
      "out_of_date": 1,
      "pass": 0.571428571,
@@ -385,13 +390,11 @@
      "engine": null,
      "expected": 12,
      "graded": 2,
+     "head": "gamma",
      "imported": 1,
      "imported_answers": 3,
      "label": "Textm Q2",
      "last": 1000042.0,
-     "missing": {
-      "vision": "no vision"
-     },
      "model": "textm",
      "out_of_date": 0,
      "pass": 0.5,
@@ -577,11 +580,11 @@
      "engine": "external endpoint",
      "expected": 15,
      "graded": 11,
+     "head": "beta",
      "imported": 0,
      "imported_answers": 0,
      "label": "Visionm Q8",
      "last": 1000036.0,
-     "missing": {},
      "model": "visionm",
      "out_of_date": 0,
      "pass": 0.727272727,
@@ -611,14 +614,11 @@
      "engine": "external endpoint",
      "expected": 11,
      "graded": 7,
+     "head": "alpha",
      "imported": 0,
      "imported_answers": 0,
      "label": "Textm Q4",
      "last": 1000021.0,
-     "missing": {
-      "long_context": "prompt does not fit in its 4k context",
-      "vision": "no vision"
-     },
      "model": "textm",
      "out_of_date": 1,
      "pass": 0.571428571,
@@ -648,13 +648,11 @@
      "engine": null,
      "expected": 13,
      "graded": 2,
+     "head": "gamma",
      "imported": 1,
      "imported_answers": 3,
      "label": "Textm Q2",
      "last": 1000042.0,
-     "missing": {
-      "vision": "no vision"
-     },
      "model": "textm",
      "out_of_date": 0,
      "pass": 0.5,
@@ -759,14 +757,11 @@
      "engine": "external endpoint",
      "expected": 1,
      "graded": 0,
+     "head": "alpha",
      "imported": 0,
      "imported_answers": 0,
      "label": "Textm Q4",
      "last": 1000021.0,
-     "missing": {
-      "long_context": "prompt does not fit in its 4k context",
-      "vision": "no vision"
-     },
      "model": "textm",
      "out_of_date": 0,
      "pass": null,
@@ -796,11 +791,11 @@
      "engine": "external endpoint",
      "expected": 1,
      "graded": 0,
+     "head": "beta",
      "imported": 0,
      "imported_answers": 0,
      "label": "Visionm Q8",
      "last": 1000036.0,
-     "missing": {},
      "model": "visionm",
      "out_of_date": 0,
      "pass": null,
@@ -937,7 +932,8 @@
      "model": "textm",
      "speed_replies": 3,
      "tps": 20.0,
-     "variant": "Textm Q2"
+     "variant": "Textm Q2",
+     "vision": 0
     },
     {
      "active_hours": 0.005,
@@ -946,7 +942,8 @@
      "model": "textm",
      "speed_replies": 15,
      "tps": 41.538461538,
-     "variant": "Textm Q4"
+     "variant": "Textm Q4",
+     "vision": 0
     },
     {
      "active_hours": 0.004444444,
@@ -955,7 +952,8 @@
      "model": "visionm",
      "speed_replies": 12,
      "tps": 20.416666667,
-     "variant": "Visionm Q8"
+     "variant": "Visionm Q8",
+     "vision": 1
     }
    ]
   }

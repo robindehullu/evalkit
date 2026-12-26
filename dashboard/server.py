@@ -111,11 +111,8 @@ def leaderboard(suite):
     for r in rows(f"SELECT config, task_id, na FROM config_task_na WHERE task_id IN ({place(tids)})"
                   " ORDER BY config, task_id", tids):
         na.setdefault(r["config"], {})[r["task_id"]] = r["na"]
-    missing = {}
-    for r in rows("SELECT config, kind, why FROM config_na_kind"):
-        missing.setdefault(r["config"], {})[r["kind"]] = r["why"]
     desc = {r["config"]: r for r in rows("SELECT * FROM dim_config")}
-    ranks = {r["config"]: r for r in rows("SELECT config, label, variant_rank FROM leaderboard_variant"
+    ranks = {r["config"]: r for r in rows("SELECT config, label, variant_rank, head FROM leaderboard_variant"
                                           " WHERE scope = ?", (suite,))}   # test configs have none
     with reading() as c:
         waiting = combined.unscored(c, ROOT, [suite])
@@ -125,10 +122,10 @@ def leaderboard(suite):
             continue
         ci = desc.get(r["config"], {})
         out.append({"config": r["config"], "label": ranks[r["config"]]["label"],
-                    "variant_rank": ranks[r["config"]]["variant_rank"], "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"),
+                    "variant_rank": ranks[r["config"]]["variant_rank"], "head": ranks[r["config"]]["head"], "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"),
                     "quant": ci.get("quant"), "engine": ci.get("engine"), "imported": r["imported"], "retired": r["retired"],
                     "imported_answers": r["imported_answers"], "answers": r["answers"], "expected": r["expected"],
-                    "out_of_date": r["out_of_date"], "builds": r["builds"], "missing": missing.get(r["config"], {}), "graded": r["graded"], "score": r["score"],
+                    "out_of_date": r["out_of_date"], "builds": r["builds"], "graded": r["graded"], "score": r["score"],
                     "pass": r["pass"], "tps": r["tps"], "task_duration_s": r["task_duration_s"],
                     "duration_per_solved_s": r["duration_per_solved_s"], "tokens": r["tokens"], "vram": r["vram"],
                     "vram_gib": None if r["vram"] is None else r["vram"] / host.MIB,
@@ -162,6 +159,14 @@ def leaderboard(suite):
             "groups": groups, "group_heat": group_heat, "na_groups": na_groups, "tasks": hardest, "na": na,
             "cannot_take": rows("SELECT config, label, why FROM scope_cannot_take WHERE scope = ? ORDER BY config",
                                 (suite,))}
+
+
+def missing_kinds() -> dict:
+    """config -> {kind of question it cannot take: why}."""
+    out = {}
+    for r in rows("SELECT config, kind, why FROM config_na_kind"):
+        out.setdefault(r["config"], {})[r["kind"]] = r["why"]
+    return out
 
 
 def suites_list():
@@ -322,7 +327,7 @@ def usage():
               for m in rows("SELECT * FROM usage_model ORDER BY model")]
     return {"days": rows("SELECT * FROM usage_day ORDER BY day"), "judge_waiting": waiting,
             "total": total, "graders": rows("SELECT * FROM usage_grader ORDER BY n DESC, grader"),
-            "models": models, "variants": rows("SELECT * FROM usage_variant ORDER BY variant")}
+            "models": models, "variants": rows("SELECT * FROM usage_variant ORDER BY variant, vision DESC")}
 
 
 def combined_board(q):
@@ -356,9 +361,10 @@ def results_task(q):
 
 
 def labels():
-    """config name -> how it is shown (its model variant, configs.display_name), its status and its model, for every
-    page."""
-    return {r["config"]: {"label": r["variant"], "status": r["status"], "model": r["model"]}
+    """config name -> how it is shown (configs.display_name) and the kinds of question it cannot take, with why (the
+    icons after its name), its status and its model, for every page."""
+    missing = missing_kinds()
+    return {r["config"]: {"label": r["variant"], "missing": missing.get(r["config"], {}), "status": r["status"], "model": r["model"]}
             for r in rows("SELECT config, config_label AS variant, config_status AS status, model FROM dim_config")}
 
 

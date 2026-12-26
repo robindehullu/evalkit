@@ -148,7 +148,7 @@ def test_leaderboard_of_a_suite(dash):
     assert lb["n_tasks"] == 7 and lb["reps"] == 2
     assert lb["na"] == {"alpha": {"long_context.doc": "prompt does not fit in its 4k context",
                                   "vision.count": "no vision"}, "gamma": {"vision.count": "no vision"}}
-    assert {r["config"]: r["missing"] for r in lb["rows"]} == {
+    assert {c: v["missing"] for c, v in dash.labels().items()} == {
         "alpha": {"long_context": "prompt does not fit in its 4k context", "vision": "no vision"},
         "beta": {}, "gamma": {"vision": "no vision"}}
     assert lb["heat"] == {"alpha": {"knowledge": 0.75, "math": 0.5, "writing": 0.8},

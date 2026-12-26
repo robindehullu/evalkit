@@ -29,7 +29,7 @@ names.
 | Collection | `suites/<name>.yaml` that lists suites | name; it has no version of its own, only its member suites |
 | Config | `configs/<name>.yaml` | name |
 | Config version | one exact resolved setup of a config | **hash of the name + the resolved spec** (incl. file hashes, not the engine build: `db.config_hash`) |
-| Model variant | a config's `label` (`configs.display_name`) | model, quant, mode, and "text only" for a setup that takes no images though its model reads them; what the leaderboards show |
+| Model variant | a config's `label` and `vision` (`configs.variant`) | model, quant and mode, and whether the setup takes images; what the leaderboards show: the name, then an icon for what it cannot take |
 | Environment | captured at run time | hash of the hardware/software snapshot |
 | Run | one suite on one config (`evalkit run`) | id |
 | Queue item | an entry in the queue: a suite or collection on a config, or a study | id |
@@ -162,7 +162,7 @@ Restoring the file brings it back as it was.
 Answers imported from elsewhere carry one label, their config version's `provenance` (`imported:<source>`). It is
 not part of the identity, and imported versions are never out of date: they cannot be rerun.
 
-Config roles. Each model variant (model + quant, from `info`; the engine is a setup, not a variant, except that a setup taking no images is its own "text only" variant, below) has one
+Config roles. Each model variant (model + quant, from `info`; the engine is a setup, not a variant, except that a setup taking no images is a variant of its own, below) has one
 preferred config: the setup to use, marked `preferred: "<why, and the evidence>"` in its yaml (usually the pick of
 a study). Setups it beat move to `configs/archive/` with an `archived: "<why, what replaced it>"` note:
 they keep their name, versions and answers and still link to their model, for reference and traceability, but the
@@ -170,9 +170,10 @@ queue refuses them and the dashboard hides them unless asked. Configs that are n
 one setup, or not compared yet). `config.status` / `status_note` mirror this. Leaderboards show a config as its model
 variant (`configs.display_name`: model, quant and `info.mode` for real variations such as thinking on/off, e.g.
 "Qwen4-35B-A3B IQ4_XS"), never by its setup details. The one exception is a setup that cannot take images though its
-model reads them (Strata): it shows as "Qwen4-35B-A3B IQ4_XS · text only", a variant of its own with its own head, so
-a faster text-only setup does not take the place of the one that answers the image questions (`support.text_only`
-decides, from the model's modalities and the engine; no yaml key). `weights_name` is the same without that suffix, and what a study tunes (one study may hold both).
+model reads them (Strata): it is a variant of its own with its own head, so a faster text-only setup does not take the
+place of the one that answers the image questions (`configs.variant`; `support.config_support` decides, from the model's
+modalities and the engine; no yaml key). Both show the same name, which is what a study tunes (one study may hold both); the pages put an icon
+after a name for each kind of question the config cannot take, and that tells them apart. Where only text fits (a select), the config's name follows a repeated name.
 `evalkit lint` checks that each variant has one config that is
 not archived (the config that heads the variant) and a note on every archived one. Configs with a `test:` note (the
 stub server) run but never show.
@@ -403,7 +404,7 @@ definitions; the reasons:
   suite, the Usage sums and a running run's progress are views (`leaderboard_variant`, `scope_cannot_take`,
   `usage_*`, `run_progress`); the combined board depends on what the person selects, so `evalkit/combined.py`
   computes it from the `benchmark_*` views. The page sends the selection and draws the answer, so a rule never has a
-  second copy in a script that could drift from the report. A model variant's name is the config's label, which
+  second copy in a script that could drift from the report. A config's name on the pages is its label, which
   `configs.display_name` decides wherever a config row is made (its first run, `db.upsert_config_version`) and sync
   keeps current; the views take it as stored, from `config.label`, so SQL has no copy of that rule.
 - The Results tab reads answers through `evalkit/results.py`, which selects from the same views, so a score there is the

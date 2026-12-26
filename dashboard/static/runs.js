@@ -3,7 +3,8 @@
 import {dt, dur, esc, fmt, pct, plural, since} from "./format.js";
 import {icon} from "./icons.js";
 import {BASIS, COLUMN, UNIT, WORD} from "./labels.js";
-import {cfgHtml, suiteName} from "./names.js";
+import {cfgHtml} from "./model.js";
+import {suiteName} from "./names.js";
 import {resultsHref} from "./results.js";
 
 export function etaBasis(basis, load) {

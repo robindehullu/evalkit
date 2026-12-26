@@ -112,8 +112,8 @@ the other. Both axes fit the models shown (quality need not start at 0).
 A pale line on that chart is the Pareto frontier: it runs through the models no other model shown beats on both axes, for
 the x axis you picked. Point at it to mark it and dim the rest.
 A pale bar in the list means the score is not final: some of its answers are out of date, or answers are missing
-or not scored yet. Tasks a model cannot take (no vision, too short a context) do not make its bar pale. The icons beside
-the name say which of these apply. Under the combined
+or not scored yet. Tasks a model cannot take (no vision, too short a context) do not make its bar pale. The icons after
+the name say which of these apply. Two model variants can have the same name: a crossed-out eye marks the setup that takes no images. Under the combined
 board, click a chip to add a suite or model variant to the comparison or leave it out: filled is compared, dashed is left
 out. Variants of one model share a row, and so do suites of one collection. Only gaps are written out, under the model:
 "9 of 10 graded" when answers are missing or not graded, "8 to grade" for answers that wait for a score. A gap is orange

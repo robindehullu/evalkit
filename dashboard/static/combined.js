@@ -9,7 +9,7 @@ import {$, card, clearError, keepScroll, showError} from "./dom.js";
 import {dur, esc, fmt, groupBy, pct, plural} from "./format.js";
 import {COLUMN} from "./labels.js";
 import {state, xsel} from "./boardstate.js";
-import {barState, gapLine, groupCells, impTag, modelCell, oodTag, supIcons, supTags} from "./model.js";
+import {barState, cfgIcons, gapLine, groupCells, impTag, modelCell, oodTag} from "./model.js";
 import {cfgModel, modelFamily, suiteFamily, suiteName} from "./names.js";
 import {resultsHref} from "./results.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
@@ -62,9 +62,9 @@ function picker(cfgs, suites) {
     chip(`data-s="${esc(s.name)}" aria-label="suite ${esc(s.name)}"`, s.selected, esc(fam ? s.name.slice(fam.length + 1) : s.name), `${s.name}: ${suiteName(s.name)}`)).join("")));
   const modelRows = groupBy(cfgs, c => modelFamily(c.config, c.name)).map(([fam, cs]) => {
     const rest = c => c.name.slice(fam.length).trim() || c.name;
-    return row(fam, cs.map(c => chip(`data-c="${esc(c.config)}" aria-label="${esc(c.name)}"`, c.selected, esc(rest(c)) + supIcons(c.missing),
+    return row(fam, cs.map(c => chip(`data-c="${esc(c.config)}" aria-label="${esc(c.name)}"`, c.selected, esc(rest(c)) + cfgIcons(c.config),
       `config ${c.config}`, c.gaps.some(g => matters(c, g)))).join(""),
-    cs.filter(c => c.gaps.length).map(c => gapLine(cs.length > 1 ? rest(c) : "", c.gaps, g => matters(c, g))).join(""));
+    cs.filter(c => c.gaps.length).map(c => gapLine(cs.length > 1 ? esc(rest(c)) + cfgIcons(c.config) : "", c.gaps, g => matters(c, g))).join(""));
   });
   return `<p class="picksum">Comparing <b>${count(nOn, cfgs.length, "model variant")}</b> on <b>${count(on.size, suites.length, "suite")}</b>. <span class="muted">Click to add or leave out; <span class="chip key">dashed</span> is left out.</span></p>
     <div class="picker"><div><h4>Model variants</h4>${modelRows.join("")}</div><div><h4>Suites</h4>${suiteRows.join("")}</div></div>`;
@@ -76,9 +76,9 @@ export function drawCombined(suiteSel) {
   const graded = R.suites, cfgs = [...R.configs].sort((a, b) => a.name.localeCompare(b.name)), by = Object.fromEntries(R.configs.map(c => [c.config, c]));
   const C_ = R.models, groups = R.groups;
   const point = r => {
-    const c = by[r.config];   // tasks are left out only where its score covers fewer than the shared ones
+    const c = by[r.config];
     return {k: r.name, m: cfgModel(r.config), y: r.score,x: {duration: r.task_duration_s, solved: r.duration_per_solved_s, tokens: r.tokens, tps: r.tps}[state.xmetric],
-      ...barState({outdated: c.out_of_date, incomplete: !c.complete, leftOut: r.n < R.common ? c.missing : null})};
+      ...barState(r.config, {outdated: c.out_of_date, incomplete: !c.complete})};
   };
   const cols = [{key: "model", label: COLUMN.model[0], value: r => r.name, tip: COLUMN.model[1]}, {key: "score", label: COLUMN.score[0], num: true, value: r => r.score},
     ...groups.map(g => ({key: "group:" + g.name, label: esc(g.name), num: true, value: r => r.groups[g.name], tip: g.text})),
@@ -94,7 +94,7 @@ export function drawCombined(suiteSel) {
   const unit = state.xmetric;
   h += card("Quality vs speed, on the shared tasks" + xsel(), scatter(C_.filter(r => r.score != null).map(point), state.xmetric, v => ["duration", "solved"].includes(unit) ? dur(v) : fmt(v)));
   h += card("Combined leaderboard", `<div class="hs"><table class="heat" data-table="combined"><tr>${header(cols, sort, "combined")}</tr>
-    ${rows.map((r, i) => `<tr><td style="text-align:left">${modelCell(`<b>${i + 1}.</b>`, r.config, r.name, `${supTags(by[r.config].missing)}${impTag(by[r.config].imported)}${oodTag(by[r.config].out_of_date)}`, resultsHref({config: r.config}))}</td>
+    ${rows.map((r, i) => `<tr><td style="text-align:left">${modelCell(`<b>${i + 1}.</b>`, r.config, r.name, `${impTag(by[r.config].imported)}${oodTag(by[r.config].out_of_date)}`, resultsHref({config: r.config}))}</td>
       <td style="background:${heat(r.score)}"><b>${pct(r.score)}</b></td>
       ${groupCells(groups, r.groups, r.na_groups, r.categories)}
       <td>${dur(r.task_duration_s)}</td><td>${fmt(r.tokens)}</td><td>${fmt(r.tps, 1)}</td><td class="muted" title="${r.reps}/${r.need_all} answers graded (tasks × reps)${r.of < R.pool ? `; ${R.pool - r.of} more tasks are n/a for this model` : ""}">${r.done}/${r.of}</td></tr>`).join("")}</table></div>`, "margin-top:16px");

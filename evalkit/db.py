@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS config (        -- one per config yaml; sync writes t
   created_at  REAL NOT NULL,
   status      TEXT,                      -- preferred / archived / test / active
   status_note TEXT,
-  label       TEXT,                      -- the model variant (configs.display_name)
+  label       TEXT,                      -- the name it is shown with (configs.display_name)
   retired     INTEGER NOT NULL DEFAULT 0,
   vision      INTEGER NOT NULL DEFAULT 0, -- what the yaml can take (evalkit/support.py)
   context     INTEGER                    -- tokens, NULL = unknown
@@ -432,11 +432,11 @@ def legacy_error_kind(text: str, default: str = "request") -> str:
 def upsert_config_version(con, name: str, spec: dict, provenance: str = NATIVE, *, label: str) -> int:
     """The config_version id of this exact setup of config `name` (config_hash). A setup not seen before becomes the
     config's next version (sync writes the config row first; a first run still creates it when it is missing, with
-    `label`, its model variant as configs.display_name gives it). provenance: where the version's answers come from,
+    `label`, the name it is shown with, from configs.display_name). provenance: where the version's answers come from,
     `native` or `imported:<source>` (check_provenance); not part of the identity."""
     check_provenance(provenance)
     if not label:
-        raise ValueError(f"config {name}: no label (configs.display_name gives the model variant)")
+        raise ValueError(f"config {name}: no label (configs.display_name gives it)")
     h = config_hash(name, spec)
     vid = version_for(con, h)
     row = vid and con.execute("SELECT cv.id, c.name FROM config_version cv JOIN config c ON c.id = cv.config_id"

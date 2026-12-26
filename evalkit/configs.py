@@ -78,14 +78,12 @@ def model_display(key: str, models: dict | None = None) -> str:
     return "-".join(out)
 
 
-TEXT_ONLY = "text only"
-
-
-def weights_name(cfg: dict, models: dict | None = None) -> str:
-    """The weights a config runs, as people read them: model, quant and mode (Qwen4-35B-A3B IQ4_XS,
+def display_name(cfg: dict, models: dict | None = None) -> str:
+    """The name a config is shown with, everywhere: the weights it runs, as model, quant and mode (Qwen4-35B-A3B IQ4_XS,
     Prelude-9B-SFT-v0.2 Q8_0 · thinking off). How it is run (the engine, where a table lives, a cache) is left out,
-    and so is what the setup cannot take: a study tunes one of these (explore.variants). `info.mode` is for real
-    variations of the model's behaviour, never an engine. `info.label` overrides it."""
+    and so is what the setup cannot take: the pages show that as an icon after the name, so two model variants can have
+    the same name (variant). A study tunes one of these names (explore.variants). `info.mode` is for real variations of
+    the model's behaviour, never an engine. `info.label` overrides the name."""
     info = cfg.get("info") or {}
     if info.get("label"):
         return str(info["label"])
@@ -96,15 +94,11 @@ def weights_name(cfg: dict, models: dict | None = None) -> str:
     return name + (f" · {info['mode']}" if info.get("mode") else "")
 
 
-def display_name(cfg: dict, models: dict | None = None) -> str:
-    """A config's model variant, as the leaderboards show it: its weights (weights_name), and "text only" for a
-    config of a model that reads images whose setup takes none (support.text_only). Setups of the same weights that
-    both take images are one variant, which its preferred config heads; a text-only setup is a variant of its own,
-    since it cannot be asked the image questions. `info.label` overrides it."""
-    name = weights_name(cfg, models)
-    if (cfg.get("info") or {}).get("label") or not (cfg.get("info") or {}).get("model"):
-        return name
-    return f"{name} · {TEXT_ONLY}" if support.text_only(cfg, models or {}) else name
+def variant(cfg: dict, models: dict) -> tuple[str, bool]:
+    """A config's model variant: its name and whether it takes images. Setups of the same weights that both take images
+    are one variant, which its preferred config heads; a setup that takes none is a variant of its own, since it cannot
+    be asked the image questions. Sync stores both on the config row (label, vision), where the views read them."""
+    return display_name(cfg, models), support.config_support(cfg, models)["vision"]
 
 
 def load_all(root: Path, archived: bool = True) -> dict:
@@ -115,7 +109,7 @@ def load_all(root: Path, archived: bool = True) -> dict:
       queued or shown by default; its `archived:` note says why and what replaced it;
     - test: evalkit's own test setups (`test:` note): runnable, never on the leaderboards;
     - active: everything else (models that have only one setup, or have not been compared yet).
-    A model variant (display_name) has one config that heads it: its only config that is not archived or test, or
+    A model variant (variant) has one config that heads it: its only config that is not archived or test, or
     else the preferred one among setups still being compared (lint checks it).
     Every file is checked against its schema (evalkit/specs.py); specs.SpecError lists all the problems."""
     out, errs = {}, []

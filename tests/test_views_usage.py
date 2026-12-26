@@ -39,9 +39,9 @@ def test_tokens_and_time_still_count_every_reply_the_servers_gave(client, dash):
 
 
 def set_up_variants(dash, **status):
-    """alpha and beta share the label `X`; statuses as given, gamma keeps its own label."""
+    """alpha and beta are one variant: they share the label `X` and take images; statuses as given, gamma keeps its own label."""
     c = sqlite3.connect(dash.DB)
-    c.execute("UPDATE config SET label = 'X' WHERE name IN ('alpha', 'beta')")
+    c.execute("UPDATE config SET label = 'X', vision = 1 WHERE name IN ('alpha', 'beta')")
     for name, st in status.items():
         c.execute("UPDATE config SET status = ? WHERE name = ?", (st, name))
     c.commit()
@@ -60,6 +60,17 @@ def test_a_variant_adds_up_its_configs(client, dash):
     want = ((per["alpha"]["tps"] * per["alpha"]["replies"] + per["beta"]["tps"] * per["beta"]["replies"])
             / (per["alpha"]["replies"] + per["beta"]["replies"]))
     assert v["X"]["tps"] == pytest.approx(want)
+
+
+def test_variants_that_share_a_name_are_two_rows(client, dash):
+    """alpha takes no images and beta does: one name, two variants, told apart by `vision`."""
+    set_up_variants(dash)
+    c = sqlite3.connect(dash.DB)
+    c.execute("UPDATE config SET vision = 0 WHERE name = 'alpha'")
+    c.commit()
+    c.close()
+    assert [(v["variant"], v["vision"]) for v in client.get("/api/usage")[1]["variants"] if v["variant"] == "X"] == [
+        ("X", 1), ("X", 0)]
 
 
 def test_an_archived_config_does_not_count_for_the_speed_of_its_variant(client, dash):

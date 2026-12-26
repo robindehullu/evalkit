@@ -144,7 +144,7 @@ Use these words in code, the UI and the docs. Database names stay as they are.
 | reference | prose the judge is shown beside the rubric (task.yaml `reference`) | golden |
 | config | one `configs/<name>.yaml`: a named way to run a model | setup |
 | config version | one exact resolved setup of a config | config (when you mean the version) |
-| model variant | a config's `label`, the name the leaderboards show | top config, label (in the UI) |
+| model variant | a config's `label` (the name the pages show) and whether it takes images (`configs.variant`) | top config, label (in the UI) |
 | suite / collection | a list of tasks / a list of suites | block, family, set |
 | run / queue item / study | one suite on one config / an entry in the queue / one exploration (`explore/<name>.yaml`) | exploration run, explore run |
 | task duration | how long doing a task once takes, from sending it to the finished answer: the geometric mean over a task's reps, the mean over tasks (`views.reps_duration_sql`) | time per answer, answer duration, s/answer, wall time |

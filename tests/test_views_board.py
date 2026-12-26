@@ -32,24 +32,36 @@ def lb(client, suite="core"):
 # ---------- the model variant's headline config ----------
 
 def test_the_preferred_config_heads_its_variant(client, dash):
-    set_config(dash, "alpha", label="X", status="archived")
-    set_config(dash, "beta", label="X", status="preferred")
+    set_config(dash, "alpha", label="X", vision=1, status="archived")
+    set_config(dash, "beta", label="X", vision=1, status="preferred")
     rank = {r["config"]: r["variant_rank"] for r in lb(client)["rows"]}
     assert rank["beta"] == 1 and rank["alpha"] == 2 and rank["gamma"] == 1
+    assert {r["config"]: r["head"] for r in lb(client)["rows"]} == {"alpha": "beta", "beta": "beta", "gamma": "gamma"}
 
 
 def test_a_config_that_is_not_archived_beats_an_archived_one(client, dash):
-    set_config(dash, "alpha", label="X", status="archived")
-    set_config(dash, "beta", label="X", status="active")
+    set_config(dash, "alpha", label="X", vision=1, status="archived")
+    set_config(dash, "beta", label="X", vision=1, status="active")
     rank = {r["config"]: r["variant_rank"] for r in lb(client)["rows"]}
     assert rank["beta"] == 1 and rank["alpha"] == 2
 
 
 def test_equals_come_in_config_name_order(client, dash):
-    set_config(dash, "alpha", label="X", status="active")
-    set_config(dash, "beta", label="X", status="active")
+    set_config(dash, "alpha", label="X", vision=1, status="active")
+    set_config(dash, "beta", label="X", vision=1, status="active")
     rank = {r["config"]: r["variant_rank"] for r in lb(client)["rows"]}
     assert rank["alpha"] == 1 and rank["beta"] == 2
+
+
+def test_a_setup_that_takes_no_images_heads_its_own_variant_of_the_same_name(client, dash):
+    """Both show as `X`: the preferred one does not hide the other, and the icon after its name tells them apart."""
+    set_config(dash, "alpha", label="X", vision=0, status="active")
+    set_config(dash, "beta", label="X", vision=1, status="preferred")
+    rows = {r["config"]: (r["label"], r["variant_rank"], r["head"]) for r in lb(client)["rows"]}
+    assert rows["alpha"] == ("X", 1, "alpha") and rows["beta"] == ("X", 1, "beta")
+    assert {c["config"]: c["name"] for c in board(client)["configs"]} == {"alpha": "X", "beta": "X", "gamma": "Textm Q2"}
+    missing = {c: v["missing"] for c, v in client.get("/api/labels")[1].items()}
+    assert "vision" in missing["alpha"] and "vision" not in missing["beta"]
 
 
 def test_a_config_without_a_label_is_its_own_variant(client, dash):
@@ -118,8 +130,8 @@ def test_archived_configs_come_with_the_option(client, dash):
 
 
 def test_configs_that_share_a_label_show_their_names(client, dash):
-    set_config(dash, "alpha", label="X")
-    set_config(dash, "beta", label="X")
+    set_config(dash, "alpha", label="X", vision=1)
+    set_config(dash, "beta", label="X", vision=1)
     assert {c["config"]: c["name"] for c in board(client)["configs"]} == {
         "alpha": "X · alpha", "beta": "X · beta", "gamma": "Textm Q2"}
 

@@ -5,6 +5,7 @@ import {hbars, line, vbars, COLORS} from "./charts.js";
 import {$, card, kpi} from "./dom.js";
 import {dayShort, fmt} from "./format.js";
 import {UNIT} from "./labels.js";
+import {visionIcon} from "./model.js";
 
 const open = new Set();   // the models folded out, per chart ("active_hours qwen4-35b-a3b"): they stay so over a refresh
 $("#usage-body").addEventListener("toggle", e => {   // toggle does not bubble, so catch it on the way down
@@ -18,10 +19,10 @@ function byModel(u, key) {
   const top = list => [...list].sort((a, b) => (b[key] || 0) - (a[key] || 0));
   return top(u.models).map(m => {
     const vs = top(u.variants.filter(v => v.model === m.model)), id = `${key} ${m.model}`;
-    if (vs.length === 1) return {k: vs[0].variant, v: vs[0][key]};
+    if (vs.length === 1) return {k: vs[0].variant, icons: visionIcon(vs[0].vision), v: vs[0][key]};
     const rest = v => m.name && v.startsWith(m.name + " ") ? v.slice(m.name.length + 1) : v;   // the model's row names it
     return {k: m.name ?? "Model not recorded", v: m[key], id, open: open.has(id),
-      sub: vs.map(v => ({k: rest(v.variant), tip: v.variant, v: v[key]}))};
+      sub: vs.map(v => ({k: rest(v.variant), tip: v.variant, icons: visionIcon(v.vision), v: v[key]}))};
   });
 }
 

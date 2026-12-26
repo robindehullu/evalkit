@@ -1,9 +1,8 @@
-/* How configs and suites are named on the pages. A config is shown as its model variant (its label); its name is in
-   the tooltip. A suite is shown by its description, with its name in the tooltip; the chips of
+/* How configs and suites are named on the pages. A config is shown by its label, followed by the icons of what it cannot
+   take (cfgIcons in model.js): two model variants can share a label. Its name is in the tooltip. A suite is shown by its description, with its name in the tooltip; the chips of
    the combined board are the other way round. Suites and models that share the start of their name are a family. */
 import {get} from "./api.js";
 import {esc} from "./format.js";
-import {WORD} from "./labels.js";
 
 export const shared = {labels: {}, suites: []};
 
@@ -13,9 +12,8 @@ export async function loadShared() {
 
 export const cfgLabel = c => shared.labels[c]?.label ?? c;
 export const cfgStatus = c => shared.labels[c]?.status;
+export const cfgMissing = c => shared.labels[c]?.missing;
 export const cfgModel = c => shared.labels[c]?.model;
-export const cfgHtml = c => `<span title="config ${esc(c)}">${esc(cfgLabel(c))}</span>` +
-  (cfgStatus(c) === "archived" ? ` <span class="tag" title="${esc(WORD.archivedTip)}">${WORD.archived}</span>` : "");
 
 /** a description cut to its first sentence or parenthesis, at most `max` characters: "Short Python functions (8, checked by tests)" -> "Short Python functions" */
 export function short(text, max = 72) {

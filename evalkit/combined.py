@@ -170,8 +170,10 @@ def board(con, root, suites=None, configs=None, view="all", weight="category", a
         return n
 
     def name_of(c):
-        """The model variant of a config; with the config's name too when two shown configs share a label."""
-        same = [x for x in d.configs if visible(x) and d.configs[x]["variant"] == d.configs[c]["variant"]]
+        """The name of a config; with the config's name too when another shown config is of the same model variant
+        (configs.variant). Two variants can share a name: the icon after it tells them apart."""
+        variant = lambda x: (d.configs[x]["variant"], d.configs[x]["vision"])
+        same = [x for x in d.configs if visible(x) and variant(x) == variant(c)]
         return f"{d.configs[c]['variant']} · {c}" if len(same) > 1 else d.configs[c]["variant"]
 
     if configs is None:
@@ -240,13 +242,13 @@ def board(con, root, suites=None, configs=None, view="all", weight="category", a
 
     def gaps(c):
         """The suites where answers are missing or wait for a score, ticked or not: how many of its answers are graded
-        and what the others wait for. A suite the config cannot take is no gap: `missing` says why."""
+        and what the others wait for. A suite the config cannot take is no gap."""
         wait = waiting.get(c, {})
         return [{"suite": s, "graded": cover(c, s)[0], "askable": cover(c, s)[1], "unscored": wait.get(s)}
                 for s in graded_names if not covered(c, s) or s in wait]
 
     rows = [{"config": c, "name": name_of(c), "label": d.configs[c]["variant"], "status": d.configs[c]["status"],
-             "missing": d.configs[c]["missing"], "imported": d.configs[c]["imported"], "selected": c in sel_c,
+             "imported": d.configs[c]["imported"], "selected": c in sel_c,
              "out_of_date": sum(k for s, k in d.configs[c]["out_of_date"].items() if s in sel_s),
              "complete": all(covered(c, s) for s in sel_s), "gaps": gaps(c), "unscored": waiting.get(c, {})} for c in shown]
     return {"view": view, "weight": weight, "suites": [{"name": s, "selected": s in sel_s} for s in graded_names],
