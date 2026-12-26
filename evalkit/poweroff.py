@@ -1,0 +1,58 @@
+"""Powering the machine off when the queue reaches a hold (evalkit/runqueue.py), with a password given once per hold.
+
+Powering off while nobody sits at the machine needs root, and evalkit keeps no root rights and no password. So the
+person gives the right in advance, in a terminal, for one hold (authorize): `sudo systemd-run` makes a transient path
+unit that waits for one file and runs `shutdown -h +1` when it appears. The unit is root's and runs only that. The file
+is data/poweroff/<token>, in a folder only this user can write; the worker creates it when the queue reaches the hold
+(fire). shutdown warns everyone who is logged in and waits a minute: `sudo shutdown -c` stops it.
+
+An authorization ends with a reboot, since transient units live in /run. One whose hold was cancelled stays until then,
+and does nothing: no one writes its file. `--remain-after-exit` keeps the unit from starting again while its file is
+there."""
+import secrets
+import subprocess
+from pathlib import Path
+
+SUDO = "sudo"
+UNITS = Path("/run/systemd/transient")   # where systemd keeps the files of transient units, readable by everyone
+UNIT = "evalkit-poweroff-{}"
+
+
+class NotAuthorized(RuntimeError):
+    """sudo did not arm the power-off: no password, a wrong one, or no terminal to ask for it."""
+
+
+def _folder(root) -> Path:
+    return Path(root).resolve() / "data" / "poweroff"
+
+
+def authorize(root) -> str:
+    """Ask for the sudo password (on the terminal) and arm one power-off. Returns its token, for ready() and fire()."""
+    folder = _folder(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    folder.chmod(0o700)
+    for old in folder.iterdir():   # triggers of units a reboot took away
+        if not ready(old.name):
+            old.unlink()
+    token = secrets.token_hex(8)
+    p = subprocess.run([SUDO, "systemd-run", f"--unit={UNIT.format(token)}", "--remain-after-exit",
+                        "--description=Power off when the evalkit queue reaches its hold",
+                        f"--path-property=PathExists={folder / token}",
+                        "shutdown", "-h", "+1", "The evalkit queue reached its hold"])
+    if p.returncode or not ready(token):
+        raise NotAuthorized("the power-off is not authorized: sudo has to ask for your password, so run this in a"
+                            " terminal (over SSH: `ssh -t`)")
+    return token
+
+
+def ready(token: str) -> bool:
+    """The power-off is armed: its unit still exists (no reboot since)."""
+    return (UNITS / f"{UNIT.format(token)}.path").exists()
+
+
+def fire(root, token: str) -> bool:
+    """Power the machine off in a minute. False, and nothing happens, when the authorization is gone."""
+    if not ready(token):
+        return False
+    (_folder(root) / token).touch()
+    return True

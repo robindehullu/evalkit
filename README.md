@@ -58,6 +58,8 @@ Output is in `data/logs/queue-item-<id>.log`. The worker starts itself and stops
 .venv/bin/evalkit queue add -s full-benchmark -c <config> [--reps N] [--notes ".."] [--front]
 .venv/bin/evalkit queue add -e <study>
 .venv/bin/evalkit queue add -p <parallel test>
+.venv/bin/evalkit queue add --hold [--after ID] [--poweroff]   # the queue goes on hold when it gets there
+.venv/bin/evalkit queue poweroff ID   # let a hold that waits also power the machine off
 .venv/bin/evalkit queue list [--json]
 .venv/bin/evalkit queue pause ID | resume ID | cancel ID | retry ID | move ID -1|+1
 .venv/bin/evalkit queue hold      # nothing new starts; the running item finishes
@@ -65,6 +67,14 @@ Output is in `data/logs/queue-item-<id>.log`. The worker starts itself and stops
 .venv/bin/evalkit queue release
 .venv/bin/evalkit queue start     # after a reboot or a crash
 ```
+
+**A hold in the queue** makes it stop at a chosen place: at the end, before the waiting items (`--front`) or right after
+one item (`--after ID`). It counts as reached when nothing before it waits, also when a run before it failed. What follows it
+starts after `evalkit queue release`. With `--poweroff` the machine then powers off, a minute after the queue reached the
+hold (`sudo shutdown -c` stops it). It asks for your sudo password when you add it, not when it powers off, so run it in a
+terminal (over SSH: `ssh -t`). The password is good for that one hold and until the next reboot; after one,
+`evalkit queue list` says so and `evalkit queue poweroff ID` asks again. After the next boot the queue is still on hold:
+`evalkit queue release` continues it.
 
 Pausing keeps the answers made so far. The members of a collection share one server inside that item. Whoever runs
 models holds the GPU lease; a run by hand refuses while someone else holds it. Check `evalkit queue list` and
@@ -75,6 +85,8 @@ models holds the GPU lease; a run by hand refuses while someone else holds it. C
 `.venv/bin/evalkit dashboard` listens on 127.0.0.1 only. Reach it from another device through an SSH tunnel.
 Queue buttons need the token in `data/dashboard-token`. The page can queue a suite. Studies are queued with
 `evalkit queue add -e`; the Studies tab is for reading. The page draws what evalkit's owners give it.
+The octagon button on an item puts a hold right after it; its power-off needs a terminal, since the page never asks for
+the sudo password.
 The trash button on an entry under "Queue problems" takes it off that list, as `evalkit queue cancel ID` does for a
 finished item; its log and answers are kept.
 The Results tab is for reading answers. Select a model, then browse from a collection to its suites and their tasks: each

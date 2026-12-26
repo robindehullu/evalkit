@@ -447,6 +447,16 @@ definitions; the reasons:
   starts and the item's process takes it over, so nothing can slip in between.
 - The queue's two queue-wide actions are named for what they do: `hold` starts nothing new and lets the running
   item finish; `stop` holds and pauses the running item now. Both keep every answer made, and resuming reuses them.
+- A hold in the queue is an item of its own (kind `hold`), not a flag on the item before it: it is moved, paused and
+  cancelled like any item, and that item can fail or be cancelled without taking the hold with it. Reaching it sets the
+  same hold as `evalkit queue hold`, so there is one state in which nothing starts and one way out of it, `release`.
+- Powering off at a hold needs root when nobody is there to type a password (`evalkit/poweroff.py`). evalkit neither
+  stores the password nor needs a sudoers rule, which would let every program of the user power the machine off for
+  good. The person gives the password when they add the hold, and root's systemd then waits for one file to
+  appear, for one power-off, until the next reboot. No code of this repo runs as root, since the user can write it.
+  The dashboard does not take the password: it shows text that models wrote, and its token guards the queue, not root.
+  The worker first stops as always (servers stopped, leases let go) and leaves the queue on hold, so nothing is cut
+  short and nothing starts by itself after the boot. A run started outside the queue holds it up until that run ends.
 - The worker runs only while there is work, and the queue starts it (`runqueue.start_worker`), as gamekit's queue
   worker plays until its queue is empty and exits. A worker that stays up keeps running the code it started on, so
   every merge would need someone to restart it, and a missed restart launches runs with an old command line. So a

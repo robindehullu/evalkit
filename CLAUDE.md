@@ -64,6 +64,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | How a program that holds a model on the GPU without being a server (a scoring program) is run and recorded in `model_server`, so it is stopped when evalkit dies | `runner.gpu_process` |
 | The text a setup is scored on, its token ids, the score (mean -log p, capped), comparing two scores (difference, 95% margin from blocks, which scores compare: same text hash and same token ids, KL, changed predictions); what the numbers mean for a study (same, holds, differs, not measured) | `evalkit/scoring.py` (`load`, `score`, `compare`, `kl`); the verdict: `explore.judge`; how an engine reads the text: its adapter (`Engine.scores`) |
 | Speed with several requests at once: how a request is timed, a level's numbers, how a config's test ended | `evalkit/parallel.py` (`level_numbers`, `summary`, `OUTCOMES`); setting a config up for n requests, how many its server takes: its adapter (`Engine.for_parallel`, `Engine.served_parallel`) |
+| Powering the machine off: how the right is given, whether it still stands, using it | `evalkit/poweroff.py` (`authorize`, `ready`, `fire`) |
 | Names | NAMING.md, checked by `evalkit/lint.py` |
 | Where the repo root and the running checkout are | `evalkit/paths.py` (`root()`, `CHECKOUT`, `PACKAGE`) |
 | This machine's values (default port and host, dashboard port and disks, hwmon chips, model hash lists, the CUDA folder) | `site.toml` (defaults) and `site.local.toml` (this machine's), read only by `evalkit/site_config.py` |
@@ -153,6 +154,7 @@ Use these words in code, the UI and the docs. Database names stay as they are.
 | weighted speed / text loss | a study's speed by its `objective` / its mean -log p against the reference | weighted score / score |
 | mean | an arithmetic mean | average |
 | paused / on hold | a queue item that is skipped until resumed / a queue that starts nothing | on hold for an item, paused for the queue |
+| hold (in the queue) | a queue item that puts the queue on hold when it is reached | pause |
 | failed | a request that gave no answer | error |
 | n/a | a question this config can't take | not supported, skipped, not asked |
 | out of date | made with an older task or config version | stale, superseded (unless you mean exactly that state) |

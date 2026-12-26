@@ -15,9 +15,15 @@ import {header, nextSort, onSort, sortRows} from "./table.js";
 
 let formReady = false, previewKey = "", runningLog = null, histMode = "local", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
 const readLog = logView($("#qlog pre"));
-const what = x => x.kind === "explore" ? `Study ${esc(x.study)}`
+const what = x => x.kind === "hold" ? `Hold the queue${x.poweroff ? ", then power off" : ""}`
+  : x.kind === "explore" ? `Study ${esc(x.study)}`
   : x.kind === "parallel" ? `Parallel test <a href="${parallelHref()}">${esc(x.parallel)}</a>`
   : suiteHtml(x.suite) + ` <span class="muted">·</span> ` + cfgHtml(x.config);
+/* the button on an item that puts a hold right behind it */
+const holdAfter = (x, label = "") => `<button class="btn${label ? "" : " icon"}" data-act="add_hold" data-id="${x.id}" title="Hold after this: the queue goes on hold when it gets there, until you release it" aria-label="Hold after this">${icon("octagon-pause")}${label}</button>`;
+/* what a hold does, and the command for its power-off: the sudo password is asked in a terminal, never by this page */
+const holdDetail = x => x.poweroff === "authorized" ? "nothing after it starts; the machine powers off a minute later · "
+  : `${x.poweroff ? `<span class="tag warn">a reboot ended the power-off's authorization</span> · to give it again, run` : "nothing after it starts until you release the hold · to power off here, run"} <code>evalkit queue poweroff ${x.id}</code> in a terminal · `;
 /* what stopping a running item keeps: a suite run its answers, a parallel test its complete levels */
 const kept = x => x?.kind === "parallel"
   ? {all: "The levels it has finished are kept", lost: "only the level being run now is lost"}
@@ -121,7 +127,7 @@ function nowRunning(q, run, wait, lv) {
     const ending = run.pause ? `<span class="pill partial">pausing…</span>` : run.cancel ? `<span class="pill fail">stopping…</span>` : "";
     return card(title + ending + facts, `<div class="now">${what(run)}</div>${run.notes ? `<div class="tag">${esc(run.notes)}</div>` : ""}
       ${run.kind !== "parallel" ? runBody(a, a && a.suite !== run.suite) : par ? parallelProgress(par) : `<div class="empty">Starting: no run yet.</div>`}
-      <div class="qacts" style="margin-top:12px"><button class="btn" data-act="pause" data-id="${run.id}" ${stopping ? "disabled" : ""} title="Pause this item: it stops now. ${kept(run).all}; Resume continues where it stopped">${icon("pause")}Pause</button><button class="btn danger" data-act="cancel-run" data-kind="${run.kind ?? ""}" data-id="${run.id}" ${stopping ? "disabled" : ""}>${icon("square")}Stop for good</button></div>`);
+      <div class="qacts" style="margin-top:12px"><button class="btn" data-act="pause" data-id="${run.id}" ${stopping ? "disabled" : ""} title="Pause this item: it stops now. ${kept(run).all}; Resume continues where it stopped">${icon("pause")}Pause</button>${holdAfter(run, "Hold after this")}<button class="btn danger" data-act="cancel-run" data-kind="${run.kind ?? ""}" data-id="${run.id}" ${stopping ? "disabled" : ""}>${icon("square")}Stop for good</button></div>`);
   }
   if (ext) {
     return card(title + runFacts(ext), `<div class="now">${suiteHtml(ext.suite)} <span class="muted">·</span> ${cfgHtml(ext.config)}</div>${OUTSIDE}${runBody(ext)}`);
@@ -139,10 +145,10 @@ const detail = x => {
 };
 
 function upNext(wait) {
-  const tot = wait.reduce((s, x) => s + ((x.estimate || {}).eta_s || 0), 0), unk = wait.filter(x => !(x.estimate || {}).eta_s && (x.estimate || {}).to_run !== 0).length;
+  const tot = wait.reduce((s, x) => s + ((x.estimate || {}).eta_s || 0), 0), unk = wait.filter(x => x.kind !== "hold" && !(x.estimate || {}).eta_s && (x.estimate || {}).to_run !== 0).length;
   const body = wait.length ? wait.map((x, i) => `<div class="qrow"><span class="qnum">${i + 1}</span><div><div class="t">${what(x)}</div>
-      <div class="s">queue #${x.id} · ${detail(x)}added ${ago(x.added)}${x.reps ? ` · ${x.reps} reps` : ""}${x.notes ? ` · ${esc(x.notes)}` : ""}</div></div>
-      <div class="qacts"><button class="btn icon" data-act="pause" data-id="${x.id}" title="Pause: keep it in the queue but skip it until resumed" aria-label="Pause">${icon("pause")}</button>
+      <div class="s">queue #${x.id} · ${x.kind === "hold" ? holdDetail(x) : detail(x)}added ${ago(x.added)}${x.reps ? ` · ${x.reps} reps` : ""}${x.notes ? ` · ${esc(x.notes)}` : ""}</div></div>
+      <div class="qacts">${x.kind === "hold" ? "" : holdAfter(x)}<button class="btn icon" data-act="pause" data-id="${x.id}" title="Pause: keep it in the queue but skip it until resumed" aria-label="Pause">${icon("pause")}</button>
       <button class="btn icon" data-act="move" data-id="${x.id}" data-step="-1" title="Move up" aria-label="Move up" ${i === 0 ? "disabled" : ""}>${icon("arrow-up")}</button>
       <button class="btn icon" data-act="move" data-id="${x.id}" data-step="1" title="Move down" aria-label="Move down" ${i === wait.length - 1 ? "disabled" : ""}>${icon("arrow-down")}</button>
       <button class="btn icon danger" data-act="cancel" data-id="${x.id}" title="Cancel: take it out of the queue (what it has made stays in the database)" aria-label="Cancel">${icon("x")}</button></div></div>`).join("")
@@ -225,6 +231,7 @@ export function initRuns() {
     }
     else if (a === "requeue") act("add", {suite: b.dataset.suite, config: b.dataset.config}, `Queued ${suiteName(b.dataset.suite)} · ${cfgLabel(b.dataset.config)}`);
     else if (a === "move") act("move", {id, step: +b.dataset.step});
+    else if (a === "add_hold") act("add_hold", {after: id}, "Hold added");
     else if (a === "hold") act("hold", {}, "Queue on hold");
     else if (a === "release") act("release", {}, "Hold released");
     else if (a === "stop-now") {

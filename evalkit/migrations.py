@@ -10,7 +10,7 @@ A new database is schema 0. Step 11 writes the tables of `db.SCHEMA`. Step 12 dr
 reader uses, on a database that reached schema 11 with the code before this squash. Step 13 adds
 `explore_candidate.out_code`. Step 14
 rehashes config versions without the engine build. Step 15 adds the parallel tests' tables and rebuilds `queue_item`
-and `lease` for them. A database older than schema 11 is refused: migrate it with an evalkit checkout that
+and `lease` for them; step 17 rebuilds `queue_item` for its holds. A database older than schema 11 is refused: migrate it with an evalkit checkout that
 still has those steps (`spike/migrations-1-11`), then migrate with this code.
 
 Adding a migration (take the next free number, one above the highest step below):
@@ -29,8 +29,10 @@ No step runs while a process holds the GPU lease (runqueue.Lease), since code fr
 writing the old shape (UnfinishedRuns). A run that crashed holds no lease once it has expired, so it does not stop a
 migration.
 """
+import contextlib
 import json
 import os
+import re
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
@@ -385,51 +387,40 @@ CREATE TABLE lease_15 (
 
 
 def _rebuild(con, table: str, create: str):
-    """Give `table` the definition `create`, which makes `<table>_15`: copy every row, drop the old table, rename.
-    For what ALTER TABLE cannot change (a CHECK). The caller has foreign keys off, so dropping a table other tables
-    point at neither fails nor touches their rows, and no view left, since a rename checks every view."""
+    """Give `table` the definition `create`, which makes it under a temporary name: copy every row, drop the old
+    table, rename. For what ALTER TABLE cannot change (a CHECK), inside _rebuilding, and with no view left, since a
+    rename checks every view. The next id of an AUTOINCREMENT table stays what it was."""
+    new = re.search(r"CREATE TABLE (\w+)", create)[1]
+    seq = con.execute("SELECT seq FROM sqlite_sequence WHERE name = ?", (table,)).fetchone()
     cols = ", ".join(r[1] for r in con.execute(f"PRAGMA table_info({table})"))
     indexes = [r[0] for r in con.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ?"
                                          " AND sql IS NOT NULL", (table,))]
     con.execute(create)
-    con.execute(f"INSERT INTO {table}_15 ({cols}) SELECT {cols} FROM {table}")
+    con.execute(f"INSERT INTO {new} ({cols}) SELECT {cols} FROM {table}")
     con.execute(f"DROP TABLE {table}")
-    con.execute(f"ALTER TABLE {table}_15 RENAME TO {table}")
+    con.execute(f"ALTER TABLE {new} RENAME TO {table}")
     for sql in indexes:
         con.execute(sql)
+    if seq:   # dropping the table forgot it, and ids are never reused
+        con.execute("DELETE FROM sqlite_sequence WHERE name IN (?, ?)", (table, new))
+        con.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (table, seq[0]))
 
 
-@step(15, "the parallel tests' tables, queue items and lease", own_transaction=True)
-def _parallel(con) -> dict:
-    """Schema 15: tables parallel_run, parallel_setup and parallel_request; queue_item takes kind `parallel` and its
-    test's name; lease takes purpose `parallel` and its parallel_run_id. The two CHECK lists make the last two a
-    rebuild, with foreign keys off (only possible outside a transaction). The queue's next id stays what it was."""
+@contextlib.contextmanager
+def _rebuilding(con, version: int):
+    """The transaction of a step that rebuilds tables, with foreign keys off (only possible outside a transaction), so
+    dropping a table other tables point at neither fails nor touches their rows. Checks that no reference broke, and
+    stamps `version`; a failure leaves the database as it was."""
     con.commit()
     con.execute("PRAGMA foreign_keys = OFF")
-    n = {}
     try:
         con.execute("BEGIN IMMEDIATE")
-        refuse_while_running(con, 15)
+        refuse_while_running(con, version)
         broken = _broken_references(con)
-        if "parallel_run" not in _tables(con):
-            for sql in _statements(PARALLEL_TABLES):
-                con.execute(sql)
-            n["tables added"] = 3
-        if "parallel" not in _columns(con, "queue_item"):
-            _drop_views(con)   # `migrate` stores them again
-            seq = con.execute("SELECT seq FROM sqlite_sequence WHERE name = 'queue_item'").fetchone()
-            _rebuild(con, "queue_item", QUEUE_ITEM_15)
-            if seq:   # dropping the table forgot it, and ids are never reused
-                con.execute("DELETE FROM sqlite_sequence WHERE name IN ('queue_item', 'queue_item_15')")
-                con.execute("INSERT INTO sqlite_sequence (name, seq) VALUES ('queue_item', ?)", (seq[0],))
-            n["tables rebuilt"] = 1
-        if "parallel_run_id" not in _columns(con, "lease"):
-            _drop_views(con)
-            _rebuild(con, "lease", LEASE_15)
-            n["tables rebuilt"] = n.get("tables rebuilt", 0) + 1
+        yield
         if _broken_references(con) != broken:
-            raise RuntimeError("the rebuild of queue_item and lease broke a foreign key: nothing was changed")
-        stamp(con, 15)
+            raise RuntimeError("rebuilding the tables broke a foreign key: nothing was changed")
+        stamp(con, version)
         con.execute("COMMIT")
     except BaseException:
         if con.in_transaction:
@@ -437,6 +428,27 @@ def _parallel(con) -> dict:
         raise
     finally:
         con.execute("PRAGMA foreign_keys = ON")
+
+
+@step(15, "the parallel tests' tables, queue items and lease", own_transaction=True)
+def _parallel(con) -> dict:
+    """Schema 15: tables parallel_run, parallel_setup and parallel_request; queue_item takes kind `parallel` and its
+    test's name; lease takes purpose `parallel` and its parallel_run_id. The two CHECK lists make the last two a
+    rebuild."""
+    n = {}
+    with _rebuilding(con, 15):
+        if "parallel_run" not in _tables(con):
+            for sql in _statements(PARALLEL_TABLES):
+                con.execute(sql)
+            n["tables added"] = 3
+        if "parallel" not in _columns(con, "queue_item"):
+            _drop_views(con)   # `migrate` stores them again
+            _rebuild(con, "queue_item", QUEUE_ITEM_15)
+            n["tables rebuilt"] = 1
+        if "parallel_run_id" not in _columns(con, "lease"):
+            _drop_views(con)
+            _rebuild(con, "lease", LEASE_15)
+            n["tables rebuilt"] = n.get("tables rebuilt", 0) + 1
     return n
 
 
@@ -453,6 +465,37 @@ def _duration(con) -> dict:
     for table in old:
         con.execute(f"ALTER TABLE {table} RENAME COLUMN wall_s TO duration_s")
     return {"columns renamed": len(old)}
+
+
+QUEUE_ITEM_17 = """
+CREATE TABLE queue_item_17 (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind        TEXT NOT NULL CHECK (kind IN ('suite_run', 'study', 'parallel', 'hold')),
+  suite       TEXT, config TEXT, study TEXT, parallel TEXT,
+  poweroff    TEXT,                        -- a hold that powers the machine off: the token of its authorization
+  reps        INTEGER, notes TEXT,
+  state       TEXT NOT NULL CHECK (state IN ('waiting', 'paused', 'running', 'done', 'failed', 'cancelled',
+                                             'interrupted')),
+  position    INTEGER NOT NULL,
+  front       INTEGER NOT NULL DEFAULT 0,
+  stop_asked  TEXT CHECK (stop_asked IN ('pause', 'cancel')),
+  pid         INTEGER,
+  added_at    REAL NOT NULL, started_at REAL, finished_at REAL, paused_at REAL, resumed_at REAL, held_at REAL,
+  starts      INTEGER NOT NULL DEFAULT 0, ran_s REAL, rc INTEGER,
+  outcome     TEXT CHECK (outcome IN ('done', 'held', 'failed', 'interrupted')),
+  log         TEXT, estimate TEXT, removed_at REAL
+)"""
+
+
+@step(17, "the queue takes holds, which can power the machine off", own_transaction=True)
+def _hold(con) -> dict:
+    """Schema 17: queue_item takes kind `hold` and has column `poweroff`. The CHECK list makes it a rebuild."""
+    if "poweroff" in _columns(con, "queue_item"):
+        return {}
+    with _rebuilding(con, 17):
+        _drop_views(con)   # `migrate` stores them again
+        _rebuild(con, "queue_item", QUEUE_ITEM_17)
+    return {"tables rebuilt": 1}
 
 
 def _broken_references(con) -> list:

@@ -93,6 +93,7 @@ Every real run goes through the queue, which runs one item at a time. Its comman
 | add a parallel test | `evalkit queue add -p <test>` | update evalkit |
 | pause, resume or cancel one item | `evalkit queue pause <id>` | update evalkit |
 | let the running suite finish and start nothing new | `evalkit queue hold` | update evalkit |
+| stop the queue after one item, or at the end | `evalkit queue add --hold [--after <id>]` | update evalkit |
 | let the queue go on (ask first) | `evalkit queue release` | update evalkit |
 
 To add a run:
@@ -104,6 +105,10 @@ To add a run:
 3. Add the item, then list the queue. Adding starts the worker by itself unless the queue is on hold. If the list
    says the queue is on hold, or that a worker is needed, nothing starts: say so, and ask whether to release the
    queue or start the worker (`evalkit queue start`).
+
+The machine can power off at a hold: `evalkit queue add --hold --poweroff`, or `evalkit queue poweroff <id>` for
+a hold that is there. Both ask for the sudo password, so give the user the command to run in a terminal (`ssh -t`) and
+never ask for the password.
 
 An item's output is in `data/logs/queue-item-<id>.log`. Pausing keeps the answers made so far.
 

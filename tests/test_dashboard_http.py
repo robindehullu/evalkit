@@ -383,6 +383,16 @@ def test_a_queue_wide_action_needs_the_token_and_does_nothing_without_it(client,
     assert paused(client) is False
 
 
+def test_a_hold_can_be_put_after_an_item(client):
+    a, b = runqueue.add("core", "alpha")["id"], runqueue.add("core", "alpha")["id"]
+    status, body = client.post("/api/queue/add_hold", {"after": a, "notes": "tonight"})
+    assert status == 200 and body["result"]["kind"] == "hold"
+    items = client.get("/api/queue")[1]["items"]
+    assert [x["id"] for x in items] == [a, body["result"]["id"], b]
+    assert client.post("/api/queue/add_hold", {})[0] == 400
+    assert client.post("/api/queue/add_hold", {"after": 99})[0] == 400
+
+
 def test_pause_and_resume_are_for_one_item_and_need_its_id(client):
     assert client.post("/api/queue/pause", {})[0] == 400
     assert client.post("/api/queue/resume", {})[0] == 400

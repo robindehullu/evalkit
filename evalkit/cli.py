@@ -9,7 +9,8 @@ import os
 import sys
 from pathlib import Path
 
-from . import catalog, configs, db, graders, migrations, paths, report, runner, runqueue, specs, suites, sync, tasks, views
+from . import (catalog, configs, db, graders, migrations, paths, poweroff, report, runner, runqueue, specs, suites, sync,
+               tasks, views)
 
 
 root = paths.root
@@ -52,19 +53,32 @@ def _worker_line(rq, q):
     return "worker: none; one starts by itself when a run is queued"
 
 
+def _hold_line(x):
+    """A hold in `evalkit queue list`, from runqueue.read()."""
+    off = x.get("poweroff")
+    return "hold the queue" + (", then power off" if off else "") + (
+        f" (a reboot ended its authorization: `evalkit queue poweroff {x['id']}`)" if off == "expired" else "")
+
+
 def queue_command(a):
     """`evalkit queue ACTION`: the run queue (evalkit/runqueue.py)."""
     from . import runqueue as rq
     act = a.action
     if act == "add":
-        if a.explore:
+        if a.hold and (a.suite or a.config or a.explore or a.parallel or a.reps):
+            sys.exit("evalkit queue add: --hold goes with --after, --front, --poweroff and --notes only")
+        if not a.hold and (a.after is not None or a.poweroff):
+            sys.exit("evalkit queue add: --after and --poweroff are for a hold (--hold)")
+        if a.hold:
+            print(rq.add_hold(a.notes, a.front, a.after, a.poweroff))
+        elif a.explore:
             print(rq.add_explore(a.explore, a.notes, a.front))
         elif a.parallel:
             print(rq.add_parallel(a.parallel, a.notes, a.front))
         elif a.suite and a.config:
             print(rq.add(a.suite, a.config, a.reps, a.notes, a.front))
         else:
-            sys.exit("evalkit queue add: needs -s SUITE and -c CONFIG, -e STUDY, or -p TEST")
+            sys.exit("evalkit queue add: needs -s SUITE and -c CONFIG, -e STUDY, -p TEST, or --hold")
         if rq.on_hold():
             print("the queue is on hold: nothing starts until `evalkit queue release`")
     elif act == "list" and a.json:
@@ -76,7 +90,8 @@ def queue_command(a):
         if g:
             print(f"GPU: {rq.describe(g)}")
         for x in q["items"]:
-            what = (f"study {x['study']}" if x.get("kind") == "explore" else
+            what = (_hold_line(x) if x.get("kind") == "hold" else
+                    f"study {x['study']}" if x.get("kind") == "explore" else
                     f"parallel test {x['parallel']}" if x.get("kind") == "parallel" else f"{x['suite']:<26} {x['config']}")
             print(f"#{x['id']:<4} {x['state']:<11} {what}")
     elif act == "work":
@@ -97,6 +112,9 @@ def queue_command(a):
         rq.resume(a.id)
     elif act == "retry":
         print(rq.retry(a.id))
+    elif act == "poweroff":
+        rq.authorize_poweroff(a.id)
+        print(f"the machine powers off when the queue reaches hold #{a.id}; a reboot before that ends it")
     else:
         {"pause": rq.pause, "cancel": rq.cancel}[act](a.id)
 
@@ -173,11 +191,16 @@ def main(argv=None):
     pa.add_argument("--notes")
     qu = sp.add_parser("queue", help="the run queue: every real run goes through it (evalkit/runqueue.py)")
     qs = qu.add_subparsers(dest="action", required=True)
-    qa = qs.add_parser("add", help="queue a suite on a config (-s, -c), a study (-e) or a parallel test (-p)")
+    qa = qs.add_parser("add", help="queue a suite on a config (-s, -c), a study (-e), a parallel test (-p) or a hold"
+                       " (--hold)")
     qa.add_argument("-s", "--suite"); qa.add_argument("-c", "--config")
     qa.add_argument("-e", "--explore", help="queue a study (explore/<name>.yaml) instead of a suite")
     qa.add_argument("-p", "--parallel", help="queue a parallel test (parallel/<name>.yaml) instead of a suite")
     qa.add_argument("--reps", type=int); qa.add_argument("--notes"); qa.add_argument("--front", action="store_true")
+    qa.add_argument("--hold", action="store_true", help="instead of a run: the queue goes on hold when it gets there")
+    qa.add_argument("--after", type=int, metavar="ID", help="with --hold: right after this item (default: at the end)")
+    qa.add_argument("--poweroff", action="store_true",
+                    help="with --hold: then power the machine off; asks for your sudo password now")
     ql = qs.add_parser("list", help="the items, the worker and who holds the GPU")
     ql.add_argument("--json", action="store_true",
                     help="print it as one JSON object, for programs (runqueue.status: items, paused = on hold,"
@@ -191,7 +214,8 @@ def main(argv=None):
     for c, h in (("pause", "hold one item (a running one is stopped and keeps its answers)"),
                  ("resume", "put a paused or interrupted item back in line"),
                  ("cancel", "stop an item for good, or take a finished one off the list"),
-                 ("retry", "queue an item again")):
+                 ("retry", "queue an item again"),
+                 ("poweroff", "power the machine off when the queue reaches this hold; asks for your sudo password now")):
         qs.add_parser(c, help=h).add_argument("id", type=int)
     mv = qs.add_parser("move", help="move a waiting item up (-1) or down (+1) among the waiting items")
     mv.add_argument("id", type=int); mv.add_argument("step", type=int, choices=[-1, 1])
@@ -204,7 +228,8 @@ def main(argv=None):
         command(a)
     except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns, migrations.OldSchema,
             runqueue.LeaseLost, runqueue.StopAsked, catalog.Retired,
-            specs.SpecError, graders.OverrideError, db.SetAsideError, runqueue.GpuBusy, configs.CannotRun) as e:
+            specs.SpecError, graders.OverrideError, db.SetAsideError, runqueue.GpuBusy, configs.CannotRun,
+            poweroff.NotAuthorized) as e:
         sys.exit(f"evalkit {a.cmd}: {e}")
 
 

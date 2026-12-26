@@ -3,7 +3,9 @@
 GET  /api/queue                          queue, worker state, suites and configs to choose from
 GET  /api/queue/preview?suite=&config=   how many answers a run would add (the to_run view) and how long they take
                                          (evalkit/estimate.py); nothing is started or written
-POST /api/queue/{add,move,cancel,retry,pause,resume,start,hold,release,stop}   JSON body
+POST /api/queue/{add,add_hold,move,cancel,retry,pause,resume,start,hold,release,stop}   JSON body
+     add_hold {"after": N, "notes"} puts a hold right after an item. Its power-off is given in a terminal (`evalkit
+     queue poweroff ID`): the page never handles the sudo password
      pause / resume {"id": N} hold or continue one item. The queue-wide actions are named (runqueue.py's docstring):
      hold (nothing new starts; the running item finishes), release (ends the hold) and stop
      (hold, and pause the running item now; the result is the item's id, or null when none was running)
@@ -103,7 +105,7 @@ def queue(con, fp, root):
     prev = next((x["config"] for x in q["items"] if x["state"] == "running"), None)
     for x in q["items"]:
         if x["state"] not in ("waiting", "paused", "running") or not is_suite_run(x):
-            continue   # a study or parallel test has no per-task estimate: the one it was queued with stays
+            continue   # no per-task estimate: a study or parallel test keeps the one it was queued with
         run = x["state"] == "running"
         same = prev is not None and (prev == x["config"] or rq.server_key(prev, cfgs) == rq.server_key(x["config"], cfgs))
         p = CACHE.plan(con, fp, x["suite"], x["config"], busy_since=est.busy_since(con, x["config"]) if run else None,
@@ -120,6 +122,7 @@ def queue(con, fp, root):
 INT, STR, BOOL = int, str, bool
 BODIES = {"add": {"suite": (STR, True), "config": (STR, True), "reps": (INT, False), "notes": (STR, False),
                   "front": (BOOL, False)},
+          "add_hold": {"after": (INT, True), "notes": (STR, False)},
           "move": {"id": (INT, True), "step": (INT, True)},
           "cancel": {"id": (INT, True)}, "retry": {"id": (INT, True)},
           "pause": {"id": (INT, True)}, "resume": {"id": (INT, True)}, "start": {}, "hold": {}, "release": {},
@@ -140,7 +143,8 @@ def check_body(action, body):
 
 
 def is_suite_run(item):
-    """Whether a queue item (runqueue.shape) runs a suite on a config: a study and a parallel test have a `kind`."""
+    """Whether a queue item (runqueue.shape) runs a suite on a config: a study, a parallel test and a hold have a
+    `kind`."""
     return "kind" not in item
 
 
@@ -170,6 +174,8 @@ def act(con, action, body):
         check_names(body["suite"], body["config"], BadRequest)
         return rq.add(body["suite"], body["config"], body.get("reps") or None, body.get("notes"),
                       bool(body.get("front")), counts(con, body["suite"], body["config"]))
+    if action == "add_hold":
+        return rq.add_hold(body.get("notes"), after=body["after"])
     if action in ("hold", "release"):
         return {"hold": rq.hold, "release": rq.release}[action]()
     if action == "stop":

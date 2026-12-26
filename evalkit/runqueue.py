@@ -10,6 +10,8 @@ write transaction. The commands (`evalkit queue ...`, evalkit/cli.py):
   evalkit queue add -s short-questions -c flung-8b-bf16 [--front] [--reps N] [--notes ..]
   evalkit queue add -e qwen4-35b-a3b                  # a study (explore/<name>.yaml)
   evalkit queue add -p qwen4-35b-a3b-engines          # a parallel test (parallel/<name>.yaml)
+  evalkit queue add --hold [--after ID] [--poweroff]  # the queue goes on hold there; then the machine powers off
+  evalkit queue poweroff ID                           # give a hold that waits its power-off (asks for sudo)
   evalkit queue list | cancel ID | retry ID | pause ID | resume ID | move ID -1|+1
   evalkit queue hold | stop | release                 # the whole queue
 
@@ -46,7 +48,12 @@ database run interrupted, stops the model server and keeps the answers it alread
 generated at that moment is lost. The pause is also written into the item (`stop_asked`), which its process reads at
 each answer or candidate (StopAsked): one Ctrl-C can be lost, and the process then stops there instead. Resuming (resume ID) puts the item back in line at its old place, and its next run
 reuses those answers, so it continues where it stopped. Cancelling stops it for good the same way.
-The two queue-wide actions:
+A hold in the queue (kind `hold`) runs nothing: when the worker reaches it, it is done and the queue is on hold, as
+after `evalkit queue hold`; `release` goes on with what follows it. It is reached when no waiting item is before it and the
+GPU is free, however the items before it ended. With a power-off (evalkit/poweroff.py) the worker then stops as
+always and powers the machine off, unless the queue was released meanwhile; the hold it set keeps the queue from
+starting anything after the next boot.
+The queue-wide actions:
   hold     nothing new starts. The running item finishes.
   stop     hold, and pause the running item now (Ctrl-C; its answers are kept and resume continues it).
   release  ends the hold.
@@ -65,7 +72,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import db, paths
+from . import db, paths, poweroff
 
 ROOT = paths.root()   # the data and repo files; the code and its .venv are paths.CHECKOUT
 LOGDIR = ROOT / "data" / "logs"
@@ -515,14 +522,19 @@ def _row(con, iid):
 
 def shape(r) -> dict:
     """An item the way read() gives it (the dashboard's shape): a study shows as kind "explore" with suite "explore"
-    and its name as config, a parallel test as kind "parallel" with suite "parallel" and its name as config; keys of
-    what has not happened are left out."""
+    and its name as config, a parallel test as kind "parallel" with suite "parallel" and its name as config, a hold as
+    kind "hold" without either, and with `poweroff` when it is to power the machine off: "authorized", or "expired" when
+    a reboot ended that; keys of what has not happened are left out."""
     x = {"id": r["id"], "state": r["state"], "suite": r["suite"], "config": r["config"], "reps": r["reps"],
          "notes": r["notes"], "added": r["added_at"], "estimate": json.loads(r["estimate"]) if r["estimate"] else None}
     if r["kind"] == "study":
         x.update(kind="explore", study=r["study"], suite="explore", config=r["study"])
     if r["kind"] == "parallel":
         x.update(kind="parallel", parallel=r["parallel"], suite="parallel", config=r["parallel"])
+    if r["kind"] == "hold":
+        x["kind"] = "hold"
+        if r["poweroff"] and r["state"] in ("waiting", "paused"):
+            x["poweroff"] = "authorized" if poweroff.ready(r["poweroff"]) else "expired"
     for key, col in (("started", "started_at"), ("finished", "finished_at"), ("paused_at", "paused_at"),
                      ("resumed", "resumed_at"), ("held_at", "held_at"), ("ran_s", "ran_s"), ("rc", "rc"),
                      ("log", "log"), ("pid", "pid")):
@@ -669,6 +681,66 @@ def add(suite, config, reps=None, notes=None, front=False, estimate=None):
     return x
 
 
+def _hold_place(con, front, after):
+    """Where in the list a new hold goes. Refused where the queue would reach it at once."""
+    items = _line(con)
+    if after is not None:
+        x = _row(con, after)
+        if x["state"] in FINISHED:
+            raise ValueError(f"item is {x['state']}: a hold goes after one that still has to run")
+        pos = next(i for i, y in enumerate(items) if y["id"] == x["id"]) + 1
+    else:
+        pos = _first_waiting(items) if front else len(items)
+    if not any(x["state"] in ("waiting", "running") and x["kind"] != "hold" for x in items[:pos]):
+        raise ValueError("nothing runs or waits before it, so the queue would be on hold at once: `evalkit queue hold`"
+                         " does that")
+    return pos
+
+
+def add_hold(notes=None, front=False, after=None, poweroff_too=False):
+    """Put a hold in the queue: at the end, before the waiting items (front) or right after item `after`. poweroff_too:
+    the machine powers off when the queue reaches it; asks for the sudo password on the terminal first, and adds
+    nothing without it (poweroff.NotAuthorized)."""
+    token = None
+    if poweroff_too:
+        con = connect(readonly=True)
+        try:
+            _hold_place(con, front, after)   # what is refused does not ask for a password
+        finally:
+            con.close()
+        token = poweroff.authorize(ROOT)
+    it = {"kind": "hold", "poweroff": token, "notes": _notes(notes), "front": int(bool(front))}
+    with _tx() as con:
+        x = _insert(con, it, _hold_place(con, front, after))
+    start_worker()
+    return x
+
+
+def _hold_ahead(con, iid):
+    """The row of a hold the queue has not reached."""
+    x = _row(con, iid)
+    if x["kind"] != "hold":
+        raise ValueError(f"item {x['id']} is not a hold: `evalkit queue add --hold --after {x['id']} --poweroff`")
+    if x["state"] not in ("waiting", "paused"):
+        raise ValueError(f"item is {x['state']}")
+    return x
+
+
+def authorize_poweroff(iid):
+    """Let a hold that is in the queue power the machine off: one added without it, or whose authorization a reboot
+    ended. Asks for the sudo password on the terminal."""
+    con = connect(readonly=True)
+    try:
+        x = _hold_ahead(con, iid)
+    finally:
+        con.close()
+    if not (x["poweroff"] and poweroff.ready(x["poweroff"])):
+        token = poweroff.authorize(ROOT)
+        with _tx() as con:
+            _hold_ahead(con, iid)   # the queue may have reached it while the password was asked
+            con.execute("UPDATE queue_item SET poweroff = ? WHERE id = ?", (token, x["id"]))
+
+
 def _find(q, iid):
     for x in q["items"]:
         if x["id"] == int(iid):
@@ -758,6 +830,8 @@ def retry(iid):
         return add_explore(x["study"], x["notes"])
     if x["kind"] == "parallel":
         return add_parallel(x["parallel"], x["notes"])
+    if x["kind"] == "hold":
+        return add_hold(x["notes"])
     return add(x["suite"], x["config"], x["reps"], x["notes"])
 
 
@@ -893,7 +967,8 @@ def _command(x):
 
 def _start_next(me):
     """Start the first waiting item when the queue is not on hold and the GPU is free: reserve the GPU for it and
-    start its process. Returns (item, process, log file, reservation) or None."""
+    start its process. Returns (item, process, log file, reservation) or None. A hold it reaches is done and puts the
+    queue on hold: (item, None, None, None)."""
     with _tx() as con:
         _clear_dead(con)
         _reap(con)
@@ -902,6 +977,14 @@ def _start_next(me):
         nxt = next((x for x in _line(con) if x["state"] == "waiting"), None)
         if not nxt:
             return None
+        if nxt["kind"] == "hold":
+            if holder("gpu", con=con):
+                return None   # a run started outside the queue: its power-off would cut it short
+            now = time.time()
+            con.execute("UPDATE queue_item SET state = 'done', outcome = 'done', finished_at = ? WHERE id = ?",
+                        (now, nxt["id"]))
+            con.execute("UPDATE queue_control SET on_hold = 1, changed_at = ? WHERE id = 1", (now,))
+            return nxt, None, None, None
         res = Lease(db_file(), "gpu", "queue_item", queue_item_id=nxt["id"], pid=me)
         if not res.take(con=con):
             return None   # someone holds the GPU: wait
@@ -961,6 +1044,7 @@ def work(poll=3, stop_when=None, code=_code):
             told = h["holder_pid"]
         time.sleep(poll)
     wl.keep_renewed()
+    off = None   # the power-off of the hold that was reached last
     started_on = code()
     print(f"{time.strftime('%F %T')} queue worker {me} on {db_file()}", flush=True)
     try:
@@ -969,12 +1053,21 @@ def work(poll=3, stop_when=None, code=_code):
             if not started:
                 if holder("gpu") is None:
                     _stop_kept()   # nothing to start and nobody on the GPU: free it
-                if not needs_work() and wl.release_if(lambda con: not _needs_work(con)):
+                if not needs_work() and wl.release_if(lambda con: not _needs_work(con)
+                                                      and not (off and holder("gpu", con=con))):
                     print(f"{time.strftime('%T')} nothing left to start: the worker stops", flush=True)
+                    if off and on_hold():   # not released since
+                        print(f"{time.strftime('%T')} " + (
+                            "powering off in a minute (`sudo shutdown -c` stops it)" if poweroff.fire(ROOT, off) else
+                            "the power-off is no longer authorized (a reboot ends it): the machine stays on"), flush=True)
                     return None
                 time.sleep(poll)
                 continue
             x, p, lf, res = started
+            off = x["poweroff"]   # a run has none: the queue went on
+            if x["kind"] == "hold":
+                print(f"{time.strftime('%T')} reached hold #{x['id']}: the queue is on hold", flush=True)
+                continue
             while p.poll() is None:
                 time.sleep(poll)
             res.release()   # the reservation, when the item's process never took it over

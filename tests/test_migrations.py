@@ -315,7 +315,7 @@ def test_step_15_keeps_the_queue_its_ids_its_index_and_everything_that_points_at
     con = migrations.migrated(schema_14)
     assert db.schema_version(con) == migrations.LATEST
     after = table_rows(schema_14, *tables)
-    new = {"queue_item": {"parallel": None}, "lease": {"parallel_run_id": None}}
+    new = {"queue_item": {"parallel": None, "poweroff": None}, "lease": {"parallel_run_id": None}}
     assert after == {t: [{**r, **new.get(t, {})} for r in rows] for t, rows in before.items()}
     assert con.execute("PRAGMA foreign_key_check").fetchall() == []
     assert con.execute("SELECT tbl_name FROM sqlite_master WHERE name = 'ix_queue_item_line'").fetchone()[0] == "queue_item"
@@ -407,6 +407,46 @@ def test_step_16_renames_the_durations_and_keeps_every_value(schema_15):
     con = db.open_raw(schema_15)
     migrations.stamp(con, 15)   # as if its stamp were lost: the state says it is done
     con.commit()
-    assert dict(migrations.migrate(con, **QUIET)) == {16: {}}
+    assert dict(migrations.migrate(con, **QUIET))[16] == {}
     con.close()
     assert shape(schema_15) == after
+
+
+# ---------- step 17: the queue takes holds ----------
+
+@pytest.fixture
+def schema_16(schema_14, monkeypatch):
+    """The queue of `schema_14` as the code before step 17 stored it."""
+    with monkeypatch.context() as mp:
+        mp.setattr(migrations, "STEPS", {v: s for v, s in migrations.STEPS.items() if v <= 16})
+        mp.setattr(migrations, "LATEST", 16)
+        con = db.open_raw(schema_14)
+        migrations.migrate(con, **QUIET)
+        con.close()
+    return schema_14
+
+
+def test_step_17_lets_the_queue_take_holds_and_keeps_every_item(schema_16):
+    tables = ("queue_item", "lease", "run", "explore_run")
+    before = table_rows(schema_16, *tables)
+    con = migrations.migrated(schema_16)
+    assert db.schema_version(con) == migrations.LATEST
+    after = table_rows(schema_16, *tables)
+    assert after == {t: [{**r, **({"poweroff": None} if t == "queue_item" else {})} for r in rows]
+                     for t, rows in before.items()}
+    assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+    assert con.execute("SELECT tbl_name FROM sqlite_master WHERE name = 'ix_queue_item_line'").fetchone()[0] == "queue_item"
+    iid = con.execute("INSERT INTO queue_item (kind, state, position, added_at) VALUES ('hold', 'waiting', 9, 0)").lastrowid
+    assert iid == 6   # an id is never reused
+    con.close()
+
+
+def test_step_17_changes_nothing_the_second_time(schema_16):
+    migrations.migrated(schema_16).close()
+    before = shape(schema_16)
+    con = db.open_raw(schema_16)
+    migrations.stamp(con, 16)
+    con.commit()
+    assert dict(migrations.migrate(con, **QUIET)) == {17: {}}
+    con.close()
+    assert shape(schema_16) == before
