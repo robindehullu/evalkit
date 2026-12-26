@@ -119,8 +119,8 @@ Until you click a chip, the board shows every suite and the widest fair comparis
 to that. Archived configs are not on this board; a single suite's board can show them.
 The score columns are groups of categories: Python is `coding` and `hard_coding`, for example. Point at a heading to see
 what is in it, and at a score to see each category's own. The combined score weighs each category the same, not each column.
-The Live tab (latest queue run) and the Runs tab (running item, "Run log") show the whole log: it follows the newest
-line until you scroll up.
+The dashboard shows no logs. A queue item's log is `data/logs/queue-item-<id>.log`; the Runs tab names it for a run that
+failed.
 
 ## Step 1: find the best way to run a model
 

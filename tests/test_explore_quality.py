@@ -2,7 +2,6 @@
 nobody measured does not pass as unchanged: such a candidate cannot win, push another out or be combined, unless its
 option only moves data. Also what studies do on an engine that gives no distributions or cannot switch its cache off."""
 import json
-import subprocess
 import sys
 import types
 from pathlib import Path
@@ -13,7 +12,6 @@ import yaml
 from evalkit import explore, explore_plan, migrations, runner
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from dashboard import machine  # noqa: E402
 
 DIST = {"warmup": 0, "tokens": [1, 2], "ids": [[1, 2], [1, 2]], "logprobs": [[-0.1, -3.0], [-0.1, -3.0]]}
 FAR = {**DIST, "logprobs": [[-3.0, -0.1], [-3.0, -0.1]]}
@@ -204,15 +202,3 @@ def test_each_group_is_planned_with_the_options_of_its_engine(tmp_path, monkeypa
 def test_a_group_whose_memory_nobody_can_estimate_still_gets_a_plan_in_words():
     facts = {"g": {**dict.fromkeys(explore_plan.FACTS), "context": 4096}}
     assert "not estimated" in explore_plan.describe(facts, {"g": []})[0]
-
-
-def test_the_dashboard_lists_the_servers_evalkit_started_whatever_they_are_called(tmp_path, monkeypatch):
-    p = subprocess.Popen(["sleep", "31.5"], start_new_session=True)
-    try:
-        monkeypatch.setattr(runner, "server_groups", lambda datadir: {p.pid})
-        assert any("sleep 31.5" in l for l in machine.evalkit_processes(tmp_path))
-        monkeypatch.setattr(runner, "server_groups", lambda datadir: set())
-        assert not any("sleep 31.5" in l for l in machine.evalkit_processes(tmp_path))
-    finally:
-        p.kill()
-        p.wait()

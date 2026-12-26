@@ -131,16 +131,6 @@ def test_a_paused_parallel_item_can_be_resumed(client, dash):
     assert client.get("/api/queue")[1]["items"][0]["state"] == "waiting"
 
 
-def test_the_process_list_knows_parallel_tests(dash, monkeypatch):
-    from dashboard import machine
-    patterns = []
-    monkeypatch.setattr(machine, "_pgrep", lambda *a: patterns.append(a) or [])
-    monkeypatch.setattr(machine.runner, "server_groups", lambda datadir: [])
-    machine.evalkit_processes(dash.ROOT / "data")
-    import re
-    assert re.search(patterns[0][1], "python .venv/bin/evalkit parallel qwen4-35b-a3b-engines")
-
-
 def test_the_tab_and_its_module_are_served(client):
     assert client.call("GET", "/static/parallel.js")[2].startswith("text/javascript")
     assert 'id="parallel"' in client.get("/")[1]

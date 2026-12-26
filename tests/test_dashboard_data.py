@@ -171,7 +171,6 @@ def test_the_combined_board_knows_which_suites_have_out_of_date_answers(client, 
 def test_a_running_run_flags_its_answers_of_an_older_config_version(dash, monkeypatch):
     run = dict(dash.rows("SELECT * FROM fact_run WHERE config = 'alpha' ORDER BY started_at")[1], state="running")
     monkeypatch.setattr(dash, "runs", lambda limit=30: [run])
-    monkeypatch.setattr(dash, "machine", lambda: {})
     monkeypatch.setattr(dash, "live_studies", lambda: [])
     monkeypatch.setattr(dash, "run_eta", lambda r: None)
     a = dash.live()["active"][0]

@@ -7,14 +7,12 @@ import {$, card, showError, statePill, toast} from "./dom.js";
 import {ago, dt, dur, esc, fmt, pct, plural} from "./format.js";
 import {icon} from "./icons.js";
 import {UNIT, WORD} from "./labels.js";
-import {logView} from "./log.js";
 import {parallelHref, parallelProgress} from "./parallel.js";
 import {cfgHtml, cfgLabel, cfgStatus, shared, suiteHtml, suiteName} from "./names.js";
 import {elapsed, etaBasis, fact, noAnswer, repDuration, repRows, runAnswers, runBar, runCfg, runFacts, runStats, scoreColor} from "./runs.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 
-let formReady = false, previewRun = () => {}, previewKey = "", runningLog = null, histMode = "local", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
-const readLog = logView($("#qlog pre"));
+let formReady = false, previewRun = () => {}, previewKey = "", histMode = "local", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
 const what = x => x.kind === "hold" ? `Hold the queue${x.poweroff ? ", then power off" : ""}`
   : x.kind === "explore" ? `Study ${esc(x.study)}`
   : x.kind === "parallel" ? `Parallel test <a href="${parallelHref()}">${esc(x.parallel)}</a>`
@@ -253,25 +251,16 @@ export async function loadRuns() {
   const items = q.items, run = items.find(x => x.state === "running"), wait = items.filter(x => x.state === "waiting");
   $("#qstatus").innerHTML = status(q, run, wait);
   $("#qnow").innerHTML = nowRunning(q, run, wait, lv);
-  runningLog = run?.log ? run.log.split("/").pop() : null;
   $("#qnext").innerHTML = upNext(wait);
   $("#qpaused").innerHTML = held(items.filter(x => x.state === "paused"));
   $("#qdone").innerHTML = problems(items.filter(x => ["failed", "interrupted"].includes(x.state)).reverse());
   lastRuns = runs;
   history();
-  await showLog();
-}
-
-/** the running item's log, one click away for when something goes wrong; read only while it is open */
-async function showLog() {
-  $("#qlog").hidden = !runningLog;
-  if (runningLog && $("#qlog").open) await readLog(runningLog);
 }
 
 /** one click handler for every button of the tab; the buttons say what they do in data-act */
 export function initRuns() {
   const root = $("#runs");
-  $("#qlog").ontoggle = () => showLog().catch(e => showError("runs", e));
   root.addEventListener("click", e => {
     const b = e.target.closest("button[data-act]");
     if (!b) return;
