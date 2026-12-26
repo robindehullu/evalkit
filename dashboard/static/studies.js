@@ -4,6 +4,7 @@
 import {get} from "./api.js";
 import {$, card, showError} from "./dom.js";
 import {dt, esc, fmt} from "./format.js";
+import {UNIT} from "./labels.js";
 
 let chosen = null, listKey = "";
 
@@ -12,7 +13,7 @@ const gib = mib => mib == null ? "–" : fmt(mib / 1024, 1);
 const diff = c => c && c.margin != null ? `${c.difference >= 0 ? "+" : "−"}${fmt(Math.abs(c.difference), 3)} ± ${fmt(c.margin, 3)}` : null;
 const depths = rows => [...new Set(rows.flatMap(r => Object.keys(r.prefill)))].map(Number).sort((a, b) => a - b);
 
-/** the score of a candidate: the difference with its margin, and how many predictions the reference was sure of changed */
+/** the text loss of a candidate against the reference: the difference with its margin, and how many predictions the reference was sure of changed */
 function scoreCell(r) {
   if (r.is_reference) return `<span class="muted">reference</span>`;
   const c = r.score, d = diff(c);
@@ -27,16 +28,16 @@ const recallCell = r => !r.recall_needed ? `<span class="muted">–</span>` :
 const qualityCell = r => r.is_reference ? `<span class="muted">reference</span>`
   : `<span class="${r.quality === "differs" ? "err" : r.quality === "not measured" ? "muted" : ""}" title="${esc(r.quality_why)}">${esc(r.quality)}</span>`;
 
-/** what the weighted score is made of, in words */
+/** what the weighted speed is made of, in words */
 const weights = o => [...(o.decode ? [`generation speed ×${o.decode}`] : []),
-  ...Object.entries(o.prefill || {}).map(([d, w]) => `prompt reading at ${fmt(d / 1024)}k ×${w}`)].join(", ");
+  ...Object.entries(o.prefill || {}).map(([d, w]) => `prompt speed at ${fmt(d / 1024)}k ×${w}`)].join(", ");
 
 const outCell = r => r.out_reason ? `<span title="${esc(r.out_reason)}">out after r${r.out_after_round}</span>` : "in";
 
 function group(name, g, ds, objective) {
   const rows = g.rows, p = g.pick;
-  const head = ["candidate", ...(objective ? ["weighted score"] : []), "rounds", "decode tok/s", ...ds.map(d => `prefill tok/s @${fmt(d / 1024)}k`),
-    "RAM held GiB", "VRAM GiB", "quality", "score", "pending", "recall", "KL", "race"];
+  const head = ["candidate", ...(objective ? ["weighted speed"] : []), "rounds", `generation speed (${UNIT.tps})`, ...ds.map(d => `prompt speed @${fmt(d / 1024)}k (${UNIT.tps})`),
+    "RAM held GiB", "VRAM GiB", "quality", "text loss vs reference", "pending", "recall", "KL", "race"];
   const body = rows.map(r => `<tr><td title="${esc(Object.entries(r.axes).map(([k, v]) => `${k}: ${v}`).join(", "))}">${esc(r.name)}</td>
     ${objective ? `<td class="n"><b>${num(r.merit, 3)}</b></td>` : ""}<td class="n">${r.rounds}</td><td class="n">${num(r.decode_tps)}</td>
     ${ds.map(d => `<td class="n">${num((r.prefill[d] || {}).prompt_tps, 0)}</td>`).join("")}
@@ -50,7 +51,7 @@ function group(name, g, ds, objective) {
       : `<div class="muted">No pick yet: no complete candidate whose quality may win.</div>`}
     <div style="overflow-x:auto;margin-top:10px"><table><tr>${head.map((h, i) => `<th class="${i && h !== "quality" && h !== "pending" && h !== "recall" && h !== "race" ? "n" : ""}">${h}</th>`).join("")}</tr>${body}</table></div>
     <div style="margin-top:8px">${why}${stable}
-    <div class="tag" style="margin-top:6px">score: difference of the fixed text's mean −log p from the reference's, ± its 95% margin; positive is worse. holds: no loss beyond the margin, and at most ${g.loss_max} with it. KL within ${g.kl_max} counts as the same.</div></div>`, "margin-top:16px");
+    <div class="tag" style="margin-top:6px">text loss vs reference: difference of the fixed text's mean −log p from the reference's, ± its 95% margin; positive is worse. holds: no loss beyond the margin, and at most ${g.loss_max} with it. KL within ${g.kl_max} counts as the same.</div></div>`, "margin-top:16px");
 }
 
 function anchorCard(a) {
@@ -62,7 +63,7 @@ function anchorCard(a) {
       <td>${x.same_weights == null ? "" : x.same_weights ? "same" : "other weights too: engine and weights compared together"}</td></tr>`;
   }).join("");
   return card(`Picks against the anchor, ${esc(a.group)}'s pick ${esc(a.pick ?? "(none yet)")}`,
-    `<table><tr><th>group</th><th>pick</th><th class="n">score vs anchor</th><th class="n">speed vs anchor</th><th class="n">RAM held GiB</th><th>weights</th></tr>${rows}</table>`, "margin-top:16px");
+    `<table><tr><th>group</th><th>pick</th><th class="n">text loss vs anchor</th><th class="n">speed vs anchor</th><th class="n">RAM held GiB</th><th>weights</th></tr>${rows}</table>`, "margin-top:16px");
 }
 
 export async function loadStudies() {
@@ -77,7 +78,7 @@ export async function loadStudies() {
   if (chosen == null) { $("#study-body").innerHTML = `<div class="empty">No study has run yet.</div>`; return; }
   const s = await get(`/api/study?run=${chosen}`), spec = JSON.parse(s.run.spec || "{}"), objective = spec.objective;
   $("#study-body").innerHTML = `<div class="tag" style="margin:12px 0">study ${esc(s.run.study)}${s.variant ? ` of ${esc(s.variant)}` : ""}, run ${s.run.id} (${esc(s.run.status)}, started ${dt(s.run.started_at)}, ${s.run.rounds} rounds)
-      ${objective ? `<br>weighted score: speed against the reference (1.000, higher is faster), from ${esc(weights(objective))}` : ""}</div>` +
+      ${objective ? `<br>weighted speed: speed against the reference (1.000, higher is faster), from ${esc(weights(objective))}` : ""}</div>` +
     Object.entries(s.groups).map(([name, g]) => group(name, g, depths(g.rows), objective)).join("") + (s.anchor ? anchorCard(s.anchor) : "");
 }
 

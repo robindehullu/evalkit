@@ -1,4 +1,4 @@
-"""Planned exploration studies: decide which options can matter before starting anything, instead of a grid.
+"""Planned studies: decide which options can matter before starting anything, instead of a grid.
 
 A planned study (explore/<name>.yaml with `consider:` instead of `axes:`) names the options worth asking about;
 what each option does, what it trades and when it can matter at all is in explore/options/<engine>.yaml. Before the first

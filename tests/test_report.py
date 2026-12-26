@@ -64,7 +64,7 @@ def report_table(con, root, monkeypatch, name, by=None):
     return table, na
 
 
-COLS = ("samples", "graded", "score", "pass%", "gen tok/s", "tokens", "VRAM MiB")
+COLS = ("answers", "graded", "score", "pass%", "generation tok/s", "tokens/answer", "VRAM MiB")
 
 
 def numbers(table):
@@ -128,7 +128,7 @@ def test_report_of_an_ungraded_suite(history, monkeypatch):
     assert na == []
 
 
-LB_KEYS = ("answers", "expected", "graded", "score", "pass", "tps", "wall", "tokens", "vram", "energy_j", "imported",
+LB_KEYS = ("answers", "expected", "graded", "score", "pass", "tps", "task_duration_s", "tokens", "vram", "energy_j", "imported",
            "imported_answers")
 LB_CORE = {"beta": (11, 14, 11, 17 / 22, 8 / 11, 20.0, 1.0, 100.0, 3000, 100.0, 0, 0),
            "alpha": (8, 10, 7, 4.3 / 7, 4 / 7, 40.0, 1.0, 23.75, 1200, 100.0, 0, 0),
@@ -168,8 +168,8 @@ def test_leaderboard_of_a_collection_counts_each_answer_once(dash):
     every = dash.leaderboard("everything")
     assert every["n_tasks"] == 8
     assert board(every) == {
-        "beta": (12, 15, 11, 17 / 22, 8 / 11, 245 / 12, 15 / 12, 100.0, 3000, 1500 / 12, 0, 0),
-        "alpha": (9, 11, 7, 4.3 / 7, 4 / 7, 380 / 9, 12 / 9, 390 / 9, 1200, 1200 / 9, 0, 0),
+        "beta": (12, 15, 11, 17 / 22, 8 / 11, 245 / 12, 11 / 8, 100.0, 3000, 1500 / 12, 0, 0),
+        "alpha": (9, 11, 7, 4.3 / 7, 4 / 7, 380 / 9, 9 / 6, 390 / 9, 1200, 1200 / 9, 0, 0),
         "gamma": (3, 13, 2, 0.5, 0.5, 20.0, None, 30.0, None, None, 1, 3)}
 
 
@@ -203,7 +203,7 @@ def dry_run(con, root, suite, config):
     with contextlib.redirect_stdout(out):
         runner.run(con, root, suite, config, dry_run=True)
     text = out.getvalue()
-    m = re.search(r"(\d+) tasks x (\d+) reps = (\d+) samples; (\d+) reused, (\d+) to run", text)
+    m = re.search(r"(\d+) tasks x (\d+) reps = (\d+) answers; (\d+) reused, (\d+) to run", text)
     stale = re.search(r"\((\d+) (?:stale|out of date)", text)
     not_asked = sorted(re.findall(r"not asked: (\S+)", text))
     return tuple(map(int, m.groups())) + (int(stale.group(1)) if stale else 0,), not_asked
@@ -227,7 +227,7 @@ def live_run(dash, run_id, monkeypatch):
     run = dict(dash.rows("SELECT * FROM fact_run WHERE run_id=?", (run_id,))[0], state="running")
     monkeypatch.setattr(dash, "runs", lambda limit=30: [run])
     monkeypatch.setattr(dash, "machine", lambda: {})
-    monkeypatch.setattr(dash, "explorations", lambda: [])
+    monkeypatch.setattr(dash, "live_studies", lambda: [])
     monkeypatch.setattr(dash, "run_eta", lambda r: None)
     return dash.live()["active"][0]
 
@@ -256,7 +256,7 @@ def test_report_by_label_counts_each_label_of_a_task(history, monkeypatch):
         f.write_text(F.yaml.safe_dump({**spec, "labels": ls}))
     tasks.sync(con, root)   # labels are not part of a task version: the same versions, relabelled
     table, _ = report_table(con, root, monkeypatch, "core", by="label")
-    got = {k: v["samples"] for k, v in table.items() if k[0] == "alpha"}
+    got = {k: v["answers"] for k, v in table.items() if k[0] == "alpha"}
     # alpha: math.add 2 answers, math.mul 1, knowledge.capital 2, writing.essay 2, math.old 1
     assert got == {("alpha", "arithmetic"): "3", ("alpha", "easy"): "4", ("alpha", "facts"): "2",
                    ("alpha", "(none)"): "3"}

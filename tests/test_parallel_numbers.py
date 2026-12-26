@@ -8,7 +8,7 @@ from evalkit import parallel, runner
 
 def req(start, end, tokens=10, first=None, error=None, **k):
     """A request from start to end, its first token at `first` (default: as it starts)."""
-    return {"started_at": start, "wall_s": end - start, "ttft_s": None if error else (start if first is None else first) - start,
+    return {"started_at": start, "duration_s": end - start, "ttft_s": None if error else (start if first is None else first) - start,
             "gen_tokens": None if error else tokens, "error_kind": error, "prompt_tokens": 50, "cached_tokens": 0,
             "vram_peak_mib": None, "gpu_power_avg_w": None, **k}
 

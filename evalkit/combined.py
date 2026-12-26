@@ -89,14 +89,14 @@ class Data:
             it = self.items.setdefault(key, {
                 "task_id": r["task_id"], "category": r["category"], "suites": [], "reps": {},
                 "kinds": [k for k in KINDS if r["needs_vision" if k == "vision" else k]],
-                "na": self.na.get(r["task_id"], {}), "scores": {}, "graded": {}, "wall": {}, "tokens": {}})
+                "na": self.na.get(r["task_id"], {}), "scores": {}, "graded": {}, "duration": {}, "tokens": {}})
             it["suites"].append(r["suite"])
             it["reps"][r["suite"]] = r["reps"]
         for r in con.execute("SELECT * FROM benchmark_score"):
             it = self.items[f"{r['task_id']}@{r['params_hash']}"]
             it["scores"][r["config"]] = r["score"]
             it["graded"][r["config"]] = json.loads(r["reps"])
-            it["wall"][r["config"]] = r["wall"]
+            it["duration"][r["config"]] = r["task_duration_s"]
             it["tokens"][r["config"]] = r["tokens"]
         self.coverage = {}   # config -> suite -> (graded, askable) answers; askable 0: it can take none of the suite
         for r in con.execute("SELECT * FROM benchmark_coverage"):
@@ -210,6 +210,8 @@ def board(con, root, suites=None, configs=None, view="all", weight="category", a
         else:
             score = _mean([i["scores"][c] for i in mine])
         n = len(mine) or 1
+        timed = [i["duration"][c] for i in mine if i["duration"].get(c) is not None]
+        duration = _mean(timed) if timed else None   # over tasks; over a task's reps: views.reps_duration_sql
         shown_groups, na_groups = {}, {}
         for g in groups:
             has = [k for k in g["categories"] if k in catm]
@@ -222,8 +224,8 @@ def board(con, root, suites=None, configs=None, view="all", weight="category", a
                     na_groups[g["name"]] = why
         models.append({
             "config": c, "name": name_of(c), "score": score, "categories": catm, "groups": shown_groups, "na_groups": na_groups,
-            "wall": _total(i["wall"].get(c) or 0 for i in mine) / n, "tokens": _total(i["tokens"].get(c) or 0 for i in mine) / n,
-            "solved": ((_total(i["wall"].get(c) or 0 for i in mine) / n) / score) if score else None,
+            "task_duration_s": duration, "tokens": _total(i["tokens"].get(c) or 0 for i in mine) / n,
+            "duration_per_solved_s": duration / score if score and duration is not None else None,
             "tps": d.configs[c]["tps"], "n": len(mine), "of": len(own), "need_all": _total(need(i) for i in own),
             "done": sum(1 for i in own if got(i, c) >= need(i)), "reps": _total(got(i, c) for i in own)})
 

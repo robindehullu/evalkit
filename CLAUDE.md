@@ -47,7 +47,7 @@ rule in the report, the dashboard, the runner or the estimate.
 
 | Rule | Owner |
 |---|---|
-| Which answers count (valid, newest, out of date), the primary grade, pass and score, n/a answers, what is still to run, leaderboard numbers | SQL views in `evalkit/views.py` (`fact_answer`, `fact_grade`, `config_task_na`, `to_run`, `leaderboard`); which answers may be graded: `views.valid_answers` |
+| Which answers count (valid, newest, out of date), the primary grade, pass and score, n/a answers, what is still to run, task duration, leaderboard numbers | SQL views in `evalkit/views.py` (`fact_answer`, `fact_grade`, `config_task_na`, `to_run`, `leaderboard`); which answers may be graded: `views.valid_answers` |
 | Which questions a config can't take (n/a), a config's context | `evalkit/support.py` (`config_support` for the config, `na_sql` for the rule the views use); sync stores vision and context on `config` |
 | A grader's kind and pass rule, which grader names a spec type's grades use | `evalkit/graders/__init__.py` (`KIND`, `PASS_RULE`, `GRADES_AS`) |
 | What a stored grade's details say (the reasons a person reads) | `evalkit/graders/explain.py` (`explain`) |
@@ -144,6 +144,14 @@ Use these words in code, the UI and the docs. Database names stay as they are.
 | model variant | a config's `label`, the name the leaderboards show | top config, label (in the UI) |
 | suite / collection | a list of tasks / a list of suites | block, family, set |
 | run / queue item / study | one suite on one config / an entry in the queue / one exploration (`explore/<name>.yaml`) | exploration run, explore run |
+| task duration | how long doing a task once takes, from sending it to the finished answer: the geometric mean over a task's reps, the mean over tasks (`views.reps_duration_sql`) | time per answer, answer duration, s/answer, wall time |
+| duration / finished | how long one thing took / when it ended | time, when |
+| active time | how long a model has been working on tasks (Usage) | model time, model hours |
+| generation speed / prompt speed | tokens per second written / read | decode, prefill (except as study keys), average speed |
+| weighted speed / text loss | a study's speed by its `objective` / its mean -log p against the reference | weighted score / score |
+| mean | an arithmetic mean | average |
+| paused / on hold | a queue item that is skipped until resumed / a queue that starts nothing | on hold for an item, paused for the queue |
+| failed | a request that gave no answer | error |
 | n/a | a question this config can't take | not supported, skipped, not asked |
 | out of date | made with an older task or config version | stale, superseded (unless you mean exactly that state) |
 

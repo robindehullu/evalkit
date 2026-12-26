@@ -93,7 +93,7 @@ def test_a_refused_request_is_recorded_by_its_kind_and_the_level_goes_on(faulty)
     cl = level(faulty, 2, 8)
     rows = cl.run()
     assert [r["error_kind"] for r in rows] == ["token_limit"] * 8 and cl.stopped is None
-    assert "too long" in rows[0]["error_detail"] and rows[0]["wall_s"] > 0
+    assert "too long" in rows[0]["error_detail"] and rows[0]["duration_s"] > 0
 
 
 def test_a_lost_server_ends_the_level_after_a_few_failures(faulty):
@@ -306,7 +306,7 @@ def test_an_interrupted_run_continues_with_the_levels_it_lacks(root, monkeypatch
     def store(con, setup_id, workload, n, got):
         if len(calls) == 1:   # Ctrl-C in the second level of config a, half its rows written
             real_rows = got[:1]
-            con.execute("INSERT INTO parallel_request (parallel_setup_id, workload, level, n, client, started_at, wall_s)"
+            con.execute("INSERT INTO parallel_request (parallel_setup_id, workload, level, n, client, started_at, duration_s)"
                         " VALUES (?, ?, ?, 0, 0, 0, 1)", (setup_id, workload, n))
             calls.append(real_rows)
             raise KeyboardInterrupt

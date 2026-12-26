@@ -110,7 +110,7 @@ def display_name(cfg: dict, models: dict | None = None) -> str:
 def load_all(root: Path, archived: bool = True) -> dict:
     """Every config by name, with its role in c["status"]:
     - preferred: the setup to use for its model variant (model + quant), chosen with the evidence its `preferred:`
-      note names (an exploration study, a comparison run);
+      note names (a study, a comparison run);
     - archived: configs/archive/<name>.yaml, kept with all its answers for reference and traceability, but not
       queued or shown by default; its `archived:` note says why and what replaced it;
     - test: evalkit's own test setups (`test:` note): runnable, never on the leaderboards;

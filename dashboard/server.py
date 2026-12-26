@@ -133,7 +133,8 @@ def leaderboard(suite):
                     "quant": ci.get("quant"), "engine": ci.get("engine"), "imported": r["imported"], "retired": r["retired"],
                     "imported_answers": r["imported_answers"], "answers": r["answers"], "expected": r["expected"],
                     "out_of_date": r["out_of_date"], "builds": r["builds"], "missing": missing.get(r["config"], {}), "graded": r["graded"], "score": r["score"],
-                    "pass": r["pass"], "tps": r["tps"], "wall": r["wall"], "solved": r["solved"], "tokens": r["tokens"], "vram": r["vram"],
+                    "pass": r["pass"], "tps": r["tps"], "task_duration_s": r["task_duration_s"],
+                    "duration_per_solved_s": r["duration_per_solved_s"], "tokens": r["tokens"], "vram": r["vram"],
                     "vram_gib": None if r["vram"] is None else r["vram"] / host.MIB,
                     "energy_j": r["energy_j"], "last": r["last"],
                     "unscored": waiting.get(r["config"], {}).get(suite, {"judge": 0, "rejudge": 0, "grader": 0})})
@@ -195,8 +196,8 @@ def live():
         # what is still to run, in the runner's order (all tasks of rep 1 first); an answer that failed in this run
         # is not retried in it
         todo = rows("SELECT * FROM run_todo WHERE run_id = ? ORDER BY rep, task_id", (rid,))
-        r["progress"] = rows("SELECT total, done, reused, out_of_date, score, last FROM run_progress WHERE run_id = ?",
-                             (rid,))[0]
+        r["progress"] = rows("SELECT total, done, reused, out_of_date, score, task_duration_s, last FROM run_progress"
+                             " WHERE run_id = ?", (rid,))[0]
         # the newest tasks with all their reps, so the dashboard can compare them side by side
         tasks = {}
         for a in allx:
@@ -216,10 +217,10 @@ def live():
                 break
             if any(a["status"] != "pending" for a in tasks[t]):   # not the tasks that have not started
                 recent += sorted(tasks[t], key=lambda a: a["rep"])
-        r["recent"] = [{k: a.get(k) for k in ("run_id", "task_id", "rep", "status", "gen_tokens", "gen_tps", "wall_s",
-                                              "score", "passed", "started_at", "gpu_power_avg_w", "out_of_date")} for a in recent]
+        r["recent"] = [{k: a.get(k) for k in ("run_id", "task_id", "rep", "status", "gen_tokens", "gen_tps", "duration_s",
+                                              "score", "passed", "started_at", "finished_at", "gpu_power_avg_w", "out_of_date")} for a in recent]
         r["eta"] = run_eta(r)
-    return {"active": act, "explorations": explorations(), "parallels": live_parallels(), "machine": machine()}
+    return {"active": act, "studies": live_studies(), "parallels": live_parallels(), "machine": machine()}
 
 
 def live_parallels():
@@ -249,8 +250,8 @@ def parallel_run(run_id):
     return finite({**s, "state": run_state(s["run"])})
 
 
-def explorations():
-    """Exploration studies (evalkit/explore.py) being run now. They are not in fact_run, so live() lists them apart.
+def live_studies():
+    """The studies (evalkit/explore.py) being run now. They are not in fact_run, so live() lists them apart.
     Running = study_run.live: marked running, and the GPU lease is held for the study run."""
     res = []
     for r in rows("SELECT id, study, rounds, notes, started_at FROM study_run WHERE live = 1 ORDER BY id DESC LIMIT 3"):
@@ -303,8 +304,8 @@ def run_eta(r):
                 raise
             p = None   # the database is busy: fall back to this run's recent answers
     if p is None:
-        own = [a["wall_s"] for a in r.get("recent") or [] if a.get("run_id") == r["run_id"] and a.get("status") == "ok"
-               and a.get("wall_s") is not None]
+        own = [a["duration_s"] for a in r.get("recent") or [] if a.get("run_id") == r["run_id"] and a.get("status") == "ok"
+               and a.get("duration_s") is not None]
         left = max(0, (r.get("progress") or {}).get("total", 0) - (r.get("progress") or {}).get("done", 0))
         eta = est.fallback(left, own)
         return {"suite_s": eta, "suite_left": left, "total_s": eta, "total_left": left, "basis": {"recent": len(own)}}

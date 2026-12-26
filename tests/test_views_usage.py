@@ -79,7 +79,7 @@ def test_a_model_adds_up_its_variants(client, dash):
     m = {x["model"]: x for x in u["models"]}
     assert {k: x["name"] for k, x in m.items()} == {"textm": "Textm", "visionm": "Visionm"}
     q4, q2 = v["Textm Q4"], v["Textm Q2"]
-    for key in ("answers", "gen_tokens", "hours"):
+    for key in ("answers", "gen_tokens", "active_hours"):
         assert m["textm"][key] == pytest.approx(q4[key] + q2[key])
         assert m["visionm"][key] == pytest.approx(v["Visionm Q8"][key])
     want = ((q4["tps"] * q4["speed_replies"] + q2["tps"] * q2["speed_replies"])

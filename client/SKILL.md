@@ -31,7 +31,7 @@ The examples below leave out `ssh desktop 'cd ~/bench/evalkit && …'` and write
 |---|---|
 | **Freely**: these change nothing | `list`, `report`, `show`, `corrections`, `lint`, `judge status`, `migrate --status`, `run … --dry-run`, `explore <study> --report`, `explore <study> --adopt <group>`, `parallel <test> --report`, `parallel <test> --dry-run`, the queue's `list`, `sqlite3 -readonly` |
 | **When Robin asked for it** | adding, pausing, resuming or cancelling a queue item; grading; editing tasks, suites or configs |
-| **Ask first, every time** | `queue start`, or releasing a paused queue (the waiting items then take the GPU); starting or stopping a model server; `explore --survey`; `migrate` |
+| **Ask first, every time** | `queue start`, or releasing a queue that is on hold (the waiting items then take the GPU); starting or stopping a model server; `explore --survey`; `migrate` |
 | **Never** | `evalkit run`, `explore` or `parallel` by hand for a real run (use the queue); changing the database with SQL; copying the live database file; making the dashboard reachable on the network |
 
 The GPU is shared: a benchmark, a game stream or Isaac may be using it. Look at `nvidia-smi` and the queue before you

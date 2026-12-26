@@ -126,7 +126,7 @@ def test_it_prints_the_change_and_its_evidence_and_writes_nothing(study, repo):
     assert "out of date" in lines[first]
     assert 'args: ["-ngl", "auto", "--jinja"] → ["-ngl", "auto", "--jinja", "--moe-cache-mib", "4096"]' in out
     assert "preferred:" in out
-    assert "quality: holds: no loss found" in out and "score: +0.000 ± 0.000 on 200 positions" in out
+    assert "quality: holds: no loss found" in out and "text loss: +0.000 ± 0.000 on 200 positions" in out
     assert "against the reference (reference): 30.0% faster" in out and "RAM held: 9.8 GiB" in out
     assert "nothing written" in out
     assert config_text(repo) == before
@@ -149,7 +149,7 @@ def test_a_group_without_a_pick_is_refused(repo):
 def test_an_unknown_group_or_study_is_refused(study):
     with pytest.raises(adopt.Refused, match="no group x"):
         study.adopt(group="x")
-    with pytest.raises(adopt.Refused, match="no exploration run"):
+    with pytest.raises(adopt.Refused, match="no run of study"):
         adopt.adopt(study.con, study.root, "other", "g", log=lambda *a: None)
 
 
@@ -191,7 +191,7 @@ def test_with_an_anchor_the_pick_is_compared_with_the_anchors_pick(repo):
         s.rounds("reference", 100, group=g)
         s.rounds("moe_cache=4g", fast, group=g)
     out = s.adopt()
-    assert "anchor (h's pick moe_cache=4g): score +0.000 ± 0.000 on 200 positions; 1.25x its speed; +0.0 GiB RAM held" in out
+    assert "anchor (h's pick moe_cache=4g): text loss +0.000 ± 0.000 on 200 positions; 1.25x its speed; +0.0 GiB RAM held" in out
     assert "anchor: this group is the study's anchor" in s.adopt(group="h")
 
 

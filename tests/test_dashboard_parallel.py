@@ -32,7 +32,7 @@ def make_run(path, test="pair", status="done", started=100.0, queue_item_id=None
             for n in range(24):
                 con.execute(
                     "INSERT INTO parallel_request (parallel_setup_id, workload, level, n, client, started_at, ttft_s,"
-                    " wall_s, prompt_tokens, cached_tokens, gen_tokens, vram_peak_mib, gpu_power_avg_w)"
+                    " duration_s, prompt_tokens, cached_tokens, gen_tokens, vram_peak_mib, gpu_power_avg_w)"
                     " VALUES (?, 'chat', ?, ?, ?, ?, 0.5, 2.0, 100, 0, 61, 20480, 300)",
                     (sid, level, n, n % level, 1000 + 2.0 * (n // level)))
     con.commit()

@@ -3,18 +3,19 @@
    with an older task, config or answer format is out of date. */
 export const UNIT = {gib: "GiB", watt: "W", celsius: "°C", tps: "tok/s", mhz: "MHz", seconds: "s", joule: "J"};
 
-/** column key -> [heading, tooltip] */
+/** column key -> [heading, tooltip]. A heading names what is measured, with its unit when the unit is fixed; a duration has
+    none, because each value carries its own (format.js, dur) */
 export const COLUMN = {
   model: ["model variant", "A config's label. Several configs of one model variant share a row; open it to see them."],
   score: ["score", "Mean score of the answers that count."],
   pass: ["pass", "Share of graded answers that passed."],
-  wall: ["s/answer", "Mean time to make one answer."],
-  tps: [UNIT.tps, "Mean generation speed."],
+  task_duration_s: ["task duration", "Mean time to do a task once, from sending it to the finished answer. The reps of a task are combined by geometric mean, so one slow rep counts for less."],
+  tps: [`generation speed (${UNIT.tps})`, "Mean speed at which the model writes."],
   tokens: ["tokens/answer", "Mean number of tokens the model generated per answer."],
   vram_gib: [`VRAM (${UNIT.gib})`, "Peak GPU memory of any answer."],
-  energy_j: ["J/answer", "Mean GPU energy per answer."],
+  energy_j: ["energy/task (J)", "Mean GPU energy to do a task once."],
   answers: ["answers", "Answers that count / answers this model can give in the suite (tasks × reps)."],
-  last: ["last answer", "When the newest answer was made."],
+  last: ["last answer", "When the newest answer was finished."],
   engine: ["engine", "What serves the model."],
 };
 
@@ -26,7 +27,7 @@ export const STATE = {
   failed: ["failed", "circle-x", "failed", "The run ended with an error; its log says why."],
   interrupted: ["interrupted", "circle-exclamation-point", "interrupted", "Stopped before it finished; it can be resumed."],
   cancelled: ["cancelled", "circle-x", "cancelled", "Taken out of the queue."],
-  paused: ["on hold", "pause", "paused", "Kept in the queue, skipped until resumed."],
+  paused: ["paused", "pause", "paused", "Kept in the queue, skipped until resumed."],
   waiting: ["waiting", "clock", "waiting", "Waiting for its turn."],
 };
 
@@ -53,7 +54,7 @@ export const WORD = {
   importedTip: n => n ? `${n} imported answers` : "Imported from another run: no speed or energy was measured.",
   noVision: "no vision",
   builds: n => `${n} builds`,
-  buildsTip: n => `Its answers come from ${n} builds of its engine, accepted as giving the same answers (evalkit builds list). Speed and energy are averages over them.`,
+  buildsTip: n => `Its answers come from ${n} builds of its engine, accepted as giving the same answers (evalkit builds list). Speed and energy are means over them.`,
 };
 
 /** the Results tab. RESULT: a row of a grade's reasons (evalkit/graders/explain.py); SHOWS: why a rep has no answer that
@@ -61,7 +62,7 @@ export const WORD = {
 export const RESULT = {met: "✓ met", partial: "◐ partial", not_met: "✗ not met"};
 export const SHOWS = {
   na: ["n/a", ""],
-  failed: ["request failed", "The newest try gave no answer; a run tries it again."],
+  failed: ["failed", "The newest try gave no answer; a run tries it again."],
   not_run: ["not run", "This model has not been asked this yet."],
 };
 export const ANSWER = {
@@ -76,20 +77,20 @@ export const ANSWER = {
 
 /** the x axes of the quality vs speed chart; `lower`: a lower value is better */
 export const XMETRIC = {
-  time: {label: "time per answer (log) ← faster", log: true, lower: true, unit: "seconds"},
-  solved: {label: "time per fully solved task (log) ← faster", log: true, lower: true, unit: "seconds"},
+  duration: {label: "task duration (log) ← faster", log: true, lower: true, unit: "seconds"},
+  solved: {label: "duration per solved task (log) ← faster", log: true, lower: true, unit: "seconds"},
   tokens: {label: "tokens per answer (log) ← shorter", log: true, lower: true, unit: "tokens"},
   tps: {label: `generation speed (${UNIT.tps}) → faster`, log: false, lower: false, unit: "tps"},
 };
-export const XMETRIC_OPTION = {time: "time per answer", solved: "time per solved task", tokens: "tokens per answer", tps: UNIT.tps};
+export const XMETRIC_OPTION = {duration: "task duration", solved: "duration per solved task", tokens: "tokens per answer", tps: "generation speed"};
 export const PARETO_TIP = "Pareto frontier";
 
-/** how a time estimate was made (evalkit/estimate.py), by rule */
+/** how an estimate of the time left was made (evalkit/estimate.py), by rule */
 export const BASIS = {
-  own: "this model's own earlier times on these tasks",
-  tokens: "other models' answer lengths on these tasks, at this model's speed and verbosity",
-  others: "other models' times (no speed known for this model yet)",
-  config: "this model's average time per answer (no one answered these tasks yet)",
+  own: "this config's own earlier durations on these tasks",
+  tokens: "other configs' answer lengths on these tasks, at this config's speed and verbosity",
+  others: "other configs' durations (no speed known for this config yet)",
+  config: "this config's mean duration over the tasks it has done (no one answered these tasks yet)",
   none: "no estimate",
 };
 

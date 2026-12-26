@@ -62,7 +62,7 @@ main{padding:24px 28px 48px;max-width:1500px;margin:0 auto}section{display:none}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th,td{padding:8px 10px;text-align:left;border-bottom:.5px solid var(--line);white-space:nowrap}
 tr:last-child td{border-bottom:0}
-th{color:var(--muted);font-weight:500;font-size:12px}
+th{color:var(--muted);font-weight:500;font-size:12px;white-space:normal;vertical-align:bottom}  /* a heading wraps when the table is short of room */
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 tr:hover td{background:var(--hover)}
 /* recent answers: a task with several reps has its name on its own row, a line under it running down its reps */
@@ -87,7 +87,7 @@ option{background:var(--panel);color:var(--text)}
 input[type=checkbox]{accent-color:var(--accent);vertical-align:-2px}
 pre{background:var(--code);border-radius:12px;padding:12px 14px;overflow:auto;font:12px/1.5 ui-monospace,"SF Mono",Menlo,monospace;color:var(--codetext);max-height:260px;margin:0}
 .bar{height:8px;background:var(--fill);border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);border-radius:99px;transition:width .4s cubic-bezier(.2,.8,.2,1)}
-.heat td{text-align:center;font-variant-numeric:tabular-nums}.heat td,.heat th{border-bottom:0;border-radius:6px}.heat{border-collapse:separate;border-spacing:2px}
+.heat td,.heat th{text-align:center;font-variant-numeric:tabular-nums}.heat td,.heat th{border-bottom:0;border-radius:6px}.heat{border-collapse:separate;border-spacing:2px}
 .tag{font-size:12px;color:var(--muted)}
 svg text{fill:var(--muted);font:11px -apple-system,BlinkMacSystemFont,system-ui,sans-serif}.err{color:var(--bad)}
 /* the quality vs speed chart and the list of its models beside it: each entry has its colour (--c, charts.js), filled on the Pareto

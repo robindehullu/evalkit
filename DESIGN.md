@@ -164,7 +164,7 @@ not part of the identity, and imported versions are never out of date: they cann
 
 Config roles. Each model variant (model + quant, from `info`; the engine is a setup, not a variant, except that a setup taking no images is its own "text only" variant, below) has one
 preferred config: the setup to use, marked `preferred: "<why, and the evidence>"` in its yaml (usually the pick of
-an exploration study). Setups it beat move to `configs/archive/` with an `archived: "<why, what replaced it>"` note:
+a study). Setups it beat move to `configs/archive/` with an `archived: "<why, what replaced it>"` note:
 they keep their name, versions and answers and still link to their model, for reference and traceability, but the
 queue refuses them and the dashboard hides them unless asked. Configs that are neither are `active` (a model with
 one setup, or not compared yet). `config.status` / `status_note` mirror this. Leaderboards show a config as its model
@@ -235,7 +235,7 @@ The redesign must not steer the model:
 If a question can only be made checkable by giving away its point, keep the natural question and the judge when it is
 critical, and drop it when it is not.
 
-### Exploration studies (finding the best local setup)
+### Studies (finding the best local setup)
 A config answers "how good is this model, run this way"; a study answers "which way of running it is fastest here".
 `explore/<name>.yaml` tunes one set of weights (model, quant, mode). It names one base config per group (an engine or
 base setup of those weights), and candidates are compared only within their group. `consider:` chooses candidates
@@ -394,6 +394,10 @@ Which answers count, the primary grade, pass, n/a and what is still to run are S
 the report, the leaderboard and the runner cannot disagree about a number. SCHEMA.md ("What counts") has the exact
 definitions; the reasons:
 
+- Task duration is the geometric mean over a task's reps, then the plain mean over tasks. The reps do the same work, so
+  a rep that takes 70 times longer is chance (a loop), and the geometric mean lets it count for less. Tasks differ in
+  how much work they are, so a long one keeps its full weight, and the number stays in seconds one would wait. With two
+  reps a runaway one is damped, not removed. The run estimate keeps plain means, because it adds up to a total.
 - The dashboard's own questions have owners too: which config heads a model variant, which configs cannot take a
   suite, the Usage sums and a running run's progress are views (`leaderboard_variant`, `scope_cannot_take`,
   `usage_*`, `run_progress`); the combined board depends on what the person selects, so `evalkit/combined.py`

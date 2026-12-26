@@ -187,7 +187,7 @@ CREATE TABLE IF NOT EXISTS sample (
   reasoning       TEXT,
   finish_reason   TEXT,
   started_at      REAL NOT NULL,
-  wall_s          REAL,
+  duration_s      REAL,
   prompt_tokens   INTEGER, gen_tokens INTEGER, prompt_tps REAL, gen_tps REAL,
   draft_n         INTEGER, draft_accepted INTEGER,
   vram_peak_mib   INTEGER, rss_peak_mib INTEGER, extra TEXT,
@@ -245,7 +245,7 @@ CREATE TABLE IF NOT EXISTS explore_candidate (
 CREATE TABLE IF NOT EXISTS explore_measure (
   id INTEGER PRIMARY KEY, candidate_id INTEGER NOT NULL REFERENCES explore_candidate(id), round INTEGER NOT NULL,
   probe TEXT NOT NULL, rep INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL, error TEXT, started_at REAL,
-  wall_s REAL, load_s REAL, prompt_tokens INTEGER, prompt_tps REAL, gen_tokens INTEGER, gen_tps REAL,
+  duration_s REAL, load_s REAL, prompt_tokens INTEGER, prompt_tps REAL, gen_tokens INTEGER, gen_tps REAL,
   draft_n INTEGER, draft_accepted INTEGER, vram_mib INTEGER, rss_mib INTEGER, rss_anon_mib INTEGER,
   rss_file_mib INTEGER, ram_used_mib INTEGER, resident_mib INTEGER, gpu_power_avg_w REAL, text TEXT, extra TEXT
 );

@@ -22,7 +22,7 @@ def test_leaderboard_rows_are_the_view_rows(client, dash):
     want = {r["config"]: r for r in view_rows(dash, "SELECT * FROM leaderboard WHERE scope = 'core'")}
     assert {r["config"] for r in lb["rows"]} == set(want)
     for r in lb["rows"]:
-        for k in ("answers", "expected", "graded", "score", "pass", "tps", "wall", "tokens", "energy_j", "last"):
+        for k in ("answers", "expected", "graded", "score", "pass", "tps", "task_duration_s", "tokens", "energy_j", "last"):
             assert r[k] == want[r["config"]][k], (r["config"], k)
 
 
@@ -172,7 +172,7 @@ def test_a_running_run_flags_its_answers_of_an_older_config_version(dash, monkey
     run = dict(dash.rows("SELECT * FROM fact_run WHERE config = 'alpha' ORDER BY started_at")[1], state="running")
     monkeypatch.setattr(dash, "runs", lambda limit=30: [run])
     monkeypatch.setattr(dash, "machine", lambda: {})
-    monkeypatch.setattr(dash, "explorations", lambda: [])
+    monkeypatch.setattr(dash, "live_studies", lambda: [])
     monkeypatch.setattr(dash, "run_eta", lambda r: None)
     a = dash.live()["active"][0]
     assert any(x["task_id"] == "math.mul" and x["out_of_date"] for x in a["recent"])

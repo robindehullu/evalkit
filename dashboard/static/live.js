@@ -1,4 +1,4 @@
-/* The Live tab: the machine now and its history, explorations and runs in progress, the latest queue run log (log.js). */
+/* The Live tab: the machine now and its history, studies and runs in progress, the latest queue run log (log.js). */
 import {get} from "./api.js";
 import {gauge, level, sparkline} from "./charts.js";
 import {$, $$, card, showError} from "./dom.js";
@@ -54,7 +54,7 @@ function machineCards(m, P, lastTps) {
         {warn: .85, bad: .95, note: `${fmt(x.total_gib - x.used_gib)} ${UNIT.gib} free`})).join(""))}</div>`;
 }
 
-function exploration(e) {
+function studyCard(e) {
   const f = e.starts_total ? Math.min(1, e.starts_done / e.starts_total) : 0, l = e.last;
   return liveCard(`Study ${esc(e.study)}`, `<div class="bar" style="height:14px"><i style="width:${100 * f}%;background:var(--good)"></i></div>
     <div class="tag" style="margin-top:6px">${e.starts_done} of ${e.starts_total} server starts (${e.candidates} candidates${e.dropped ? `, ${e.dropped} stopped by the race` : ""}; later stages may add more) · study run #${e.id} started ${ago(e.started_at)}${l ? ` · last probe ${ago(l.started_at)}` : ""}</div>
@@ -68,32 +68,32 @@ const parallelCard = x => liveCard(`Parallel test ${esc(x.run.test)}`, parallelP
 function runCard(r) {
   const p = r.progress, f = p.total ? p.done / p.total : 0;
   const cells = x => toRun(x) ? "<td></td>".repeat(5) + `<td class="muted">${x.status === "running" ? "running now" : "waiting"}</td>` :
-    `<td class="n">${fmt(x.gen_tokens)}</td><td class="n">${fmt(x.gen_tps, 1)}</td><td class="n">${dur(x.wall_s)}</td>
+    `<td class="n">${fmt(x.gen_tokens)}</td><td class="n">${fmt(x.gen_tps, 1)}</td><td class="n">${dur(x.duration_s)}</td>
      <td class="n">${x.gpu_power_avg_w ? fmt(x.gpu_power_avg_w) + " " + UNIT.watt : "–"}</td>
-     <td class="n" style="color:${scoreColor(x)}">${x.status !== "ok" ? "error" : pct(x.score)}</td>
-     <td class="muted">${ago(x.started_at)}${x.run_id !== r.run_id ? ` · run #${x.run_id}` : ""}</td>`;
+     <td class="n" style="color:${scoreColor(x)}">${x.status !== "ok" ? "failed" : pct(x.score)}</td>
+     <td class="muted">${ago(x.finished_at)}${x.run_id !== r.run_id ? ` · run #${x.run_id}` : ""}</td>`;
   return liveCard(`${suiteHtml(r.suite)} · ${cfgHtml(r.config)}`, `
     <div style="display:flex;gap:24px;align-items:center;flex-wrap:wrap"><div style="flex:1;min-width:260px">
       <div class="bar" style="height:14px"><i style="width:${100 * f}%;background:var(--good)"></i></div>
       <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers${runPart(r)}${earlier(p)} · run #${r.run_id} started ${ago(r.started_at)} · last answer ${ago(p.last)}</div></div></div>
     ${runStats(r)}
-    <table style="margin-top:10px"><tr><th>task</th><th class="n">tokens</th><th class="n">${UNIT.tps}</th><th class="n">time</th><th class="n">power</th><th class="n">score</th><th>when</th></tr>
+    <table style="margin-top:10px"><tr><th>task</th><th class="n">generated tokens</th><th class="n" title="Generation speed">${UNIT.tps}</th><th class="n">duration</th><th class="n">power</th><th class="n">score</th><th>finished</th></tr>
     ${repRows(byTask(r.recent), r, 7, cells)}</table>`);
 }
 
 export async function loadLive() {
   const root = $("#live-body");
   const [d, hs] = await Promise.all([get("/api/live"), get("/api/history?minutes=" + range)]);
-  const m = d.machine, P = hs.points || [], EX = d.explorations || [], PX = d.parallels;
+  const m = d.machine, P = hs.points || [], ST = d.studies, PX = d.parallels;
   const keep = {};
   $$("#live pre[data-keep]").forEach(e => keep[e.dataset.keep] = {top: e.scrollTop, bottom: e.scrollHeight - e.scrollTop - e.clientHeight < 8});
   let h = `<div style="display:flex;gap:10px;align-items:center;margin:-8px 0 10px;font-size:13px"><label class="muted" for="rangesel">History in each chart:</label>
     <select id="rangesel">${Object.entries(RANGE).map(([k, l]) => `<option value="${k}" ${+k === range ? "selected" : ""}>${l}</option>`).join("")}</select>
-    <span class="muted">${P.length ? `from ${range > 1440 ? shortDt(P[0].t) : clock(P[0].t)} to now (right edge)` : "no samples yet; the server records every 5 s"}</span></div>`;
+    <span class="muted">${P.length ? `from ${range > 1440 ? shortDt(P[0].t) : clock(P[0].t)} to now (right edge)` : "no readings yet; the server records every 5 s"}</span></div>`;
   const lastTps = [...d.active[0]?.recent || []].sort((a, b) => b.started_at - a.started_at).find(r => r.gen_tps)?.gen_tps;
   h += machineCards(m, P, lastTps);
-  if (!d.active.length && !EX.length && !PX.length) h += card(icon("activity") + "Active runs", `<span class="muted">Nothing is running.</span>`, "margin-top:12px");
-  h += EX.map(exploration).join("") + PX.map(parallelCard).join("") + d.active.map(runCard).join("");
+  if (!d.active.length && !ST.length && !PX.length) h += card(icon("activity") + "Active runs", `<span class="muted">Nothing is running.</span>`, "margin-top:12px");
+  h += ST.map(studyCard).join("") + PX.map(parallelCard).join("") + d.active.map(runCard).join("");
   h += `<details id="procs" class="procs" ${procsOpen ? "open" : ""}><summary>${m.procs.length ? `${m.procs.length} evalkit and model-server process${m.procs.length === 1 ? "" : "es"}` : "no evalkit or model server running"}</summary>
     <pre data-keep="procs">${esc(m.procs.join("\n"))}</pre></details>`;
   root.innerHTML = h;

@@ -45,7 +45,7 @@ def running(dash, monkeypatch):
     hold_lease(runqueue, "gpu", "run", run_id=rid)   # the run is live: the GPU lease is held for it
     monkeypatch.setattr(dash, "run_eta", lambda r: None)
     monkeypatch.setattr(dash, "machine", lambda light=False: None)
-    monkeypatch.setattr(dash, "explorations", lambda: [])
+    monkeypatch.setattr(dash, "live_studies", lambda: [])
     return now
 
 
@@ -93,7 +93,7 @@ def test_the_combined_board_numbers_are_the_pinned_ones(client, key):
     got = settle(got)
     want = settle(want)
     assert got["common"] == want["common"] and got["pool"] == want["pool"] and got["categories"] == want["categories"]
-    assert {m["config"]: {k: m[k] for k in ("score", "categories", "wall", "tokens", "n", "of", "need_all", "done", "reps")}
+    assert {m["config"]: {k: m[k] for k in ("score", "categories", "task_duration_s", "tokens", "n", "of", "need_all", "done", "reps")}
             for m in got["models"]} == want["models"]
     assert sorted(c["config"] for c in got["configs"] if c["selected"]) == want["selected"]
     assert {c["config"]: c["out_of_date"] for c in got["configs"]} == want["out_of_date"]

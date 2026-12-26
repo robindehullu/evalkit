@@ -611,7 +611,7 @@ def _notes(notes):
 def add_explore(study, notes=None, front=False):
     """Queue a study (explore/<study>.yaml): an item of kind study, with no suite or config."""
     if study not in names("explore"):
-        raise ValueError(f"unknown exploration study {study!r}")
+        raise ValueError(f"unknown study {study!r}")
     from . import configs, explore
     s = explore.load_all(ROOT)[study]
     e = explore.estimate(s, configs.load_all(ROOT), ROOT)

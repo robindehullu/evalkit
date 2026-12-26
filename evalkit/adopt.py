@@ -29,7 +29,7 @@ def _run(con, study: str, run_id=None):
     q = "SELECT * FROM explore_run WHERE study=?" + (" AND id=?" if run_id else "") + " ORDER BY id DESC LIMIT 1"
     row = con.execute(q, (study, run_id) if run_id else (study,)).fetchone()
     if not row:
-        raise Refused(f"no exploration run of study {study}" + (f" with id {run_id}" if run_id else ""))
+        raise Refused(f"no run of study {study}" + (f" with id {run_id}" if run_id else ""))
     return row
 
 
@@ -115,7 +115,7 @@ def evidence(s: dict, group: str, row: dict, ref: dict | None, objective) -> lis
     out.append(q)
     c, k = row["score"], row["kl"]
     if c and c["margin"] is not None:
-        out.append(f"score: {c['difference']:+.3f} ± {c['margin']:.3f} on {c['n']} positions against the reference's"
+        out.append(f"text loss: {c['difference']:+.3f} ± {c['margin']:.3f} on {c['n']} positions against the reference's"
                    f" (positive is worse); predictions changed where the reference was sure: {c['changed']} of {c['sure']}")
     if k:
         out.append(f"KL on short text: {k['kl']:.5f} against the reference's, top-1 same {k['top1_same']:.1%}")
@@ -125,7 +125,7 @@ def evidence(s: dict, group: str, row: dict, ref: dict | None, objective) -> lis
         sp = f"against the reference ({ref['name']}): {explore.versus(row, ref)}"
         sp += f"; {explore.speed(row):.1f} against {explore.speed(ref):.1f} tok/s" if explore.speed(ref) else ""
         if objective and row.get("merit") is not None:
-            sp += f"; {row['merit']:.3f}x the reference on the objective {json.dumps(objective)}"
+            sp += f"; {row['merit']:.3f}x the reference on weighted speed {json.dumps(objective)}"
         out.append(sp)
     out.append(f"RAM held: {_gib(row['ram_held_mib'])}" + (f" (reference {_gib(ref['ram_held_mib'])})" if ref else ""))
     out += [f"trade-off: {a}" for a in p.get("alternatives") or []]
@@ -138,11 +138,11 @@ def evidence(s: dict, group: str, row: dict, ref: dict | None, objective) -> lis
             out.append(f"anchor ({a['group']}): no pick to compare with")
         else:
             c = x.get("score")
-            sc = (f"score {c['difference']:+.3f} ± {c['margin']:.3f} on {c['n']} positions" if c and c["margin"] is not None
-                  else f"score: {x.get('note')}")
+            sc = (f"text loss {c['difference']:+.3f} ± {c['margin']:.3f} on {c['n']} positions" if c and c["margin"] is not None
+                  else f"text loss: {x.get('note')}")
             ratio = x.get("speed_ratio")
             out.append(f"anchor ({a['group']}'s pick {a['pick']}): {sc}; "
-                       + (f"{ratio:.2f}x its {'objective' if objective else 'speed'}" if ratio else "speed not compared")
+                       + (f"{ratio:.2f}x its {'weighted speed' if objective else 'speed'}" if ratio else "speed not compared")
                        + f"; {x['ram_held_mib'] / 1024:+.1f} GiB RAM held"
                        + ("" if x.get("same_weights") else "; other weights too: this compares engine and weights together"))
     return out
@@ -159,7 +159,7 @@ def adopt(con, root: Path, study: str, group: str, run_id=None, write=False, log
         raise Refused(f"study {study} run {run['id']} has no group {group}; its groups: {', '.join(s['groups'])}")
     gs = s["groups"][group]
     started = time.strftime("%F", time.localtime(run["started_at"]))
-    log(f"study {study}, exploration run {run['id']} ({run['status']}, started {started}), group {group}")
+    log(f"study {study}, study run {run['id']} ({run['status']}, started {started}), group {group}")
     if run["status"] != "done":
         log(f"run {run['id']} is {run['status']}, not done: its pick may still change")
     p = gs["pick"]

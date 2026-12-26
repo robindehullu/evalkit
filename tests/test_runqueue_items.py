@@ -138,7 +138,7 @@ def test_a_study_is_stored_as_kind_study_without_a_suite_or_config(rq):
 
 
 def test_an_unknown_study_is_refused(rq):
-    with pytest.raises(ValueError, match="unknown exploration study"):
+    with pytest.raises(ValueError, match="unknown study"):
         rq.add_explore("nope")
 
 

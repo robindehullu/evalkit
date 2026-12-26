@@ -313,7 +313,7 @@ class Clients:
         finally:
             conn.close()
         n_new = self.gauge.n - seen
-        row.update(started_at=start, wall_s=self.clock() - start, vram_peak_mib=self.gauge.vram,
+        row.update(started_at=start, duration_s=self.clock() - start, vram_peak_mib=self.gauge.vram,
                    gpu_power_avg_w=round((self.gauge.sums["power"] - watts) / n_new, 1) if n_new else None)
         return row
 
@@ -333,7 +333,7 @@ def busy_times(spans, level: int) -> list[tuple[float, float]]:
 def _written_in(r, windows) -> float:
     """The tokens of a reply written inside the windows, at an even pace from its first token to its end. Text that
     came all at once was written at that moment."""
-    end = r["started_at"] + r["wall_s"]
+    end = r["started_at"] + r["duration_s"]
     first = end if r["ttft_s"] is None else r["started_at"] + r["ttft_s"]
     if end <= first:
         return r["gen_tokens"] if any(a <= end <= b for a, b in windows) else 0
@@ -345,18 +345,18 @@ def level_numbers(requests: list, level: int) -> dict:
     """What a level's requests (rows of parallel_request) come to; the module docstring says how each number is made.
     None for a number the requests do not give. The power is the average over the requests, by their length."""
     ok = [r for r in requests if r["error_kind"] is None]
-    windows = busy_times([(r["started_at"], r["started_at"] + r["wall_s"]) for r in requests], level)
+    windows = busy_times([(r["started_at"], r["started_at"] + r["duration_s"]) for r in requests], level)
     busy = sum(b - a for a, b in windows)
     last = windows[-1][1] if windows else -math.inf
-    speeds = [(r["gen_tokens"] - 1) / (r["wall_s"] - r["ttft_s"]) for r in ok
-              if r["ttft_s"] is not None and r["gen_tokens"] > 1 and r["wall_s"] > r["ttft_s"]
-              and r["started_at"] + r["wall_s"] <= last]
+    speeds = [(r["gen_tokens"] - 1) / (r["duration_s"] - r["ttft_s"]) for r in ok
+              if r["ttft_s"] is not None and r["gen_tokens"] > 1 and r["duration_s"] > r["ttft_s"]
+              and r["started_at"] + r["duration_s"] <= last]
     first = sorted(r["ttft_s"] for r in ok if r["ttft_s"] is not None)
     failed = {}
     for r in requests:
         if r["error_kind"]:
             failed[r["error_kind"]] = failed.get(r["error_kind"], 0) + 1
-    power = [(r["gpu_power_avg_w"], r["wall_s"]) for r in requests if r["gpu_power_avg_w"] is not None]
+    power = [(r["gpu_power_avg_w"], r["duration_s"]) for r in requests if r["gpu_power_avg_w"] is not None]
     mean = lambda k: round(statistics.mean(r[k] for r in ok if r[k] is not None)) \
         if any(r[k] is not None for r in ok) else None
     return {"requests": len(requests), "ok": len(ok), "failed": failed, "busy_s": busy,
@@ -587,7 +587,7 @@ def _num(v, digits=1) -> str:
 
 
 def _line(x: dict) -> str:
-    return (f"{_num(x['total_tps'])} tok/s in all, {_num(x['request_tps'])} per request, first token"
+    return (f"{_num(x['total_tps'])} tok/s in all, {_num(x['request_tps'])} per request, time to first token"
             f" {_num(x['ttft_p50_s'], 2)} s, {x['ok']}/{x['requests']} ok")
 
 
@@ -608,7 +608,7 @@ def _describe(con, root, test, plan, cfgs, run_id):
         print(f"  {c}: {state}" + (f"; {explore.setup_text(cfg)}" if cfg else ""))
 
 
-COLUMNS = (("at once", 7), ("total tok/s", 11), ("gain", 5), ("per request", 11), ("first token", 11), ("95th pct", 8),
+COLUMNS = (("at once", 7), ("total tok/s", 11), ("gain", 5), ("tok/s per request", 17), ("time to first token", 19), ("p95", 8),
            ("replies", 7), ("failed", 6), ("VRAM MiB", 8), ("power W", 7))
 
 

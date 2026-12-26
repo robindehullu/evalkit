@@ -2,7 +2,7 @@
 import {XMETRIC_OPTION} from "./labels.js";
 
 export const ALL = "__all";
-export const state = {suite: ALL, xmetric: "time", showArchived: false};
+export const state = {suite: ALL, xmetric: "duration", showArchived: false};
 
 /** the control of the quality vs speed chart: its x axis */
 export const xsel = () => `<span class="chartopts"><label class="sr-only" for="xsel">Quality against</label><select class="xsel" id="xsel">` +

@@ -75,15 +75,30 @@ CORRECTED = {c: f"CASE WHEN o.id IS NULL THEN {{g}}.{c} ELSE o.{c} END" for c in
 RUN_BUILD = ("CASE WHEN r.engine_build IS NOT NULL THEN COALESCE(json_extract(r.engine_build, '$.commit'), r.engine_build)"
              " ELSE ci.engine_build END")
 
+# How long the model takes to do a task once: the geometric mean over the task's reps, so a rep that runs away counts
+# for less. Over several tasks it is the plain mean of those, so a long task keeps its weight. Durations are stored to
+# 0.01 s, so 0 counts as that; an answer without a duration (imported) is left out.
+def reps_duration_sql(row: str, over: str = "") -> str:
+    """SQL for the first half: the duration of the task whose reps are grouped, or are the window `over`."""
+    return f"EXP(AVG(LN(MAX({row}.duration_s, 0.01))){over})"
+
+
 # One definition of a scope's numbers, for every grouping: the leaderboards, `evalkit report --by ...`, the heat map.
-AGGREGATES = """COUNT(*) AS answers, SUM(f.score IS NOT NULL) AS graded, AVG(f.score) AS score,
-       AVG(CASE WHEN f.score IS NOT NULL THEN f.passed END) AS pass, AVG(f.gen_tps) AS tps, AVG(f.wall_s) AS wall,
-       CASE WHEN AVG(f.score) > 0 THEN AVG(f.wall_s) / AVG(f.score) END AS solved,
+# f.reps_duration_s and f.reps_timed (leaderboard_sql) are the same on every rep of a task, so each of its n timed reps
+# adds 1/n of the task.
+TASK_DURATION = "SUM(f.reps_duration_s / f.reps_timed) / SUM(1.0 / f.reps_timed)"
+AGGREGATES = f"""COUNT(*) AS answers, SUM(f.score IS NOT NULL) AS graded, AVG(f.score) AS score,
+       AVG(CASE WHEN f.score IS NOT NULL THEN f.passed END) AS pass, AVG(f.gen_tps) AS tps, {TASK_DURATION} AS task_duration_s,
+       CASE WHEN AVG(f.score) > 0 THEN {TASK_DURATION} / AVG(f.score) END AS duration_per_solved_s,
        AVG(f.gen_tokens) AS tokens, NULLIF(MAX(COALESCE(f.vram_peak_mib, 0)), 0) AS vram,
        AVG(f.gpu_energy_j) AS energy_j, AVG(f.draft_accept_rate) AS draft_accept,
-       SUM(f.outdated_config OR f.outdated_format) AS out_of_date, MAX(f.started_at) AS last,
+       SUM(f.outdated_config OR f.outdated_format) AS out_of_date, MAX(f.finished_at) AS last,
        MIN(f.imported) AS imported, SUM(f.imported) AS imported_answers,
        COUNT(DISTINCT f.engine_build) AS builds"""
+# what AGGREGATES reads of an answer. Not f.*: the window would sort every answer's text along
+AGGREGATED = ", ".join("f." + c for c in (
+    "scope", "config_id", "config", "score", "passed", "gen_tps", "gen_tokens", "vram_peak_mib", "gpu_energy_j",
+    "draft_accept_rate", "outdated_config", "outdated_format", "finished_at", "imported", "engine_build"))
 CATEGORY_GROUP = "CASE f.category " + " ".join(
     f"WHEN '{c}' THEN '{name}'" for name, cats in catalog.CATEGORY_GROUPS.items() for c in cats) + " END"
 GROUPS = {None: None, "task": "f.task_id", "category": "f.category", "group": CATEGORY_GROUP, "suite": "f.scope_suite",
@@ -92,14 +107,18 @@ GROUPS = {None: None, "task": "f.task_id", "category": "f.category", "group": CA
 
 def leaderboard_sql(by=None, all_versions=False) -> str:
     """Numbers per scope and config (and per `by`: task, category, category group, suite or label) over the answers that count.
-    all_versions: also answers to older versions of a question (each version's newest), as `report --all-versions`.
-    It groups by the key's expression, not by the alias `key`: json_each has a column of that name."""
+    all_versions: also answers to older versions of a question (each version's newest), as `report --all-versions`."""
     key = GROUPS[by]
     counts = "f.counts_all_versions" if all_versions else "f.counts"
     label = " LEFT JOIN task_version ltv ON ltv.id = f.task_version_id LEFT JOIN json_each(ltv.labels) lab" \
         if by == "label" else ""
-    return (f"SELECT f.scope, f.config_id, f.config, {key + ' AS key, ' if key else ''}{AGGREGATES}"
-            f" FROM scope_answer f{label} WHERE {counts} GROUP BY f.scope, f.config_id{', ' + key if key else ''}")
+    reps = f"PARTITION BY f.scope, f.config_id, f.task_id, f.params_hash{', ' + key if key else ''}"
+    # reps_timed is NULL on a rep without a duration, which leaves it out of both sums of TASK_DURATION
+    return (f"SELECT f.scope, f.config_id, f.config, {'f.key, ' if key else ''}{AGGREGATES} FROM"
+            f" (SELECT {AGGREGATED}{', ' + key + ' AS key' if key else ''}, {reps_duration_sql('f', ' OVER reps')} AS reps_duration_s,"
+            f" CASE WHEN f.duration_s IS NOT NULL THEN COUNT(f.duration_s) OVER reps END AS reps_timed"
+            f" FROM scope_answer f{label} WHERE {counts} WINDOW reps AS ({reps})) f"
+            f" GROUP BY f.scope, f.config_id{', f.key' if key else ''}")
 
 
 VIEWS = {
@@ -229,7 +248,8 @@ SELECT a.sample_id, a.run_id, r.suite, r.collection, r.suite_version_id, a.confi
                            AND NOT EXISTS (SELECT 1 FROM grade g WHERE g.sample_id = s.id
                                            AND {GRADES_SPEC} IS NOT NULL)) THEN 'awaiting_judge'
             WHEN pg.sample_id IS NOT NULL THEN 'graded' ELSE 'awaiting_grader' END AS grading,
-       date(s.started_at, 'unixepoch', 'localtime') AS day, s.started_at, s.wall_s,
+       date(s.started_at, 'unixepoch', 'localtime') AS day, s.started_at, s.duration_s,
+       s.started_at + COALESCE(s.duration_s, 0) AS finished_at,
        s.prompt_tokens, s.gen_tokens, s.prompt_tps, s.gen_tps, s.finish_reason,
        s.draft_n, s.draft_accepted, CASE WHEN s.draft_n > 0 THEN 1.0 * s.draft_accepted / s.draft_n END AS draft_accept_rate,
        s.vram_peak_mib, s.rss_peak_mib, s.ram_used_peak_mib, s.cpu_util_avg_pct,
@@ -277,7 +297,7 @@ SELECT r.id AS run_id, r.suite, r.collection, r.suite_version_id, cv.config_id, 
        COALESCE(SUM(s.superseded_by IS NOT NULL OR s.invalid_code IS NOT NULL), 0) AS samples_replaced,
        COALESCE(SUM(s.status = 'error'), 0) AS samples_failed, SUM(s.gen_tokens) AS gen_tokens,
        SUM(s.gpu_energy_j) AS gpu_energy_j, MAX(s.vram_peak_mib) AS vram_peak_mib,
-       AVG(CASE WHEN s.status = 'ok' THEN pg.score END) AS score, MAX(s.started_at) AS last_sample,
+       AVG(CASE WHEN s.status = 'ok' THEN pg.score END) AS score, MAX(s.started_at + COALESCE(s.duration_s, 0)) AS last_sample,
        cv.provenance,
        (r.status = 'running' AND EXISTS (SELECT 1 FROM lease l WHERE l.resource = 'gpu' AND l.run_id = r.id
                                          AND {LIVE})) AS live, {RUN_BUILD} AS engine_build
@@ -357,10 +377,11 @@ SELECT sl.suite, sl.task_id, sl.params_hash, MAX(sl.rep) AS reps, t.category, t.
 FROM scope_slot sl JOIN dim_task_version t ON t.task_version_id = sl.task_version_id
 WHERE sl.kind = 'suite' AND sl.grades <> 0 AND t.gradable
 GROUP BY sl.suite, sl.task_id, sl.params_hash""",
-    # each config's graded answers to a benchmark item: mean score, the reps graded, mean time and tokens
-    "benchmark_score": """
+    # each config's graded answers to a benchmark item: mean score, the reps graded, how long it takes
+    # to do once (reps_duration_sql), mean tokens and speed
+    "benchmark_score": f"""
 SELECT f.task_id, f.params_hash, f.config, AVG(f.score) AS score, json_group_array(f.rep ORDER BY f.rep) AS reps,
-       AVG(f.wall_s) AS wall, AVG(f.gen_tokens) AS tokens, AVG(f.gen_tps) AS tps, COUNT(*) AS answers
+       {reps_duration_sql('f')} AS task_duration_s, AVG(f.gen_tokens) AS tokens, AVG(f.gen_tps) AS tps, COUNT(*) AS answers
 FROM fact_answer f JOIN (SELECT task_id, params_hash, MAX(reps) AS reps FROM benchmark_item GROUP BY 1, 2) i
   ON i.task_id = f.task_id AND i.params_hash = f.params_hash AND f.rep <= i.reps
 WHERE f.counts AND f.score IS NOT NULL
@@ -425,36 +446,38 @@ JOIN config v ON v.name = f.config
 WHERE f.first = 1 AND k.n_na = t.n_tasks AND COALESCE(v.status, 'test') NOT IN ('test', 'archived')""",
     # Usage. answers: the answers that still count (fact_answer.valid: not failed, replaced or set aside); errors:
     # requests that failed; imported: of the answers. The sums of tokens, time and energy cover every reply a server
-    # gave, replaced ones too (the machine made them); wall_hours is the sum of answer wall times, not GPU-busy time.
+    # gave, replaced ones too (the machine made them). active_hours: how long models have been working on tasks, failed
+    # requests included; not loading, idling, studies or parallel tests.
     "usage_day": """
 SELECT day, SUM(valid) AS answers, SUM(status = 'error') AS errors, SUM(gen_tokens) AS gen_tokens,
-       SUM(prompt_tokens) AS prompt_tokens, SUM(wall_s) / 3600.0 AS wall_hours, SUM(gpu_energy_j) / 3.6e6 AS kwh,
+       SUM(prompt_tokens) AS prompt_tokens, SUM(duration_s) / 3600.0 AS active_hours, SUM(gpu_energy_j) / 3.6e6 AS kwh,
        SUM(imported AND valid) AS imported
 FROM fact_answer GROUP BY day""",
     # one row: everything the Usage page totals. What waits for the judge is graders.judge_waiting, not a view: its
     # current version is a hash of code and judging/RULES.md
     "usage_total": """
 SELECT SUM(valid) AS answers, SUM(status = 'error') AS errors, SUM(gen_tokens) AS gen_tokens,
-       SUM(prompt_tokens) AS prompt_tokens, SUM(wall_s) / 3600.0 AS wall_hours, SUM(gpu_energy_j) / 3.6e6 AS kwh,
+       SUM(prompt_tokens) AS prompt_tokens, SUM(duration_s) / 3600.0 AS active_hours, SUM(gpu_energy_j) / 3.6e6 AS kwh,
        COUNT(DISTINCT config) AS configs, COUNT(DISTINCT task_id) AS tasks, SUM(imported AND valid) AS imported,
        (SELECT COUNT(*) FROM run) AS runs, (SELECT COUNT(*) FROM grade) AS grades
 FROM fact_answer""",
     # grades per spec type: the grader names a type's grades are stored under (graders.GRADES_AS) are one line
     "usage_grader": f"""
 SELECT {spec_type_sql('grader')} AS grader, COUNT(*) AS n FROM grade GROUP BY 1""",
-    # per config over the replies the servers gave (status ok): answers = those that still count, replies = all of
-    # them (the weight of the speed), tps = their mean speed
+    # per config: answers = those that still count, active_hours as above, and over the replies the servers gave
+    # (status ok): replies = how many (the weight of the speed), gen_tokens, tps = their mean speed
     "usage_config": """
-SELECT config, SUM(valid) AS answers, COUNT(*) AS replies, SUM(gen_tokens) AS gen_tokens,
-       SUM(wall_s) / 3600.0 AS hours, AVG(gen_tps) AS tps
-FROM fact_answer WHERE status = 'ok' GROUP BY config""",
+SELECT config, SUM(valid) AS answers, SUM(status = 'ok') AS replies,
+       SUM(gen_tokens) FILTER (WHERE status = 'ok') AS gen_tokens, SUM(duration_s) / 3600.0 AS active_hours,
+       AVG(gen_tps) FILTER (WHERE status = 'ok') AS tps
+FROM fact_answer GROUP BY config""",
     # per model variant (a config's label): the sums of its configs; its speed is their mean speeds weighted by
     # replies (speed_replies: how many), archived configs not counted; model: the model it runs
     "usage_variant": """
-SELECT variant, model, answers, gen_tokens, hours, speed_replies,
+SELECT variant, model, answers, gen_tokens, active_hours, speed_replies,
        CASE WHEN speed_replies > 0 THEN speed_sum / speed_replies END AS tps
 FROM (SELECT c.label AS variant, MAX(cs.model) AS model, COALESCE(SUM(u.answers), 0) AS answers,
-             COALESCE(SUM(u.gen_tokens), 0) AS gen_tokens, COALESCE(SUM(u.hours), 0) AS hours,
+             COALESCE(SUM(u.gen_tokens), 0) AS gen_tokens, COALESCE(SUM(u.active_hours), 0) AS active_hours,
              COALESCE(SUM(u.replies) FILTER (WHERE u.tps IS NOT NULL AND COALESCE(c.status, '') <> 'archived'), 0)
                AS speed_replies,
              SUM(u.tps * u.replies) FILTER (WHERE COALESCE(c.status, '') <> 'archived') AS speed_sum
@@ -463,7 +486,7 @@ FROM (SELECT c.label AS variant, MAX(cs.model) AS model, COALESCE(SUM(u.answers)
     # per model: the sums of its variants; its speed is theirs weighted by speed_replies. Variants whose model is not
     # recorded are one row with model NULL
     "usage_model": """
-SELECT model, SUM(answers) AS answers, SUM(gen_tokens) AS gen_tokens, SUM(hours) AS hours,
+SELECT model, SUM(answers) AS answers, SUM(gen_tokens) AS gen_tokens, SUM(active_hours) AS active_hours,
        CASE WHEN SUM(speed_replies) > 0 THEN SUM(tps * speed_replies) / SUM(speed_replies) END AS tps
 FROM usage_variant GROUP BY model""",
     # A running run shows its answers as one continuous run: run_answer lists, per run, the answers of this exact
@@ -472,15 +495,15 @@ FROM usage_variant GROUP BY model""",
     # that shows the answer; run_id: the run that made it
     "run_answer": """
 SELECT r.id AS for_run, f.sample_id, f.run_id, f.task_id, f.rep, f.state AS status, f.gen_tokens,
-       f.gen_tps, f.wall_s, f.score, f.passed, f.started_at, f.gpu_power_avg_w,
+       f.gen_tps, f.duration_s, f.score, f.passed, f.started_at, f.finished_at, f.gpu_power_avg_w,
        (f.outdated_config OR f.outdated_format) AS out_of_date,
        (f.config_version_id = r.config_version_id AND f.counts AND EXISTS (
             SELECT 1 FROM suite_version_slot sl WHERE sl.suite_version_id = r.suite_version_id
             AND sl.task_version_id = f.task_version_id AND sl.params_hash = f.params_hash AND sl.rep = f.rep)) AS kept
 FROM run r JOIN fact_answer f ON f.run_id = r.id
 UNION ALL
-SELECT r.id, f.sample_id, f.run_id, f.task_id, f.rep, f.state, f.gen_tokens, f.gen_tps, f.wall_s, f.score, f.passed,
-       f.started_at, f.gpu_power_avg_w, (f.outdated_config OR f.outdated_format), 1
+SELECT r.id, f.sample_id, f.run_id, f.task_id, f.rep, f.state, f.gen_tokens, f.gen_tps, f.duration_s, f.score, f.passed,
+       f.started_at, f.finished_at, f.gpu_power_avg_w, (f.outdated_config OR f.outdated_format), 1
 FROM run r JOIN fact_answer f ON f.config_version_id = r.config_version_id AND f.counts AND f.run_id <> r.id
 JOIN suite_version_slot sl ON sl.suite_version_id = r.suite_version_id AND sl.task_version_id = f.task_version_id
   AND sl.params_hash = f.params_hash AND sl.rep = f.rep""",
@@ -499,8 +522,9 @@ JOIN to_run t ON t.suite_version_id = r.suite_version_id AND t.config = c.name""
     # how far a run is. total: the answers its suite version asks of its config (questions it can take x reps);
     # to_run: of those, still to run (the to_run view, as the runner counts); done = total - to_run;
     # out_of_date: of to_run, those rerun for the enforced answer format; reused: done by earlier runs and not out
-    # of date; score: mean score of its kept answers; last: when the newest of its answers started
-    "run_progress": """
+    # of date; score: mean score of its kept answers; task_duration_s: how long their tasks take to do once (as on the
+    # leaderboards); last: when the newest of its answers finished
+    "run_progress": f"""
 SELECT r.id AS run_id,
        (SELECT COUNT(*) FROM suite_version_slot sl WHERE sl.suite_version_id = r.suite_version_id AND NOT EXISTS
          (SELECT 1 FROM config_task_na n WHERE n.config = c.name AND n.task_id = sl.task_id)) AS total,
@@ -513,7 +537,9 @@ SELECT r.id AS run_id,
        (SELECT COUNT(*) FROM run_answer a WHERE a.for_run = r.id AND a.kept AND a.run_id <> r.id
         AND NOT a.out_of_date) AS reused,
        (SELECT AVG(a.score) FROM run_answer a WHERE a.for_run = r.id AND a.kept) AS score,
-       (SELECT MAX(a.started_at) FROM run_answer a WHERE a.for_run = r.id) AS last
+       (SELECT AVG(t.s) FROM (SELECT {reps_duration_sql('a')} AS s FROM run_answer a
+                              WHERE a.for_run = r.id AND a.kept GROUP BY a.task_id) t) AS task_duration_s,
+       (SELECT MAX(a.finished_at) FROM run_answer a WHERE a.for_run = r.id) AS last
 FROM run r JOIN config_version cv ON cv.id = r.config_version_id JOIN config c ON c.id = cv.config_id""",
 }
 

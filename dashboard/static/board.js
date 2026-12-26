@@ -33,12 +33,12 @@ export function variants(rows) {
 
 const COLS = [
   ["model", v => v.label, false], ["score", v => v.head.score, true], ["pass", v => v.head.pass, true],
-  ["wall", v => v.head.wall, true], ["tps", v => v.head.tps, true], ["tokens", v => v.head.tokens, true],
+  ["task_duration_s", v => v.head.task_duration_s, true], ["tps", v => v.head.tps, true], ["tokens", v => v.head.tokens, true],
   ["vram_gib", v => v.head.vram_gib, true], ["energy_j", v => v.head.energy_j, true], ["answers", v => v.head.answers, true],
   ["last", v => v.head.last, true], ["engine", v => v.head.engine, false],
 ].map(([key, value, num]) => ({key, label: COLUMN[key][0], tip: COLUMN[key][1], num, value, right: key === "last" ? false : num}));
 
-const numbers = r => `<td class="n">${pct(r.score)}</td><td class="n">${pct(r.pass)}</td><td class="n">${dur(r.wall)}</td><td class="n">${fmt(r.tps, 1)}</td>
+const numbers = r => `<td class="n">${pct(r.score)}</td><td class="n">${pct(r.pass)}</td><td class="n">${dur(r.task_duration_s)}</td><td class="n">${fmt(r.tps, 1)}</td>
   <td class="n">${fmt(r.tokens)}</td><td class="n">${r.vram_gib == null ? "–" : fmt(r.vram_gib, 1)}</td><td class="n">${fmt(r.energy_j)}</td>
   <td class="n" ${r.answers < r.expected ? `style="color:var(--warn)" title="${r.expected - r.answers} answers still missing"` : ""}>${r.answers}/${r.expected}</td>
   <td class="muted">${dt(r.last)}</td><td class="muted">${esc(r.engine || "")}</td>`;
@@ -64,7 +64,7 @@ function draw() {
   const nArch = d.rows.filter(r => r.status === "archived").length;
   const vs = variants(d.rows.filter(r => state.showArchived || r.status !== "archived"));
   const R = sortRows(vs, COLS, sort), heads = vs.map(v => v.head);
-  const point = r => ({k: r.label, m: r.model, y: r.score,x: {time: r.wall, solved: r.solved, tokens: r.tokens, tps: r.tps}[state.xmetric], ...barState({outdated: r.out_of_date,
+  const point = r => ({k: r.label, m: r.model, y: r.score,x: {duration: r.task_duration_s, solved: r.duration_per_solved_s, tokens: r.tokens, tps: r.tps}[state.xmetric], ...barState({outdated: r.out_of_date,
     incomplete: r.answers < r.expected || r.unscored.judge + r.unscored.grader > 0,
     leftOut: Object.keys(d.na[r.config] || {}).length ? r.missing : null})});
   const unit = XMETRIC[state.xmetric].unit;

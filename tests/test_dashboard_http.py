@@ -327,11 +327,11 @@ def test_a_finished_run_keeps_its_status_whatever_the_lease_says(client, dash):
 def test_a_study_run_is_listed_while_its_lease_is_live_and_not_when_it_is_not(dash):
     from conftest import hold_lease
     sid = a_study(dash)
-    assert dash.explorations() == []                                   # no lease: stalled, not listed as running
+    assert dash.live_studies() == []                                   # no lease: stalled, not listed as running
     hold_lease(runqueue, "gpu", "study", explore_run_id=sid, expires_in=-1)
-    assert dash.explorations() == []                                   # lease expired
+    assert dash.live_studies() == []                                   # lease expired
     hold_lease(runqueue, "gpu", "study", explore_run_id=sid)
-    assert [e["id"] for e in dash.explorations()] == [sid]
+    assert [e["id"] for e in dash.live_studies()] == [sid]
 
 
 def test_the_dashboard_has_no_process_lookup_for_liveness(dash):

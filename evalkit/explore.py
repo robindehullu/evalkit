@@ -1,4 +1,4 @@
-"""Exploration studies: find the fastest way to run one model locally, without adding configs to the leaderboards.
+"""Studies: find the fastest way to run one model locally, without adding configs to the leaderboards.
 
 A study (explore/<name>.yaml) tunes one set of weights (configs.weights_name: model, quant, mode): one base config per
 group, an engine or base setup of those weights; one of them may take no images (a text-only variant). `consider:` names options from the engine's catalogue; without it
@@ -423,11 +423,11 @@ def measure_dist(pr, srv, root, params):
     t0 = time.time()
     try:
         d = distributions(srv, root, params["kl_positions"], params["kl_top"], params.get("seed", 0))
-        pr.store({"probe": "dist", "rep": 1, "status": "ok", "started_at": t0, "wall_s": round(time.time() - t0, 1),
+        pr.store({"probe": "dist", "rep": 1, "status": "ok", "started_at": t0, "duration_s": round(time.time() - t0, 1),
                   "prompt_tokens": len(d["ids"]), "extra": d})
         print(f"    dist: {len(d['ids'])} positions in {time.time() - t0:.0f}s", flush=True)
     except PROBE_ERRORS as e:
-        pr.store({"probe": "dist", "rep": 1, "status": "error", "started_at": t0, "wall_s": round(time.time() - t0, 1),
+        pr.store({"probe": "dist", "rep": 1, "status": "error", "started_at": t0, "duration_s": round(time.time() - t0, 1),
                   "error": f"{type(e).__name__}: {e}"[:2000]})
         print(f"    dist: failed: {type(e).__name__}: {e}"[:300], flush=True)
 
@@ -486,7 +486,7 @@ def measure_recall(pr, srv, spec, root):
     except PROBE_ERRORS as e:
         row.update(status="error", error=f"{type(e).__name__}: {e}"[:2000])
         print(f"    recall: failed: {type(e).__name__}: {e}"[:300], flush=True)
-    row["wall_s"] = round(time.time() - t0, 1)
+    row["duration_s"] = round(time.time() - t0, 1)
     pr.store(row)
 
 
@@ -524,7 +524,7 @@ class Probe:
         finally:
             sampler.stop()
         c = sampler.columns()
-        row.update(wall_s=round(time.time() - t0, 2), vram_mib=c["vram_peak_mib"], rss_mib=c["rss_peak_mib"],
+        row.update(duration_s=round(time.time() - t0, 2), vram_mib=c["vram_peak_mib"], rss_mib=c["rss_peak_mib"],
                    ram_used_mib=c["ram_used_peak_mib"], gpu_power_avg_w=c["gpu_power_avg_w"])
         self.store(row)
         return row
@@ -570,7 +570,7 @@ def run_candidate(con, root, spec, cfg, cand_id, rnd, params, label, lead=()):
             snap = snapshot(srv, spec)
             snap["extra"].update(buffers=srv.engine.buffers(srv.log), resident_before_start=cold, server_log=str(srv.log))
             pr.store({"probe": "load", "rep": 1, "status": "ok", "started_at": t0, "load_s": srv.load_s,
-                      "wall_s": srv.load_s, **snap})
+                      "duration_s": srv.load_s, **snap})
             print(f"  {label} round {rnd}: up in {srv.load_s}s, RSS {snap['rss_mib']} MiB "
                   f"(own {snap['rss_anon_mib']}), VRAM {snap['vram_mib']} MiB, model files in RAM {snap['resident_mib']} MiB", flush=True)
             errors = 0
@@ -616,7 +616,7 @@ def run_candidate(con, root, spec, cfg, cand_id, rnd, params, label, lead=()):
         print(f"  {label} round {rnd}: failed: {type(e).__name__}: {e}", flush=True)
         (pr or Probe(con, None, spec, cand_id, rnd, params)).store(
             {"probe": "load" if pr is None else "abort", "rep": 1, "status": "error", "started_at": t0,
-             "error": f"{type(e).__name__}: {e}"[:2000], "wall_s": round(time.time() - t0, 1)})
+             "error": f"{type(e).__name__}: {e}"[:2000], "duration_s": round(time.time() - t0, 1)})
         return "blocked" if isinstance(e, runner.PortBusy) else "error"
 
 
@@ -657,7 +657,7 @@ def score_one(con, root: Path, cand_id: int, spec: dict, cfg: dict, text, params
     except (ScoreError, *CANDIDATE_ERRORS) as e:
         row.update(status="error", error=f"{type(e).__name__}: {e}"[:2000])
         print(f"    score: failed: {type(e).__name__}: {e}"[:300], flush=True)
-    row["wall_s"] = round(time.time() - t0, 1)
+    row["duration_s"] = round(time.time() - t0, 1)
     Probe(con, None, spec, cand_id, 0, params).store(row)
     return row["status"] == "ok"
 
@@ -734,7 +734,7 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     if prev:
         run_id = prev["id"]
         con.execute("UPDATE explore_run SET status='running', finished_at=NULL WHERE id=?", (run_id,))
-        print(f"continuing exploration run {run_id}", flush=True)
+        print(f"continuing study run {run_id}", flush=True)
     else:
         code = code_state.code_state()
         if code["dirty"]:
@@ -1079,7 +1079,7 @@ def score_one(con, root: Path, cand_id: int, spec: dict, cfg: dict, text, params
     except (ScoreError, *CANDIDATE_ERRORS) as e:
         row.update(status="error", error=f"{type(e).__name__}: {e}"[:2000])
         print(f"    score: failed: {type(e).__name__}: {e}"[:300], flush=True)
-    row["wall_s"] = round(time.time() - t0, 1)
+    row["duration_s"] = round(time.time() - t0, 1)
     Probe(con, None, spec, cand_id, 0, params).store(row)
     return row["status"] == "ok"
 
@@ -1285,15 +1285,15 @@ def judge(r, ref, kl_max, loss_max) -> tuple[str, str]:
         return SAME, f"KL {r['kl']['kl']:.5f}, within {kl_max}"
     c = r["score"]
     if c is None:
-        return NOT_MEASURED, r["score_note"] or "no score yet"
+        return NOT_MEASURED, r["score_note"] or "no text loss measured yet"
     if c["difference"] > c["margin"]:
-        return DIFFERS, f"score {c['difference']:+.3f} ± {c['margin']:.3f}: worse beyond the margin"
+        return DIFFERS, f"text loss {c['difference']:+.3f} ± {c['margin']:.3f}: worse beyond the margin"
     if c["difference"] + c["margin"] > loss_max:
-        return NOT_MEASURED, (f"score {c['difference']:+.3f} ± {c['margin']:.3f}: a loss up to"
+        return NOT_MEASURED, (f"text loss {c['difference']:+.3f} ± {c['margin']:.3f}: a loss up to"
                               f" {c['difference'] + c['margin']:.3f} cannot be ruled out (loss_max {loss_max})")
     if recall_open:
         return NOT_MEASURED, "no loss found on the text, but the long-context recall task has not run"
-    return HOLDS, f"no loss found: score {c['difference']:+.3f} ± {c['margin']:.3f}, within loss_max {loss_max}"
+    return HOLDS, f"no loss found: text loss {c['difference']:+.3f} ± {c['margin']:.3f}, within loss_max {loss_max}"
 
 
 def _ram_eq(a, b):
@@ -1691,16 +1691,16 @@ class _Scores:
         why there is none)."""
         refs, cands = self.of(ref_hash), self.of(cand_hash)
         if not refs:
-            return None, "the reference has no score"
+            return None, "the reference has no text loss measured"
         if not cands:
-            return None, "no score yet"
+            return None, "no text loss measured yet"
         for c in cands:
             r = next((r for r in refs if (r["text_hash"], r["ids_hash"]) == (c["text_hash"], c["ids_hash"])), None)
             if r is not None:
                 d = dataclasses.asdict(scoring.compare(self._load(r["id"]), self._load(c["id"])))
                 d["margin"] = None if math.isinf(d["margin"]) else d["margin"]
                 return d, None
-        return None, "its score is not comparable with the reference's (another text or tokenizer)"
+        return None, "its text loss is not comparable with the reference's (another text or tokenizer)"
 
 
 def summary(con, run_id: int, max_round=None) -> dict:
@@ -1859,7 +1859,7 @@ def pick(rows, min_context=None, objective=None):
         return None
     win, close = _choose(ok, _reference(rows))
     best = max(value(r) for r in ok)
-    why = (f"{value(win):.2f}x the reference on the objective, " if objective else "") + \
+    why = (f"{value(win):.2f}x the reference on weighted speed, " if objective else "") + \
         f"{speed(win):.1f} tok/s, holds {(win['ram_held_mib'] or 0) / 1024:.1f} GiB RAM"
     if len(close) > 1:
         why += (f"; {len(close) - 1} other(s) within {_pct(_margin(*ok))} of the "
@@ -1903,7 +1903,7 @@ def _depth_label(rows, d):
     """Column name of a prefill depth: the prompt length the server measured (the document is cut to the named
     token count; the chat template and the question add a little)."""
     n = _med([(x["prefill"].get(d) or {}).get("prompt_tokens") for x in rows])
-    return f"pp@{round((n or d) / 1024)}k"
+    return f"prompt tok/s @{round((n or d) / 1024)}k"
 
 
 def _quality_cell(x) -> str:
@@ -1936,7 +1936,7 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
     q = "SELECT id FROM explore_run WHERE study=?" + (" AND id=?" if run_id else "") + " ORDER BY id DESC LIMIT 1"
     row = con.execute(q, (name, run_id) if run_id else (name,)).fetchone()
     if not row:
-        print(f"no exploration run of {name} yet")
+        print(f"no study run of {name} yet")
         return None
     s = summary(con, row["id"])
     if as_json:
@@ -1944,7 +1944,7 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
         return s
     r = s["run"]
     print(f"study {name}" + (f" of {s['variant']}" if s.get("variant") else "")
-          + f", exploration run {r['id']} ({r['status']}, started {time.strftime('%F %H:%M', time.localtime(r['started_at']))})")
+          + f", study run {r['id']} ({r['status']}, started {time.strftime('%F %H:%M', time.localtime(r['started_at']))})")
     f = lambda x, nd=1: "-" if x is None else (f"{x:.{nd}f}" if isinstance(x, float) else str(x))
     rspec = json.loads(r["spec"] or "{}")
     objective = rspec.get("objective")
@@ -1959,9 +1959,9 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
             if st2:
                 helped = ", ".join(f"{o} ({', '.join(l)})" for o, l in st2["helped"].items()) or "none"
                 print(f"plan: stage 2 combined what helped on its own: {helped}; {st2['combinations']} combination(s)")
-        hdr = ["candidate", "rounds", "load s", "decode tok/s", "per round", "long tok/s", "first tok/s",
+        hdr = ["candidate", "rounds", "load s", "generation tok/s", "per round", "long answer tok/s", "first answer tok/s",
                *[_depth_label(rows, d) for d in depths],
-               *(["objective"] if objective else []), "RAM held MiB",
+               *(["weighted speed"] if objective else []), "RAM held MiB",
                "own MiB", "files in RAM MiB", "VRAM MiB", "KL", "top-1 same", "greedy same", "quality", "race"]
         out = [hdr]
         for x in rows:
@@ -2007,7 +2007,7 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
         n = gs.get("kl_noise")
         if any(x["kl"] for x in rows):
             print(f"  KL: mean KL divergence of the next-token distribution from the reference's on short text; within"
-                  f" {gs['kl_max']} is the same quality, above it the score decides"
+                  f" {gs['kl_max']} is the same quality, above it the text loss decides"
                   + (f"; the reference against itself (noise floor): {n['kl']:.5f}, top-1 same {n['top1_same']:.1%}"
                      if n else ""))
         pending = [x["name"] for x in rows if x["pending"] and x["rounds"]]
@@ -2018,7 +2018,7 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
         if unknown:
             print(f"  quality not measured: {', '.join(unknown)}: they cannot win unless their options only move data")
         if any(x["score"] for x in rows):
-            print(f"  score: mean -log p of the fixed text's next tokens against the reference's, ± its 95% margin;"
+            print(f"  text loss: mean -log p of the fixed text's next tokens against the reference's, ± its 95% margin;"
                   f" positive is worse. holds: no loss beyond the margin, and at most {gs['loss_max']} with it")
     a = s.get("anchor")
     if a:
@@ -2030,9 +2030,9 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
                 print(f"  {g}: no pick yet")
                 continue
             c = x["score"]
-            sc = (f"score {c['difference']:+.3f} ± {c['margin']:.3f} on {c['n']} positions" if c and c["margin"] is not None
-                  else f"score: {x['note']}")
-            sp = f"{x['speed_ratio']:.2f}x the anchor's {'objective' if objective else 'speed'}" if x["speed_ratio"] else "speed not compared"
+            sc = (f"text loss {c['difference']:+.3f} ± {c['margin']:.3f} on {c['n']} positions" if c and c["margin"] is not None
+                  else f"text loss: {x['note']}")
+            sp = f"{x['speed_ratio']:.2f}x the anchor's {'weighted speed' if objective else 'speed'}" if x["speed_ratio"] else "speed not compared"
             print(f"  {g} ({x['pick']}): {sc}; {sp}; {x['ram_held_mib'] / 1024:+.1f} GiB RAM held"
                   + ("" if x["same_weights"] else "; other weights too: this compares engine and weights together"))
     return s

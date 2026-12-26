@@ -1,11 +1,17 @@
 /* Number, time and text formatting: the one place that decides how the pages write values.
-   Dates are always `2026-12-15 14:32` (local time, 24 h); sizes are GiB; times are s, m or h. */
+   Dates are always `2026-12-15 14:32` (local time, 24 h); sizes are GiB; durations are s, m or h. */
 export const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
 
 export const fmt = (x, d = 0) => x == null || isNaN(x) ? "–"
   : Number(x).toLocaleString("en-GB", {maximumFractionDigits: d, minimumFractionDigits: d});
 export const pct = x => x == null ? "–" : fmt(100 * x, 0) + "%";
-export const dur = s => s == null ? "–" : s < 60 ? fmt(s) + "s" : s < 3600 ? fmt(s / 60) + "m" : fmt(s / 3600, 1) + "h";
+/** a duration: 0.4s, 25s, 1m 30s (to the second up to 10 minutes), 25m, 1.5h */
+export const dur = s => {
+  if (s == null) return "–";
+  const r = Math.round(s), rest = r % 60;
+  return s > 0 && s < .95 ? fmt(s, 1) + "s" : r < 60 ? r + "s" : r < 600 ? `${Math.floor(r / 60)}m${rest ? ` ${rest}s` : ""}`
+    : Math.round(s / 60) < 60 ? fmt(s / 60) + "m" : fmt(s / 3600, 1) + "h";
+};
 
 const two = n => String(n).padStart(2, "0");
 const date = d => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;

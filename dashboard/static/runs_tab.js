@@ -78,12 +78,12 @@ function runBody(a) {
   if (!a) return `<div class="empty">Starting: no answers yet.</div>`;
   const p = a.progress, f = p.total ? Math.min(1, p.done / p.total) : 0;
   const cells = x => toRun(x) ? "<td></td>".repeat(3) + `<td class="n muted">${x.status === "running" ? "running" : ""}</td>` :
-    `<td class="n">${fmt(x.gen_tps, 1)}</td><td class="n">${dur(x.wall_s)}</td><td class="n" style="color:${scoreColor(x)}">${x.status !== "ok" ? "error" : pct(x.score)}</td><td class="n muted">${ago(x.started_at)}</td>`;
+    `<td class="n">${fmt(x.gen_tps, 1)}</td><td class="n">${dur(x.duration_s)}</td><td class="n" style="color:${scoreColor(x)}">${x.status !== "ok" ? "failed" : pct(x.score)}</td><td class="n muted">${ago(x.finished_at)}</td>`;
   return `<div class="bar" style="height:10px"><i style="width:${100 * f}%;background:var(--good)"></i></div>
     <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers${runPart(a)}${earlier(p)} · run #${a.run_id} · last answer ${ago(p.last)}</div>
     ${runStats(a)}
-    <table style="margin-top:12px;table-layout:fixed"><tr><th style="width:auto">last answers</th><th class="n" style="width:58px">${UNIT.tps}</th><th class="n" style="width:52px">time</th><th class="n" style="width:56px">score</th><th class="n" style="width:68px">when</th></tr>
-    ${repRows(byTask(a.recent, 5), a, 5, cells, x => `${x.task_id} · rep ${x.rep} · ${fmt(x.gen_tokens)} tokens`)}</table>
+    <table style="margin-top:12px;table-layout:fixed"><tr><th style="width:auto">last answers</th><th class="n" style="width:58px" title="Generation speed">${UNIT.tps}</th><th class="n" style="width:66px">duration</th><th class="n" style="width:56px">score</th><th class="n" style="width:72px">finished</th></tr>
+    ${repRows(byTask(a.recent, 5), a, 5, cells, x => `${x.task_id} · rep ${x.rep} · ${fmt(x.gen_tokens)} generated tokens`)}</table>
     ${a.recent.length > 5 || p.done > 5 ? `<div class="tag" style="margin-top:8px"><a href="#live">All recent answers and machine stats on Live →</a></div>` : ""}`;
 }
 
@@ -150,7 +150,7 @@ function upNext(wait) {
   return card(`${icon("list-ordered")}Up next <span class="muted" style="font-weight:400">${wait.length || ""}${tot ? ` · ~${dur(tot)} in all${unk ? ` (+${unk} without an estimate)` : ""}` : ""}</span>`, body, "margin-top:16px");
 }
 
-const held = items => items.length ? card(`${icon("pause")}On hold <span class="muted" style="font-weight:400">${items.length} · kept in the queue, skipped until resumed; a resumed item continues from what it has</span>`,
+const held = items => items.length ? card(`${icon("pause")}Paused <span class="muted" style="font-weight:400">${items.length} · kept in the queue, skipped until resumed; a resumed item continues from what it has</span>`,
   items.map(x => `<div class="qrow"><span class="qnum"></span><div><div class="t">${what(x)}</div>
     <div class="s">queue #${x.id} · paused ${ago(x.paused_at)}${x.ran_s ? ` after ${dur(x.ran_s)} of running` : " before it started"}${(x.estimate || {}).to_run != null && !x.ran_s ? ` · ${plural(x.estimate.to_run, "new answer")}` : ""}${x.reps ? ` · ${x.reps} reps` : ""}${x.notes ? ` · ${esc(x.notes)}` : ""}</div></div>
     <div class="qacts"><button class="btn primary" data-act="resume" data-id="${x.id}">${icon("play")}Resume</button><button class="btn icon danger" data-act="cancel" data-id="${x.id}" title="Cancel: take it out of the queue (what it has made stays in the database)" aria-label="Cancel">${icon("x")}</button></div></div>`).join(""), "margin-top:16px") : "";
@@ -168,7 +168,7 @@ const HIST = [
   {key: "config", label: "model variant", value: x => cfgLabel(x.config)},
   {key: "answers", label: "answers", num: true, value: x => x.samples},
   {key: "score", label: "score", num: true, value: x => x.score},
-  {key: "tokens", label: "tokens", num: true, value: x => x.gen_tokens},
+  {key: "tokens", label: "generated tokens", num: true, value: x => x.gen_tokens},
   {key: "duration", label: "duration", num: true, value: x => x.finished_at ? x.duration_s : (x.last_sample || x.started_at) - x.started_at},
   {key: "started", label: "started", num: true, right: false, value: x => x.started_at},
   {key: "notes", label: "notes", value: x => x.notes || null},

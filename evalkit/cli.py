@@ -117,7 +117,7 @@ def main(argv=None):
     r.add_argument("--sync", action="store_true",
                    help="sync first when a sync is due, before each suite (the queue does this); without it a run"
                         " refuses to start while a sync is due")
-    g = sp.add_parser("grade", help="grade samples that lack a grade at the current grader version")
+    g = sp.add_parser("grade", help="grade answers that lack a grade at the current grader version")
     g.add_argument("-s", "--suite"); g.add_argument("-c", "--config")
     g.add_argument("--dry-run", action="store_true", help="show what would be graded and stop")
     ov = sp.add_parser("override", help="correct one answer's grade, with a reason; the grade stays and the correction"
@@ -150,12 +150,12 @@ def main(argv=None):
     jd.add_argument("--reason", help="with --fix: why the judgements are corrected")
     sp.add_parser("corrections", help="list grade corrections (grade_override); read-only")
     sh = sp.add_parser("show"); sh.add_argument("sample_id", type=int)
-    ex = sp.add_parser("explore", help="exploration study: the fastest way to run a model locally (explore/*.yaml)")
+    ex = sp.add_parser("explore", help="study: the fastest way to run a model locally (explore/*.yaml)")
     ex.add_argument("study", nargs="?"); ex.add_argument("--report", action="store_true")
     ex.add_argument("--json", action="store_true", help="with --report: the summary as JSON")
-    ex.add_argument("--run", type=int, help="with --report or --adopt: this exploration run instead of the newest")
+    ex.add_argument("--run", type=int, help="with --report or --adopt: this study run instead of the newest")
     ex.add_argument("--rounds", type=int); ex.add_argument("--only", nargs="+", help="groups or group/candidate")
-    ex.add_argument("--new", action="store_true", help="start a new exploration run instead of continuing one")
+    ex.add_argument("--new", action="store_true", help="start a new study run instead of continuing one")
     ex.add_argument("--dry-run", action="store_true", help="show the candidates; changes nothing")
     ex.add_argument("--survey", action="store_true",
                     help="planned study: survey the GPU and model files and show the plan, then stop (stops a kept"
@@ -258,7 +258,7 @@ def command(a):
             for x in con.execute("SELECT r.id, r.suite, r.collection, c.name, r.status, datetime(r.started_at,'unixepoch','localtime') t,"
                                  " (SELECT COUNT(*) FROM sample WHERE run_id=r.id) n FROM run r JOIN config_version cv ON cv.id=r.config_version_id JOIN config c ON c.id=cv.config_id"
                                  " ORDER BY r.id DESC LIMIT 30"):
-                print(f"{x['id']:4} {x['t']} {x['suite'] + (' (' + x['collection'] + ')' if x['collection'] else ''):30} {x['name']:24} {x['status']:11} {x['n']} samples")
+                print(f"{x['id']:4} {x['t']} {x['suite'] + (' (' + x['collection'] + ')' if x['collection'] else ''):30} {x['name']:24} {x['status']:11} {x['n']} answers")
     elif a.cmd == "queue":
         queue_command(a)
     elif a.cmd == "run":
@@ -302,7 +302,7 @@ def command(a):
                         continue
                     if not graders._grade_id(con, sid, t, graders.version_of(t, gspec)):
                         n += 1
-            print(f"{len(ids)} samples in scope; {n} automatic grades would be written")
+            print(f"{len(ids)} answers in scope; {n} automatic grades would be written")
             return
         graders.grade_many(con, ids)
     elif a.cmd == "override":

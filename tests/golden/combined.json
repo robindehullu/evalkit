@@ -26,8 +26,8 @@
     "of": 5,
     "reps": 7,
     "score": 0.683333333,
-    "tokens": 24.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 24.0
    },
    "beta": {
     "categories": {
@@ -43,8 +43,8 @@
     "of": 7,
     "reps": 11,
     "score": 0.816666667,
-    "tokens": 100.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 100.0
    }
   },
   "names": {
@@ -94,8 +94,8 @@
     "of": 5,
     "reps": 7,
     "score": 0.61,
-    "tokens": 24.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 24.0
    },
    "beta": {
     "categories": {
@@ -111,8 +111,8 @@
     "of": 7,
     "reps": 11,
     "score": 0.821428571,
-    "tokens": 100.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 100.0
    }
   },
   "names": {
@@ -162,8 +162,8 @@
     "of": 5,
     "reps": 7,
     "score": 0.683333333,
-    "tokens": 24.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 24.0
    },
    "beta": {
     "categories": {
@@ -179,8 +179,8 @@
     "of": 7,
     "reps": 11,
     "score": 0.816666667,
-    "tokens": 100.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 100.0
    }
   },
   "names": {
@@ -226,8 +226,8 @@
     "of": 5,
     "reps": 7,
     "score": 0.75,
-    "tokens": 30.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 30.0
    },
    "gamma": {
     "categories": {
@@ -239,8 +239,8 @@
     "of": 6,
     "reps": 2,
     "score": 0.5,
-    "tokens": 15.0,
-    "wall": 0.0
+    "task_duration_s": null,
+    "tokens": 15.0
    }
   },
   "names": {
@@ -292,8 +292,8 @@
     "of": 5,
     "reps": 7,
     "score": 0.683333333,
-    "tokens": 24.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 24.0
    },
    "beta": {
     "categories": {
@@ -308,8 +308,8 @@
     "of": 6,
     "reps": 9,
     "score": 0.895833333,
-    "tokens": 100.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 100.0
    }
   },
   "names": {
@@ -358,8 +358,8 @@
     "of": 5,
     "reps": 7,
     "score": 0.61,
-    "tokens": 24.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 24.0
    },
    "beta": {
     "categories": {
@@ -374,8 +374,8 @@
     "of": 6,
     "reps": 9,
     "score": 0.875,
-    "tokens": 100.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 100.0
    }
   },
   "names": {
@@ -425,8 +425,8 @@
     "of": 7,
     "reps": 11,
     "score": 0.816666667,
-    "tokens": 100.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 100.0
    }
   },
   "names": {
@@ -471,8 +471,8 @@
     "of": 7,
     "reps": 11,
     "score": 0.821428571,
-    "tokens": 100.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 100.0
    }
   },
   "names": {
@@ -506,8 +506,8 @@
     "of": 0,
     "reps": 0,
     "score": null,
-    "tokens": 0.0,
-    "wall": 0.0
+    "task_duration_s": null,
+    "tokens": 0.0
    },
    "gamma": {
     "categories": {},
@@ -517,8 +517,8 @@
     "of": 0,
     "reps": 0,
     "score": null,
-    "tokens": 0.0,
-    "wall": 0.0
+    "task_duration_s": null,
+    "tokens": 0.0
    }
   },
   "names": {
@@ -555,8 +555,8 @@
     "of": 0,
     "reps": 0,
     "score": null,
-    "tokens": 0.0,
-    "wall": 0.0
+    "task_duration_s": null,
+    "tokens": 0.0
    },
    "gamma": {
     "categories": {},
@@ -566,8 +566,8 @@
     "of": 0,
     "reps": 0,
     "score": null,
-    "tokens": 0.0,
-    "wall": 0.0
+    "task_duration_s": null,
+    "tokens": 0.0
    }
   },
   "names": {
@@ -615,8 +615,8 @@
     "of": 5,
     "reps": 7,
     "score": 0.683333333,
-    "tokens": 24.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 24.0
    },
    "beta": {
     "categories": {
@@ -632,8 +632,8 @@
     "of": 7,
     "reps": 11,
     "score": 0.816666667,
-    "tokens": 100.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 100.0
    }
   },
   "names": {
@@ -678,8 +678,8 @@
     "of": 2,
     "reps": 2,
     "score": 0.75,
-    "tokens": 30.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 30.0
    },
    "beta": {
     "categories": {
@@ -691,8 +691,8 @@
     "of": 2,
     "reps": 2,
     "score": 0.75,
-    "tokens": 100.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 100.0
    },
    "gamma": {
     "categories": {
@@ -704,8 +704,8 @@
     "of": 2,
     "reps": 2,
     "score": 0.5,
-    "tokens": 15.0,
-    "wall": 0.0
+    "task_duration_s": null,
+    "tokens": 15.0
    }
   },
   "names": {
@@ -754,8 +754,8 @@
     "of": 1,
     "reps": 2,
     "score": 0.5,
-    "tokens": 100.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 100.0
    }
   },
   "names": {
@@ -792,8 +792,8 @@
     "of": 1,
     "reps": 2,
     "score": 0.5,
-    "tokens": 100.0,
-    "wall": 1.0
+    "task_duration_s": 1.0,
+    "tokens": 100.0
    }
   },
   "names": {

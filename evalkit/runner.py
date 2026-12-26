@@ -651,7 +651,7 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
                            " WHERE suite_version_id = ? AND config = ? ORDER BY rep, task_id",
                            (suite_version_id, config_name)).fetchall()
     total = len(asked) * reps
-    print(f"suite {suite_name}: {len(asked)} tasks x {reps} reps = {total} samples; "
+    print(f"suite {suite_name}: {len(asked)} tasks x {reps} reps = {total} answers; "
           f"{total - len(todo)} reused, {len(todo)} to run;"
           + (f" config {config_name} v{version} (version id {config_version_id})" if config_version_id else
              f" config {config_name}: a new version, stored when it runs"), flush=True)
@@ -700,10 +700,10 @@ def _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_na
                 lease.check()   # another process took the GPU (this one was stopped too long): stop here
                 tv = con.execute("SELECT * FROM task_version WHERE id=?", (t["task_version_id"],)).fetchone()
                 sid = _one(con, srv, run_id, config_version_id, tv, spec, params, ph, t["rep"], root)
-                s = con.execute("SELECT status, error_kind, error_detail, gen_tps, gen_tokens, wall_s FROM sample"
+                s = con.execute("SELECT status, error_kind, error_detail, gen_tps, gen_tokens, duration_s FROM sample"
                                 " WHERE id=?", (sid,)).fetchone()
                 msg = (f"[{i}/{len(todo)}] {t['task_id']} rep{t['rep']}: {s['status']} {s['gen_tokens']} tok"
-                       f" {s['gen_tps']} tok/s {s['wall_s']}s")
+                       f" {s['gen_tps']} tok/s {s['duration_s']}s")
                 if auto_grade and s["status"] == "ok":
                     g = graders.grade_sample(con, sid)
                     if g:
@@ -768,7 +768,7 @@ def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=No
         row.update(status="error", error_kind=e.kind, error_detail=str(e))
     finally:
         sampler.stop()
-    row.update(wall_s=round(time.time() - t0, 2), **sampler.columns())
+    row.update(duration_s=round(time.time() - t0, 2), **sampler.columns())
     return structured.insert_replacing(con, row)
 
 
@@ -787,7 +787,7 @@ def _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep,
         row.update(status="error", error_kind=e.kind, error_detail=str(e))
     finally:
         sampler.stop()
-    row.update(wall_s=round(time.time() - t0, 2), **sampler.columns())
+    row.update(duration_s=round(time.time() - t0, 2), **sampler.columns())
     return structured.insert_replacing(con, row)
 
 

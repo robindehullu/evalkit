@@ -1,7 +1,7 @@
 /* Pieces of a run shared by the Live tab's run card and the Runs tab's "Now running" card and run history.
-   `a` is one entry of /api/live "active"; averages are over the run's own recent answers (up to 15). */
+   `a` is one entry of /api/live "active"; the speed and power are means over the run's own recent answers (up to 15). */
 import {ago, dur, esc, fmt, pct, plural} from "./format.js";
-import {BASIS, UNIT, WORD} from "./labels.js";
+import {BASIS, COLUMN, UNIT, WORD} from "./labels.js";
 import {cfgHtml, suiteName} from "./names.js";
 import {resultsHref} from "./results.js";
 
@@ -20,10 +20,10 @@ const runAvg = a => {
 };
 
 export function runStats(a) {
-  const p = a.progress, avg = runAvg(a), w = avg("wall_s"), pw = avg("gpu_power_avg_w"), E = a.eta || null;
+  const p = a.progress, avg = runAvg(a), tps = avg("gen_tps"), pw = avg("gpu_power_avg_w"), E = a.eta || null;
   const left = E ? E.suite_left : Math.max(0, p.total - p.done), ls = E ? E.suite_s : null;
   const tip = E ? etaBasis(E.basis) : "";
-  const st = [["score so far", pct(p.score)], [UNIT.tps, fmt(avg("gen_tps"), 1)], ["per answer", dur(w)],
+  const st = [["score so far", pct(p.score)], ["generation speed", tps ? `${fmt(tps, 1)} ${UNIT.tps}` : "–"], ["task duration", dur(p.task_duration_s), COLUMN.task_duration_s[1]],
     ["GPU power", pw ? fmt(pw) + " " + UNIT.watt : "–"], ["suite left", !left ? "done" : ls != null ? "~" + dur(ls) : "–", tip]];
   if (E && a.collection && a.collection !== a.suite) {
     st.push(["collection left", !E.total_left ? "done" : "~" + dur(E.total_s), `${plural(E.total_left, "answer")} left in ${suiteName(a.collection)}. ${tip}`]);

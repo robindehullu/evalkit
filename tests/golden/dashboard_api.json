@@ -6,10 +6,13 @@
    "out_of_date": 0,
    "reused": 7,
    "score": 0.55,
+   "task_duration_s": 1.0,
    "total": 10
   },
   "recent": [
    {
+    "duration_s": null,
+    "finished_at": null,
     "gen_tokens": null,
     "gen_tps": null,
     "gpu_power_avg_w": null,
@@ -19,10 +22,11 @@
     "run_id": 8,
     "score": null,
     "status": "running",
-    "task_id": "math.mul",
-    "wall_s": null
+    "task_id": "math.mul"
    },
    {
+    "duration_s": null,
+    "finished_at": null,
     "gen_tokens": null,
     "gen_tps": null,
     "gpu_power_avg_w": null,
@@ -32,10 +36,11 @@
     "run_id": 8,
     "score": null,
     "status": "pending",
-    "task_id": "math.mul",
-    "wall_s": null
+    "task_id": "math.mul"
    },
    {
+    "duration_s": null,
+    "finished_at": null,
     "gen_tokens": null,
     "gen_tps": null,
     "gpu_power_avg_w": null,
@@ -45,10 +50,11 @@
     "run_id": 8,
     "score": null,
     "status": "pending",
-    "task_id": "math.old",
-    "wall_s": null
+    "task_id": "math.old"
    },
    {
+    "duration_s": 1.0,
+    "finished_at": 1000016.0,
     "gen_tokens": 20,
     "gen_tps": 40.0,
     "gpu_power_avg_w": null,
@@ -58,10 +64,11 @@
     "run_id": 3,
     "score": 0.0,
     "status": "ok",
-    "task_id": "math.old",
-    "wall_s": 1.0
+    "task_id": "math.old"
    },
    {
+    "duration_s": 1.0,
+    "finished_at": 1000013.0,
     "gen_tokens": 20,
     "gen_tps": 40.0,
     "gpu_power_avg_w": null,
@@ -71,10 +78,11 @@
     "run_id": 3,
     "score": 0.5,
     "status": "ok",
-    "task_id": "knowledge.capital",
-    "wall_s": 1.0
+    "task_id": "knowledge.capital"
    },
    {
+    "duration_s": 1.0,
+    "finished_at": 1000014.0,
     "gen_tokens": 20,
     "gen_tps": 40.0,
     "gpu_power_avg_w": null,
@@ -84,10 +92,11 @@
     "run_id": 3,
     "score": 1.0,
     "status": "ok",
-    "task_id": "knowledge.capital",
-    "wall_s": 1.0
+    "task_id": "knowledge.capital"
    },
    {
+    "duration_s": 1.0,
+    "finished_at": 1000011.0,
     "gen_tokens": 20,
     "gen_tps": 40.0,
     "gpu_power_avg_w": null,
@@ -97,10 +106,11 @@
     "run_id": 3,
     "score": null,
     "status": "ok",
-    "task_id": "writing.essay",
-    "wall_s": 1.0
+    "task_id": "writing.essay"
    },
    {
+    "duration_s": 1.0,
+    "finished_at": 1000012.0,
     "gen_tokens": 20,
     "gen_tps": 40.0,
     "gpu_power_avg_w": null,
@@ -110,10 +120,11 @@
     "run_id": 3,
     "score": 0.8,
     "status": "ok",
-    "task_id": "writing.essay",
-    "wall_s": 1.0
+    "task_id": "writing.essay"
    },
    {
+    "duration_s": 1.0,
+    "finished_at": 1000006.0,
     "gen_tokens": 20,
     "gen_tps": 40.0,
     "gpu_power_avg_w": null,
@@ -123,10 +134,11 @@
     "run_id": 3,
     "score": 1.0,
     "status": "ok",
-    "task_id": "math.add",
-    "wall_s": 1.0
+    "task_id": "math.add"
    },
    {
+    "duration_s": 1.0,
+    "finished_at": 1000008.0,
     "gen_tokens": 40,
     "gen_tps": 50.0,
     "gpu_power_avg_w": null,
@@ -136,8 +148,7 @@
     "run_id": 3,
     "score": 0.0,
     "status": "ok",
-    "task_id": "math.add",
-    "wall_s": 1.0
+    "task_id": "math.add"
    }
   ],
   "state": "running"
@@ -258,6 +269,7 @@
      "builds": 0,
      "config": "beta",
      "developer": "lab",
+     "duration_per_solved_s": 1.294117647,
      "energy_j": 100.0,
      "engine": "external endpoint",
      "expected": 14,
@@ -265,7 +277,7 @@
      "imported": 0,
      "imported_answers": 0,
      "label": "Visionm Q8",
-     "last": 1000031.0,
+     "last": 1000032.0,
      "missing": {},
      "model": "visionm",
      "out_of_date": 0,
@@ -273,8 +285,8 @@
      "quant": "Q8",
      "retired": 0,
      "score": 0.772727273,
-     "solved": 1.294117647,
      "status": "active",
+     "task_duration_s": 1.0,
      "tokens": 100.0,
      "tps": 20.0,
      "unscored": {
@@ -284,14 +296,14 @@
      },
      "variant_rank": 1,
      "vram": 3000,
-     "vram_gib": 2.9296875,
-     "wall": 1.0
+     "vram_gib": 2.9296875
     },
     {
      "answers": 8,
      "builds": 0,
      "config": "alpha",
      "developer": "lab",
+     "duration_per_solved_s": 1.627906977,
      "energy_j": 100.0,
      "engine": "external endpoint",
      "expected": 10,
@@ -299,7 +311,7 @@
      "imported": 0,
      "imported_answers": 0,
      "label": "Textm Q4",
-     "last": 1000015.0,
+     "last": 1000016.0,
      "missing": {
       "long_context": "prompt does not fit in its 4k context",
       "vision": "no vision"
@@ -310,8 +322,8 @@
      "quant": "Q4",
      "retired": 0,
      "score": 0.614285714,
-     "solved": 1.627906977,
      "status": "active",
+     "task_duration_s": 1.0,
      "tokens": 23.75,
      "tps": 40.0,
      "unscored": {
@@ -321,14 +333,14 @@
      },
      "variant_rank": 1,
      "vram": 1200,
-     "vram_gib": 1.171875,
-     "wall": 1.0
+     "vram_gib": 1.171875
     },
     {
      "answers": 3,
      "builds": 0,
      "config": "gamma",
      "developer": "lab",
+     "duration_per_solved_s": null,
      "energy_j": null,
      "engine": null,
      "expected": 12,
@@ -346,8 +358,8 @@
      "quant": "Q2",
      "retired": 0,
      "score": 0.5,
-     "solved": null,
      "status": "active",
+     "task_duration_s": null,
      "tokens": 30.0,
      "tps": 20.0,
      "unscored": {
@@ -357,8 +369,7 @@
      },
      "variant_rank": 1,
      "vram": null,
-     "vram_gib": null,
-     "wall": null
+     "vram_gib": null
     }
    ],
    "suite": "core",
@@ -521,6 +532,7 @@
      "builds": 0,
      "config": "beta",
      "developer": "lab",
+     "duration_per_solved_s": 1.779411765,
      "energy_j": 125.0,
      "engine": "external endpoint",
      "expected": 15,
@@ -528,7 +540,7 @@
      "imported": 0,
      "imported_answers": 0,
      "label": "Visionm Q8",
-     "last": 1000032.0,
+     "last": 1000036.0,
      "missing": {},
      "model": "visionm",
      "out_of_date": 0,
@@ -536,8 +548,8 @@
      "quant": "Q8",
      "retired": 0,
      "score": 0.772727273,
-     "solved": 1.617647059,
      "status": "active",
+     "task_duration_s": 1.375,
      "tokens": 100.0,
      "tps": 20.416666667,
      "unscored": {
@@ -547,14 +559,14 @@
      },
      "variant_rank": 1,
      "vram": 3000,
-     "vram_gib": 2.9296875,
-     "wall": 1.25
+     "vram_gib": 2.9296875
     },
     {
      "answers": 9,
      "builds": 0,
      "config": "alpha",
      "developer": "lab",
+     "duration_per_solved_s": 2.441860465,
      "energy_j": 133.333333333,
      "engine": "external endpoint",
      "expected": 11,
@@ -562,7 +574,7 @@
      "imported": 0,
      "imported_answers": 0,
      "label": "Textm Q4",
-     "last": 1000017.0,
+     "last": 1000021.0,
      "missing": {
       "long_context": "prompt does not fit in its 4k context",
       "vision": "no vision"
@@ -573,8 +585,8 @@
      "quant": "Q4",
      "retired": 0,
      "score": 0.614285714,
-     "solved": 2.170542636,
      "status": "active",
+     "task_duration_s": 1.5,
      "tokens": 43.333333333,
      "tps": 42.222222222,
      "unscored": {
@@ -584,14 +596,14 @@
      },
      "variant_rank": 1,
      "vram": 1200,
-     "vram_gib": 1.171875,
-     "wall": 1.333333333
+     "vram_gib": 1.171875
     },
     {
      "answers": 3,
      "builds": 0,
      "config": "gamma",
      "developer": "lab",
+     "duration_per_solved_s": null,
      "energy_j": null,
      "engine": null,
      "expected": 13,
@@ -609,8 +621,8 @@
      "quant": "Q2",
      "retired": 0,
      "score": 0.5,
-     "solved": null,
      "status": "active",
+     "task_duration_s": null,
      "tokens": 30.0,
      "tps": 20.0,
      "unscored": {
@@ -620,8 +632,7 @@
      },
      "variant_rank": 1,
      "vram": null,
-     "vram_gib": null,
-     "wall": null
+     "vram_gib": null
     }
    ],
    "suite": "everything",
@@ -703,6 +714,7 @@
      "builds": 0,
      "config": "alpha",
      "developer": "lab",
+     "duration_per_solved_s": null,
      "energy_j": 400.0,
      "engine": "external endpoint",
      "expected": 1,
@@ -710,7 +722,7 @@
      "imported": 0,
      "imported_answers": 0,
      "label": "Textm Q4",
-     "last": 1000017.0,
+     "last": 1000021.0,
      "missing": {
       "long_context": "prompt does not fit in its 4k context",
       "vision": "no vision"
@@ -721,8 +733,8 @@
      "quant": "Q4",
      "retired": 0,
      "score": null,
-     "solved": null,
      "status": "active",
+     "task_duration_s": 4.0,
      "tokens": 200.0,
      "tps": 60.0,
      "unscored": {
@@ -732,14 +744,14 @@
      },
      "variant_rank": 1,
      "vram": 1000,
-     "vram_gib": 0.9765625,
-     "wall": 4.0
+     "vram_gib": 0.9765625
     },
     {
      "answers": 1,
      "builds": 0,
      "config": "beta",
      "developer": "lab",
+     "duration_per_solved_s": null,
      "energy_j": 400.0,
      "engine": "external endpoint",
      "expected": 1,
@@ -747,7 +759,7 @@
      "imported": 0,
      "imported_answers": 0,
      "label": "Visionm Q8",
-     "last": 1000032.0,
+     "last": 1000036.0,
      "missing": {},
      "model": "visionm",
      "out_of_date": 0,
@@ -755,8 +767,8 @@
      "quant": "Q8",
      "retired": 0,
      "score": null,
-     "solved": null,
      "status": "active",
+     "task_duration_s": 4.0,
      "tokens": 100.0,
      "tps": 25.0,
      "unscored": {
@@ -766,8 +778,7 @@
      },
      "variant_rank": 1,
      "vram": 1000,
-     "vram_gib": 0.9765625,
-     "wall": 4.0
+     "vram_gib": 0.9765625
     }
    ],
    "suite": "speed",
@@ -818,14 +829,14 @@
   "/api/usage": {
    "days": [
     {
+     "active_hours": 0.009444444,
      "answers": 27,
      "day": "1970-01-12",
      "errors": 3,
      "gen_tokens": 1700,
      "imported": 5,
      "kwh": 0.000861111,
-     "prompt_tokens": 1650,
-     "wall_hours": 0.009444444
+     "prompt_tokens": 1650
     }
    ],
    "graders": [
@@ -849,23 +860,24 @@
    "judge_waiting": 8,
    "models": [
     {
+     "active_hours": 0.005,
      "answers": 15,
      "gen_tokens": 500,
-     "hours": 0.004444444,
      "model": "textm",
      "name": "Textm",
      "tps": 37.948717949
     },
     {
+     "active_hours": 0.004444444,
      "answers": 12,
      "gen_tokens": 1200,
-     "hours": 0.004166667,
      "model": "visionm",
      "name": "Visionm",
      "tps": 20.416666667
     }
    ],
    "total": {
+    "active_hours": 0.009444444,
     "answers": 27,
     "configs": 3,
     "errors": 3,
@@ -875,32 +887,31 @@
     "kwh": 0.000861111,
     "prompt_tokens": 1650,
     "runs": 7,
-    "tasks": 8,
-    "wall_hours": 0.009444444
+    "tasks": 8
    },
    "variants": [
     {
+     "active_hours": 0,
      "answers": 3,
      "gen_tokens": 30,
-     "hours": 0,
      "model": "textm",
      "speed_replies": 3,
      "tps": 20.0,
      "variant": "Textm Q2"
     },
     {
+     "active_hours": 0.005,
      "answers": 12,
      "gen_tokens": 470,
-     "hours": 0.004444444,
      "model": "textm",
      "speed_replies": 15,
      "tps": 41.538461538,
      "variant": "Textm Q4"
     },
     {
+     "active_hours": 0.004444444,
      "answers": 12,
      "gen_tokens": 1200,
-     "hours": 0.004166667,
      "model": "visionm",
      "speed_replies": 12,
      "tps": 20.416666667,

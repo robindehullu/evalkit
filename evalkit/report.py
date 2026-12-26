@@ -33,10 +33,10 @@ def report(con, suite, config_names=None, by=None, all_versions=False, title=Non
     rows = [r for r in con.execute(f"SELECT * FROM ({views.leaderboard_sql(by, all_versions)}) WHERE scope = ?",
                                    (scope,)) if want(r["config"])]
     if not rows:
-        print("no samples for this suite/params yet")
+        print("no answers for this suite/params yet")
         return
     n_tasks = len({t for p in ps for t in p["task_ids"]})
-    hdr = ["config", by or "", "samples", "graded", "out of date", "score", "pass%", "gen tok/s", "tokens",
+    hdr = ["config", by or "", "answers", "graded", "out of date", "score", "pass%", "generation tok/s", "tokens/answer",
            "draft acc%", "VRAM MiB"]
     lines = [hdr]
     for r in sorted(rows, key=lambda r: (r["config"], str(r["key"]) if by else "")):

@@ -66,8 +66,8 @@ function picker(cfgs, suites) {
       `config ${c.config}`, c.gaps.some(g => matters(c, g)))).join(""),
     cs.filter(c => c.gaps.length).map(c => gapLine(cs.length > 1 ? rest(c) : "", c.gaps, g => matters(c, g))).join(""));
   });
-  return `<p class="picksum">Comparing <b>${count(nOn, cfgs.length, "model")}</b> on <b>${count(on.size, suites.length, "suite")}</b>. <span class="muted">Click to add or leave out; <span class="chip key">dashed</span> is left out.</span></p>
-    <div class="picker"><div><h4>Models</h4>${modelRows.join("")}</div><div><h4>Suites</h4>${suiteRows.join("")}</div></div>`;
+  return `<p class="picksum">Comparing <b>${count(nOn, cfgs.length, "model variant")}</b> on <b>${count(on.size, suites.length, "suite")}</b>. <span class="muted">Click to add or leave out; <span class="chip key">dashed</span> is left out.</span></p>
+    <div class="picker"><div><h4>Model variants</h4>${modelRows.join("")}</div><div><h4>Suites</h4>${suiteRows.join("")}</div></div>`;
 }
 
 export function drawCombined(suiteSel) {
@@ -77,27 +77,28 @@ export function drawCombined(suiteSel) {
   const C_ = R.models, groups = R.groups;
   const point = r => {
     const c = by[r.config];   // tasks are left out only where its score covers fewer than the shared ones
-    return {k: r.name, m: cfgModel(r.config), y: r.score,x: {time: r.wall, solved: r.solved, tokens: r.tokens, tps: r.tps}[state.xmetric],
+    return {k: r.name, m: cfgModel(r.config), y: r.score,x: {duration: r.task_duration_s, solved: r.duration_per_solved_s, tokens: r.tokens, tps: r.tps}[state.xmetric],
       ...barState({outdated: c.out_of_date, incomplete: !c.complete, leftOut: r.n < R.common ? c.missing : null})};
   };
   const cols = [{key: "model", label: COLUMN.model[0], value: r => r.name, tip: COLUMN.model[1]}, {key: "score", label: COLUMN.score[0], num: true, value: r => r.score},
     ...groups.map(g => ({key: "group:" + g.name, label: esc(g.name), num: true, value: r => r.groups[g.name], tip: g.text})),
-    {key: "wall", label: COLUMN.wall[0], num: true, value: r => r.wall}, {key: "tokens", label: COLUMN.tokens[0], num: true, value: r => r.tokens},
-    {key: "tps", label: COLUMN.tps[0], num: true, value: r => r.tps},
-    {key: "answered", label: "answered", num: true, value: r => r.done, tip: "Tasks with every rep graded / tasks it supports in the ticked suites."}];
+    {key: "task_duration_s", label: COLUMN.task_duration_s[0], num: true, value: r => r.task_duration_s, tip: COLUMN.task_duration_s[1]},
+    {key: "tokens", label: COLUMN.tokens[0], num: true, value: r => r.tokens, tip: COLUMN.tokens[1]},
+    {key: "tps", label: COLUMN.tps[0], num: true, value: r => r.tps, tip: COLUMN.tps[1]},
+    {key: "answered", label: "answered", num: true, value: r => r.done, tip: "Tasks with every rep graded / tasks it can take in the ticked suites."}];
   if (!cols.some(c => c.key === sort.key)) sort = {key: "score", dir: -1};
   const rows = sortRows(C_, cols, sort);
   let h = `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px">${head}
-    <span class="muted" title="A task counts once every ticked model that supports it has answered it.">${plural(C_.length, "model")} · ${R.common < R.pool ? `${R.common} of ${plural(R.pool, "task")} shared` : plural(R.common, "shared task")}${R.nobody ? ` (${R.nobody} not answered by any model yet)` : ""}</span></div>`;
-  if (!R.common) h += `<p class="err" role="alert">The ticked models share no graded tasks. Leave out models with gaps, under “Models and suites to compare”.</p>`;
+    <span class="muted" title="A task counts once every ticked model variant that can take it has answered it.">${plural(C_.length, "model variant")} · ${R.common < R.pool ? `${R.common} of ${plural(R.pool, "task")} shared` : plural(R.common, "shared task")}${R.nobody ? ` (${R.nobody} not answered by any model variant yet)` : ""}</span></div>`;
+  if (!R.common) h += `<p class="err" role="alert">The ticked model variants share no graded tasks. Leave out those with gaps, under “Model variants and suites to compare”.</p>`;
   const unit = state.xmetric;
-  h += card("Quality vs speed, on the shared tasks" + xsel(), scatter(C_.filter(r => r.score != null).map(point), state.xmetric, v => ["time", "solved"].includes(unit) ? dur(v) : fmt(v)));
+  h += card("Quality vs speed, on the shared tasks" + xsel(), scatter(C_.filter(r => r.score != null).map(point), state.xmetric, v => ["duration", "solved"].includes(unit) ? dur(v) : fmt(v)));
   h += card("Combined leaderboard", `<div class="hs"><table class="heat" data-table="combined"><tr>${header(cols, sort, "combined")}</tr>
     ${rows.map((r, i) => `<tr><td style="text-align:left">${modelCell(`<b>${i + 1}.</b>`, r.config, r.name, `${supTags(by[r.config].missing)}${impTag(by[r.config].imported)}${oodTag(by[r.config].out_of_date)}`, resultsHref({config: r.config}))}</td>
       <td style="background:${heat(r.score)}"><b>${pct(r.score)}</b></td>
       ${groupCells(groups, r.groups, r.na_groups, r.categories)}
-      <td>${dur(r.wall)}</td><td>${fmt(r.tokens)}</td><td>${fmt(r.tps, 1)}</td><td class="muted" title="${r.reps}/${r.need_all} answers graded (tasks × reps)${r.of < R.pool ? `; ${R.pool - r.of} more tasks are n/a for this model` : ""}">${r.done}/${r.of}</td></tr>`).join("")}</table></div>`, "margin-top:16px");
-  h += card("Models and suites to compare", picker(cfgs, graded), "margin-top:16px");
+      <td>${dur(r.task_duration_s)}</td><td>${fmt(r.tokens)}</td><td>${fmt(r.tps, 1)}</td><td class="muted" title="${r.reps}/${r.need_all} answers graded (tasks × reps)${r.of < R.pool ? `; ${R.pool - r.of} more tasks are n/a for this model` : ""}">${r.done}/${r.of}</td></tr>`).join("")}</table></div>`, "margin-top:16px");
+  h += card("Model variants and suites to compare", picker(cfgs, graded), "margin-top:16px");
   shownCols = cols;
   keepScroll($("#board-body"), ".hs", () => { $("#board-body").innerHTML = h; });
 }

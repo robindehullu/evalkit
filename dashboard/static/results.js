@@ -96,9 +96,9 @@ const crumbs = () => `<div class="crumbs" role="navigation" aria-label="Where yo
 
 function childTable(title, items) {
   const num = (x, k, f) => `<td class="n">${x.numbers ? f(x.numbers[k]) : "–"}</td>`;
-  return card(title, `<div class="hs"><table><tr><th>name</th>${tree.config ? `<th class="n">score</th><th class="n">${COLUMN.pass[0]}</th><th class="n">${COLUMN.answers[0]}</th><th class="n">${COLUMN.wall[0]}</th><th class="n">${COLUMN.tps[0]}</th>` : `<th class="n">tasks</th>`}</tr>
+  return card(title, `<div class="hs"><table><tr><th>name</th>${tree.config ? `<th class="n">score</th><th class="n">${COLUMN.pass[0]}</th><th class="n">${COLUMN.answers[0]}</th><th class="n">${COLUMN.task_duration_s[0]}</th><th class="n">${COLUMN.tps[0]}</th>` : `<th class="n">tasks</th>`}</tr>
     ${items.map(({x, href, name, sub, graded, of}) => `<tr><td><a href="${esc(href)}">${esc(name)}</a>${tree.config ? tags(x.numbers) : ""}<div class="tag wraps">${esc(sub)}</div></td>${tree.config
-      ? `${scoreCell(x, graded)}${num(x, "pass", pct)}<td class="n">${x.na ? "–" : `${x.numbers?.answers ?? 0}/${of}`}</td>${num(x, "wall", dur)}${num(x, "tps", v => fmt(v, 1))}`
+      ? `${scoreCell(x, graded)}${num(x, "pass", pct)}<td class="n">${x.na ? "–" : `${x.numbers?.answers ?? 0}/${of}`}</td>${num(x, "task_duration_s", dur)}${num(x, "tps", v => fmt(v, 1))}`
       : `<td class="n">${x.n_tasks ?? ""}</td>`}</tr>`).join("")}</table></div>`, "margin-top:16px");
 }
 const scopeItem = (s, href) => ({x: s, href, name: s.name, sub: suiteName(s.name), graded: s.collection ? true : s.graded_suite, of: s.expected});
@@ -106,21 +106,21 @@ const scopeItem = (s, href) => ({x: s, href, name: s.name, sub: suiteName(s.name
 function modelTable(board) {
   const rows = board.rows.filter(r => r.status !== "archived" || r.config === tree.config);
   const none = board.cannot_take.map(c => `<tr><td>${modelCell("", c.config, c.label, "")}</td>${naCell(c.why)}<td colspan="4"></td></tr>`).join("");
-  return card("Every model here", `<div class="hs"><table class="rmodels"><tr>${["model", "score", "pass", "answers", "wall", "tps"].map((k, i) => `<th class="${i ? "n" : ""}" title="${esc(COLUMN[k][1])}">${COLUMN[k][0]}</th>`).join("")}</tr>
+  return card("Every model variant here", `<div class="hs"><table class="rmodels"><tr>${["model", "score", "pass", "answers", "task_duration_s", "tps"].map((k, i) => `<th class="${i ? "n" : ""}" title="${esc(COLUMN[k][1])}">${COLUMN[k][0]}</th>`).join("")}</tr>
     ${rows.map(r => `<tr class="${r.config === tree.config ? "on" : ""}"><td><a href="${esc(hrefTo({config: r.config}))}" title="config ${esc(r.config)}">${esc(r.label)}</a>${r.status === "archived" ? archTag() : ""}${impTag(r.imported, r.imported_answers)}${oodTag(r.out_of_date)}</td>
-      <td class="n"><span class="rs" style="background:${heat(r.score)}">${pct(r.score)}</span></td><td class="n">${pct(r.pass)}</td><td class="n">${r.answers}/${r.expected}</td><td class="n">${dur(r.wall)}</td><td class="n">${fmt(r.tps, 1)}</td></tr>`).join("")}${none}</table></div>`, "margin-top:16px");
+      <td class="n"><span class="rs" style="background:${heat(r.score)}">${pct(r.score)}</span></td><td class="n">${pct(r.pass)}</td><td class="n">${r.answers}/${r.expected}</td><td class="n">${dur(r.task_duration_s)}</td><td class="n">${fmt(r.tps, 1)}</td></tr>`).join("")}${none}</table></div>`, "margin-top:16px");
 }
 
 function scopePage() {
   const s = at.suite || at.top, config = tree.config;
-  const pick = config ? "" : `<p class="muted">Select a model above${s ? " or in the list below" : ""} to see how it did.</p>`;
+  const pick = config ? "" : `<p class="muted">Select a model variant above${s ? " or in the list below" : ""} to see how it did.</p>`;
   if (!s) return crumbs() + pick + childTable("Collections and suites", topScopes().map(x => scopeItem(x, resultsHref({scope: x.name, config}))));
   const n = s.numbers, stat = (l, v, t = "") => `<div title="${esc(t)}"><i>${l}</i><b>${v}</b></div>`;
   const items = s.collection ? s.collection.map(scopeOf).map(x => scopeItem(x, resultsHref({scope: s.name, suite: x.name, config})))
     : visible(s).map(t => ({x: t, href: hrefTo({task: t.task_id}), name: t.task_id, sub: t.title, graded: s.graded_suite, of: t.reps}));
   return `${crumbs()}<div class="card"><h3>${esc(suiteName(s.name))}</h3><div class="muted wraps">${esc(s.description || "")}</div>${config ? `<div class="dst">
       ${stat("score", badge(s, s.collection ? true : s.graded_suite))}${stat("pass", pct(n?.pass), COLUMN.pass[1])}${stat("answers", `${n?.answers ?? 0}/${s.expected}`, COLUMN.answers[1])}
-      ${stat("per answer", dur(n?.wall))}${stat(UNIT.tps, fmt(n?.tps, 1))}${stat("to grade", waits(s.unscored), s.unscored ? WORD.unscoredTip(s.unscored) : "")}</div>` : ""}</div>${pick}
+      ${stat(COLUMN.task_duration_s[0], dur(n?.task_duration_s), COLUMN.task_duration_s[1])}${stat("generation speed", n?.tps == null ? "–" : `${fmt(n.tps, 1)} ${UNIT.tps}`, COLUMN.tps[1])}${stat("to grade", waits(s.unscored), s.unscored ? WORD.unscoredTip(s.unscored) : "")}</div>` : ""}</div>${pick}
     ${childTable(s.collection ? "Suites" : "Tasks", items)}${modelTable(page)}`;
 }
 
@@ -166,8 +166,8 @@ function answerHtml(a, key) {
   const [first, ...others] = a.grades;
   const why = first?.primary ? whyHtml(first, key) : `<p class="muted">${a.grading ? ANSWER.grading[a.grading] : "Not graded."}</p>`;
   const rest = first?.primary ? others : a.grades;
-  const facts = [["answer", `#${a.sample_id}, run #${a.run_id}`], ["made", dt(a.started_at)], ["config version", `v${a.config_version}${a.imported ? " (imported)" : ""}`], ["time", dur(a.wall_s)],
-    ["tokens written", fmt(a.gen_tokens)], ["speed", a.gen_tps == null ? "–" : `${fmt(a.gen_tps, 1)} ${UNIT.tps}`], ["prompt tokens", fmt(a.prompt_tokens)],
+  const facts = [["answer", `#${a.sample_id}, run #${a.run_id}`], ["made", dt(a.started_at)], ["config version", `v${a.config_version}${a.imported ? " (imported)" : ""}`], ["duration", dur(a.duration_s)],
+    ["generated tokens", fmt(a.gen_tokens)], ["generation speed", a.gen_tps == null ? "–" : `${fmt(a.gen_tps, 1)} ${UNIT.tps}`], ["prompt tokens", fmt(a.prompt_tokens)],
     ["energy", a.gpu_energy_j == null ? "–" : `${fmt(a.gpu_energy_j)} ${UNIT.joule}`], ["the server stopped because", a.finish_reason || "–"]];
   return `${a.state === "error" ? `<p class="err wrap">${esc(a.error_detail || a.error_kind)}</p>` : `<h4>Why this score</h4>
       ${a.judge === "out_of_date" ? `<p class="tag warn">${ANSWER.oldJudge}</p>` : ""}${why}`}
@@ -201,8 +201,8 @@ function taskPage() {
   const shown = d.models.filter(m => m.status !== "archived" || m.config === tree.config), archived = d.models.filter(m => !shown.includes(m));
   return `<div class="rhead">${crumbs()}<span class="qacts">${step(ts[i - 1], "‹ Previous")}${step(ts[i + 1], "Next ›")}</span></div>
     ${card(esc(d.title), questionHtml(d.question, "question"))}
-    ${card("Every model on this task", `<div class="chips">${shown.map(chip).join("")}</div>${archived.length ? more("archived", `${plural(archived.length, "archived config")}`, `<div class="chips">${archived.map(chip).join("")}</div>`) : ""}`, "margin-top:16px")}
-    ${tree.config ? `<div class="reps">${d.reps.map(repCard).join("")}</div>${earlierHtml(d.earlier)}` : `<p class="muted">Select a model to read its answers.</p>`}`;
+    ${card("Every model variant on this task", `<div class="chips">${shown.map(chip).join("")}</div>${archived.length ? more("archived", `${plural(archived.length, "archived config")}`, `<div class="chips">${archived.map(chip).join("")}</div>`) : ""}`, "margin-top:16px")}
+    ${tree.config ? `<div class="reps">${d.reps.map(repCard).join("")}</div>${earlierHtml(d.earlier)}` : `<p class="muted">Select a model variant to read its answers.</p>`}`;
 }
 
 /* ---- drawing and loading ---- */
@@ -212,7 +212,7 @@ function modelSelect() {
   const twice = c => list.filter(x => x.label === c.label && (x.status === "archived") === (c.status === "archived")).length > 1;
   const opt = c => `<option value="${esc(c.config)}" ${c.config === tree.config ? "selected" : ""}>${esc(c.label)}${twice(c) ? ` · ${esc(c.config)}` : ""}</option>`;
   const old = list.filter(c => c.status === "archived");
-  $("#results-model").innerHTML = `<option value="">Select a model…</option>${list.filter(c => !old.includes(c)).map(opt).join("")}${old.length ? `<optgroup label="Archived">${old.map(opt).join("")}</optgroup>` : ""}`;
+  $("#results-model").innerHTML = `<option value="">Select a model variant…</option>${list.filter(c => !old.includes(c)).map(opt).join("")}${old.length ? `<optgroup label="Archived">${old.map(opt).join("")}</optgroup>` : ""}`;
 }
 
 /** draw what is loaded; only what changed, so a refresh keeps the scroll position and what was opened */

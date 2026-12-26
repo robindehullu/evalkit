@@ -339,7 +339,7 @@ def test_step_15_changes_nothing_the_second_time(schema_14):
     con = db.open_raw(schema_14)
     migrations.stamp(con, 14)   # as if its stamp were lost: the state says it is done
     con.commit()
-    assert dict(migrations.migrate(con, **QUIET)) == {15: {}}
+    assert not any(dict(migrations.migrate(con, **QUIET)).values())
     con.close()
     assert shape(schema_14) == before
 
@@ -365,3 +365,48 @@ def test_a_failure_in_step_15_leaves_schema_14_as_it_was(schema_14, monkeypatch)
     assert con.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     con.close()
     assert shape(schema_14) == before
+
+
+# ---------- step 16: how long something took is `duration_s` ----------
+
+DURATIONS = ("sample", "explore_measure", "parallel_request")
+
+
+@pytest.fixture
+def schema_15(tmp_path):
+    """The fixture's history as the code before step 16 stored it, with a row in each table that has a duration."""
+    _, path = build(tmp_path)
+    con = sqlite3.connect(path)
+    for (view,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'view'").fetchall():
+        con.execute(f"DROP VIEW {view}")
+    for table in DURATIONS:
+        con.execute(f"ALTER TABLE {table} RENAME COLUMN duration_s TO wall_s")
+    con.execute("CREATE VIEW fact_answer AS SELECT wall_s FROM sample")   # a stored view that reads the old name
+    con.execute("INSERT INTO explore_run (id, study, study_hash, spec, started_at, status) VALUES (1, 'x', 'h', '{}', 0, 'done')")
+    con.execute("INSERT INTO explore_candidate (id, explore_run_id, grp, name) VALUES (1, 1, 'g', 'c')")
+    con.execute("INSERT INTO explore_measure (candidate_id, round, probe, status, wall_s) VALUES (1, 1, 'long', 'ok', 2.5)")
+    con.execute("INSERT INTO parallel_run (id, test, test_hash, spec, started_at, status) VALUES (1, 'p', 'h', '{}', 0, 'done')")
+    con.execute("INSERT INTO parallel_setup (id, parallel_run_id, position, config) VALUES (1, 1, 0, 'alpha')")
+    con.execute("INSERT INTO parallel_request (parallel_setup_id, workload, level, n, client, started_at, wall_s)"
+                " VALUES (1, 'chat', 1, 0, 0, 0, 3.5)")
+    con.execute("UPDATE meta SET value = '15' WHERE key = 'schema_version'")
+    con.commit()
+    con.close()
+    return path
+
+
+def test_step_16_renames_the_durations_and_keeps_every_value(schema_15):
+    before = table_rows(schema_15, *DURATIONS)
+    assert all(rows and "wall_s" in rows[0] for rows in before.values())
+    con = migrations.migrated(schema_15)
+    assert db.schema_version(con) == migrations.LATEST
+    con.close()
+    assert table_rows(schema_15, *DURATIONS) == {
+        t: [{("duration_s" if k == "wall_s" else k): v for k, v in r.items()} for r in rows] for t, rows in before.items()}
+    after = shape(schema_15)
+    con = db.open_raw(schema_15)
+    migrations.stamp(con, 15)   # as if its stamp were lost: the state says it is done
+    con.commit()
+    assert dict(migrations.migrate(con, **QUIET)) == {16: {}}
+    con.close()
+    assert shape(schema_15) == after

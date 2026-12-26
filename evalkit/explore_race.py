@@ -1,4 +1,4 @@
-"""Race helpers for exploration studies: which options helped, and how far an engine's speeds moved between rounds.
+"""Race helpers for studies: which options helped, and how far an engine's speeds moved between rounds.
 
 These used to live in explore_plan, which imported explore, which imported explore_plan. They sit here so the
 planner only plans.

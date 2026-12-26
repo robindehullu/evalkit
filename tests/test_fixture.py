@@ -193,7 +193,7 @@ def _build(tmp_path):
              error_kind=error_kind, error_detail=error_detail, superseded_by=superseded_by,
              superseded_note=superseded_note, invalid_code=invalid_code, invalid_note=invalid_note,
              request=json.dumps(req), content=content, finish_reason=finish if status != "error" else None,
-             started_at=started or (t + sid), wall_s=wall, prompt_tokens=50, gen_tokens=tokens, gen_tps=tps,
+             started_at=started or (t + sid), duration_s=wall, prompt_tokens=50, gen_tokens=tokens, gen_tps=tps,
              vram_peak_mib=vram, gpu_energy_j=wall * 100 if tps and wall else None)
 
     def grade(sid, grader, score, passed, at=0):

@@ -86,7 +86,7 @@ export function frontier(pts, lower) {
   return pts.filter(q => !pts.some(o => beats(o, q))).sort((a, b) => gain(b, a));
 }
 
-/** round values for a log axis: the steps people read times in, or 1-2-5 */
+/** round values for a log axis: the steps people read durations in, or 1-2-5 */
 const SECONDS = [.1, .2, .5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 18000, 36000, 86400];
 const ONE_TWO_FIVE = Array.from({length: 30}, (_, i) => [1, 2, 5][i % 3] * 10 ** (Math.floor(i / 3) - 1));
 
@@ -125,7 +125,7 @@ function dotStyles(models) {
     dot or its row marks both (wireScatter). The Pareto frontier is drawn as pale steps; pointing at it marks it and dims
     the models that are not on it, in the chart and in the list (style.css). */
 export function scatter(pts, metric, fmtx) {
-  if (!pts.length) return `<p class="muted">No model shown has a score yet.</p>`;
+  if (!pts.length) return `<p class="muted">No model variant shown has a score yet.</p>`;
   pts = [...pts].sort((a, b) => b.y - a.y);
   const style = dotStyles(pts.map(q => q.m ?? q.k)), all = pts.map((q, i) => ({...q, i, style: style[i]})), on = all.filter(q => q.x > 0);
   const best = new Set(frontier(on, XMETRIC[metric].lower));
@@ -133,8 +133,8 @@ export function scatter(pts, metric, fmtx) {
     <span class="k"><span title="${esc(q.k)}">${esc(q.k)}</span>${q.icons ?? ""}</span>
     <div class="bar${q.pale ? " pale" : ""}"${q.pale ? ` title="${esc(q.pale)}"` : ""}><i style="width:${100 * q.y}%;background:${solid(q.y)}"></i></div>
     <span class="n">${pct(q.y)}</span><span class="n x">${q.x > 0 ? fmtx(q.x) : "–"}</span></li>`;
-  return `<div class="scatter"><div>${on.length ? plot(on, best, metric, fmtx) : `<p class="muted">No model shown has this measure yet.</p>`}</div>
-    <div><div class="pthead"><span>model</span><span>score</span><span class="n x">${XMETRIC_OPTION[metric]}</span></div><ol class="ptkey">${all.map(row).join("")}</ol></div></div>`;
+  return `<div class="scatter"><div>${on.length ? plot(on, best, metric, fmtx) : `<p class="muted">No model variant shown has this measure yet.</p>`}</div>
+    <div><div class="pthead"><span>model variant</span><span>score</span><span class="n x">${XMETRIC_OPTION[metric]}</span></div><ol class="ptkey">${all.map(row).join("")}</ol></div></div>`;
 }
 
 /** an entry's number in the list, drawn like its dot in the chart: SVG places the digits the same at every zoom, a line of

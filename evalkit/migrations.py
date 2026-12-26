@@ -440,6 +440,21 @@ def _parallel(con) -> dict:
     return n
 
 
+DURATION_TABLES = ("sample", "explore_measure", "parallel_request")
+
+
+@step(16, "name how long something took duration_s")
+def _duration(con) -> dict:
+    """Schema 16: column `wall_s` of the answers, the study probes and the parallel requests is `duration_s`."""
+    old = [t for t in DURATION_TABLES if "wall_s" in _columns(con, t)]
+    if not old:
+        return {}
+    _drop_views(con)   # a rename checks every view, and the stored ones read the old name; `migrate` stores them again
+    for table in old:
+        con.execute(f"ALTER TABLE {table} RENAME COLUMN wall_s TO duration_s")
+    return {"columns renamed": len(old)}
+
+
 def _broken_references(con) -> list:
     """The rows whose foreign key points at nothing."""
     return sorted(tuple(map(str, r)) for r in con.execute("PRAGMA foreign_key_check"))

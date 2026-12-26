@@ -4,8 +4,9 @@ import {get} from "./api.js";
 import {hbars, line, vbars, COLORS} from "./charts.js";
 import {$, card, kpi} from "./dom.js";
 import {dayShort, fmt} from "./format.js";
+import {UNIT} from "./labels.js";
 
-const open = new Set();   // the models folded out, per chart ("hours qwen4-35b-a3b"): they stay so over a refresh
+const open = new Set();   // the models folded out, per chart ("active_hours qwen4-35b-a3b"): they stay so over a refresh
 $("#usage-body").addEventListener("toggle", e => {   // toggle does not bubble, so catch it on the way down
   const id = e.target.dataset.id;
   if (id) e.target.open ? open.add(id) : open.delete(id);
@@ -28,13 +29,13 @@ export async function loadUsage() {
   const u = await get("/api/usage"), t = u.total;
   $("#usage-body").innerHTML = `<div class="grid g4">${kpi("Answers", fmt(t.answers), `${fmt(t.imported)} imported · ${t.tasks} tasks · ${t.configs} configs`)}
     ${kpi("Generated tokens", fmt(t.gen_tokens / 1e6, 2) + " M", fmt(t.prompt_tokens / 1e6, 2) + " M prompt tokens")}
-    ${kpi("Model time", fmt(t.wall_hours, 1) + " h", "sum of answer wall time")}${kpi("GPU energy", t.kwh ? fmt(t.kwh, 2) + " kWh" : "–", "measured since the new sampler")}
+    ${kpi("Active time", fmt(t.active_hours, 1) + " h", "working on tasks; not loading, idling, studies or parallel tests")}${kpi("GPU energy", t.kwh ? fmt(t.kwh, 2) + " kWh" : "–", "measured since the new sampler")}
     ${kpi("Grades", fmt(t.grades), u.graders.map(g => `${g.grader} ${g.n}`).join(" · "))}${kpi("Waiting for the judge", fmt(u.judge_waiting), "grade them in a Claude Code session")}</div>
     <div class="grid g2" style="margin-top:16px">
     ${card("Answers per day", vbars(u.days.map(d => ({k: dayShort(d.day), v: d.answers})), {title: "Answers per day"}))}
     ${card("Generated tokens per day", vbars(u.days.map(d => ({k: dayShort(d.day), v: d.gen_tokens || 0})), {yfmt: x => fmt(x / 1e3) + "k", title: "Generated tokens per day"}))}
-    ${card("Model hours per day", line([{name: "hours", pts: u.days.map((d, i) => [i, d.wall_hours]), area: true}], {labels: u.days.map(d => dayShort(d.day)), yfmt: x => fmt(x, 1)}))}
-    ${card("Model time by model (h)", hbars(byModel(u, "hours")))}
-    ${card("Average speed by model (tok/s)", hbars(byModel(u, "tps"), {color: () => COLORS[1]}))}
+    ${card("Active time per day (h)", line([{name: "active hours", pts: u.days.map((d, i) => [i, d.active_hours]), area: true}], {labels: u.days.map(d => dayShort(d.day)), yfmt: x => fmt(x, 1)}))}
+    ${card("Active time by model (h)", hbars(byModel(u, "active_hours")))}
+    ${card(`Mean generation speed by model (${UNIT.tps})`, hbars(byModel(u, "tps"), {color: () => COLORS[1]}))}
     ${card("Generated tokens by model", hbars(byModel(u, "gen_tokens"), {fmtv: x => fmt(x / 1e3) + "k", color: () => COLORS[2]}))}</div>`;
 }
