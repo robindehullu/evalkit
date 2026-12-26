@@ -70,8 +70,14 @@ def _machine(root: Path) -> str:
             data = yaml.safe_load(f.read_text())
         except yaml.YAMLError:
             continue
-        if not specs.check_config(data, f.name):
-            out.append([f.name, [_stat(p) for p in configs.identity_paths(configs.expand(data))]])
+        if specs.check_config(data, f.name):
+            continue
+        try:
+            files = configs.identity_paths(configs.expand(data))
+        except FileNotFoundError:   # a checkpoint folder or build that is not on this machine: as a missing file in _stat
+            out.append([f.name, None])
+            continue
+        out.append([f.name, [_stat(p) for p in files]])
     return db.sha(out)
 
 

@@ -5,6 +5,7 @@ import contextlib
 import io
 import os
 import time
+from pathlib import Path
 
 import pytest
 import yaml
@@ -14,6 +15,7 @@ from test_runner_errors import stub
 import test_fixture as F
 from test_views import point_alpha_at, reply
 
+CHECKOUT = Path(__file__).resolve().parents[1]
 QUIET = dict(log=lambda *a: None)
 
 
@@ -148,6 +150,25 @@ def test_a_missing_model_file_leaves_the_config_versions_and_a_bug_crashes(synce
     monkeypatch.setattr(configs, "resolve", bug)
     with pytest.raises(KeyError):
         catalog.sync_configs(con, root, **QUIET)
+
+
+@pytest.mark.parametrize("name", ["prelude-9b-sft-v0.2-bf16-vllm-think", "qwen4-35b-a3b-qengine-akf",
+                                  "qwen3.8-flash-next-gsq-rco-q2-strata"])
+def test_a_config_whose_checkpoint_folder_is_not_on_this_machine_does_not_stop_the_sync(synced, tmp_path, monkeypatch, name):
+    """A fresh clone has the example configs and none of their models."""
+    root, con = synced
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (root / "configs" / f"{name}.yaml").write_text((CHECKOUT / "configs" / f"{name}.yaml").read_text())
+    lines = []
+    sync.run(con, root, log=lines.append)
+    assert any(f"config {name}: FileNotFoundError" in l for l in lines)
+    assert sync.due(con, root) == []
+    before = sync.fingerprint(root)["machine"]
+    folder = Path(configs.expand(yaml.safe_load((root / "configs" / f"{name}.yaml").read_text()))["model"]["file"])
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text("{}")
+    if "qengine" not in name:   # its fingerprint also needs the engine's libraries
+        assert sync.fingerprint(root)["machine"] != before
 
 
 # ---------- explore: a failed server or request is data, a bug crashes ----------
