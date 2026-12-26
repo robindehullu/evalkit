@@ -45,7 +45,7 @@ One worker runs the items one at a time (`evalkit run -s SUITE -c CONFIG --sync`
 Output is in `data/logs/queue-item-<id>.log`. The worker starts itself and stops when it is done.
 
 ```bash
-.venv/bin/evalkit queue add -s everything -c <config> [--reps N] [--notes ".."] [--front]
+.venv/bin/evalkit queue add -s full-benchmark -c <config> [--reps N] [--notes ".."] [--front]
 .venv/bin/evalkit queue add -e <study>
 .venv/bin/evalkit queue add -p <parallel test>
 .venv/bin/evalkit queue list [--json]
@@ -143,11 +143,11 @@ How studies measure, race and judge quality: DESIGN.md, "Studies". Thresholds li
 
 ## Step 2: benchmark that setup
 
-1. `evalkit lint`, then `evalkit run -s everything -c <name> --dry-run`. Vision questions are n/a for a text-only
+1. `evalkit lint`, then `evalkit run -s full-benchmark -c <name> --dry-run`. Vision questions are n/a for a text-only
    model.
-2. `evalkit queue add -s everything -c <name>`. Check the first answers in the item log, then VRAM with `nvidia-smi`.
+2. `evalkit queue add -s full-benchmark -c <name>`. Check the first answers in the item log, then VRAM with `nvidia-smi`.
 3. Grade answers that wait for a judge (`evalkit judge status`).
-4. Read the result: `evalkit report -s everything --by suite`, or the dashboard leaderboards.
+4. Read the result: `evalkit report -s full-benchmark --by suite`, or the dashboard leaderboards.
 
 Keep generation `params` identical across suites that ask the same questions so later runs reuse stored answers.
 

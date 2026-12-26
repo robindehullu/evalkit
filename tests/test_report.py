@@ -11,6 +11,7 @@ import contextlib
 import importlib
 import io
 import re
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -237,13 +238,35 @@ def test_live_progress_matches_the_runner(dash, monkeypatch):
     assert {k: a["progress"][k] for k in ("done", "total", "reused", "out_of_date")} == \
         {"done": 7, "total": 10, "reused": 0, "out_of_date": 0}
     assert a["progress"]["score"] == pytest.approx(0.55)
-    todo = [(x["task_id"], x["rep"], x["status"]) for x in a["recent"] if x["status"] in ("pending", "running")]
+    todo = [(x["task_id"], x["rep"], x["status"]) for x in a["reps"] if x["status"] in ("pending", "running")]
     assert todo == [("math.mul", 1, "running")]
     b = live_run(dash, 4, monkeypatch)   # beta
     assert {k: b["progress"][k] for k in ("done", "total", "reused", "out_of_date")} == \
         {"done": 11, "total": 14, "reused": 0, "out_of_date": 0}
-    todo = sorted((x["task_id"], x["rep"], x["status"]) for x in b["recent"] if x["status"] in ("pending", "running"))
+    todo = sorted((x["task_id"], x["rep"], x["status"]) for x in b["reps"] if x["status"] in ("pending", "running"))
     assert todo == [("knowledge.capital", 2, "running"), ("math.old", 2, "pending")]
+
+
+def test_a_running_run_lists_every_rep_of_every_task_of_its_suite(dash, monkeypatch):
+    """Answered, being worked on, waiting and n/a, however many there are; the task being worked on comes first."""
+    a = live_run(dash, 3, monkeypatch)   # alpha on core: 7 tasks x 2 reps, of which it cannot take 2
+    slots = {(r["task_id"], r["rep"]) for r in dash.rows(
+        "SELECT sl.task_id, sl.rep FROM suite_version_slot sl JOIN run r ON r.suite_version_id = sl.suite_version_id"
+        " WHERE r.id = 3")}
+    assert {(x["task_id"], x["rep"]) for x in a["reps"] if x["status"] != "na"} \
+        == {s for s in slots if s[0] not in ("long_context.doc", "vision.count")}
+    assert [(x["task_id"], x["rep"], x["na"]) for x in a["reps"] if x["status"] == "na"] == [
+        ("long_context.doc", None, "prompt does not fit in its 4k context"), ("vision.count", None, "no vision")]
+    assert a["reps"][0]["task_id"] == "math.mul"
+    c = sqlite3.connect(dash.DB)   # beta without its answers: nothing is done, and every task is still listed
+    c.execute("UPDATE sample SET invalid_code = (SELECT MIN(code) FROM invalid_reason) WHERE status = 'ok' AND config_version_id ="
+              " (SELECT config_version_id FROM run WHERE id = 4)")
+    c.commit()
+    c.close()
+    b = live_run(dash, 4, monkeypatch)
+    waiting = {(x["task_id"], x["rep"]) for x in b["reps"] if x["status"] in ("pending", "running")}
+    assert waiting == slots - {("long_context.doc", 2)} and len(slots) == 14   # its request failed in this run
+    assert {(x["task_id"], x["rep"]) for x in b["reps"]} == slots
 
 
 def test_report_by_label_counts_each_label_of_a_task(history, monkeypatch):

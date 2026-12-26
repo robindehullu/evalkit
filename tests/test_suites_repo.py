@@ -9,7 +9,7 @@ from evalkit import catalog, lint, specs, suites
 ROOT = Path(__file__).resolve().parent.parent
 
 DROPPED = {
-    "core-skills-text", "everything-text", "exact-answers", "quality-math",
+    "core-skills-text", "everything-text", "everything", "exact-answers", "quality-math",
     "long-context-recall-32k", "harness-check", "quality-easy", "pipeline-check",
     "core-math", "core-reasoning", "core-coding", "core-instructions", "core-honesty", "core-vision", "core-skills",
     "quality-all", "long-context-recall-64k", "hard-coding-32k", "hard-coding-oneshot-64k", "hard-coding-64k",
@@ -21,7 +21,7 @@ KEEP = {
     "short-questions", "written-explanations", "python-duration-parser", "speed-memory",
     "agent-small-repos", "agent-sql-spreadsheet", "agent-coding",
     "hard-python-regex-json-tilings", "hard-python-strings-literals", "hard-python",
-    "contract-recall-1000-clauses", "contract-recall-2000-clauses", "contract-recall", "hard-tasks", "everything",
+    "contract-recall-1000-clauses", "contract-recall-2000-clauses", "contract-recall", "hard-tasks", "full-benchmark",
 }
 ONESHOT = {
     "hard_coding.domino_tilings_huge_n",
@@ -42,7 +42,7 @@ def test_list_suites_is_the_reduced_set():
 
 def test_hard_coding_single_shot_tasks_are_asked_at_64k_only():
     defs = suites.load_all(ROOT)
-    asked = [(name, defs[name]["params"]["max_tokens"]) for name in suites.members("everything", defs)
+    asked = [(name, defs[name]["params"]["max_tokens"]) for name in suites.members("full-benchmark", defs)
              if any(t.startswith("hard_coding.") for t in defs[name]["tasks"])]
     assert asked == [("hard-python-regex-json-tilings", 64000), ("hard-python-strings-literals", 64000)]
     assert ONESHOT == set(defs["hard-python-regex-json-tilings"]["tasks"])
@@ -54,9 +54,9 @@ def test_each_suite_is_told_apart_by_the_part_of_its_description_the_pages_show(
     assert all(len(x) <= 72 for x in shown)   # names.js cuts longer ones
 
 
-def test_everything_holds_every_suite():
+def test_the_full_benchmark_holds_every_suite():
     defs = suites.load_all(ROOT)
-    assert set(suites.members("everything", defs)) == {n for n in defs if not suites.is_collection(n, defs)}
+    assert set(suites.members("full-benchmark", defs)) == {n for n in defs if not suites.is_collection(n, defs)}
 
 
 def test_queue_tests_have_their_own_suite():

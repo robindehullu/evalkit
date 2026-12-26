@@ -175,7 +175,7 @@ def test_a_running_run_flags_its_answers_of_an_older_config_version(dash, monkey
     monkeypatch.setattr(dash, "live_studies", lambda: [])
     monkeypatch.setattr(dash, "run_eta", lambda r: None)
     a = dash.live()["active"][0]
-    assert any(x["task_id"] == "math.mul" and x["out_of_date"] for x in a["recent"])
+    assert any(x["task_id"] == "math.mul" and x["out_of_date"] for x in a["reps"])
 
 
 # ---------- only a busy database is "no estimate" ----------

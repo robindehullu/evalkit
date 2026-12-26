@@ -1,4 +1,4 @@
-/* The "All benchmarks combined" board. The server (/api/combined, evalkit/combined.py) decides which tasks count and
+/* The "Shared tasks, all suites" board. The server (/api/combined, evalkit/combined.py) decides which tasks count and
    scores every model on them; this file sends what the person ticked and draws the answer. A task counts only if every
    ticked model that can take it has a graded answer to it, so no model is helped or hurt by what it has not run yet; a
    task a model cannot take is n/a for that model only. Score = mean over categories (each category weighs the same).

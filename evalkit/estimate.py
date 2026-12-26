@@ -44,7 +44,7 @@ def connect():
 
 
 def fallback(left: int, durations) -> float | None:
-    """Seconds left when plan() cannot run: answers left times the mean duration of this run's recent answers."""
+    """Seconds left when plan() cannot run: answers left times the mean duration of this run's own answers."""
     xs = [w for w in durations if w is not None]
     if not left or not xs:
         return None

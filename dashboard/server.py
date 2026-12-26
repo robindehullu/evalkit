@@ -198,7 +198,8 @@ def live():
         todo = rows("SELECT * FROM run_todo WHERE run_id = ? ORDER BY rep, task_id", (rid,))
         r["progress"] = rows("SELECT total, done, reused, out_of_date, score, task_duration_s, last FROM run_progress"
                              " WHERE run_id = ?", (rid,))[0]
-        # the newest tasks with all their reps, so the dashboard can compare them side by side
+        # every task of the suite with all its reps: the one being worked on, the answered ones (newest first), the ones
+        # still to run, in the runner's order, and the ones this config cannot take (one row each, status na)
         tasks = {}
         for a in allx:
             tasks.setdefault(a["task_id"], []).append(a)
@@ -208,17 +209,15 @@ def live():
                 tasks.setdefault(t["task_id"], []).append(
                     {"task_id": t["task_id"], "rep": t["rep"], "run_id": rid,
                      "status": "running" if (t["rep"], t["task_id"]) == nxt else "pending"})
-        order = list(tasks)
-        if nxt:   # the task being worked on goes on top, also when none of its reps has an answer yet
-            order.sort(key=lambda t: t != nxt[1])
-        recent = []
-        for t in order:
-            if len(recent) >= 15:
-                break
-            if any(a["status"] != "pending" for a in tasks[t]):   # not the tasks that have not started
-                recent += sorted(tasks[t], key=lambda a: a["rep"])
-        r["recent"] = [{k: a.get(k) for k in ("run_id", "task_id", "rep", "status", "gen_tokens", "gen_tps", "duration_s",
-                                              "score", "passed", "started_at", "finished_at", "gpu_power_avg_w", "out_of_date")} for a in recent]
+        for n in rows("SELECT DISTINCT n.task_id, n.na FROM run r JOIN suite_version_slot sl ON sl.suite_version_id ="
+                      " r.suite_version_id JOIN config_task_na n ON n.task_id = sl.task_id AND n.config = ?"
+                      " WHERE r.id = ? ORDER BY n.task_id", (r["config"], rid)):
+            tasks.setdefault(n["task_id"], [{**n, "run_id": rid, "status": "na"}])
+        order = sorted(tasks, key=lambda t: not nxt or t != nxt[1])   # sorted() keeps the order of the others
+        r["reps"] = [{k: a.get(k) for k in ("run_id", "task_id", "rep", "status", "na", "gen_tokens", "gen_tps",
+                                            "duration_s", "score", "passed", "started_at", "finished_at",
+                                            "gpu_power_avg_w", "out_of_date")}
+                     for t in order for a in sorted(tasks[t], key=lambda a: a.get("rep") or 0)]
         r["eta"] = run_eta(r)
     return {"active": act, "studies": live_studies(), "parallels": live_parallels(), "machine": machine()}
 
@@ -302,9 +301,9 @@ def run_eta(r):
         except sqlite3.OperationalError as e:
             if not is_busy(e):
                 raise
-            p = None   # the database is busy: fall back to this run's recent answers
+            p = None   # the database is busy: fall back to this run's own answers
     if p is None:
-        own = [a["duration_s"] for a in r.get("recent") or [] if a.get("run_id") == r["run_id"] and a.get("status") == "ok"
+        own = [a["duration_s"] for a in r.get("reps") or [] if a.get("run_id") == r["run_id"] and a.get("status") == "ok"
                and a.get("duration_s") is not None]
         left = max(0, (r.get("progress") or {}).get("total", 0) - (r.get("progress") or {}).get("done", 0))
         eta = est.fallback(left, own)

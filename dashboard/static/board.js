@@ -1,7 +1,7 @@
 /* The Leaderboards tab. One row per model variant (a config's label), sorted by what it shows; the configs of a variant
    are a drill-down. Numbers are the rows of /api/leaderboard (the leaderboard views); a variant row shows the numbers of
    its headline config (variant_rank 1, chosen by the leaderboard_variant view), never an average of its configs.
-   "All benchmarks combined" is combined.js. The page redraws from the last answer of the server, so sorting, folding and
+   "Shared tasks, all suites" is combined.js. The page redraws from the last answer of the server, so sorting, folding and
    the chart's axis do not ask again. */
 import {get} from "./api.js";
 import {heat, scatter, wireScatter} from "./charts.js";
@@ -56,7 +56,7 @@ function tableRows(vs) {
 
 function suiteSelect() {
   const opt = s => `<option ${s.name === state.suite ? "selected" : ""} value="${esc(s.name)}" title="suite ${esc(s.name)}">${esc(suiteName(s.name))} (${s.collection ? `collection of ${s.collection.length} suites, ${s.n_tasks} tasks` : `${s.n_tasks} tasks × ${s.reps}`})</option>`;
-  return `<label class="sr-only" for="suitesel">Suite</label><select id="suitesel"><option value="${ALL}" ${state.suite === ALL ? "selected" : ""}>★ All benchmarks combined</option>${shared.suites.map(opt).join("")}</select>`;
+  return `<label class="sr-only" for="suitesel">Suite</label><select id="suitesel"><option value="${ALL}" ${state.suite === ALL ? "selected" : ""}>★ Shared tasks, all suites</option>${shared.suites.map(opt).join("")}</select>`;
 }
 
 function draw() {

@@ -61,6 +61,8 @@ SUITES = {
                "(the November head-to-head round 1, same prompts, seeds and limits)"),
     "round1-text": ("core-skills-text", "core-skills without the 4 vision tasks, for text-only models"),
 }
+# 2026-12-26; runs from before keep the old name in run.collection
+COLLECTIONS = {"everything": ("full-benchmark", "Every suite")}
 
 CONFIGS = {
     "gemma-4-26b": ("gemma-4-26b-a4b-q4km-mtp-llamaswap", None),

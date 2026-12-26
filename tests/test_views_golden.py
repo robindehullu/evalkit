@@ -68,8 +68,8 @@ def test_the_live_run_numbers_are_the_pinned_ones(client, running):
     status, live = client.get("/api/live")
     assert status == 200
     run = live["active"][0]
-    got = settle({"progress": run["progress"], "recent": run["recent"], "state": run["state"]})
-    got["recent"] = [{k: v for k, v in a.items() if k != "started_at"} for a in got["recent"]]
+    got = settle({"progress": run["progress"], "reps": run["reps"], "state": run["state"]})
+    got["reps"] = [{k: v for k, v in a.items() if k != "started_at"} for a in got["reps"]]
     got["progress"]["last"] = got["progress"]["last"] is not None
     want = json.loads(GOLDEN.read_text())["live"]
     assert got == want

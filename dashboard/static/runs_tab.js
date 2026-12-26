@@ -10,7 +10,7 @@ import {UNIT, WORD} from "./labels.js";
 import {logView} from "./log.js";
 import {parallelHref, parallelProgress} from "./parallel.js";
 import {cfgHtml, cfgLabel, cfgStatus, shared, suiteHtml, suiteName} from "./names.js";
-import {byTask, earlier, etaBasis, repRows, runAnswers, runCfg, runPart, runStats, scoreColor, toRun} from "./runs.js";
+import {earlier, etaBasis, noAnswer, repRows, runAnswers, runCfg, runPart, runStats, scoreColor} from "./runs.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 
 let formReady = false, previewKey = "", runningLog = null, histMode = "desktop", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
@@ -77,14 +77,14 @@ function initForm(q) {
 function runBody(a) {
   if (!a) return `<div class="empty">Starting: no answers yet.</div>`;
   const p = a.progress, f = p.total ? Math.min(1, p.done / p.total) : 0;
-  const cells = x => toRun(x) ? "<td></td>".repeat(3) + `<td class="n muted">${x.status === "running" ? "running" : ""}</td>` :
+  const cells = x => noAnswer(x) ? "<td></td>".repeat(3) + `<td class="n muted">${noAnswer(x)}</td>` :
     `<td class="n">${fmt(x.gen_tps, 1)}</td><td class="n">${dur(x.duration_s)}</td><td class="n" style="color:${scoreColor(x)}">${x.status !== "ok" ? "failed" : pct(x.score)}</td><td class="n muted">${ago(x.finished_at)}</td>`;
   return `<div class="bar" style="height:10px"><i style="width:${100 * f}%;background:var(--good)"></i></div>
     <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers${runPart(a)}${earlier(p)} · run #${a.run_id} · last answer ${ago(p.last)}</div>
     ${runStats(a)}
-    <table style="margin-top:12px;table-layout:fixed"><tr><th style="width:auto">last answers</th><th class="n" style="width:58px" title="Generation speed">${UNIT.tps}</th><th class="n" style="width:66px">duration</th><th class="n" style="width:56px">score</th><th class="n" style="width:72px">finished</th></tr>
-    ${repRows(byTask(a.recent, 5), a, 5, cells, x => `${x.task_id} · rep ${x.rep} · ${fmt(x.gen_tokens)} generated tokens`)}</table>
-    ${a.recent.length > 5 || p.done > 5 ? `<div class="tag" style="margin-top:8px"><a href="#live">All recent answers and machine stats on Live →</a></div>` : ""}`;
+    <table style="margin-top:12px;table-layout:fixed"><tr><th style="width:auto">task</th><th class="n" style="width:58px" title="Generation speed">${UNIT.tps}</th><th class="n" style="width:66px">duration</th><th class="n" style="width:56px">score</th><th class="n" style="width:72px">finished</th></tr>
+    ${repRows(a, 5, cells, x => noAnswer(x) ? x.task_id : `${x.task_id} · rep ${x.rep} · ${fmt(x.gen_tokens)} generated tokens`)}</table>
+    <div class="tag" style="margin-top:8px"><a href="#live">Machine stats on Live →</a></div>`;
 }
 
 /** the worker, the hold and who holds the GPU (q.gpu, from the lease) with the two queue-wide actions: Hold queue

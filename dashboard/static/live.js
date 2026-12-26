@@ -8,7 +8,7 @@ import {RANGE, UNIT} from "./labels.js";
 import {logView} from "./log.js";
 import {parallelProgress} from "./parallel.js";
 import {cfgHtml, suiteHtml} from "./names.js";
-import {byTask, earlier, repRows, runPart, runStats, scoreColor, toRun} from "./runs.js";
+import {earlier, noAnswer, repRows, runPart, runStats, scoreColor} from "./runs.js";
 
 let range = 10, procsOpen = false;   /* minutes shown in the machine history charts */
 const GPU_TEMP_MAX = 95;
@@ -67,7 +67,7 @@ const parallelCard = x => liveCard(`Parallel test ${esc(x.run.test)}`, parallelP
 
 function runCard(r) {
   const p = r.progress, f = p.total ? p.done / p.total : 0;
-  const cells = x => toRun(x) ? "<td></td>".repeat(5) + `<td class="muted">${x.status === "running" ? "running now" : "waiting"}</td>` :
+  const cells = x => noAnswer(x) ? "<td></td>".repeat(5) + `<td class="muted">${noAnswer(x)}</td>` :
     `<td class="n">${fmt(x.gen_tokens)}</td><td class="n">${fmt(x.gen_tps, 1)}</td><td class="n">${dur(x.duration_s)}</td>
      <td class="n">${x.gpu_power_avg_w ? fmt(x.gpu_power_avg_w) + " " + UNIT.watt : "–"}</td>
      <td class="n" style="color:${scoreColor(x)}">${x.status !== "ok" ? "failed" : pct(x.score)}</td>
@@ -78,7 +78,7 @@ function runCard(r) {
       <div class="tag" style="margin-top:6px">${p.done} of ${p.total} answers${runPart(r)}${earlier(p)} · run #${r.run_id} started ${ago(r.started_at)} · last answer ${ago(p.last)}</div></div></div>
     ${runStats(r)}
     <table style="margin-top:10px"><tr><th>task</th><th class="n">generated tokens</th><th class="n" title="Generation speed">${UNIT.tps}</th><th class="n">duration</th><th class="n">power</th><th class="n">score</th><th>finished</th></tr>
-    ${repRows(byTask(r.recent), r, 7, cells)}</table>`);
+    ${repRows(r, 7, cells)}</table>`);
 }
 
 export async function loadLive() {
@@ -90,7 +90,7 @@ export async function loadLive() {
   let h = `<div style="display:flex;gap:10px;align-items:center;margin:-8px 0 10px;font-size:13px"><label class="muted" for="rangesel">History in each chart:</label>
     <select id="rangesel">${Object.entries(RANGE).map(([k, l]) => `<option value="${k}" ${+k === range ? "selected" : ""}>${l}</option>`).join("")}</select>
     <span class="muted">${P.length ? `from ${range > 1440 ? shortDt(P[0].t) : clock(P[0].t)} to now (right edge)` : "no readings yet; the server records every 5 s"}</span></div>`;
-  const lastTps = [...d.active[0]?.recent || []].sort((a, b) => b.started_at - a.started_at).find(r => r.gen_tps)?.gen_tps;
+  const lastTps = [...d.active[0]?.reps || []].sort((a, b) => b.started_at - a.started_at).find(r => r.gen_tps)?.gen_tps;
   h += machineCards(m, P, lastTps);
   if (!d.active.length && !ST.length && !PX.length) h += card(icon("activity") + "Active runs", `<span class="muted">Nothing is running.</span>`, "margin-top:12px");
   h += ST.map(studyCard).join("") + PX.map(parallelCard).join("") + d.active.map(runCard).join("");
