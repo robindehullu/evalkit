@@ -1,4 +1,4 @@
-# Dory 2.0: loops or written thinking? (draft, nothing has run)
+# Dory 2.0: loops or written thinking? (draft; only smoke tests have run)
 
 **Question.** On this machine, does Dory 2.0 4B do better by looping more or by writing out its thinking, what does each
 cost in time, and is any setting worth using next to Qwen4-35B-A3B?
@@ -56,9 +56,8 @@ scores higher and is no slower, Dory has no place on this machine, whatever its 
 
 ## Before anything runs
 
-- **Check that the context fits.** The configs use 110,592 tokens. Calculated, not measured: the attention cache takes
-  36,864 bytes per token at 2 loops and 61,440 at 4, so 3.8 and 6.3 GiB beside 7.7 GiB of weights. Check VRAM at the
-  first start.
+- The context of 110,592 tokens fits on llama.cpp: the card held 10.7, 12.1 and 14.7 GB at 1, 2 and 4 loops, 0.5 GB of it not
+  Dory's. Generation ran at 82, 58 and 37 tokens/s (3 math questions per loop count, one server start each).
 - The vLLM config's `kv_size` is a guess. Measure it (docs/vllm.md, "The size of the KV cache").
 - Commit the Dory files, then `evalkit sync`: a run records only the commit.
 - On the first answers, check that `--reasoning off` leaves no thinking and that the budget stops it at 512 tokens and still

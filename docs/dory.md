@@ -38,3 +38,20 @@ llama.cpp fixes the count when the server starts (`--override-kv dory2.num_loops
 When both pull requests are in a release, point the configs' `build:` at the usual llama.cpp and vLLM builds and delete
 the two folders. A new build keeps the config version and its answers, unless the upstream support needs other
 arguments.
+
+## Smoke test of the llama.cpp build
+
+On an RTX 3090 at 110,592 context, outside evalkit's runner (nothing stored), on three math tasks:
+
+| Loops | GPU memory in use | Generation speed | Right answers |
+|---|---|---|---|
+| 1 | 10.7 GB | 82 tok/s | 2 of 3 |
+| 2 | 12.0 GB | 58 tok/s | 3 of 3 |
+| 4 | 14.7 GB | 37 tok/s | 3 of 3 |
+
+The memory includes about 0.45 GB held by the desktop. All layers run on the GPU. Tool calls and switching thinking off
+work. Some of these replies held stray `</think>` tags and a repeated answer line. That was evalkit's answer grammar, not the
+fork: it did not let a reply end after `</think>ANSWER: 20` (`evalkit/structured.py`, "Thinking"). With the grammar corrected,
+the coin-flip question at 2 loops gave no tags on 4 seeds, against 4 to 6 on each before.
+
+The vLLM build has not been started yet, and its `kv_size` is not measured.
