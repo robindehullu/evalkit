@@ -61,7 +61,12 @@ at contexts of 32,768 and 65,536 as docs/vllm.md says, then checked at 110,592: 
 
 - `per_token` is 4,096 bytes for each time a layer with full attention runs: 3 such layers outside the loop and 3 inside it.
   So other loop counts need another value; calculated, not measured, 24,576 at 1 loop and 61,440 at 4.
+- `per_request` is 13 blocks of 128 tokens at this `per_token`. If the number of blocks stays the same, that is 102,236,160 at
+  4 loops, the value in `dory-2.0-4b-loops4-bf16-vllm-nothink`. Not measured.
 - The card held 12.3 GB at 110,592. The first start took 129 s, later ones 55 s.
 - A prompt of 107,630 tokens was answered in 31.5 s, and a code word at its start was repeated correctly. The one short
   sum asked, 17×23+5, was right with thinking on, and the reasoning came in its own field.
-- Not tried on vLLM: the answer grammar, tool calls and a limit on the thinking.
+- Thinking is set per request (`request_extra`): `chat_template_kwargs: {enable_thinking: false}` turns it off, and
+  `thinking_token_budget: 512` makes vLLM write `</think>` after 512 tokens; it needs `--reasoning-parser`. Read in the source,
+  not tried.
+- Not tried on vLLM: tool calls.

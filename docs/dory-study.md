@@ -19,27 +19,30 @@ The claims come from a video transcript. They are other people's numbers, not ch
 Not tested: `last_loop` (it saves memory we do not need, and its reported loss on long documents, 5.7 points, is too small for our two recall
 tasks to see), 4-bit files (another variant, later), 3 loops, and drafting with 1 loop (neither config sets it up).
 
-## Step 1: the engine
+## Step 1: is Dory worth a comparison?
 
-Study `dory-2.0-4b-bf16-loops2-engines`. Its pick becomes the engine for every config below. If vLLM wins, first check
-that it can limit thinking: the budget config below uses a llama.cpp flag. Never mix engines inside step 2.
+Queue item #150 runs `short-questions` on `dory-2.0-4b-loops2-bf16-vllm`: 2 loops, thinking on, no limit on it. No other
+Dory run is queued before its result is in. Compare it with the Qwen4-35B-A3B configs on the same text questions (Vision
+off). If Dory scores far below them, stop here. If it is reasonably close, go on.
 
 ## Step 2: loops against thinking
+
+All on vLLM, the faster engine in study `dory-2.0-4b-bf16-loops2-engines` (68 against 61 tokens/s). Never mix engines inside
+this step. #150 is its baseline, so 2 loops does not run again.
 
 Suite `short-questions` (36 text tasks, 2 answers each; the 4 image tasks are n/a). All BF16, `per_loop`, NVIDIA's
 sampling (temperature 1.0, top_p 0.95), the same context and the suite's own limit of 32,768 tokens.
 
-| Config | Loops | Thinking | State |
-|---|---|---|---|
-| `dory-2.0-4b-loops1-bf16` | 1 | on | exists |
-| `dory-2.0-4b-loops2-bf16` | 2 | on | exists |
-| `dory-2.0-4b-loops4-bf16` | 4 | on | exists |
-| `dory-2.0-4b-loops1-bf16-nothink` | 1 | off (`--reasoning off`) | exists |
-| `dory-2.0-4b-loops2-bf16-nothink` | 2 | off | exists |
-| `dory-2.0-4b-loops4-bf16-nothink` | 4 | off | exists |
-| `dory-2.0-4b-loops2-bf16-budget512` | 2 | at most 512 tokens (`--reasoning-budget 512`) | exists |
+First the setups we might use:
 
-Each needs its own `info.mode` (`4 loops, thinking off`), or two would show as one model variant.
+| Config | Loops | Thinking | Why |
+|---|---|---|---|
+| `dory-2.0-4b-loops2-bf16-vllm` | 2 | on | the baseline, NVIDIA's recommended start (#150) |
+| `dory-2.0-4b-loops4-bf16-vllm-nothink` | 4 | off (`enable_thinking: false`) | the video's pick for quick questions |
+| `dory-2.0-4b-loops2-bf16-vllm-budget512` | 2 | at most 512 tokens (`thinking_token_budget: 512`) | the video's fix for runaway thinking |
+
+They test claim 4. Only if Dory looks worth keeping, run the other four settings, which claims 1, 2, 3 and 5 need: 1 and 4 loops
+with thinking on, 1 and 2 loops with it off. They have llama.cpp configs only, so they first need vLLM ones.
 
 **Reading it.** Compare the same tasks in pairs. With 72 answers per config, treat a gap of a few points as a tie. Report score,
 task duration, tokens per answer and unfinished answers together: a fast setting that fails is not a win. Look at format rules on their
@@ -56,8 +59,8 @@ scores higher and is no slower, Dory has no place on this machine, whatever its 
 
 ## Before anything runs
 
-- The context of 110,592 tokens fits on llama.cpp: the card held 10.7, 12.1 and 14.7 GB at 1, 2 and 4 loops, 0.5 GB of it not
-  Dory's. Generation ran at 82, 58 and 37 tokens/s (3 math questions per loop count, one server start each).
+- `kv_size` at 4 loops is calculated, not measured. Start `dory-2.0-4b-loops4-bf16-vllm-nothink` once when the GPU is free: the
+  server refuses a size that is too small and logs the one it needs (docs/dory.md).
 - Commit the Dory files, then `evalkit sync`: a run records only the commit.
-- On the first answers, check that `--reasoning off` leaves no thinking and that the budget stops it at 512 tokens and still
-  gives an answer. Both flags were read in the fork's source, not tried.
+- On the first answers, check that `enable_thinking: false` leaves no thinking, and that the budget stops it at 512 tokens and
+  still gives an answer in the form asked for. Both were read in the fork's source and the chat template, not tried.
