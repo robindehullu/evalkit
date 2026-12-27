@@ -11,25 +11,25 @@ options:
   kv_q4:
     does: "4-bit KV cache (settings.kv: q4) instead of FP8"
     kind: numerics
-    trades: "attention precision for memory: on one 24 GB card more experts stay on the GPU (author, Qwen4 A-KF: KL to BF16 0.0742 instead of 0.0717, code decode -3 %, prose +4.6 %)"
-    why: "a smaller KV cache leaves room for more of the model on the GPU, so only when experts sit in host RAM (the start-up log says how many groups are on the device): Qwen4 A-KF at 110,592 context has them all in VRAM with fp8, and q4 was 4% slower"
+    trades: "attention precision for memory: on one 24 GB card more experts stay on the GPU (author, Qwen4 A-KF: KL to BF16 0.0742 instead of 0.0717, code decode -3 %, prose +4.6 %). Where every expert already fits it saves little (Qwen4 A-KF at 110,592 context, 2026-12-18: 4% slower, about 2 GiB less RAM)"
+    why: "a smaller KV cache leaves room for more of the model on the GPU"
     levels:
       q4: {settings: {kv: q4}}
 
   drafter_mtp:
     does: "the checkpoint's own MTP head instead of the DFlash2 drafter"
     kind: numerics
-    trades: "the drafter's VRAM for drafts of 1-3 tokens; DFlash2 drafts up to 7 (author: +28 % on code with 2 cards, level on prose)"
+    trades: "the drafter's VRAM for drafts of 1-3 tokens; DFlash2 drafts up to 7 (author: +28 % on code with 2 cards, level on prose; Qwen4 A-KF on one card, 2026-12-18: about 5% slower on prose)"
     when: has_drafter
-    why: "DFlash2 pays on code and English text, the MTP head may on other text (Qwen4 A-KF, one card, English prose: about 5% slower than DFlash2)"
+    why: "DFlash2 pays on code and English text, the MTP head may on other text"
     levels:
       mtp: {settings: {drafter: {type: mtp}}, model: {drafter: null}}
 
   drafter_fixed:
     does: "DFlash2 with fixed 5-token drafts (FLASH_DFLASH_ADAPT=0) instead of 0-7 chosen per step"
     kind: numerics
-    trades: "the adaptive lengths are tuned on greedy replies of up to 512 tokens; long structured replies can gain less"
+    trades: "the adaptive lengths are tuned on greedy replies of up to 512 tokens; long structured replies can gain less (Qwen4 A-KF, 2026-12-18: fixed drafts about 6% slower on a 4096-token prose answer)"
     when: has_drafter
-    why: "evalkit's replies are often long (Qwen4 A-KF, one card, a 4096-token prose answer: about 6% slower than adaptive)"
+    why: "evalkit's replies are often long"
     levels:
       fixed: {env: {FLASH_DFLASH_ADAPT: 0}}
