@@ -32,6 +32,7 @@ from pathlib import Path
 import yaml
 
 from . import code_state, configs, db, engines, explore_plan, explore_race, hw, runner, runqueue, scoring, server_args, specs
+from .engines import llama_server
 
 MAX_FAILED = 3  # candidate rounds failing one after another: something is wrong beyond one candidate, stop
 
@@ -387,14 +388,12 @@ def distributions(srv, root, positions, top, seed=0) -> dict:
     toks = toks[: KL_WARMUP + positions]
     ids, lps = [], []
     for k in range(KL_WARMUP, len(toks)):
-        r = _post_json(base + "/completion", {"prompt": toks[:k], "n_predict": 1, "n_probs": top, "temperature": 0.0,
-                                              "seed": seed, "cache_prompt": True, "return_tokens": False})
         try:
-            tl = r["completion_probabilities"][0]["top_logprobs"]
-        except (KeyError, IndexError, TypeError):
-            raise runner.RequestRefused(f"the reply has no top_logprobs: {db.jdump(r)[:200]}") from None
-        ids.append([t["id"] for t in tl])
-        lps.append([round(t["logprob"], 5) for t in tl])
+            listed = llama_server.next_tokens(lambda body: _post_json(base + "/completion", body), toks[:k], top, seed)
+        except llama_server.NoProbabilities as e:
+            raise runner.RequestRefused(str(e)) from None
+        ids.append([t for t, _ in listed])
+        lps.append([round(lp, 5) for _, lp in listed])
     return {"warmup": KL_WARMUP, "tokens": toks[KL_WARMUP:], "ids": ids, "logprobs": lps}
 
 

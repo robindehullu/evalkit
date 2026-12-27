@@ -11,6 +11,7 @@ import subprocess
 import sys
 import textwrap
 import time
+import types
 
 from pathlib import Path
 
@@ -853,6 +854,44 @@ def test_llama_server_scores_the_few_positions_on_its_running_server(scoring_set
         want.append((s, k, pytest.approx(lp if ids[k] in listed else lps[listed[-1]], abs=1e-4)))
     assert flat(got) == want and got.positions == 4 + 3 and outside
     assert all(len(t) == scoring.TOP for s in got.segments for t in s.top)
+
+
+@pytest.fixture
+def llama_base():
+    """The URL of a stub llama.cpp server."""
+    import fake_server
+    from conftest import serve
+    httpd = serve(fake_server.make_server(0))
+    yield f"http://127.0.0.1:{httpd.server_port}"
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_a_likeliest_token_that_ends_inside_a_character_costs_no_position(scoring_setup, llama_base, monkeypatch):
+    """llama.cpp then leaves the probabilities out; asked again for a whole token, it lists the same ones."""
+    import fake_model
+    import fake_server
+    from evalkit import explore, scoring
+
+    def read():
+        s = scoring.score(scoring_setup["cfg"]["llama-server"], scoring_setup["logs"], base=llama_base,
+                          text=scoring_setup["text"])
+        return s, explore.distributions(types.SimpleNamespace(base=llama_base), scoring_setup["logs"], 8, 5)
+    whole = read()
+    monkeypatch.setattr(fake_server, "PARTIAL", frozenset(range(fake_model.VOCAB)) - set(fake_model.tokenize("a")))
+    assert read() == whole
+
+
+def test_a_reply_without_probabilities_is_an_error_that_says_so(scoring_setup, llama_base, monkeypatch):
+    import fake_model
+    import fake_server
+    from evalkit import explore, scoring
+    monkeypatch.setattr(fake_server, "PARTIAL", frozenset(range(fake_model.VOCAB)))
+    with pytest.raises(engines.ScoreError, match=r"position \d+: the reply has no completion_probabilities"):
+        scoring.score(scoring_setup["cfg"]["llama-server"], scoring_setup["logs"], base=llama_base,
+                      text=scoring_setup["text"])
+    with pytest.raises(runner.RequestRefused, match="the reply has no completion_probabilities"):
+        explore.distributions(types.SimpleNamespace(base=llama_base), scoring_setup["logs"], 8, 5)
 
 
 def test_one_model_scores_the_same_on_every_engine_that_reads_it_whole(scoring_setup):

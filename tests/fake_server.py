@@ -28,6 +28,7 @@ sys.path.insert(0, str(CHECKOUT / "tests"))
 import fake_model  # noqa: E402
 
 LISTED = 20   # tokens a /completion reply lists at most
+PARTIAL = frozenset()   # tokens whose text ends inside a UTF-8 character; a test sets it
 
 CODE = '''Here is a solution.
 
@@ -125,8 +126,13 @@ def handler(index: dict[str, str], delay: float | None = None):
 
 
 def completion(body: dict) -> dict:
-    """llama.cpp's /completion reply to a prompt of token ids with n_probs: the most likely next tokens."""
+    """llama.cpp's /completion reply to a prompt of token ids with n_probs: the most likely next tokens. logit_bias
+    ([[text, bias]]) moves which token is chosen, not the listed log-probabilities. When the chosen token's text ends inside
+    a character, llama.cpp holds it back for the rest, and the reply has no completion_probabilities."""
     lps = fake_model.logsoftmax(body["prompt"])
+    bias = {t: b for text, b in body.get("logit_bias", []) for t in fake_model.tokenize(text)}
+    if fake_model.ranked([lp + bias.get(v, 0) for v, lp in enumerate(lps)])[0] in PARTIAL:
+        return {"content": " \ufffd", "tokens": []}
     top = [{"id": v, "token": "", "bytes": [], "logprob": lps[v]}
            for v in fake_model.ranked(lps)[:min(body.get("n_probs", 0), LISTED)]]
     return {"content": "", "tokens": [], "completion_probabilities": [{**top[0], "top_logprobs": top}]}

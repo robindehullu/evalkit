@@ -22,6 +22,29 @@ POSITION_FLAGS = ("--rope-scaling", "--rope-scale", "--rope-freq-base", "--rope-
                   "--yarn-ext-factor", "--yarn-attn-factor", "--yarn-beta-slow", "--yarn-beta-fast")
 MAX_PARALLEL = 256    # llama.cpp's LLAMA_MAX_SEQ
 SCORE_TIMEOUT = 600   # s per scoring request: the first of a long segment reads its whole prefix
+STEER = [["a", 1000]]   # logit_bias that makes the server choose a plain letter, whatever the model prefers
+
+
+class NoProbabilities(ValueError):
+    """A /completion reply does not list the next tokens' probabilities."""
+
+
+def next_tokens(ask, ids: list[int], n: int, seed=0) -> list[tuple[int, float]]:
+    """(token id, log p) of the n most likely tokens after `ids`; ask(body) sends a /completion request and returns its
+    reply. When the token the server chooses ends inside a UTF-8 character, it waits for the rest and its reply has no
+    probabilities. That position is asked again with STEER: the listed probabilities are the model's own, from before
+    logit_bias."""
+    body = {"prompt": ids, "n_predict": 1, "n_probs": n, "temperature": 0.0, "seed": seed, "cache_prompt": True}
+    r = ask(body)
+    if isinstance(r, dict) and "completion_probabilities" not in r:
+        r = ask({**body, "logit_bias": STEER})
+    try:
+        listed = [(int(t["id"]), float(t["logprob"])) for t in r["completion_probabilities"][0]["top_logprobs"]]
+    except (KeyError, IndexError, TypeError, ValueError) as e:
+        raise NoProbabilities(f"the reply has no completion_probabilities evalkit can read: {str(r)[:200]}") from e
+    if not listed:
+        raise NoProbabilities(f"the reply has no completion_probabilities: the list is empty: {str(r)[:200]}")
+    return listed
 
 
 def shards(model) -> list[Path]:
@@ -159,14 +182,12 @@ class LlamaServer(Engine):
         for ids, first, n in seqs:
             rows = []
             for k in range(first, first + n):
-                r = post_json(base + "/completion", {"prompt": ids[:k], "n_predict": 1, "n_probs": max(top, PROBS),
-                                                     "temperature": 0.0, "seed": 0, "cache_prompt": True}, SCORE_TIMEOUT)
                 try:
-                    listed = [(int(t["id"]), float(t["logprob"])) for t in r["completion_probabilities"][0]["top_logprobs"]]
-                    floor = min(lp for _, lp in listed)
-                except (KeyError, IndexError, TypeError, ValueError) as e:
-                    raise ScoreError(f"position {k}: the reply lists no tokens: {str(r)[:200]}") from e
-                rows.append(Position(dict(listed).get(ids[k], floor), listed))
+                    listed = next_tokens(lambda body: post_json(base + "/completion", body, SCORE_TIMEOUT), ids[:k],
+                                         max(top, PROBS))
+                except NoProbabilities as e:
+                    raise ScoreError(f"position {k}: {e}") from e
+                rows.append(Position(dict(listed).get(ids[k], min(lp for _, lp in listed)), listed))
             out.append(rows)
         return out
 
