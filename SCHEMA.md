@@ -103,7 +103,8 @@ Studies (`evalkit/explore.py`) have tables of their own, outside the star schema
 | `explore_measure` | one probe of one candidate in one round | probe (`load`, `first`, `decode:<question>` (the last part of a `speed-memory` task id), `long`, `prefill:<tokens>`, `end`, `abort`, and the quality probes below), status/error, `duration_s`, load time, prompt/gen tokens and tok/s, draft counts, VRAM, RSS (`rss_anon_mib` own memory, `rss_file_mib` mapped files), system RAM in use, model files in the page cache (`resident_mib`, per file in `extra`), GPU power, the greedy answer text (`text`), and in `extra` the server's weight/KV buffer split |
 
 An `explore_run`'s spec is the study's yaml as it stood when the run started, plus what the run decided with, written
-once when it starts, so a resumed run decides as it did even after later studies add history:
+once when it starts, so a resumed run decides as it did even after later studies add history (a resumed planned run
+replaces `consider`, `options` and `plan` with those of the study file it continues with):
 - `probe`: the probe settings (depths, decode questions, score text), part of the run's hash (`study_hash`);
 - `objective`: the study's, as the run uses it;
 - `variant`: the model variant the study covers (`explore.variants`); absent in runs from before a study covered one;

@@ -358,7 +358,8 @@ weights or gives up a capability.
 `evalkit explore <name> --survey` makes the survey and shows the plan without running it. It stops a leftover
 model server first, because that server's VRAM would count against the model; `--dry-run` changes nothing, so it
 cannot make the survey. The facts and the reasons are stored in the run's spec (SCHEMA.md, `explore_run`) and the
-plan in its candidates (`stage`, `rationale`), so a resumed run keeps its plan.
+plan in its candidates (`stage`, `rationale`). A resumed run keeps its facts and plans from them again, with the
+options the study file names now, so an option added to the file joins the same run.
 
 Stage 1 tries each kept option alone against the reference; stage 2 combines only the options that helped on their
 own. Racing prunes within each stage. Quality is scored after the speed rounds, so stage 2 combines options that

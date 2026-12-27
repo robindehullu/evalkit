@@ -660,6 +660,18 @@ def score_one(con, root: Path, cand_id: int, spec: dict, cfg: dict, text, params
     Probe(con, None, spec, cand_id, 0, params).store(row)
     return row["status"] == "ok"
 
+def _store_plan(con, run_id: int, study: dict, notes: dict):
+    """Give a continued run's spec the options its study file names now: stage 2 and the quality verdicts read them
+    there. An option the file no longer considers keeps its note, for the candidates already measured."""
+    spec = json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0])
+    old = spec.get("plan") or {}
+    spec["consider"] = study["consider"]
+    spec["options"] = {**(spec.get("options") or {}), **(study.get("options") or {})}
+    spec["plan"] = {g: new + [n for n in old.get(g, []) if n["option"] not in {x["option"] for x in new}]
+                    for g, new in notes.items()}
+    con.execute("UPDATE explore_run SET spec=? WHERE id=?", (db.jdump(spec), run_id))
+
+
 def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=False, survey=False, notes=None,
         lease=None):
     """Run or continue a study. dry_run: show the candidates and change nothing. survey (with dry_run): for a
@@ -689,7 +701,7 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         stored = json.loads(prev["spec"])
         study = with_stored_limits({**study, "objective": stored.get("objective", study.get("objective"))}, stored)
     facts = plan_notes = None
-    if planned:   # decide what to try from the facts, measured once per run (a resumed run keeps its plan)
+    if planned:   # decide what to try from the facts, measured once per run (a resumed run keeps its facts)
         prev_spec = json.loads(prev["spec"]) if prev else {}
         facts = prev_spec.get("facts")
         if facts is None and dry_run and not survey:   # the survey needs the GPU to itself
@@ -733,6 +745,8 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
     if prev:
         run_id = prev["id"]
         con.execute("UPDATE explore_run SET status='running', finished_at=NULL WHERE id=?", (run_id,))
+        if planned:
+            _store_plan(con, run_id, study, plan_notes)
         print(f"continuing study run {run_id}", flush=True)
     else:
         code = code_state.code_state()

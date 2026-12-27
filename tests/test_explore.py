@@ -1,9 +1,11 @@
 """Exploration studies: a dry run lists what would run and touches nothing (no server stopped, no tool started)."""
+import json
+
 import pytest
 import yaml
 
 from conftest import new_db
-from evalkit import explore, explore_plan, migrations, runner
+from evalkit import explore, explore_plan, explore_race, migrations, runner
 
 
 @pytest.fixture
@@ -41,6 +43,40 @@ def test_survey_shows_the_plan_and_writes_nothing(planned_root, monkeypatch):
     assert explore.run(con, planned_root, "plan", dry_run=True, survey=True) is None
     assert stopped == [planned_root / "data"]
     assert con.execute("SELECT COUNT(*) FROM explore_run").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("later", [["a", "b"], ["b"]], ids=["added", "replaced"])
+def test_a_resumed_planned_study_plans_the_options_its_file_names_now(planned_root, monkeypatch, later):
+    option = lambda flag: {"does": "x", "kind": "data", "levels": {"on": {"set": {flag: "1"}}}}
+    study = {"description": "a planned study", "groups": {"g": {"base": "base"}}, "rounds": 1,
+             "options": {"a": option("--a"), "b": option("--b")}}
+    file = planned_root / "explore" / "plan.yaml"
+    file.write_text(yaml.safe_dump({**study, "consider": ["a"]}))
+    monkeypatch.setattr(runner, "stop_kept", lambda data: None)
+    monkeypatch.setattr(explore_plan, "survey",
+                        lambda study, cfgs, root: {"g": dict.fromkeys(explore_plan.FACTS)})
+    ran, ended = [], ["interrupted"]
+
+    def stage(con, root, run_id, study, cands, *a, **k):
+        ran.append([c["name"] for c in cands])
+        return ended[0]
+    monkeypatch.setattr(explore, "_run_stage", stage)
+    for step in ("_pass2", "_score_stage"):
+        monkeypatch.setattr(explore, step, lambda *a, **k: "done")
+    monkeypatch.setattr(explore, "eliminate", lambda *a: None)
+    monkeypatch.setattr(explore_race, "helped_options", lambda rows, objective: {"b": [("on", 1.0)]})
+    con = new_db(planned_root / "data" / "e.sqlite")
+    run_id = explore.run(con, planned_root, "plan")
+
+    file.write_text(yaml.safe_dump({**study, "consider": later}))
+    ran.clear()
+    ended[0] = "done"
+    assert explore.run(con, planned_root, "plan") == run_id
+    assert "b=on" in ran[0]
+    spec = json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0])
+    assert spec["consider"] == later
+    # an option taken out of the file keeps its note: its measured candidates are judged by its kind
+    assert {n["option"]: n["kind"] for n in spec["plan"]["g"]} == {"a": "data", "b": "data"}
 
 
 # ---------- the queue's pause ----------

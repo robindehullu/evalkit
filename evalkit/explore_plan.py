@@ -19,7 +19,8 @@ does not hold"; a fact that is None for a setup (no -c in the base config) skips
 `evalkit lint` checks every study and the catalogue (evalkit/specs.py).
 
 Racing (explore.eliminate) prunes within each stage as in grid studies. The facts and the plan are stored with the
-run (explore_run.spec), so a resumed study keeps its plan; `evalkit explore NAME --dry-run` shows it.
+run (explore_run.spec). A resumed study keeps its facts and plans from them again, with the options its file names
+now; `evalkit explore NAME --dry-run` shows the plan.
 
 explore/<name>.yaml (planned)
   description: ...
