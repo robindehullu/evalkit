@@ -187,7 +187,7 @@ exactly what decides the grade, so that editing one grader leaves the others' gr
   next to each grader, cannot forget a helper; a grader that reached a helper through a module
   (`deterministic.answer_of`) could not be followed, so `version.code` refuses it.
 - **`judge_cc`**: the rules (`judging/RULES.md`), how a batch shows each answer (`cc_judge.HEADER`, `GROUP`, `HEAD`,
-  `ITEM`), the score formula (`score_of`), the rubric spec and the judge model. `judging/SKILL.md`, the skill that
+  `ITEM`), the score formula (`score_of`), the rubric spec and the judge model. The skill `evalkit-judge`, which
   runs a batch, only points to the rules, so editing how a batch is run re-versions nothing.
 - **`original_grade`**: an import's grade cannot be made again from the stored answer; it keeps the version it
   was given.

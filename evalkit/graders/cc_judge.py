@@ -11,8 +11,8 @@ Its grades are stored as grader judge_cc.
                                                 (grade_override) only for the lines whose judgement differs from the
                                                 answer's grade as it stands
 
-The rules the judge reads to judge live in judging/RULES.md; judging/SKILL.md (installed as the Claude Code skill
-evalkit-judge) says how to run a batch and points to them. The version of a judgement, judge_cc@<hash8>, hashes the
+The rules the judge reads to judge live in judging/RULES.md; the Claude Code skill evalkit-judge
+(.claude/skills/) says how to run a batch and points to them. The version of a judgement, judge_cc@<hash8>, hashes the
 rules, how a batch shows each answer (HEADER, GROUP, HEAD, ITEM), how the score is computed (score_of), the task's
 judge spec and the judge model; neither SKILL.md nor the API judge's prompt is part of it. Changing the rules makes
 every earlier judgement out of date (export --regrade grades them again).
@@ -61,7 +61,7 @@ KEY_FORMAT = 2   # key.json: 2 = judge_cc versions; batches without it were expo
 
 
 def rules_path(root: Path) -> Path:
-    """The rules the judge reads to judge. judging/SKILL.md, the skill that runs a batch, points to them; it is not
+    """The rules the judge reads to judge. The skill evalkit-judge, which runs a batch, points to them; it is not
     part of a judgement's version."""
     return root / "judging" / "RULES.md"
 

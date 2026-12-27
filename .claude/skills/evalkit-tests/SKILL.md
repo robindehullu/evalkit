@@ -8,8 +8,7 @@ description: Write, change, speed up or debug evalkit's own pytest tests (tests/
 The goal: a test fails when the code is wrong and at no other time, and costs as close to nothing as it can. Almost all
 the time this suite ever lost went to waiting and to building the same thing again, not to checking.
 
-The canonical copy of this file is `tests/SKILL.md` in the evalkit repo. The rules for when a check is needed and how to run them
-are in CLAUDE.md, "Commands" and "Tests and checks".
+The rules for when a check is needed and how to run them are in CLAUDE.md, "Commands" and "Tests and checks".
 
 ## Before you write one
 

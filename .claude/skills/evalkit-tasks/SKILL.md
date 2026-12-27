@@ -8,7 +8,7 @@ description: Write, change or review evalkit benchmark tasks (task.yaml, check.p
 The goal: an answer a careful person would accept gets full marks, and every failure says something about the model.
 Most unfair scores come from something the task knew and the model was never told.
 
-The canonical copy of this file is `authoring/SKILL.md` in the evalkit repo. It holds lessons from answers that
+This file holds lessons from answers that
 were scored wrongly. The rules themselves are in the repo; read them first:
 
 - README.md, "Adding a task": the fields of `task.yaml`.

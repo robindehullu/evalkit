@@ -230,8 +230,8 @@ sentence that covers what the grader refuses (`evalkit/graders/pyrules.py`). In 
 Design the question so that an automatic grader can check it, without steering the model. `judge` is for the most
 critical questions only, because it does not scale: DESIGN.md, "Choosing a grader".
 
-What makes a task fair, how to test its grader and how to read its first failures: [authoring/SKILL.md](authoring/SKILL.md)
-(the skill `evalkit-tasks`).
+What makes a task fair, how to test its grader and how to read its first failures: the skill
+[`evalkit-tasks`](.claude/skills/evalkit-tasks/SKILL.md).
 
 List the id under `tasks:` in every suite that should ask it. Never copy a task. Then `evalkit lint` and
 `evalkit sync`. Changing what the model receives, the answer key or any other file in the folder makes a new task

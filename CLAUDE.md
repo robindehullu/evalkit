@@ -107,8 +107,8 @@ owner and delete the copy.
 
 ## Tests and checks
 
-- Before you write or change a test, read `tests/SKILL.md` (the skill `evalkit-tests`): what to build on, how to wait, how to
-  measure.
+- Before you write or change a test, read the skill `evalkit-tests` (`.claude/skills/evalkit-tests/SKILL.md`): what to
+  build on, how to wait, how to measure.
 - Every bug fix starts with a check that fails. Every change to a rule in the owner table comes with a check.
 - Checks never open `data/evalkit.sqlite`. Build a temporary database instead. Use `tests/fake_server.py` for
   model replies.
@@ -176,14 +176,15 @@ grader versions.
   `explore/LEARNINGS.md`.
 - Docs change in the same change as the code. One fact goes in one place: README says how to use it, DESIGN why
   it works this way, SCHEMA the tables, NAMING the names.
-- `judging/SKILL.md` is the source of the judge skill. Copy it to `~/.claude/skills/evalkit-judge/` after you
-  edit it. The judging rules are `judging/RULES.md`, read from the repo and hashed into `judge_cc`'s version: edit
+- Skills for work in this repo live in `.claude/skills/`, where Claude Code finds them. Don't copy them to
+  `~/.claude/skills/`: a copy there wins over the repo's.
+- `evalkit-judge` says how to run a batch of judging. `judging/SKILL.md` is a link to it, because `judging/RULES.md` names
+  that path. The judging rules are `judging/RULES.md`, read from the repo and hashed into `judge_cc`'s version: edit
   them only to change how answers are judged, because every judgement then counts as out of date.
 - `client/SKILL.md` is the source of the `evalkit` skill, which tells Claude on other devices how to use evalkit over
-  SSH. Update it when a command it names changes, and copy it to `~/.claude/skills/evalkit/` on each client after you
-  edit it.
-- `authoring/SKILL.md` is the source of the `evalkit-tasks` skill: lessons for writing tasks and graders. Read it before you
-  add or change a task, add to it when an unfair score teaches something new, and copy it to
-  `~/.claude/skills/evalkit-tasks/` after you edit it.
-- `tests/SKILL.md` is the source of the `evalkit-tests` skill: how to write tests of evalkit that are fast and don't flake. Add
-  to it when a slow or flaky test teaches something new, and copy it to `~/.claude/skills/evalkit-tests/` after you edit it.
+  SSH. It is the one skill that is installed in `~/.claude/skills/evalkit/`, because a client has no checkout. Update it
+  when a command it names changes, and copy it to each client after you edit it.
+- `evalkit-tasks` holds lessons for writing tasks and graders. Read it before you add or change a task, and add to it when
+  an unfair score teaches something new.
+- `evalkit-tests` says how to write tests of evalkit that are fast and don't flake. Add to it when a slow or flaky test
+  teaches something new.

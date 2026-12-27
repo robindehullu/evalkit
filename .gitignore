@@ -1,6 +1,7 @@
 data/
 site.local.toml
 .venv/
-.claude/
+.claude/*
+!.claude/skills/
 __pycache__/
 *.pyc

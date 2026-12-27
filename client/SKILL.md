@@ -154,8 +154,8 @@ README.md, "Step 1: find the best way to run a model".
 
 ## Grading
 
-`evalkit judge status` shows what waits for a judge. Grade with the `evalkit-judge` skill, in a Claude Code session and
-never with an API key. Its commands also run on the host.
+`evalkit judge status` shows what waits for a judge. Grade with the `evalkit-judge` skill, in a Claude Code session in
+`<repo>` on the host (the skill lives in the repo) and never with an API key.
 
 ## This file
 
