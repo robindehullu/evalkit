@@ -38,7 +38,7 @@ Every real run goes through the queue. `evalkit run … --dry-run` shows how man
 - **`evalkit migrate`** brings the database to the schema the code needs. Back it up first
   (`sqlite3 data/evalkit.sqlite ".backup data/evalkit-before-<what>-<date>.sqlite"`). It refuses while a process
   holds the GPU. `evalkit migrate --status` changes nothing. Every other command refuses a database that is behind.
-  A database older than schema 11 is migrated with an older checkout first (`spike/migrations-1-11`).
+  A database older than schema 11 is migrated with an older checkout first (commit `b8ad32e`).
 - **`evalkit sync`** reads the repo into the database. It writes nothing when a file is broken. `--force` syncs
   anyway. `evalkit run` refuses to start while a sync is due; the queue always syncs first.
 - **After merging new evalkit code** (ask first: the queue may be running): back up the database, `evalkit migrate`,

@@ -12,7 +12,7 @@ reader uses, on a database that reached schema 11 with the code before this squa
 rehashes config versions without the engine build. Step 15 adds the parallel tests' tables and rebuilds `queue_item`
 and `lease` for them; step 17 rebuilds `queue_item` for its holds, and step 18 rebuilds it and `queue_control`
 for the words pause (the queue) and postpone (an item). A database older than schema 11 is refused: migrate it with an evalkit checkout that
-still has those steps (`spike/migrations-1-11`), then migrate with this code.
+still has those steps (commit b8ad32e), then migrate with this code.
 
 Adding a migration (take the next free number, one above the highest step below):
   @step(N, "what it changes, in a few words")
@@ -90,7 +90,7 @@ class OldSchema(RuntimeError):
         self.have = have
         super().__init__(
             f"this database is at schema {have}, older than the baseline (schema {BASELINE}). Migrate it with an"
-            f" evalkit checkout that still has those steps (branch spike/migrations-1-11), then run `evalkit migrate`"
+            f" evalkit checkout that still has those steps (`git checkout b8ad32e`), then run `evalkit migrate`"
             " with this code")
 
 

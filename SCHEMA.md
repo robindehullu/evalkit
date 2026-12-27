@@ -10,7 +10,7 @@ One SQLite file, `data/evalkit.sqlite`. Two layers:
    connection also gets the code's views as temporary views, so a reader always sees the views of the code it runs.
 
 The schema has a number, `meta.schema_version`. `evalkit migrate` applies the numbered steps in
-`evalkit/migrations.py`. A new database gets `db.SCHEMA` from the baseline (schema 11) and then every later step. A database older than schema 11 is migrated with an older checkout first (`spike/migrations-1-11`).
+`evalkit/migrations.py`. A new database gets `db.SCHEMA` from the baseline (schema 11) and then every later step. A database older than schema 11 is migrated with an older checkout first (commit `b8ad32e`).
 Other `meta` keys: `sync_inputs` (the fingerprint of the repo files the last sync read, per part).
 
 ## Star schema (query these)

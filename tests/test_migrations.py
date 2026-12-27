@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from conftest import new_db
 from evalkit import db, migrations
 from test_fixture import build
 
@@ -530,3 +531,11 @@ def test_step_18_waits_for_a_run_that_goes_on(schema_17):
     with pytest.raises(migrations.UnfinishedRuns):
         migrations.migrated(schema_17)
     assert shape(schema_17) == before
+
+
+def test_a_database_older_than_the_baseline_is_refused_and_told_which_commit_migrates_it(tmp_path):
+    con = new_db(tmp_path / "old.sqlite")
+    migrations.stamp(con, migrations.BASELINE - 1)
+    con.commit()
+    with pytest.raises(migrations.OldSchema, match=r"schema 10, older than .*git checkout b8ad32e"):
+        migrations.migrate(con, **QUIET)
