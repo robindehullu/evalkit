@@ -92,6 +92,7 @@ click + on "Up next", or the empty "Now running" or "Up next" itself. Studies ar
 `evalkit queue add -e`; the Studies tab is for reading. The page draws what evalkit's owners give it.
 The line at the bottom of every page shows the hardware: how busy, how full and how warm it is. Point at it for the
 details and their history, click it to keep them open, and click again or press Escape to close them.
+A gap in a history line is time without readings: the machine or the dashboard was off.
 The octagon button on an item puts a pause right after it. The power button on a pause asks for the sudo password of the
 machine evalkit runs on and lets the queue power that machine off there; it is `evalkit queue poweroff ID` without a
 terminal.

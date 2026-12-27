@@ -149,22 +149,24 @@ class History:
             time.sleep(EVERY_S)
 
     def points(self, minutes, n=300):
-        """Readings averaged over equal time buckets, at most n of them (sizes in GiB)."""
+        """Readings averaged over equal time buckets that cover the whole range, at most n of them (sizes in GiB). A
+        bucket without readings (the machine or the dashboard was off) is a point with empty values. A bucket is at
+        least two readings wide, so that one between two readings is never empty."""
         t1 = time.time()
         t0 = t1 - minutes * 60
         with self.lock:
             xs = [r for r in self.rows if r["t"] >= t0]
         if not xs:
             return {"minutes": minutes, "points": []}
-        width = max(EVERY_S, minutes * 60 / n)
-        buckets = {}
+        count = max(1, min(n, int(minutes * 60 // (2 * EVERY_S))))
+        width = minutes * 60 / count
+        buckets = [[] for _ in range(count)]
         for r in xs:
-            buckets.setdefault(int((r["t"] - t0) // width), []).append(r)
+            buckets[min(count - 1, int((r["t"] - t0) // width))].append(r)
         out = []
-        for k in sorted(buckets):
-            b = buckets[k]
+        for k, b in enumerate(buckets):
             p = {"t": t0 + (k + .5) * width, **{f: _avg([r.get(f) for r in b]) for f in FIELDS},
-                 "power_max": max((r.get("power") or 0) for r in b)}
+                 "power_max": max((r.get("power") or 0 for r in b), default=None)}
             for field, column in (("mem_gib", "mem"), ("ram_gib", "ram")):
                 v = _avg([r.get(column) for r in b])
                 p[field] = None if v is None else v / MIB

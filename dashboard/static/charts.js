@@ -197,11 +197,16 @@ export function wireScatter(root) {
   });
 }
 
-/** a metric history line with its area, for the Live cards */
+/** a metric history line with its area, for the hardware bar. pts: [index, value] of the points that have a value, on an
+    axis of 0 to n; where an index is missing there were no readings, and the line breaks. */
 export function sparkline(pts, n, max, color, h) {
-  const W = 300, X = i => W * i / n, Y = y => h - 2 - (h - 4) * Math.min(y, max) / max;
-  const d = pts.map((q, i) => `${i ? "L" : "M"}${X(q[0]).toFixed(1)} ${Y(q[1]).toFixed(1)}`).join(" ");
+  const W = 300, X = i => (W * i / n).toFixed(1), Y = y => (h - 2 - (h - 4) * Math.min(y, max) / max).toFixed(1);
+  const parts = [];
+  pts.forEach((q, i) => { if (i && q[0] === pts[i - 1][0] + 1) parts.at(-1).push(q); else parts.push([q]); });
+  // a part of one point gets a short dash, or it would not show
+  const lines = parts.map(p => `M${p.map(q => `${X(q[0])} ${Y(q[1])}`).join(" L")}${p.length > 1 ? "" : " h1"}`);
+  const area = parts.map((p, i) => `${lines[i]} V${h} H${X(p[0][0])}Z`).join(" ");
   return `<svg viewBox="0 0 ${W} ${h}" width="100%" height="${h}" preserveAspectRatio="none" class="msp" aria-hidden="true">
-    <path d="${d} L${X(pts[pts.length - 1][0])} ${h} L${X(pts[0][0])} ${h}Z" style="fill:${color};opacity:.12"/>
-    <path d="${d}" fill="none" style="stroke:${color}" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
+    <path d="${area}" style="fill:${color};opacity:.12"/>
+    <path d="${lines.join(" ")}" fill="none" style="stroke:${color}" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
 }

@@ -8,6 +8,7 @@ import os
 import socket
 import stat
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -91,6 +92,28 @@ def test_a_leaderboard_needs_a_suite(client):
 def test_a_bad_history_range_is_400(client, minutes):
     status, body = client.get(f"/api/history?minutes={minutes}")
     assert status == 400 and "minutes" in body["error"]
+
+
+@pytest.mark.parametrize("minutes", [10, 60, 1440])
+def test_time_without_readings_keeps_its_width_in_the_history(client, dash, monkeypatch, tmp_path, minutes):
+    """The machine was off for the middle half of the range: those points are there, empty."""
+    now, span = 1_800_000_000.0, minutes * 60
+    machine = dash.host
+    monkeypatch.setattr(machine, "time", types.SimpleNamespace(time=lambda: now))
+    history = machine.History(tmp_path / "metrics.jsonl")
+    ages = [i * 5.3 for i in range(int(span / 5.3))]   # a reading takes a moment, so they are a bit over 5 s apart
+    history.rows.extend({"t": now - age, "util": 50.0, "power": 100.0, "mem": 1024.0, "ram": 2048.0}
+                        for age in reversed(ages) if not span / 4 < age < span * 3 / 4)
+    monkeypatch.setattr(dash, "HISTORY", history)
+    points = client.get(f"/api/history?minutes={minutes}")[1]["points"]
+    steps = [b["t"] - a["t"] for a, b in zip(points, points[1:])]
+    assert max(steps) - min(steps) < 0.01 and sum(steps) + steps[0] == pytest.approx(span)
+    n = len(points)
+    off = [i for i, p in enumerate(points) if p["util"] is None]
+    assert off == list(range(off[0], off[-1] + 1)) and len(off) == pytest.approx(n / 2, abs=2)   # one gap, no others
+    assert off[0] == pytest.approx(n / 4, abs=2)
+    assert all(points[off[0]][k] is None for k in ("power", "power_max", "mem_gib", "ram_gib"))
+    assert (points[0]["util"], points[-1]["mem_gib"], points[-1]["ram_gib"]) == (50, 1, 2)
 
 
 def test_an_unknown_path_is_404_json(client):
