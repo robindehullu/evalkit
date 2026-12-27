@@ -68,8 +68,9 @@ rule in the report, the dashboard, the runner or the estimate.
 | Powering the machine off: how the right is given, whether it still stands, using it | `evalkit/poweroff.py` (`authorize`, `ready`, `fire`) |
 | Names | NAMING.md, checked by `evalkit/lint.py` |
 | Where the repo root and the running checkout are | `evalkit/paths.py` (`root()`, `CHECKOUT`, `PACKAGE`) |
-| This machine's values (default port and host, dashboard port and disks, hwmon chips, model hash lists, the CUDA folder) | `site.toml` (defaults) and `site.local.toml` (this machine's), read only by `evalkit/site_config.py` |
+| This machine's values (default port and host, dashboard port and disks, hwmon chips, the hardware history's address, model hash lists, the CUDA folder) | `site.toml` (defaults) and `site.local.toml` (this machine's), read only by `evalkit/site_config.py` |
 | Hardware readings (`nvidia-smi`, `/proc/meminfo`, `/sys/class/hwmon`) | `evalkit/hw.py` |
+| The history of the hardware readings: which stored metrics it is made of, its time buckets | `evalkit/telemetry.py` (`history`); what is recorded: `telemetry/telegraf.conf` |
 | How far an engine's speeds moved between two rounds of one candidate in earlier studies on this GPU | `evalkit/explore_race.py` (`engine_noise`) |
 | A study's value for a candidate: the weighted speeds against the reference | `explore.merit` |
 | What code a model writes may not do, and how the prompt says it, for `python_tests` and the hard tasks alike | `evalkit/graders/pyrules.py` (`check`, `rules`); a change makes new versions of the coding and the hard tasks |

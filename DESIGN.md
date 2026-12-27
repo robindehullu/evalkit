@@ -381,11 +381,14 @@ forgotten when it changes.
   machine ends up in the repo or in a merge conflict. `code_state` marks a run made with an edited `site.toml` as
   dirty, but not one with a `site.local.toml`: no value in either is part of a config version or makes a sync due.
   Parsing is strict in both: a typo must not turn into a default.
-- **The hardware** (`evalkit/hw.py`): the only caller of `nvidia-smi` and the only reader of `/proc/meminfo` and
+- **The hardware** (`evalkit/hw.py`): evalkit's only caller of `nvidia-smi` and the only reader of `/proc/meminfo` and
   `/sys/class/hwmon`. Separate parsers in the runner, the exploration planner, the environment capture and the
   dashboard would each have their own timeouts and failure behaviour. Those differences are the functions'
   contracts (what each raises, what returns None), so a caller still decides what a missing `nvidia-smi` means for
   it, and a readout that changes (a driver that prints another column) is fixed once.
+- **The hardware history** (`evalkit/telemetry.py`): Telegraf and VictoriaMetrics record it, as services of their own, so it
+  has no gap when evalkit is off and other programs can read it. The dashboard's live readings and a run's own numbers
+  (peak VRAM, energy) still come from `hw.py`: a result never depends on a service that may be off.
 
 ## Database
 SCHEMA.md has the tables and views.

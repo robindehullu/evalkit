@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from conftest import serve
-from evalkit import estimate, hw, migrations, runqueue
+from conftest import free_port, serve
+from evalkit import estimate, hw, migrations, runqueue, telemetry
 
 sys.path.insert(0, str(Path(__file__).parent))
 import test_fixture as F  # noqa: E402
@@ -32,7 +32,6 @@ def dash(tmp_path, monkeypatch):
     server = importlib.import_module("dashboard.server")
     monkeypatch.setattr(server, "ROOT", root)
     monkeypatch.setattr(server, "DB", path)
-    monkeypatch.setattr(server, "METRICS", root / "data" / "dashboard-metrics.jsonl")
     monkeypatch.setattr(runqueue, "ROOT", root)
     monkeypatch.setattr(runqueue, "LOGDIR", root / "data" / "logs")
     monkeypatch.setattr(estimate, "_cache", {})   # answer times of an earlier test's database
@@ -94,26 +93,43 @@ def test_a_bad_history_range_is_400(client, minutes):
     assert status == 400 and "minutes" in body["error"]
 
 
-@pytest.mark.parametrize("minutes", [10, 60, 1440])
-def test_time_without_readings_keeps_its_width_in_the_history(client, dash, monkeypatch, tmp_path, minutes):
+@pytest.mark.parametrize("minutes", [1, 10, 60, 1440])
+def test_time_without_readings_keeps_its_width_in_the_history(client, monkeypatch, minutes):
     """The machine was off for the middle half of the range: those points are there, empty."""
-    now, span = 1_800_000_000.0, minutes * 60
-    machine = dash.host
-    monkeypatch.setattr(machine, "time", types.SimpleNamespace(time=lambda: now))
-    history = machine.History(tmp_path / "metrics.jsonl")
-    ages = [i * 5.3 for i in range(int(span / 5.3))]   # a reading takes a moment, so they are a bit over 5 s apart
-    history.rows.extend({"t": now - age, "util": 50.0, "power": 100.0, "mem": 1024.0, "ram": 2048.0}
-                        for age in reversed(ages) if not span / 4 < age < span * 3 / 4)
-    monkeypatch.setattr(dash, "HISTORY", history)
+    now, span = 1_800_000_000.123, minutes * 60
+    monkeypatch.setattr(telemetry, "time", types.SimpleNamespace(time=lambda: now))
+
+    def victoria(params):
+        """What VictoriaMetrics answers: a value at every step but those of the middle half, times cut to ms."""
+        step = int(params["step"].removesuffix("ms")) / 1000
+        ts = [round(params["start"] + i * step, 3) for i in range(round((params["end"] - params["start"]) / step) + 1)]
+        on = [t for t in ts if not span / 4 < params["end"] - t < span * 3 / 4]
+        return [{"metric": {"__name__": name}, "values": [[t, str(v)] for t in on]}
+                for name, v in (("util", 50), ("mem_gib", 1), ("ram_gib", 2.5))]
+    monkeypatch.setattr(telemetry, "_ask", victoria)
     points = client.get(f"/api/history?minutes={minutes}")[1]["points"]
     steps = [b["t"] - a["t"] for a, b in zip(points, points[1:])]
     assert max(steps) - min(steps) < 0.01 and sum(steps) + steps[0] == pytest.approx(span)
-    n = len(points)
+    assert steps[0] >= 2 * telemetry.EVERY_S
     off = [i for i, p in enumerate(points) if p["util"] is None]
-    assert off == list(range(off[0], off[-1] + 1)) and len(off) == pytest.approx(n / 2, abs=2)   # one gap, no others
-    assert off[0] == pytest.approx(n / 4, abs=2)
-    assert all(points[off[0]][k] is None for k in ("power", "power_max", "mem_gib", "ram_gib"))
-    assert (points[0]["util"], points[-1]["mem_gib"], points[-1]["ram_gib"]) == (50, 1, 2)
+    assert off == list(range(off[0], off[-1] + 1)) and len(off) == pytest.approx(len(points) / 2, abs=2)
+    assert off[0] == pytest.approx(len(points) / 4, abs=2)
+    assert set(points[off[0]]) == {"t", *telemetry.FIELDS}
+    assert (points[0]["util"], points[-1]["mem_gib"], points[-1]["ram_gib"], points[0]["cpu_t"]) == (50, 1, 2.5, None)
+
+
+def test_a_history_without_any_reading_has_no_points(client, monkeypatch):
+    monkeypatch.setattr(telemetry, "_ask", lambda params: [])
+    assert client.get("/api/history?minutes=10") == (200, {"minutes": 10, "bucket_s": 2, "points": []})
+
+
+def test_the_history_is_503_while_its_service_is_off_and_the_readings_of_now_still_come(client, dash, monkeypatch):
+    (dash.ROOT / "site.toml").write_text((DASHBOARD.parent / "site.toml").read_text().replace(
+        "http://127.0.0.1:8428", f"http://127.0.0.1:{free_port()}"))
+    monkeypatch.setenv("EVALKIT_ROOT", str(dash.ROOT))
+    status, body = client.get("/api/history?minutes=10")
+    assert status == 503 and "no hardware history" in body["error"]
+    assert client.get("/api/hardware")[0] == 200
 
 
 def test_an_unknown_path_is_404_json(client):

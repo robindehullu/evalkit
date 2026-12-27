@@ -1,0 +1,13 @@
+[Unit]
+Description=VictoriaMetrics: stores this machine's hardware readings, on 127.0.0.1:8428
+
+[Service]
+ExecStart=%h/.local/bin/victoria-metrics -storageDataPath=%h/.local/share/victoria-metrics -httpListenAddr=127.0.0.1:8428 -retentionPeriod=1y -memory.allowedBytes=64MB -search.latencyOffset=0s
+Environment=GOMAXPROCS=2
+Nice=10
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

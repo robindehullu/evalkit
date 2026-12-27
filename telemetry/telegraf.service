@@ -1,0 +1,15 @@
+[Unit]
+Description=Telegraf: reads this machine's hardware every second
+Wants=victoria-metrics.service
+After=victoria-metrics.service
+
+[Service]
+ExecStart=%h/.local/bin/telegraf --config %h/.config/telegraf/telegraf.conf
+Environment=GOMAXPROCS=2
+Nice=10
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

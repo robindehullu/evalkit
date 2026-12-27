@@ -34,6 +34,7 @@ def test_the_repo_site_toml_holds_defaults_for_any_machine():
     assert (s.server_host, s.server_port) == ("127.0.0.1", 5910)
     assert (s.dashboard_port, s.disks) == (8002, ("/",))
     assert (s.hwmon_cpu, s.hwmon_ssd, s.hwmon_ram) == ("coretemp", "nvme", "jc42")
+    assert s.telemetry_url == "http://127.0.0.1:8428"
     assert s.model_hash_lists == ()
     assert s.cuda_home == "/usr/local/cuda"
 

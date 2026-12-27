@@ -1,5 +1,5 @@
-"""This machine's values: the default server port, the dashboard's port and disks, the hwmon chip names, the model hash
-lists, the CUDA folder. site.toml at the repo root holds defaults for all of them; site.local.toml beside it, which git
+"""This machine's values: the default server port, the dashboard's port and disks, the hwmon chip names, where the hardware
+history is, the model hash lists, the CUDA folder. site.toml at the repo root holds defaults for all of them; site.local.toml beside it, which git
 ignores, replaces the keys it names. This module is the only reader of both; every other module asks it.
 
 The files are the ones in the root (paths.root()), else the ones in the checkout (a root made for a test has none). A
@@ -19,6 +19,7 @@ SCHEMA = {
     "server": {"host": str, "default_port": int},
     "dashboard": {"port": int, "disks": list},
     "hwmon": {"cpu": str, "ssd": str, "ram": str},
+    "telemetry": {"url": str},
     "models": {"hash_lists": list},
     "cuda": {"home": str},
 }
@@ -37,6 +38,7 @@ class Site:
     hwmon_cpu: str
     hwmon_ssd: str
     hwmon_ram: str
+    telemetry_url: str
     model_hash_lists: tuple
     cuda_home: str
 
@@ -87,6 +89,7 @@ def parse(text: str, where=FILE, local: str | None = None, local_where=LOCAL) ->
                 dashboard_port=data["dashboard"]["port"],
                 disks=tuple(data["dashboard"]["disks"]), hwmon_cpu=data["hwmon"]["cpu"],
                 hwmon_ssd=data["hwmon"]["ssd"], hwmon_ram=data["hwmon"]["ram"],
+                telemetry_url=data["telemetry"]["url"],
                 model_hash_lists=tuple(data["models"]["hash_lists"]), cuda_home=data["cuda"]["home"])
 
 

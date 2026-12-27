@@ -18,6 +18,10 @@ cpu = "coretemp"                # Intel; k10temp on AMD
 ssd = "nvme"
 ram = "jc42"                    # memory sticks with a sensor; spd5118 on most DDR5
 
+[telemetry]
+# The VictoriaMetrics that keeps the hardware history (README.md, "Hardware history").
+url = "http://127.0.0.1:8428"
+
 [models]
 # Files of "<name> <file> <size> <sha256>" lines (globs are fine); a hash found there is trusted, so write a line only
 # for a file you verified. Without a list, evalkit hashes each model file once itself.

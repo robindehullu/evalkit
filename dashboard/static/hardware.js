@@ -75,14 +75,24 @@ function line(m) {
     (T.ssd == null ? "" : part("hard-drive", "SSD", temp(T.ssd, "ssd")));
 }
 
+/** the history of the last minutes; without it (its service is off) the readings of now still show */
+async function pastReadings(minutes) {
+  try {
+    return await get("/api/history?minutes=" + minutes);
+  } catch (e) {
+    if (!(e instanceof ApiError)) throw e;
+    return {points: [], error: "no history: " + e.message};
+  }
+}
+
 /** read the machine again; its history only when it can be seen (or is about to be) */
 async function refresh(history = open) {
   const asked = range;
   try {
-    const [m, h] = await Promise.all([get("/api/hardware"), history ? get("/api/history?minutes=" + asked) : null]);
+    const [m, h] = await Promise.all([get("/api/hardware"), history ? pastReadings(asked) : null]);
     if (h && asked === range) {
       points = h.points;
-      $("#hw-from").textContent = points.length ? `from ${range > 1440 ? shortDt(points[0].t) : clock(points[0].t)} to now` : "no readings yet; the server records every 5 s";
+      $("#hw-from").textContent = points.length ? `from ${range > 1440 ? shortDt(points[0].t) : clock(points[0].t)} to now` : h.error ?? "no readings in this time";
     }
     $("#hw-now").innerHTML = line(m);
     $("#hw-cards").innerHTML = cards(m);

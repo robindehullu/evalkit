@@ -92,7 +92,7 @@ click + on "Up next", or the empty "Now running" or "Up next" itself. Studies ar
 `evalkit queue add -e`; the Studies tab is for reading. The page draws what evalkit's owners give it.
 The line at the bottom of every page shows the hardware: how busy, how full and how warm it is. Point at it for the
 details and their history, click it to keep them open, and click again or press Escape to close them.
-A grey dashed stretch in a history line is time without readings (the machine or the dashboard was off): it runs
+A grey dashed stretch in a history line is time without readings (the machine or Telegraf was off): it runs
 at 0, and for a temperature at room temperature (20 °C).
 The octagon button on an item puts a pause right after it. The power button on a pause asks for the sudo password of the
 machine evalkit runs on and lets the queue power that machine off there; it is `evalkit queue poweroff ID` without a
@@ -262,9 +262,36 @@ A wrong grade is corrected with `evalkit override <answer> --score S [--passed y
 A judgement found wrong after import: correct its line in `grades.jsonl` and run
 `evalkit judge import <batch> --fix --reason "..."`. `evalkit corrections` lists every correction.
 
+## Hardware history
+
+Two small services record this machine's hardware every second, also when evalkit is not running: Telegraf reads it
+(GPU, CPU, memory, temperatures, disks, network) and VictoriaMetrics stores it for a year. The dashboard reads its history
+there, and so can anything else. Their files are in `telemetry/`.
+
+To install them, put the binaries of [Telegraf](https://github.com/influxdata/telegraf/releases) and
+[VictoriaMetrics](https://github.com/VictoriaMetrics/VictoriaMetrics/releases) (tested: 1.41.0 and 1.159.0) in
+`~/.local/bin` as `telegraf` and `victoria-metrics`, then:
+
+```bash
+mkdir -p ~/.config/telegraf ~/.config/systemd/user
+cp telemetry/telegraf.conf ~/.config/telegraf/
+cp telemetry/*.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now victoria-metrics telegraf
+loginctl enable-linger          # start them at boot, before anyone logs in
+```
+
+Copy the files again and restart the service after you edit one. VictoriaMetrics listens on 127.0.0.1:8428 only and has
+no password, so reach it from another device through an SSH tunnel (`ssh -L 8428:127.0.0.1:8428 <machine>`). Its own
+graphs are at `http://127.0.0.1:8428/vmui`; a program asks its Prometheus API:
+
+```bash
+curl -s http://127.0.0.1:8428/api/v1/query --data-urlencode 'query=max_over_time(gpu_power_w[10m])'
+```
+
 ## Site config
 
-`site.toml` holds the defaults for what differs per machine (ports, disks, hwmon chips, model hash lists, the CUDA
+`site.toml` holds the defaults for what differs per machine (ports, disks, hwmon chips, the hardware history's address, model hash lists, the CUDA
 folder). To change one, write only that key in `site.local.toml` beside it, which git ignores:
 
 ```toml

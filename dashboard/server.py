@@ -29,7 +29,6 @@ from evalkit import paths
 
 ROOT = paths.root()
 DB = paths.db_path()
-METRICS = ROOT / "data" / "dashboard-metrics.jsonl"
 STATIC = paths.CHECKOUT / "dashboard" / "static"
 
 from . import machine as host  # this machine: GPU, CPU, memory, disks
@@ -42,11 +41,10 @@ from evalkit import explore  # noqa: E402  (studies: summary)
 from evalkit import graders  # noqa: E402  (what waits for the judge)
 from evalkit import parallel  # noqa: E402  (parallel tests: summary)
 from evalkit import results  # noqa: E402  (the Results tab: a config's answers and why they got their grade)
+from evalkit import telemetry  # noqa: E402  (the history of the hardware readings)
 from evalkit import site_config  # noqa: E402  (this machine's values: the default port)
 from evalkit import db as edb  # noqa: E402
 from evalkit import views  # noqa: E402
-
-HISTORY = None   # host.History, set when the server starts: the machine readings of the last 7 days
 
 
 # ---------- the database, read-only: one connection per request ----------
@@ -84,7 +82,10 @@ def rows(sql, args=()):
 
 
 def history(minutes):
-    return HISTORY.points(minutes) if HISTORY else {"minutes": minutes, "points": []}
+    try:
+        return telemetry.history(minutes)
+    except telemetry.TelemetryError as e:
+        raise HttpError(503, str(e)) from None
 
 
 # ---------- database views ----------
@@ -577,11 +578,7 @@ def make_server(port):
 
 def serve(port=None):
     """Listen on 127.0.0.1. `evalkit dashboard` calls this."""
-    global HISTORY
     port = site_config.get().dashboard_port if port is None else port
-    HISTORY = host.History(METRICS)
-    HISTORY.load()
-    threading.Thread(target=HISTORY.run, daemon=True).start()
     httpd = make_server(port)
     print(f"evalkit dashboard on http://127.0.0.1:{port} (database {DB}, read-only); POSTs need the token in "
           f"{token_file()}", flush=True)
