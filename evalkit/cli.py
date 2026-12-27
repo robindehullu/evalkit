@@ -9,8 +9,8 @@ import os
 import sys
 from pathlib import Path
 
-from . import (catalog, configs, db, graders, migrations, paths, poweroff, report, runner, runqueue, specs, suites, sync,
-               tasks, views)
+from . import (backup, catalog, configs, db, graders, migrations, paths, poweroff, report, runner, runqueue, specs, suites,
+               sync, tasks, views)
 
 
 root = paths.root
@@ -124,6 +124,8 @@ def main(argv=None):
     sp = p.add_subparsers(dest="cmd", required=True)
     mg = sp.add_parser("migrate", help="bring the database to the schema this code needs (numbered migrations)")
     mg.add_argument("--status", action="store_true", help="show the schema version and the pending steps; change nothing")
+    sp.add_parser("backup",
+                  help="copy the database and data/judge to the backup folder (site.local.toml), also during a run")
     sy = sp.add_parser("sync", help="register new task versions, fill suites, configs and models from the repo (when due)")
     sy.add_argument("--force", action="store_true", help="sync even when nothing changed since the last sync")
     sp.add_parser("lint", help="check task, suite and config names against NAMING.md")
@@ -230,7 +232,7 @@ def main(argv=None):
     except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns, migrations.OldSchema,
             runqueue.LeaseLost, runqueue.StopAsked, catalog.Retired,
             specs.SpecError, graders.OverrideError, db.SetAsideError, runqueue.GpuBusy, configs.CannotRun,
-            poweroff.NotAuthorized) as e:
+            poweroff.NotAuthorized, backup.BackupError) as e:
         sys.exit(f"evalkit {a.cmd}: {e}")
 
 
@@ -245,6 +247,9 @@ def command(a):
         con = db.open_raw(db_path())
         done = migrations.migrate(con)
         print(f"schema {db.schema_version(con)}" + ("" if done else ": nothing to migrate"))
+    elif a.cmd == "backup":
+        archive, gone = backup.run()
+        print(f"{archive} ({archive.stat().st_size / 1e6:.1f} MB)" + (f"; deleted {', '.join(gone)}" if gone else ""))
     elif a.cmd == "sync":
         sync.run(con_(write=True), R, force=a.force)
     elif a.cmd == "lint":

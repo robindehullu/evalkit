@@ -1,0 +1,9 @@
+[Unit]
+Description=Backs evalkit's database up every day
+
+[Timer]
+OnCalendar=*-*-* 04:00:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,9 @@
+[Unit]
+Description=Copies evalkit's database to another disk
+
+[Service]
+Type=oneshot
+ExecStart=%h/evalkit/.venv/bin/evalkit backup
+Nice=19
+IOSchedulingClass=idle
+NoNewPrivileges=true

@@ -37,6 +37,7 @@ def test_the_repo_site_toml_holds_defaults_for_any_machine():
     assert s.telemetry_url == "http://127.0.0.1:8428"
     assert s.model_hash_lists == ()
     assert s.cuda_home == "/usr/local/cuda"
+    assert s.backup_dir == ""
 
 
 def test_a_root_without_site_toml_uses_the_checkouts(root):

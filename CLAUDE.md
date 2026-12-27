@@ -10,6 +10,7 @@ too big for one session into waves of parallel sessions, each in its own worktre
 ```bash
 .venv/bin/evalkit lint                           # naming and spec checks
 .venv/bin/evalkit migrate --status                # schema version and pending steps (changes nothing)
+.venv/bin/evalkit backup                          # copy the database to another disk (safe during a run)
 .venv/bin/evalkit sync                            # read the repo into the database (when anything changed)
 .venv/bin/evalkit run -s <suite> -c <config> --dry-run
 .venv/bin/evalkit queue list                      # the queue; every real run goes through it
@@ -68,7 +69,8 @@ rule in the report, the dashboard, the runner or the estimate.
 | Powering the machine off: how the right is given, whether it still stands, using it | `evalkit/poweroff.py` (`authorize`, `ready`, `fire`) |
 | Names | NAMING.md, checked by `evalkit/lint.py` |
 | Where the repo root and the running checkout are | `evalkit/paths.py` (`root()`, `CHECKOUT`, `PACKAGE`) |
-| This machine's values (default port and host, dashboard port and disks, hwmon chips, the hardware history's address, model hash lists, the CUDA folder) | `site.toml` (defaults) and `site.local.toml` (this machine's), read only by `evalkit/site_config.py` |
+| This machine's values (default port and host, dashboard port and disks, hwmon chips, the hardware history's address, model hash lists, the CUDA folder, the backup folder) | `site.toml` (defaults) and `site.local.toml` (this machine's), read only by `evalkit/site_config.py` |
+| How a backup is made and checked, which older ones are kept | `evalkit/backup.py` (`run`, `keep`) |
 | Hardware readings (`nvidia-smi`, `/proc/meminfo`, `/sys/class/hwmon`) | `evalkit/hw.py` |
 | The history of the hardware readings: which stored metrics it is made of, its time buckets | `evalkit/telemetry.py` (`history`); what is recorded: `telemetry/telegraf.conf` |
 | How far an engine's speeds moved between two rounds of one candidate in earlier studies on this GPU | `evalkit/explore_race.py` (`engine_noise`) |

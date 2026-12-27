@@ -48,6 +48,34 @@ Every real run goes through the queue. `evalkit run … --dry-run` shows how man
   `grade --dry-run`, `run --dry-run`, `explore --report`/`--dry-run`/`--adopt` and the time estimates open the
   database read-only.
 
+### Backups
+
+`evalkit backup` copies what git does not hold, the database and `data/judge`, into one archive on another disk. It is
+safe while the queue runs. It reads each archive back before it counts, then keeps the newest of each of the last 14
+days, 8 weeks and 12 months that have one and deletes the other `evalkit-<date>-<time>.tar.zst` files. Logs are not in it.
+
+Make a folder on another disk and name it in `site.local.toml`. evalkit never makes that folder itself: when it is missing
+(the disk is not mounted), the backup fails.
+
+```toml
+[backup]
+dir = "/mnt/other-disk/evalkit-backups"
+```
+
+To run it daily, and after boot when the machine was off at that time (the service expects the repo in `~/evalkit`; if it is
+elsewhere, change its path in the copy):
+
+```bash
+cp backup/evalkit-backup.* ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now evalkit-backup.timer
+systemctl --user status evalkit-backup          # how the last one went
+```
+
+To restore, pause the queue and stop the dashboard, then unpack an archive in an empty folder:
+`tar --zstd -xf evalkit-<date>-<time>.tar.zst`. Move the old `data/evalkit.sqlite` away together with its `-wal` and
+`-shm` files, which belong to that file only, put the unpacked one in its place, and run `evalkit migrate --status`.
+
 ## The queue
 
 One worker runs the items one at a time (`evalkit run -s SUITE -c CONFIG --sync`, `evalkit explore STUDY`, or
@@ -292,7 +320,7 @@ curl -s http://127.0.0.1:8428/api/v1/query --data-urlencode 'query=max_over_time
 ## Site config
 
 `site.toml` holds the defaults for what differs per machine (ports, disks, hwmon chips, the hardware history's address, model hash lists, the CUDA
-folder). To change one, write only that key in `site.local.toml` beside it, which git ignores:
+folder, the backup folder). To change one, write only that key in `site.local.toml` beside it, which git ignores:
 
 ```toml
 [dashboard]
