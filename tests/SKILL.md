@@ -27,7 +27,7 @@ are in CLAUDE.md, "Commands" and "Tests and checks".
 | a history with answers and grades | `test_fixture.build` or `.synced` | your own rows and a `sync.run` |
 | a queue with configs and suites | the `queue_root` fixture; `queue_worker` for a worker in threads | a real worker process |
 | a model server in this process | `conftest.serve(httpd)`: stops in 10 ms | `serve_forever()` with its 0.5 s poll |
-| a model server evalkit starts | `STUB_COMMAND`, `fake_strata.py`, `fake_vllm.py` on `free_port()` | a fixed port |
+| a model server evalkit starts | `STUB_COMMAND`, `fake_strata.py`, `fake_vllm.py` on `free_port()`, which keeps the port for it | a fixed port, or a port you looked up and let go: another test gets it |
 | a state only the worker or another process writes | `set_item`, `hold_lease`, `drop_lease` | running the worker until it gets there |
 | a GPU reading | set the function of `hw` the test is about | the real `nvidia-smi`: conftest hides it (`no_gpu_readings`), except in test_hw |
 
@@ -42,6 +42,13 @@ passes, so make it 10 s or more.
 
 **Wait for the right thing.** A pid exists before the program has installed its signal handler, and the worker
 takes its lease before it clears crashed items. Have the stand-in write a file when it is ready, or wait for the state you assert on.
+
+**A Python stand-in can miss a Ctrl-C.** One that arrives while Python imports is now and then dropped ("Exception ignored
+in: … `_get_module_lock`"), and the program runs on. evalkit then reads `stop_asked`; a stand-in doesn't. Make one that must stop
+at any moment a shell script that ends in `exec sleep` (`FAKE_EVALKIT` in test_runqueue_worker).
+
+**Don't read back a state the worker may change.** After `rq.requeue(id)` a running worker can start the item before the
+test looks. Assert on what `requeue` returned, or pause the queue first.
 
 **To show that nothing happens, sleep a few polls** of whatever could do it: 0.1 s for a worker that polls every 0.02 s. This
 is the one good use of a sleep. First wait for the state in which it could have happened.

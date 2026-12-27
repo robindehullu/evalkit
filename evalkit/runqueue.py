@@ -205,8 +205,8 @@ class LeaseLost(RuntimeError):
 class StopAsked(KeyboardInterrupt):
     """The queue asked this item's process to stop (queue_item.stop_asked, ASKED), read at a boundary of its run or
     study. It is the queue's Ctrl-C (runqueue._interrupt sends both), for when that one signal was lost:
-    CPython drops the KeyboardInterrupt its SIGINT handler raises while a finalizer runs ("Exception ignored in"), so
-    everything that handles Ctrl-C handles this too."""
+    CPython drops the KeyboardInterrupt its SIGINT handler raises while a finalizer or a weakref callback runs
+    ("Exception ignored in"), and every import runs such callbacks. Everything that handles Ctrl-C handles this too."""
 
     def __init__(self, asked: str):
         self.asked = asked
@@ -280,9 +280,9 @@ class Lease:
             con.close()
 
     def check(self):
-        """Called at each boundary of a run or study, from its main thread. Raise LeaseLost when another process has
-        taken the lease, and, in a queue item's process, StopAsked when the queue asked the item to stop. Reads
-        only."""
+        """Called as the GPU is taken (gpu_lease) and at each boundary of a run or study, from its main thread. Raise
+        LeaseLost when another process has taken the lease, and, in a queue item's process, StopAsked when the queue
+        asked the item to stop. Reads only."""
         if not self.ours():
             self.lost = True
             raise LeaseLost(self.resource, holder(self.resource, self.path))
@@ -385,7 +385,8 @@ class Lease:
 def gpu_lease(path, purpose, queue_item_id=None):
     """Hold the GPU lease for this process while the block runs, renewed from a thread; GpuBusy when someone else
     holds it. A queue item's process (queue_item_id) takes over what the worker reserved for its item, and writes how
-    it ended into its item as it lets go. Taking the GPU stops the model servers whose holder is gone."""
+    it ended into its item as it lets go. An item that was asked to stop while its process started stops here
+    (StopAsked), before it loads a model. Taking the GPU stops the model servers whose holder is gone."""
     lease = Lease(path, "gpu", purpose, queue_item_id=queue_item_id)
     while not lease.take(takeover=queue_item_id):
         h = holder("gpu", path)
@@ -395,6 +396,7 @@ def gpu_lease(path, purpose, queue_item_id=None):
     lease.keep_renewed()
     outcome = "failed"
     try:
+        lease.check()   # a Ctrl-C during the imports can be lost (StopAsked)
         from . import runner
         runner.stop_orphans(Path(path).parent)   # a server left by a run killed outright holds the GPU and its port
         yield lease

@@ -1,6 +1,8 @@
 """The stub server answers by task id, so rewording a task does not change what it replies."""
 import json
+import socket
 import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import pytest
@@ -79,3 +81,16 @@ def test_health_says_ok(tmp_path, serve):
     srv = serve(task_root(tmp_path, {"writing.x": "q"}))
     with urllib.request.urlopen(f"http://127.0.0.1:{srv.server_port}/health", timeout=10) as f:
         assert json.loads(f.read()) == {"status": "ok"}
+
+
+def test_a_free_port_stays_free_until_its_server_takes_it():
+    """Tests run on every core. Between free_port() and the start of the server it is for, the port could go to another
+    test: that server then found it taken, or a run asked another test's server."""
+    port = conftest.free_port()
+    with socket.socket() as other, pytest.raises(OSError):
+        other.bind(("127.0.0.1", port))
+    assert not conftest.listening(port)
+    httpd = conftest.serve(HTTPServer(("127.0.0.1", port), BaseHTTPRequestHandler))
+    assert conftest.listening(port)
+    httpd.shutdown()
+    httpd.server_close()

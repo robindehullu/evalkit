@@ -14,27 +14,31 @@ import pytest
 
 from conftest import drop_lease, hold_lease, queue_db, set_item
 
-FAKE_EVALKIT = f"""#!{sys.executable}
-import os, signal, sys, time
-from pathlib import Path
-data = Path(__file__).parent
-args = sys.argv[1:]
-mode = args[args.index("-s") + 1] if "-s" in args else "ok"          # `explore STUDY` has no suite
-(data / f"item-{{os.environ.get('EVALKIT_QUEUE_ITEM')}}").write_text(" ".join(args))
-if mode == "bad":
-    sys.exit(1)
-if mode == "open":
-    signal.signal(signal.SIGINT, lambda *a: sys.exit(1))
-    (data / "open-ready").write_text("")
-    if (data / "open-once").exists():
-        sys.exit(0)
-    while not (data / "finish").exists():                            # the test pauses the queue, then lets it finish
-        time.sleep(0.02)
-    (data / "open-once").write_text("")
-    sys.exit(0)
-if mode == "slow":
-    time.sleep(60)
-time.sleep(0.05)
+# A shell script, not Python: a Ctrl-C ends it (or `sleep`) at any moment. Python can drop one that arrives while it
+# imports, and the stand-in, unlike evalkit, does not read stop_asked: it would run on.
+FAKE_EVALKIT = """#!/bin/sh
+data=${0%/*}
+mode=ok                                      # `explore STUDY` has no suite
+last=
+for arg in "$@"; do
+    [ "$last" = -s ] && mode=$arg
+    last=$arg
+done
+echo "$*" > "$data/item-$EVALKIT_QUEUE_ITEM"
+case $mode in
+bad) exit 1 ;;
+open)
+    trap 'exit 1' INT
+    : > "$data/open-ready"
+    [ -e "$data/open-once" ] && exit 0
+    while [ ! -e "$data/finish" ]; do        # the test pauses the queue, then lets it finish
+        sleep 0.02
+    done
+    : > "$data/open-once"
+    exit 0 ;;
+slow) exec sleep 60 ;;
+esac
+exec sleep 0.05
 """
 
 
@@ -293,8 +297,7 @@ def test_an_item_whose_process_is_killed_is_interrupted_and_the_next_one_starts(
     x = worker.wait(a["id"], "interrupted", "failed")
     assert x["state"] == "interrupted" and x["rc"] == -signal.SIGKILL
     worker.wait(b["id"], "done")
-    rq.requeue(a["id"])
-    assert worker.item(a["id"])["state"] == "waiting"
+    assert rq.requeue(a["id"])["state"] == "waiting"      # as requeue left it: the worker may start it at once
 
 
 def test_postponed_items_are_skipped(worker):
