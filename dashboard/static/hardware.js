@@ -16,16 +16,17 @@ const TEMP = {
   ram: {max: 85, warn: .8, bad: .9},
   ssd: {max: 85, warn: .75, bad: .88},
 };
+const ROOM = 20;                /* °C taken for the time without readings, when the machine was most likely off; other metrics take 0 */
 let range = 10;                 /* minutes shown in the history charts */
 let open = false, pinned = false, points = [], timer = 0;
 
 /** one compact row per metric: its name (with note and maximum underneath), its history line and its value; the main
     metric of a card gets a small gauge instead. Metrics without history show a bar against the maximum. */
-function metric(label, v, max, unit, key, {dec = 0, warn = .7, bad = .9, note = "", big = false} = {}) {
+function metric(label, v, max, unit, key, {dec = 0, warn = .7, bad = .9, note = "", big = false, rest = 0} = {}) {
   const f = v == null ? 0 : Math.min(1, v / max), c = level(f, warn, bad);
   const pts = points.map((q, i) => [i, q[key]]).filter(x => x[1] != null);
   const h = big ? 30 : 24, n = Math.max(points.length - 1, 1);
-  const shape = key && pts.length > 1 ? sparkline(pts, n, max, c, h) : `<div class="bar"><i style="width:${100 * f}%;background:${c}"></i></div>`;
+  const shape = key && pts.length > 1 ? sparkline(pts, n, max, c, h, rest) : `<div class="bar"><i style="width:${100 * f}%;background:${c}"></i></div>`;
   const sub = [note, `max ${fmt(max, dec)} ${unit}`].filter(Boolean).join(" · ");
   const tip = `${label}: ${v == null ? "–" : fmt(v, dec)} ${unit}, ${fmt(100 * f)}% of ${fmt(max, dec)} ${unit}${note ? ` (${note})` : ""}`;
   if (big) {
@@ -36,7 +37,7 @@ function metric(label, v, max, unit, key, {dec = 0, warn = .7, bad = .9, note = 
     <div class="mv" style="color:${v == null ? "var(--muted)" : c}">${v == null ? "–" : fmt(v, dec)}<small> ${unit}</small></div></div>`;
 }
 
-const temperature = (label, v, part, key, options = {}) => metric(label, v, TEMP[part].max, UNIT.celsius, key, {...TEMP[part], ...options});
+const temperature = (label, v, part, key, options = {}) => metric(label, v, TEMP[part].max, UNIT.celsius, key, {...TEMP[part], rest: ROOM, ...options});
 
 function cards(m) {
   const g = m.gpus[0] || {}, T = m.temps, free = x => x.total_gib - x.used_gib;

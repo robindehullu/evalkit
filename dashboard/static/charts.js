@@ -198,15 +198,23 @@ export function wireScatter(root) {
 }
 
 /** a metric history line with its area, for the hardware bar. pts: [index, value] of the points that have a value, on an
-    axis of 0 to n; where an index is missing there were no readings, and the line breaks. */
-export function sparkline(pts, n, max, color, h) {
+    axis of 0 to n. Where an index is missing there were no readings: a grey dashed line without area
+    runs at `rest`, the value taken for that time. */
+export function sparkline(pts, n, max, color, h, rest) {
   const W = 300, X = i => (W * i / n).toFixed(1), Y = y => (h - 2 - (h - 4) * Math.min(y, max) / max).toFixed(1);
   const parts = [];
   pts.forEach((q, i) => { if (i && q[0] === pts[i - 1][0] + 1) parts.at(-1).push(q); else parts.push([q]); });
   // a part of one point gets a short dash, or it would not show
   const lines = parts.map(p => `M${p.map(q => `${X(q[0])} ${Y(q[1])}`).join(" L")}${p.length > 1 ? "" : " h1"}`);
+  const at = q => `${X(q[0])} ${Y(q[1])}`;
+  const gap = (a, b) => `M${a ? `${at(a)} L` : ""}${at([a ? a[0] : 0, rest])} L${at([b ? b[0] : n, rest])}${b ? ` L${at(b)}` : ""}`;
+  const holes = parts.slice(1).map((p, i) => [parts[i].at(-1), p[0]]);
+  if (pts[0][0] > 0) holes.unshift([null, pts[0]]);
+  if (pts.at(-1)[0] < n) holes.push([pts.at(-1), null]);
+  const gaps = holes.map(([a, b]) => gap(a, b)).join(" ");
   const area = parts.map((p, i) => `${lines[i]} V${h} H${X(p[0][0])}Z`).join(" ");
   return `<svg viewBox="0 0 ${W} ${h}" width="100%" height="${h}" preserveAspectRatio="none" class="msp" aria-hidden="true">
     <path d="${area}" style="fill:${color};opacity:.12"/>
+    ${gaps && `<path d="${gaps}" fill="none" style="stroke:var(--muted);opacity:.6" stroke-width="1" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>`}
     <path d="${lines.join(" ")}" fill="none" style="stroke:${color}" stroke-width="1.6" vector-effect="non-scaling-stroke" stroke-linejoin="round"/></svg>`;
 }
