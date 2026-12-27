@@ -368,6 +368,31 @@ def test_an_items_run_whose_ctrl_c_was_lost_stops_at_its_next_answer_when_asked(
     q.close()
 
 
+@pytest.mark.parametrize("asked", ["postpone", "cancel", "requeue"])
+def test_an_item_whose_ctrl_c_was_lost_as_it_started_stops_before_it_does_anything(queue_root, asked):
+    """CPython also drops the KeyboardInterrupt of a Ctrl-C that lands in a weakref callback of an import ("Exception
+    ignored in: <function _get_module_lock.<locals>.cb>"): the process goes on as if nobody asked. It reads what was
+    asked as it takes the GPU, before it loads a model, and not only at its first answer."""
+    import signal
+    from conftest import set_item
+    rq = queue_root
+    iid = rq.add("s1", "a")["id"]
+    set_item(rq, iid, state="running", pid=os.getpid(), stop_asked=asked)   # asked while it was still importing
+    before = signal.getsignal(signal.SIGINT)
+    went_on = False
+    try:
+        with pytest.raises(rq.StopAsked) as e:
+            with rq.gpu_lease(rq.db_file(), "run", iid):
+                went_on = True
+    finally:
+        signal.signal(signal.SIGINT, before)
+    assert not went_on and e.value.asked == asked
+    con = queue_db(rq)
+    assert con.execute("SELECT outcome FROM queue_item WHERE id = ?", (iid,)).fetchone()[0] == "interrupted"
+    con.close()
+    assert rq.holder("gpu") is None
+
+
 def test_a_run_by_hand_or_the_workers_reservation_has_no_item_stop_to_read(queue_root):
     from conftest import set_item
     rq = queue_root

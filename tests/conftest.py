@@ -297,10 +297,18 @@ def serve(httpd):
     return httpd
 
 
+_ports = []   # the sockets that hold the ports free_port gave out, until this test process ends
+
+
 def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A port for a server that starts later, kept for it: a socket stays bound to it without listening, so no other
+    program is given it meanwhile, and a connection to it is refused. Only a server that sets SO_REUSEADDR can take
+    it, which every http.server does."""
+    s = socket.socket()
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.bind(("127.0.0.1", 0))
+    _ports.append(s)
+    return s.getsockname()[1]
 
 
 def listening(port):
