@@ -10,9 +10,10 @@ From another device, Claude Code can use evalkit over SSH with the `evalkit` ski
 You need Linux, [uv](https://docs.astral.sh/uv/), an NVIDIA GPU with `nvidia-smi`, and at least one engine: llama.cpp's
 `llama-server`, vLLM, QEngine, Strata, or any server with an OpenAI-compatible API.
 
-The files in `configs/`, `explore/` and `parallel/` are worked examples, made on one machine with an RTX 3090 (24 GB) and
+The configs in `configs/` and the study in `explore/` are worked examples, made on one machine with an RTX 3090 (24 GB) and
 64 GB of RAM. Their `build:` and `model:` paths (`~/src/…`, `~/models/…`) and tuned settings are that machine's. Copy
-one, point it at your own files and tune it (Step 1). No results come with the repo.
+one, point it at your own files and tune it (Step 1). Your own can live outside this repo: "Your own configs and studies".
+No results come with the repo.
 
 ## Quick start
 
@@ -317,10 +318,25 @@ graphs are at `http://127.0.0.1:8428/vmui`; a program asks its Prometheus API:
 curl -s http://127.0.0.1:8428/api/v1/query --data-urlencode 'query=max_over_time(gpu_power_w[10m])'
 ```
 
+## Your own configs and studies
+
+To keep them out of this repo, for example in a private git repo, make a folder with the same layout and name it in
+`site.local.toml`:
+
+```toml
+[files]
+dir = "~/evalkit-private"       # holds configs/ (with archive/), explore/*.yaml and parallel/
+```
+
+evalkit then reads configs, studies and parallel tests from there only, and not the examples here. Everything else stays in
+this repo, `models.yaml`, `explore/options/` and `explore/text/` too. Moving a file there keeps its config version and its
+answers. A folder without `configs/` is an error. `evalkit backup` does not copy the folder: commit it, and push it to a
+private remote. A git worktree has no `site.local.toml`, so it reads the examples.
+
 ## Site config
 
 `site.toml` holds the defaults for what differs per machine (ports, disks, hwmon chips, the hardware history's address, model hash lists, the CUDA
-folder, the backup folder). To change one, write only that key in `site.local.toml` beside it, which git ignores:
+folder, the backup folder, the folder with your own configs). To change one, write only that key in `site.local.toml` beside it, which git ignores:
 
 ```toml
 [dashboard]

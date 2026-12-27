@@ -1,11 +1,14 @@
 """site.toml (defaults), site.local.toml (this machine's values) and the one module that reads them
 (evalkit/site_config.py)."""
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
-from evalkit import configs, db, paths, site_config, sync
+from dashboard import queue_api
+from evalkit import adopt, configs, db, explore, parallel, paths, runqueue, site_config, sync
 from evalkit.code_state import code_state
 
 CHECKOUT = Path(__file__).resolve().parents[1]
@@ -38,6 +41,7 @@ def test_the_repo_site_toml_holds_defaults_for_any_machine():
     assert s.model_hash_lists == ()
     assert s.cuda_home == "/usr/local/cuda"
     assert s.backup_dir == ""
+    assert s.files_dir == ""
 
 
 def test_a_root_without_site_toml_uses_the_checkouts(root):
@@ -174,3 +178,72 @@ def test_a_run_made_with_a_changed_site_toml_is_recorded_as_dirty(tmp_path):
     assert code_state(repo)["dirty"] == 0
     (repo / "site.toml").write_text(REPO_SITE.replace("5910", "5911"))
     assert code_state(repo)["dirty"] == 1
+
+
+# ---------- [files] dir: configs, studies and parallel tests in a folder of their own ----------
+
+CONFIG = {"description": "d", "engine": "external", "url": "http://127.0.0.1:1/v1", "served_model": "m"}
+
+
+def write(p: Path, data):
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(yaml.safe_dump(data))
+
+
+@pytest.fixture
+def own_folder(root, tmp_path, monkeypatch):
+    """A root with the config `example`, and site.local.toml naming a folder with `mine`, `old` (archived), a study
+    and a parallel test."""
+    monkeypatch.setattr(runqueue, "ROOT", root)
+    site_at(root)
+    write(root / "configs" / "example.yaml", CONFIG)
+    d = tmp_path / "own"
+    write(d / "configs" / "mine.yaml", CONFIG)
+    write(d / "configs" / "archive" / "old.yaml", {**CONFIG, "archived": "beaten by mine"})
+    write(d / "explore" / "tune.yaml", {"groups": {"g": {"base": "mine"}}})
+    write(d / "parallel" / "pair.yaml", {"description": "d"})
+    (root / "site.local.toml").write_text(f'[files]\ndir = "{d}"\n')
+    return d
+
+
+def test_configs_studies_and_parallel_tests_come_from_the_folder_site_local_toml_names(root, own_folder):
+    assert set(configs.load_all(root)) == {"mine", "old"}
+    assert set(explore.load_all(root, check=False)) == {"tune"}
+    assert set(parallel.load_all(root, check=False)) == {"pair"}
+    assert [runqueue.names(k) for k in ("configs", "explore", "parallel")] == [["mine"], ["tune"], ["pair"]]
+    assert adopt.config_file(root, "mine") == own_folder / "configs" / "mine.yaml"
+    with pytest.raises(adopt.Refused, match="config old is archived"):
+        adopt.config_file(root, "old")
+
+
+def test_a_config_edited_in_the_folder_makes_a_sync_and_an_estimate_due(root, own_folder):
+    before, estimate = sync.fingerprint(root), queue_api.fingerprint(root, root / "none.sqlite")
+    write(own_folder / "configs" / "mine.yaml", {**CONFIG, "description": "edited"})
+    assert [k for k, v in sync.fingerprint(root).items() if v != before[k]] == ["configs"]
+    assert queue_api.fingerprint(root, root / "none.sqlite") != estimate
+
+
+def test_moving_the_files_to_a_folder_makes_no_sync_due(root, own_folder):
+    before = sync.fingerprint(root)
+    (root / "configs" / "example.yaml").unlink()
+    shutil.copytree(own_folder, root, dirs_exist_ok=True)
+    (root / "site.local.toml").unlink()
+    assert sync.fingerprint(root) == before
+
+
+@pytest.mark.parametrize("make", [False, True])
+def test_a_folder_without_configs_is_an_error_not_an_empty_list(root, tmp_path, make):
+    """An empty list would make the next sync retire every config."""
+    site_at(root)
+    if make:
+        (tmp_path / "gone").mkdir()
+    (root / "site.local.toml").write_text(f'[files]\ndir = "{tmp_path}/gone"\n')
+    with pytest.raises(site_config.SiteError, match="gone"):
+        configs.load_all(root)
+
+
+def test_a_root_without_site_toml_reads_its_own_files_whatever_the_checkout_says(root, own_folder, tmp_path, monkeypatch):
+    """The other site values fall back to the checkout's; this one must not, or a test's root reads the user's configs."""
+    monkeypatch.setattr(paths, "CHECKOUT", root)
+    write(tmp_path / "bare" / "configs" / "b.yaml", CONFIG)
+    assert set(configs.load_all(tmp_path / "bare")) == {"b"}

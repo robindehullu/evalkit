@@ -1,9 +1,0 @@
-description: >-
-  Qwen4-35B-A3B UD-Q4_K_XL on llama.cpp: its fastest setup at the full 110,592 context, finishing phase A.
-  Study qwen4-35b-a3b tuned the n-gram table and the expert cache; this one tunes the drafter, and the KV cache where
-  the model spills to RAM. Only llama.cpp: the phase B study compares this pick with Strata
-  (qwen4-35b-a3b-q4kxl-engines).
-groups:
-  llama: {base: qwen4-35b-a3b-q4kxl-ngram-iq4nl-ram}
-consider: [drafter_length, drafter_type, kv_q8]
-objective: {decode: 1.0, prefill: {16384: 0.5}}

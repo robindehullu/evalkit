@@ -34,3 +34,8 @@ home = "/usr/local/cuda"
 [backup]
 # The folder `evalkit backup` writes to, on another disk than the database. Empty: no backups.
 dir = ""
+
+[files]
+# The folder with your own configs/, studies (explore/*.yaml) and parallel/, such as a private git repo. evalkit then
+# reads those three from there and not the examples in this repo. Empty: this repo.
+dir = ""

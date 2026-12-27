@@ -15,7 +15,7 @@ yamls the database has not seen; `evalkit run --sync` (what the queue worker run
 What the fingerprint covers, by part:
   tasks      every file under tasks/
   suites     suites/*.yaml
-  configs    configs/*.yaml and configs/archive/*.yaml
+  configs    configs/*.yaml and configs/archive/*.yaml, in site_config.files_root (moving the folder changes nothing)
   models     models.yaml
   harnesses  every file under harnesses/ (part of the harness tasks' versions and answer keys)
   machine    the files a config's identity hashes (model files, hash_files) and its engine's program: path, size and
@@ -34,7 +34,7 @@ from pathlib import Path
 
 import yaml
 
-from . import configs, db, paths, specs
+from . import configs, db, paths, site_config, specs
 
 PARTS = ("tasks", "suites", "configs", "models", "harnesses", "machine", "code")
 CODE = ("tasks.py", "catalog.py", "suites.py", "configs.py", "support.py", "structured.py", "harness.py", "db.py",
@@ -74,7 +74,8 @@ def _machine(root: Path) -> str:
     """Path, size and mtime of the files the configs' identities depend on outside the repo. A broken yaml is left
     out: it changes the `configs` part, and the sync then reports it."""
     out = []
-    for f in sorted((root / "configs").glob("*.yaml")) + sorted((root / "configs" / "archive").glob("*.yaml")):
+    folder = site_config.files_root(root) / "configs"
+    for f in sorted(folder.glob("*.yaml")) + sorted((folder / "archive").glob("*.yaml")):
         try:
             data = yaml.safe_load(f.read_text())
         except yaml.YAMLError:
@@ -103,10 +104,11 @@ LOADED = _code(WRITES)
 
 def fingerprint(root: Path) -> dict:
     """{part: hash} of everything a sync reads (see the module docstring)."""
+    files = site_config.files_root(root)
     return {
         "tasks": _tree(root, "tasks/**/*"),
         "suites": _tree(root, "suites/*.yaml"),
-        "configs": db.sha([_tree(root, "configs/*.yaml"), _tree(root, "configs/archive/*.yaml")]),
+        "configs": db.sha([_tree(files, "configs/*.yaml"), _tree(files, "configs/archive/*.yaml")]),
         "models": _tree(root, "models.yaml"),
         "harnesses": _tree(root, "harnesses/**/*"),
         "machine": _machine(root),

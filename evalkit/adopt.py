@@ -16,7 +16,7 @@ import json
 import time
 from pathlib import Path
 
-from . import configs, db, explore, explore_plan
+from . import configs, db, explore, explore_plan, site_config
 
 SETUP_KEYS = ("build", "model", "settings", "args", "env")   # what a study's change may touch (explore.apply_change)
 
@@ -62,10 +62,11 @@ def _differs(a: dict, b: dict) -> list[str]:
 
 
 def config_file(root: Path, name: str) -> Path:
-    p = root / "configs" / f"{name}.yaml"
+    base = site_config.files_root(root)
+    p = base / "configs" / f"{name}.yaml"
     if not p.exists():
-        archived = root / "configs" / "archive" / f"{name}.yaml"
-        raise Refused(f"config {name} is archived ({archived.relative_to(root)}): adopt into a config in use"
+        archived = base / "configs" / "archive" / f"{name}.yaml"
+        raise Refused(f"config {name} is archived ({archived.relative_to(base)}): adopt into a config in use"
                       if archived.exists() else f"no file configs/{name}.yaml")
     return p
 

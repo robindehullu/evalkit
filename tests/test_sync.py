@@ -16,7 +16,6 @@ from test_runner_errors import stub
 import test_fixture as F
 from test_views import point_alpha_at, reply
 
-CHECKOUT = Path(__file__).resolve().parents[1]
 QUIET = dict(log=lambda *a: None)
 
 
@@ -165,13 +164,26 @@ def test_a_missing_model_file_leaves_the_config_versions_and_a_bug_crashes(synce
         catalog.sync_configs(con, root, **QUIET)
 
 
-@pytest.mark.parametrize("name", ["prelude-9b-sft-v0.2-bf16-vllm-think", "qwen4-35b-a3b-qengine-akf",
-                                  "qwen3.8-flash-next-gsq-rco-q2-strata"])
+FOLDER_CONFIGS = {   # an engine whose `model.file` is a folder -> its keys
+    "vllm": {"build": "~/src/vllm/.venv", "model": {"file": "~/models/m"}, "settings": {"context": 8192},
+             "args": ["--reasoning-parser", "qwen3", "--tool-call-parser", "hermes"]},
+    "qengine": {"build": "~/src/QEngine", "model": {"file": "~/models/m", "drafter": "~/models/d/model.safetensors"},
+                "settings": {"context": 8192, "vision": "gpu", "drafter": {"type": "dflash2"}, "kv": "fp8"},
+                "args": ["--empty-retry", 0, "--loop-guard-tokens", 0, "--loop-guard-turns", 0, "--presence-penalty", 0]},
+    "strata": {"build": "~/src/Strata/build/strata",
+               "model": {"file": "~/models/m", "native": "~/models/n.gguf", "ple": "~/models/p.gguf",
+                         "profile": "~/models/profile.bin", "drafter": "~/models/d"},
+               "settings": {"context": 8192, "vision": "off", "drafter": {"type": "mtp", "max_tokens": 3}, "kv": "int8"}},
+}
+
+
+@pytest.mark.parametrize("name", FOLDER_CONFIGS)
 def test_a_config_whose_checkpoint_folder_is_not_on_this_machine_does_not_stop_the_sync(synced, tmp_path, monkeypatch, name):
     """A fresh clone has the example configs and none of their models."""
     root, con = synced
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    (root / "configs" / f"{name}.yaml").write_text((CHECKOUT / "configs" / f"{name}.yaml").read_text())
+    (root / "configs" / f"{name}.yaml").write_text(yaml.safe_dump(
+        {"description": "d", "engine": name, **FOLDER_CONFIGS[name]}))
     lines = []
     sync.run(con, root, log=lines.append)
     assert any(f"config {name}: FileNotFoundError" in l for l in lines)

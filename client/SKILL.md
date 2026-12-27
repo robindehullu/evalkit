@@ -100,8 +100,9 @@ To add a run:
 
 1. `evalkit run -s <suite> -c <config> --dry-run` shows how many answers are still to run. At 0, there is nothing to
    queue.
-2. `git status --short`. If `evalkit/`, `dashboard/`, `harnesses/` or `configs/` have uncommitted changes, tell the
-   user before you go on: the run would be recorded under the wrong code.
+2. `git status --short`. If `evalkit/`, `dashboard/` or `harnesses/` have uncommitted changes, tell the user before
+   you go on: the run would be recorded under the wrong code. Do the same for the configs, which are in the folder that
+   `[files] dir` in `site.local.toml` names (its own git repo), else in `configs/`.
 3. Add the item, then list the queue. Adding starts the worker by itself unless the queue is paused. If the list
    says the queue is paused, or that a worker is needed, nothing starts: say so, and ask whether to resume the
    queue or start the worker (`evalkit queue start`).

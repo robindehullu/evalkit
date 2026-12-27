@@ -109,10 +109,10 @@ def test_the_limits_are_for_both_kinds_of_study():
 
 
 def test_the_existing_studies_still_pass():
-    from evalkit import configs
+    from evalkit import configs, site_config
     cfgs = configs.load_all(ROOT)
     cats = explore_plan.catalogues(ROOT)
-    for f in sorted((ROOT / "explore").glob("*.yaml")):
+    for f in sorted((site_config.files_root(ROOT) / "explore").glob("*.yaml")):
         study = yaml.safe_load(f.read_text())
         # the catalogue of the groups' engines, as explore.load_all checks it
         assert problems(study, explore_plan.study_options(study, cats, cfgs), cfgs) == [], f.name

@@ -35,8 +35,11 @@ Query the database read-only: `sqlite3 -readonly data/evalkit.sqlite`, or from P
 - Results are append-only. Never edit rows by hand or with a one-off script. Corrections go through evalkit
   commands that record what changed and why.
 - Before queueing or starting a run, run `git status`. Runs record only `git rev-parse HEAD`, so a run made with
-  uncommitted changes is attributed to the wrong code. If `evalkit/`, `dashboard/`, `harnesses/` or `configs/` have
-  uncommitted changes, tell the user before you go on.
+  uncommitted changes is attributed to the wrong code. If `evalkit/`, `dashboard/`, `harnesses/` or the
+  configs have uncommitted changes, tell the user before you go on.
+- `configs/`, `explore/*.yaml` and `parallel/` in this repo are examples when `site.local.toml` sets `[files] dir`: the
+  user's own are in that folder, a private git repo. Write new ones there, commit them there, run `git status` there
+  too, and don't copy them into this public repo.
 - Code that tracked code imports must never stay untracked. Back up code with git, not with tarballs or copies
   in `data/`.
 
@@ -69,7 +72,8 @@ rule in the report, the dashboard, the runner or the estimate.
 | Powering the machine off: how the right is given, whether it still stands, using it | `evalkit/poweroff.py` (`authorize`, `ready`, `fire`) |
 | Names | NAMING.md, checked by `evalkit/lint.py` |
 | Where the repo root and the running checkout are | `evalkit/paths.py` (`root()`, `CHECKOUT`, `PACKAGE`) |
-| This machine's values (default port and host, dashboard port and disks, hwmon chips, the hardware history's address, model hash lists, the CUDA folder, the backup folder) | `site.toml` (defaults) and `site.local.toml` (this machine's), read only by `evalkit/site_config.py` |
+| This machine's values (default port and host, dashboard port and disks, hwmon chips, the hardware history's address, model hash lists, the CUDA folder, the backup folder, the folder with the user's configs) | `site.toml` (defaults) and `site.local.toml` (this machine's), read only by `evalkit/site_config.py` |
+| Where configs, studies (`explore/*.yaml`) and parallel tests are read from | `evalkit/site_config.py` (`files_root`) |
 | How a backup is made and checked, which older ones are kept | `evalkit/backup.py` (`run`, `keep`) |
 | Hardware readings (`nvidia-smi`, `/proc/meminfo`, `/sys/class/hwmon`) | `evalkit/hw.py` |
 | The history of the hardware readings: which stored metrics it is made of, its time buckets | `evalkit/telemetry.py` (`history`); what is recorded: `telemetry/telegraf.conf` |

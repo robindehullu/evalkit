@@ -23,6 +23,7 @@ from evalkit import poweroff  # noqa: E402
 from evalkit import estimate as est  # noqa: E402
 from evalkit import sync  # noqa: E402
 from evalkit import runqueue as rq  # noqa: E402
+from evalkit import site_config  # noqa: E402
 
 from .errors import BadRequest, HttpError, NotFound, is_busy
 
@@ -32,7 +33,8 @@ RUNNING_TTL_S = 15   # a running item's estimate counts down with the clock; the
 def fingerprint(root, db):
     """What an estimate depends on besides its arguments: the database (its write-ahead log changes with every
     commit) and the config yamls (what a config can take). A tuple that changes when either does."""
-    files = [Path(db), Path(f"{db}-wal"), Path(root) / "models.yaml", *sorted((Path(root) / "configs").rglob("*.yaml"))]
+    files = [Path(db), Path(f"{db}-wal"), Path(root) / "models.yaml",
+             *sorted((site_config.files_root(root) / "configs").rglob("*.yaml"))]
     out = []
     for f in files:
         try:

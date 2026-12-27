@@ -375,6 +375,10 @@ forgotten when it changes.
   checkout; the checkout is the folder of the code that runs. No module finds either from its own `__file__`. The
   code's own folder is the checkout, not the root: a sync's code fingerprint, a run's git state and the queue's
   `.venv` are the code that runs, whatever data it was pointed at.
+- **The user's configs, studies and parallel tests** can live in a folder of their own (`[files] dir`,
+  `site_config.files_root`), so that they can be private while the repo is public. They stay yaml files in git, not
+  documents in a database: people and agents edit them, and git keeps their comments and history. The database already
+  holds each exact setup that ran.
 - **The machine's values** (`site.toml` and `site.local.toml`, read by `evalkit/site_config.py`): ports, disks, sensor
   names and model lists are facts about one machine, not about evalkit's rules. `site.toml` is tracked and holds
   defaults that work anywhere; `site.local.toml` beside it is ignored by git and replaces single keys, so nobody's

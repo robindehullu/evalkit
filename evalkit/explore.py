@@ -31,7 +31,7 @@ from pathlib import Path
 
 import yaml
 
-from . import code_state, configs, db, engines, explore_plan, explore_race, hw, runner, runqueue, scoring, server_args, specs
+from . import code_state, configs, db, engines, explore_plan, explore_race, hw, runner, runqueue, scoring, server_args, site_config, specs
 from .engines import llama_server
 
 MAX_FAILED = 3  # candidate rounds failing one after another: something is wrong beyond one candidate, stop
@@ -81,7 +81,7 @@ def load_all(root: Path, check=True) -> dict:
     """Every study by name. check: the option catalogue and every study against their schemas (spec_errors);
     SpecError lists the problems of all files."""
     out = {}
-    for f in sorted((root / "explore").glob("*.yaml")):
+    for f in sorted((site_config.files_root(root) / "explore").glob("*.yaml")):
         s = yaml.safe_load(f.read_text())
         s.setdefault("name", f.stem)
         out[s["name"]] = s

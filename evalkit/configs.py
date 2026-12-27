@@ -112,13 +112,13 @@ def load_all(root: Path, archived: bool = True) -> dict:
     A model variant (variant) has one config that heads it: its only config that is not archived or test, or
     else the preferred one among setups still being compared (lint checks it).
     Every file is checked against its schema (evalkit/specs.py); specs.SpecError lists all the problems."""
-    out, errs = {}, []
-    for d, arch in ((root / "configs", False), (root / "configs" / "archive", True)):
+    out, errs, base = {}, [], site_config.files_root(root)
+    for d, arch in ((base / "configs", False), (base / "configs" / "archive", True)):
         if arch and not archived:
             continue
         for f in sorted(d.glob("*.yaml")):
             c = yaml.safe_load(f.read_text())
-            bad = specs.check_config(c, f"{f.relative_to(root)}", stem=f.stem)
+            bad = specs.check_config(c, f"{f.relative_to(base)}", stem=f.stem)
             errs += bad
             if bad:
                 continue

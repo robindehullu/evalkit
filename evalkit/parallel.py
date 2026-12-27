@@ -51,7 +51,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from . import code_state, configs, db, engines, explore, runner, runqueue, specs
+from . import code_state, configs, db, engines, explore, runner, runqueue, site_config, specs
 
 # prompt_tokens: the most a prompt takes with its first line and the chat template, for the check that it fits in
 # `context`. The long text is 7,700-8,500 tokens on the six tokenizers here (llama-tokenize, 2026-12-22).
@@ -88,7 +88,7 @@ def load_all(root: Path, check=True, cfgs=None) -> dict:
     """Every parallel test by name. check: against the schema and the configs (cfgs: configs.load_all, read when not
     given); SpecError lists the problems of all files."""
     out = {}
-    for f in sorted((root / "parallel").glob("*.yaml")):
+    for f in sorted((site_config.files_root(root) / "parallel").glob("*.yaml")):
         t = yaml.safe_load(f.read_text())
         out[f.stem] = {**t, "name": t.get("name", f.stem)} if isinstance(t, dict) else t
     if check:

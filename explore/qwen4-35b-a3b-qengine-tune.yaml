@@ -1,7 +1,0 @@
-description: >-
-  Qwen4-35B-A3B on QEngine 2.4.0 (A-KF checkpoint): the fastest setup at the full 110,592 context. Only QEngine: a
-  later study compares this pick with llama.cpp and Strata.
-groups:
-  akf: {base: qwen4-35b-a3b-qengine-akf}
-consider: all
-objective: {decode: 1.0, prefill: {16384: 0.5}}

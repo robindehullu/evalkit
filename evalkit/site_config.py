@@ -1,5 +1,6 @@
 """This machine's values: the default server port, the dashboard's port and disks, the hwmon chip names, where the hardware
-history is, the model hash lists, the CUDA folder, the backup folder. site.toml at the repo root holds defaults for all of them; site.local.toml beside it, which git
+history is, the model hash lists, the CUDA folder, the backup folder, the folder with the user's own configs, studies and
+parallel tests (files_root). site.toml at the repo root holds defaults for all of them; site.local.toml beside it, which git
 ignores, replaces the keys it names. This module is the only reader of both; every other module asks it.
 
 The files are the ones in the root (paths.root()), else the ones in the checkout (a root made for a test has none). A
@@ -23,6 +24,7 @@ SCHEMA = {
     "models": {"hash_lists": list},
     "cuda": {"home": str},
     "backup": {"dir": str},
+    "files": {"dir": str},
 }
 
 
@@ -43,6 +45,7 @@ class Site:
     model_hash_lists: tuple
     cuda_home: str
     backup_dir: str
+    files_dir: str
 
 
 def path() -> Path:
@@ -93,7 +96,7 @@ def parse(text: str, where=FILE, local: str | None = None, local_where=LOCAL) ->
                 hwmon_ssd=data["hwmon"]["ssd"], hwmon_ram=data["hwmon"]["ram"],
                 telemetry_url=data["telemetry"]["url"],
                 model_hash_lists=tuple(data["models"]["hash_lists"]), cuda_home=data["cuda"]["home"],
-                backup_dir=data["backup"]["dir"])
+                backup_dir=data["backup"]["dir"], files_dir=data["files"]["dir"])
 
 
 @lru_cache(maxsize=None)
@@ -106,8 +109,28 @@ def _stamp(f: Path) -> tuple:
     return st.st_mtime_ns, st.st_size
 
 
-def get() -> Site:
-    """The site's values, read again when a file changes."""
-    f = path()
+def _site(f: Path) -> Site:
+    """The values of a site.toml and the site.local.toml beside it, read again when either changes."""
     local = f.with_name(LOCAL)
     return _load(f, _stamp(f), local, _stamp(local) if local.is_file() else None)
+
+
+def get() -> Site:
+    """The site's values."""
+    return _site(path())
+
+
+def files_root(root: Path) -> Path:
+    """The folder that holds configs/, the studies (explore/*.yaml) and parallel/ for a root: `dir` under [files], else
+    the root itself. Everything else, explore/options and explore/text too, is always read from the root.
+
+    Only the root's own site.toml counts, not the checkout's: a root made for a test has its own files. A folder without
+    configs/ is a SiteError, because a sync that finds no configs retires them all."""
+    root = Path(root)
+    name = _site(root / FILE).files_dir if (root / FILE).is_file() else ""
+    if not name:
+        return root
+    d = root / Path(name).expanduser()
+    if not (d / "configs").is_dir():
+        raise SiteError(f"[files] dir: {d} has no configs folder")
+    return d

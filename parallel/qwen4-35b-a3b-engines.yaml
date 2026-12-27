@@ -1,8 +1,0 @@
-description: "Qwen4-35B-A3B in 4 bits: llama.cpp, QEngine and Strata with 1 to 8 requests at once"
-configs:
-- qwen4-35b-a3b-iq4xs-ngram-iq4nl-ram
-- qwen4-35b-a3b-qengine-akf
-- qwen4-35b-a3b-iq4xs-strata
-levels: [1, 2, 4, 8]
-context: 12288          # tokens per request, the same for every config
-workloads: [chat, long]

@@ -74,7 +74,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import db, paths, poweroff
+from . import db, paths, poweroff, site_config
 
 ROOT = paths.root()   # the data and repo files; the code and its .venv are paths.CHECKOUT
 LOGDIR = ROOT / "data" / "logs"
@@ -487,7 +487,8 @@ def group_alive(pgid) -> bool:
 # ---------- the items ----------
 
 def names(kind):
-    d = ROOT / kind
+    """The names of the yaml files of a kind: suites, configs, explore (studies) or parallel."""
+    d = (ROOT if kind == "suites" else site_config.files_root(ROOT)) / kind
     return sorted(p.stem for p in d.glob("*.yaml"))
 
 
