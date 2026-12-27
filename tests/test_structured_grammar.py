@@ -81,3 +81,23 @@ def test_an_answer_after_the_thinking_is_held_to_its_form(end):
                                   "A<", "AN</th", "</ANSWER: 5 units"])
 def test_free_text_may_hold_anything_that_only_looks_like_the_end_of_thinking(line):
     assert takes(ONE, line + "\nANSWER: 4")
+
+
+# ---------- bold answer lines ----------
+
+@pytest.mark.parametrize("reply", ["**ANSWER: 4**", "So:\n\n**ANSWER: 4**\n", "Done.</think>**ANSWER: 4**",
+                                   "**ANSWER: 5**\nNo, wait.\n**ANSWER: 4**", "**ANSWER: 4**\nANSWER: 4",
+                                   "**Answer** below, **ANSWERS** vary.\n**bold** and *\nANSWER: 4"])
+def test_a_bold_answer_line_ends_a_reply(reply):
+    """Prelude wrote `**ANSWER: 4001**`: as free text it left no way to end, and the reply repeated it to the limit."""
+    assert takes(ONE, reply)
+
+
+def test_a_bold_value_is_held_to_its_form_too():
+    assert not takes(ONE, "**ANSWER: 4** \u2705\nANSWER: 4")   # not even as free text: it could not end there
+    assert not takes(ONE, "**ANSWER:** 4\nANSWER: 4")
+    assert not takes(ONE, "**ANSWER: 4\nANSWER: 4")
+
+
+def test_answers_may_be_bold_one_by_one():
+    assert takes(FOUR, "**ANSWER1: 617**\n**ANSWER2: 88**\n\n**ANSWER3: Orsk**\nANSWER4: Quorn")

@@ -7,6 +7,7 @@ GBNF grammar, so the reply cannot end any other way:
 - free text first (the working the prompt asks for), then the answer lines, then the end of the reply;
 - a value is an integer (`-?[0-9]+`, no units, commas or markdown) when every accepted answer is an integer,
   otherwise any text on one line;
+- an answer line may be bold as a whole, `**ANSWER: 617**`: models that write markdown do it, and the graders read it;
 - this holds from the moment a line starts with an answer label, also in the free text. Were `ANSWER1: 617 units` free
   text, the reply could not end after it: the model has given its answer, and all that is left to it is to start over,
   up to the token limit. A model may still correct itself with a later answer line.
@@ -70,8 +71,9 @@ def shape(prompt: str | None, expected: dict) -> list[tuple[str, str]]:
 
 
 def _other_line(labels: list[str]) -> str:
-    """GBNF for a line (without its end) that does not start with one of `labels` and a colon, and holds no THINK_ENDS."""
-    words = [f"{lab}:" for lab in labels]
+    """GBNF for a line (without its end) that does not start with one of `labels` and a colon, bold or not, and holds
+    no THINK_ENDS."""
+    words = [f"{bold}{lab}:" for lab in labels for bold in ("", "**")]
 
     def after(prefix: str) -> str:
         nexts = sorted({w[len(prefix)] for w in words if w.startswith(prefix)})
@@ -98,7 +100,8 @@ def _text_rules() -> str:
 
 
 def grammar(lines: list[tuple[str, str]]) -> str:
-    given = [f'"{lab}: " {kind}' for lab, kind in lines]
+    # a bold value that is free text needs no closing `**` of its own: `line` takes it
+    given = [f'("{lab}: " {kind} | "**{lab}: " {kind}{' "**"' if kind == "int" else ""})' for lab, kind in lines]
     ends = " | ".join(f'"{end}"' for end in ("\\n", *THINK_ENDS))
     return (f'root ::= pre {" gap ".join(given)} "\\n"?\n'
             f'pre ::= ((given | other) ({ends}))*\n'
