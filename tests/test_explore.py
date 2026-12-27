@@ -159,6 +159,28 @@ def test_a_study_that_lost_the_gpu_stops_at_its_next_candidate(queue_root, monke
     assert ran == ["g/c1"]
 
 
+@pytest.mark.parametrize("step", ["_run_stage", "_pass2", "eliminate", "_score_stage"])
+def test_a_study_interrupted_in_any_step_is_interrupted_and_continues(queue_root, monkeypatch, step):
+    """Only a run that got through every step is done: a done run is never continued, so its rest would be lost."""
+    rq = queue_root
+    con = migrations.db.connect(rq.db_file())
+    for name in ("_run_stage", "_pass2", "_score_stage"):
+        monkeypatch.setattr(explore, name, lambda *a, **k: "done")
+    monkeypatch.setattr(explore, "eliminate", lambda *a, **k: None)
+    whole = getattr(explore, step)
+
+    def stopped(*a, **k):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(explore, step, stopped)
+    with pytest.raises(KeyboardInterrupt):
+        explore.run(con, rq.ROOT, "grid", rounds=1)
+    rid, status = con.execute("SELECT id, status FROM explore_run WHERE study = 'grid'").fetchone()
+    assert status == "interrupted"
+    monkeypatch.setattr(explore, step, whole)
+    assert explore.run(con, rq.ROOT, "grid", rounds=1) == rid
+    assert [tuple(r) for r in con.execute("SELECT id, status FROM explore_run WHERE study = 'grid'")] == [(rid, "done")]
+
+
 def test_a_study_run_records_the_model_variant_it_covers(queue_root, monkeypatch):
     """The Studies tab and the report name the variant (model, quant, mode) a study tunes, as it was when it ran."""
     rq = queue_root

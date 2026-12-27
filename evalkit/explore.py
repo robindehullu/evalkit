@@ -763,14 +763,14 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         for g, eng in {c["group"]: c["cfg"]["engine"] for c in cands}.items():
             print(f"rounds after the first, {g}: {rounds_note(rspec, eng)}", flush=True)
     lease.attach(explore_run_id=run_id)
-    status = "interrupted"
+    status = "interrupted"   # until every step has returned: a run saved as done is never continued
     try:
-        status = _run_stage(con, root, run_id, study, cands, 1, rounds, params, drop=not only, lease=lease)
-        if status == "done":
-            status = _pass2(con, root, run_id, study, cands, params, lease=lease)
-            if status == "done" and study.get("race", True):
+        ended = _run_stage(con, root, run_id, study, cands, 1, rounds, params, drop=not only, lease=lease)
+        if ended == "done":
+            ended = _pass2(con, root, run_id, study, cands, params, lease=lease)
+            if ended == "done" and study.get("race", True):
                 eliminate(con, run_id, rounds)
-        if planned and status == "done":
+        if planned and ended == "done":
             stored = json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0])
             c2, n2 = explore_plan.combine(stored, cfgs, facts, root, cands, summary(con, run_id))
             if only:
@@ -786,14 +786,15 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
                 c["recall"] = c["group"] in refs and changes_positions(c["cfg"], refs[c["group"]])
             _recall_references(cands + c2)
             if c2:
-                status = _run_stage(con, root, run_id, study, c2, 2, rounds, params, drop=not only, lease=lease)
-                if status == "done":
-                    status = _pass2(con, root, run_id, study, cands + c2, params, lease=lease)
-                    if status == "done" and study.get("race", True):
+                ended = _run_stage(con, root, run_id, study, c2, 2, rounds, params, drop=not only, lease=lease)
+                if ended == "done":
+                    ended = _pass2(con, root, run_id, study, cands + c2, params, lease=lease)
+                    if ended == "done" and study.get("race", True):
                         eliminate(con, run_id, rounds)
             cands = cands + c2
-        if status == "done":
-            status = _score_stage(con, root, run_id, study, cands, params, lease=lease)
+        if ended == "done":
+            ended = _score_stage(con, root, run_id, study, cands, params, lease=lease)
+        status = ended
     finally:
         con.execute("UPDATE explore_run SET status=?, finished_at=? WHERE id=?", (status, time.time(), run_id))
         con.commit()
