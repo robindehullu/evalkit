@@ -124,9 +124,15 @@ like-for-like gap. The report's `decode tok/s` column is empty; the figures belo
   round 1), and their greedy answers differed from the reference's; without KL that says nothing about quality.
 - **4-bit KV cache (`kv: q4`):** 4% slower decode than `fp8` KV, about 2 GiB less RAM and 0.5 GB less VRAM, long
   prompts unchanged. Worth it only if RAM or VRAM is the limit.
+- **Every expert fits on the GPU at 110,592 context with `fp8` KV** (40,960 of 40,960 groups). One card keeps a KV pool of
+  one whole context, so on QEngine the context decides the placement; its start-up log says how many groups are on the
+  device.
 - **It costs RAM:** 38-40 GiB held (36-37 GiB of it the server's own), against 15.9 GiB for llama.cpp IQ4_XS.
   VRAM is the same ~22-23 GB for every engine, so the speed is the engine's, not more GPU memory. Loads took
-  30-39 s cold, against 18-22 s on llama.cpp.
+  30-39 s cold, against 18-22 s on llama.cpp. The RAM is pinned, not page cache: the n-gram table (20.8 GB), an archive
+  of the KV of earlier prompts (13.2 GB, sized from the RAM free at start) and system prefixes (2.2 GB).
+- **Greedy answers repeat:** the reference gave the same ones in two fresh servers. Another drafter or draft length
+  changed the long one, because other verify widths round differently, so a drafter change is not "data only" here.
 - **The llama.cpp reference repeats across sessions:** IQ4_XS 174.2 tok/s in this study and in the Strata one,
   Q4_K_XL 120.6 and 121.6. Figures from the two studies are comparable.
 - **Not compared:** KL (QEngine gives no next-token distributions) and quality. No suite has run on a QEngine
