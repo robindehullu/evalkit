@@ -6,8 +6,7 @@ model:
   file: ~/models/dory2.0-4b-bf16
 settings:
   context: 110592
-  # provisional and generous, not measured yet (docs/vllm.md, The size of the KV cache); not part of the config version
-  kv_size: {per_token: 65536, per_request: 1073741824}
+  kv_size: {per_token: 36864, per_request: 61341696}   # measured, true for 2 loops only (docs/dory.md)
 args: [--dtype, bfloat16, --reasoning-parser, nemotron_v3, --tool-call-parser, qwen3_coder,
        --hf-overrides, '{"n_recurrent_loops": 2, "recurrent_kv_cache_mode": "per_loop"}']
 port: 5910

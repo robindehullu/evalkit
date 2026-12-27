@@ -54,4 +54,14 @@ work. Some of these replies held stray `</think>` tags and a repeated answer lin
 fork: it did not let a reply end after `</think>ANSWER: 20` (`evalkit/structured.py`, "Thinking"). With the grammar corrected,
 the coin-flip question at 2 loops gave no tags on 4 seeds, against 4 to 6 on each before.
 
-The vLLM build has not been started yet, and its `kv_size` is not measured.
+## First start of the vLLM build
+
+`kv_size: {per_token: 36864, per_request: 61341696}` at 2 loops, in BF16, with blocks of 128 tokens. Measured on 2026-12-27
+at contexts of 32,768 and 65,536 as docs/vllm.md says, then checked at 110,592: 4,140,564,480 bytes give 1.00x.
+
+- `per_token` is 4,096 bytes for each time a layer with full attention runs: 3 such layers outside the loop and 3 inside it.
+  So other loop counts need another value; calculated, not measured, 24,576 at 1 loop and 61,440 at 4.
+- The card held 12.3 GB at 110,592. The first start took 129 s, later ones 55 s.
+- A prompt of 107,630 tokens was answered in 31.5 s, and a code word at its start was repeated correctly. The one short
+  sum asked, 17×23+5, was right with thinking on, and the reasoning came in its own field.
+- Not tried on vLLM: the answer grammar, tool calls and a limit on the thinking.

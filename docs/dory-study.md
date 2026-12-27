@@ -58,7 +58,6 @@ scores higher and is no slower, Dory has no place on this machine, whatever its 
 
 - The context of 110,592 tokens fits on llama.cpp: the card held 10.7, 12.1 and 14.7 GB at 1, 2 and 4 loops, 0.5 GB of it not
   Dory's. Generation ran at 82, 58 and 37 tokens/s (3 math questions per loop count, one server start each).
-- The vLLM config's `kv_size` is a guess. Measure it (docs/vllm.md, "The size of the KV cache").
 - Commit the Dory files, then `evalkit sync`: a run records only the commit.
 - On the first answers, check that `--reasoning off` leaves no thinking and that the budget stops it at 512 tokens and still
   gives an answer. Both flags were read in the fork's source, not tried.
