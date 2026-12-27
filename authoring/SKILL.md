@@ -54,6 +54,7 @@ the label (`evalkit/structured.py`). Three consequences:
 - **The prompt must ask for bare digits**, so that the grammar never forces a model away from what it was asked.
 - **A grammar must leave a way to end.** One that took `ANSWER1: 617 units` as free text, but not as an ending, trapped
   models: they repeated themselves until the token limit. Test a changed grammar with replies that are almost right.
+  llama.cpp holds the thinking to it too, so an answer right behind `</think>` must count as a line of its own.
 - **The grader must accept the other notations anyway.** Engines without the grammar let `617 units` through. If only
   the grammar keeps answers clean, the score compares engines, not models.
 

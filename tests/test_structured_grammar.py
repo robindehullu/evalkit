@@ -55,3 +55,29 @@ def test_blank_lines_between_the_answers_are_fine():
 
 def test_every_value_is_free_text_when_the_answers_are():
     assert takes([("ANSWER", "line")], "ANSWER: 617 units, or so")
+
+
+# ---------- llama.cpp holds the thinking to the grammar as well ----------
+
+@pytest.mark.parametrize("end", ["</think>", "<channel|>"])
+def test_the_answer_may_follow_the_thinking_on_the_same_line(end):
+    """llama.cpp gives the grammar every token, the thinking too. `Done.</think>ANSWER: 20` as one line of free text
+    left no way to end: Dory wrote `</think>ANSWER: 20` again and again."""
+    assert takes(ONE, f"So 20.\nDone.{end}ANSWER: 20")
+    assert takes(ONE, f"Done.{end}\n\nIt is 20.\nANSWER: 20\n")
+    assert takes(ONE, f"ANSWER: 20{end}ANSWER: 20")
+    assert takes(FOUR, f"Done.{end}ANSWER1: 617\nANSWER2: 88\nANSWER3: Orsk\nANSWER4: Quorn")
+
+
+@pytest.mark.parametrize("end", ["</think>", "<channel|>"])
+def test_an_answer_after_the_thinking_is_held_to_its_form(end):
+    assert not takes(ONE, f"Done.{end}")
+    assert not takes(ONE, f"Done.{end}ANSWER: 20 units")
+    assert not takes(ONE, f"Done.{end}ANSWER: 20 units\nANSWER: 20")   # not even as free text: it could not end there
+    assert not takes(ONE, f"<<{end}ANSWER: 20 units\nANSWER: 20")
+
+
+@pytest.mark.parametrize("line", ["a < b", "<", "<<", "</", "</</thin", "</thin>k>", "<b>x</b>", "<chan|>", "x</thinking>",
+                                  "A<", "AN</th", "</ANSWER: 5 units"])
+def test_free_text_may_hold_anything_that_only_looks_like_the_end_of_thinking(line):
+    assert takes(ONE, line + "\nANSWER: 4")

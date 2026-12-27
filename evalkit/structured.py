@@ -11,7 +11,10 @@ GBNF grammar, so the reply cannot end any other way:
   text, the reply could not end after it: the model has given its answer, and all that is left to it is to start over,
   up to the token limit. A model may still correct itself with a later answer line.
 
-Only the reply text is constrained. llama.cpp applies the grammar after the reasoning block, so thinking is unchanged.
+Thinking: vLLM applies the grammar after it, llama.cpp to every token, the thinking too (its way to leave the thinking out,
+`grammar_lazy`, is not open to chat requests). So the end of the thinking (THINK_ENDS) ends a line as a newline does: a
+model may write its answer line right behind the tag. Were `Done.</think>ANSWER: 20` one line of free text, the reply could not end
+after it either. What llama.cpp still holds the thinking to: a line that starts with an answer label has a value of its form.
 
 Not constrained: tasks without answer lines. That includes every format task (instructions.*: JSON keys, acrostics,
 word counts), whose format is what they measure, and coding tasks (one python block).
@@ -27,6 +30,7 @@ import re
 from . import engines
 
 LINE = re.compile(r"^(ANSWER\d*):\s*<value>\s*$")
+THINK_ENDS = ("</think>", "<channel|>")   # as the models on llama.cpp write them; "<" only as the first character
 VALUE = {"int": ("-?[0-9]+", '"-"? [0-9]+'), "line": ("[^\n]+", "[^\\n]+")}   # kind -> (python regex, GBNF)
 
 
@@ -66,24 +70,41 @@ def shape(prompt: str | None, expected: dict) -> list[tuple[str, str]]:
 
 
 def _other_line(labels: list[str]) -> str:
-    """GBNF for a line (without its end) that does not start with one of `labels` and a colon."""
+    """GBNF for a line (without its end) that does not start with one of `labels` and a colon, and holds no THINK_ENDS."""
     words = [f"{lab}:" for lab in labels]
 
     def after(prefix: str) -> str:
         nexts = sorted({w[len(prefix)] for w in words if w.startswith(prefix)})
-        ways = [f"[^{''.join(nexts)}\\n] [^\\n]*"]
+        ways = [f"[^{''.join(nexts)}<\\n] text", "tagged"]
         ways += [f'"{c}" {after(prefix + c)}' for c in nexts if prefix + c not in words]
         return f"({' | '.join(ways)})?"
 
     return after("")
 
 
+def _text_rules() -> str:
+    """GBNF rules for text on one line without THINK_ENDS: `text` is any, `tagged` starts with "<". After a "<" comes
+    the start of a tag (`part`), and then a character that does not go on with it (`leave`), another "<" or the end."""
+    parts = sorted({end[1:n] for end in THINK_ENDS for n in range(1, len(end))})   # "" is one
+    leave = []
+    for part in parts:
+        nexts = sorted({end[len(part) + 1] for end in THINK_ENDS if end[1:].startswith(part)})
+        leave.append((f'"{part}" ' if part else "") + f"[^{''.join(nexts)}<\\n]")
+    return ('text ::= ([^<\\n] | open leave)* (open part?)?\n'
+            'tagged ::= open (leave text | part?)\n'
+            'open ::= "<" (part? "<")*\n'
+            f'part ::= {" | ".join(f'"{part}"' for part in parts if part)}\n'
+            f'leave ::= {" | ".join(leave)}\n')
+
+
 def grammar(lines: list[tuple[str, str]]) -> str:
     given = [f'"{lab}: " {kind}' for lab, kind in lines]
+    ends = " | ".join(f'"{end}"' for end in ("\\n", *THINK_ENDS))
     return (f'root ::= pre {" gap ".join(given)} "\\n"?\n'
-            'pre ::= ((given | other) "\\n")*\n'
+            f'pre ::= ((given | other) ({ends}))*\n'
             f'given ::= {" | ".join(given)}\n'
             f'other ::= {_other_line([lab for lab, _ in lines])}\n'
+            f'{_text_rules()}'
             'gap ::= "\\n" "\\n"*\n'
             f'int ::= {VALUE["int"][1]}\n'
             f'line ::= {VALUE["line"][1]}\n')
