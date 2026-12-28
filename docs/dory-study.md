@@ -19,29 +19,30 @@ The claims come from a video transcript. They are other people's numbers, not ch
 Not tested: `last_loop` (it saves memory we do not need, and its reported loss on long documents, 5.7 points, is too small for our two recall
 tasks to see), 4-bit files (another variant, later), 3 loops, and drafting with 1 loop (neither config sets it up).
 
-## Step 1: is Dory worth a comparison?
+## Step 1: the setups we might use
 
-Queue item #150 runs `short-questions` on `dory-2.0-4b-loops2-bf16-vllm`: 2 loops, thinking on, no limit on it. No other
-Dory run is queued before its result is in. Compare it with the Qwen4-35B-A3B configs on the same text questions (Vision
-off). If Dory scores far below them, stop here. If it is reasonably close, go on.
-
-## Step 2: loops against thinking
-
-All on vLLM, the faster engine in study `dory-2.0-4b-bf16-loops2-engines` (68 against 61 tokens/s). Never mix engines inside
-this step. #150 is its baseline, so 2 loops does not run again.
-
-Suite `short-questions` (36 text tasks, 2 answers each; the 4 image tasks are n/a). All BF16, `per_loop`, NVIDIA's
-sampling (temperature 1.0, top_p 0.95), the same context and the suite's own limit of 32,768 tokens.
-
-First the setups we might use:
+All three run before Dory is judged. 2 loops with free thinking is Dory at its slowest, and the other two are the video's
+answer to that, so a slow or weak first result is no reason to skip them.
 
 | Config | Loops | Thinking | Why |
 |---|---|---|---|
-| `dory-2.0-4b-loops2-bf16-vllm` | 2 | on | the baseline, NVIDIA's recommended start (#150) |
+| `dory-2.0-4b-loops2-bf16-vllm` | 2 | on, no limit | the baseline, NVIDIA's recommended start (#150) |
 | `dory-2.0-4b-loops4-bf16-vllm-nothink` | 4 | off (`enable_thinking: false`) | the video's pick for quick questions |
 | `dory-2.0-4b-loops2-bf16-vllm-budget512` | 2 | at most 512 tokens (`thinking_token_budget: 512`) | the video's fix for runaway thinking |
 
-They test claim 4. Only if Dory looks worth keeping, run the other four settings, which claims 1, 2, 3 and 5 need: 1 and 4 loops
+Suite `short-questions` (36 text tasks, 2 answers each; the 4 image tasks are n/a). All BF16, `per_loop`, NVIDIA's
+sampling (temperature 1.0, top_p 0.95), the same context and the suite's own limit of 32,768 tokens. All on vLLM, the faster
+engine in study `dory-2.0-4b-bf16-loops2-engines` (68 against 61 tokens/s): never mix engines in this comparison.
+
+The first 18 answers of #150 with an answer line were written with a slow form of the answer grammar (13 tokens/s after the
+thinking). Their scores count, their task durations are too long: rerun them before comparing durations.
+
+Compare the three with the Qwen4-35B-A3B configs on the same text questions (Vision off). If the best of them scores far
+below, or is no better and slower, stop here.
+
+## Step 2: loops against thinking
+
+The baseline and the budget test claim 4. Only if Dory looks worth keeping, run the other four settings, which claims 1, 2, 3 and 5 need: 1 and 4 loops
 with thinking on, 1 and 2 loops with it off. They have llama.cpp configs only, so they first need vLLM ones.
 
 **Reading it.** Compare the same tasks in pairs. With 72 answers per config, treat a gap of a few points as a tie. Report score,
