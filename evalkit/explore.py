@@ -69,8 +69,8 @@ STAGE2_ESTIMATE = 2   # combinations a planned study's stage 2 is assumed to try
 SCORE_ESTIMATE = 2    # setups scored per group whose engine scores: the reference and the best candidate, typically
 SCORE_S = 90          # s per scored setup: a start and the text (llama.cpp ~1.5-2 min, Strata and QEngine ~1 min)
 
-TIE = 0.03          # speeds within 3% count as equal: then the candidate changing the fewest options wins. A study run
-                    # with `beat_noise` narrows it to the engine's measured noise (`margin`)
+TIE = 0.03          # speeds within 3% count as equal: then the candidate changing the fewest options wins. A run that
+                    # knows its engine's spread (spec `compare`) measures its margin instead (`_margin`)
 RAM_TOL = 0.05      # RAM within 5% (and at least RAM_TOL_MIB) counts as equal, for the report
 RAM_TOL_MIB = 512
 LOOP_TAIL, LOOP_REPS = 600, 4   # an answer loops when its last LOOP_TAIL characters repeat a block LOOP_REPS+ times
@@ -758,10 +758,9 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
                                                              (env_id,)).fetchone()[0]))
         spec = {**study, "probe": params, "variant": next(iter(variants(study, cfgs)), None),
                 **({"facts": facts, "plan": plan_notes} if planned else {}),
-                # the history later pass-1 rounds read, as it stood when the run started (explore_race.engine_noise)
-                "noise": {"gpus": gpus, "min_candidates": explore_race.NOISE_MIN,
-                          "engines": explore_race.engine_noise(con, gpus)},
-                # any gain over the reference gets every round, and the noise is the margin (`margin`, `_ahead`)
+                # what speeds are compared with, as it stood when the run started (explore_race.compare_spec)
+                "compare": explore_race.compare_spec(con, gpus, study.get("objective")),
+                # an engine without enough history: any gain over the reference gets every round (`_ahead`)
                 "beat_noise": True,
                 **({"score_fresh": True} if new else {})}   # --new: scores made before this run do not count
         run_id = con.execute(
@@ -774,7 +773,7 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
              "race": study.get("race", True)}
     if rounds > 1:
         for g, eng in {c["group"]: c["cfg"]["engine"] for c in cands}.items():
-            print(f"rounds after the first, {g}: {rounds_note(rspec, eng)}", flush=True)
+            print(f"rounds after the first, {g}: {rounds_note(rspec, eng, rounds)}", flush=True)
     lease.attach(explore_run_id=run_id)
     status = "interrupted"   # until every step has returned: a run saved as done is never continued
     try:
@@ -782,7 +781,7 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
         if ended == "done":
             ended = _pass2(con, root, run_id, study, cands, params, lease=lease)
             if ended == "done" and study.get("race", True):
-                eliminate(con, run_id, rounds)
+                eliminate(con, run_id, _last_round(con, run_id), rounds_left=False)
         if planned and ended == "done":
             stored = json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0])
             c2, n2 = explore_plan.combine(stored, cfgs, facts, root, cands, summary(con, run_id))
@@ -799,11 +798,12 @@ def run(con, root: Path, name: str, rounds=None, only=None, new=False, dry_run=F
                 c["recall"] = c["group"] in refs and changes_positions(c["cfg"], refs[c["group"]])
             _recall_references(cands + c2)
             if c2:
-                ended = _run_stage(con, root, run_id, study, c2, 2, rounds, params, drop=not only, lease=lease)
+                ended = _run_stage(con, root, run_id, study, c2, 2, rounds, params, drop=not only, lease=lease,
+                                   earlier=cands)
                 if ended == "done":
                     ended = _pass2(con, root, run_id, study, cands + c2, params, lease=lease)
                     if ended == "done" and study.get("race", True):
-                        eliminate(con, run_id, rounds)
+                        eliminate(con, run_id, _last_round(con, run_id), rounds_left=False)
             cands = cands + c2
         if ended == "done":
             ended = _score_stage(con, root, run_id, study, cands, params, lease=lease)
@@ -886,13 +886,13 @@ def _register(con, run_id, study, cands, stage, drop=True):
     return ids
 
 
-def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True, lease=None) -> str:
+def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True, lease=None, earlier=()) -> str:
     """Pass 1 of one stage, raced at every round boundary and after the last round. Round 1 runs every candidate;
     a later round, in reverse order, runs those still in the race (a group whose only candidate left is its reference
-    runs no more rounds). For a group whose engine has enough history (`group_noise`), its reference runs first, then
-    only the candidates one more round could move across a decision (`near_boundary`), or all of them when the
-    reference moved more than the noise (`reference_moved`). Between candidates it stops when another process took the
-    GPU lease (runqueue.LeaseLost)."""
+    runs no more rounds). A group whose engine's spread is known (`compares`) runs a later round only for the
+    comparisons still open (`open_pairs`), both sides of each and the reference, up to `max_rounds` of them: also
+    candidates of the `earlier` stage. Between candidates it stops when another process took the GPU lease
+    (runqueue.LeaseLost)."""
     ids = _register(con, run_id, study, cands, stage, drop)
     rspec = {**json.loads(con.execute("SELECT spec FROM explore_run WHERE id=?", (run_id,)).fetchone()[0] or "{}"),
              "race": study.get("race", True)}
@@ -901,52 +901,46 @@ def _run_stage(con, root, run_id, study, cands, stage, rounds, params, drop=True
     # stage 1 of a planned study tries one option at a time: one that does not help on its own is out
     one_at_a_time = explore_plan.is_planned(study) and stage == 1
     engine = {c["group"]: ids[(c["group"], c["name"])][1].get("engine") for c in cands}
-    noise = {g: group_noise(rspec, e) for g, e in engine.items()}
-    keys = explore_race.objective_speeds(rspec.get("objective"))
+    last = {g: last_round(rspec, e, rounds) for g, e in engine.items()}
+    pool = [c for c in earlier if c["group"] in engine] + list(cands)
+    for c in earlier:
+        r = con.execute("SELECT id, spec FROM explore_candidate WHERE explore_run_id=? AND grp=? AND name=?",
+                        (run_id, c["group"], c["name"])).fetchone()
+        ids.setdefault((c["group"], c["name"]), (r["id"], json.loads(r["spec"])))
+    mine = {ids[(c["group"], c["name"])][0] for c in cands}
     runs = _Rounds(con, root, run_id, params, lease, f"{tag}", len(cands) * rounds)
-    for rnd in range(1, rounds + 1):
-        order = cands if rnd % 2 else cands[::-1]
-        chosen = None   # candidate ids that run this round; None: every candidate not out of the race
+    for rnd in range(1, max(last.values(), default=rounds) + 1):
+        chosen = mine   # the candidates that run this round
         if race and rnd > 1:
             eliminate(con, run_id, rnd - 1)   # once per round boundary; decisions are stored
             if one_at_a_time:
                 prune_unhelpful(con, run_id, rnd - 1)
             s, chosen = summary(con, run_id, max_round=rnd - 1), set()
-            for g in dict.fromkeys(c["group"] for c in cands):
-                mine = {ids[(c["group"], c["name"])][0] for c in cands if c["group"] == g}
-                rows = s["groups"][g]["rows"]
-                left = [r for r in rows if r["candidate_id"] in mine and r["out_after_round"] is None]
-                others = [r for r in left if not r["is_reference"]]
-                if not others:
+            for g in engine:
+                if rnd > last[g]:
+                    continue
+                rows = [r for r in s["groups"][g]["rows"] if r["out_after_round"] is None]
+                left = [r for r in rows if r["candidate_id"] in mine]
+                if not any(not r["is_reference"] for r in left):
                     if left:
                         print(f"round {rnd}, {g}: only the reference is left, it runs no more rounds", flush=True)
                     continue
-                if noise[g] is None:
+                if not compares(rspec, engine[g]):
                     chosen |= {r["candidate_id"] for r in left}
                     continue
-                ref = _reference(left)
-                if ref is not None:   # first: whether the machine drifted since round 1
-                    c = next(c for c in cands if ids[(c["group"], c["name"])][0] == ref["candidate_id"])
-                    if runs.one(rnd, c, ids, lead) == "failed":
-                        return "failed"
-                    chosen.add(ref["candidate_id"])
-                moved = ref and reference_moved(con, ref["candidate_id"], rnd, rspec["noise"]["engines"][engine[g]],
-                                                keys)
-                again = [r for r in others if moved or (
-                    r["rounds"] == rnd - 1 and (_ahead(r, ref) or near_boundary(
-                        r, rows, noise[g], one_at_a_time=one_at_a_time, pick_of=rspec)))]
-                chosen |= {r["candidate_id"] for r in again}
-                rest = [r["name"] for r in others if r not in again]
-                print(f"round {rnd}, {g}: " + (f"the reference's {moved}: every candidate runs again" if moved else
-                      f"{len(again)} run again, ahead of the reference or near a decision{': ' if again else ''}"
-                      + ", ".join(r["name"] for r in again)
-                      + (f"; {len(rest)} need no round {rnd} (far from every decision by more than the engine's"
-                         f" noise, {noise[g]:.1%}): " + ", ".join(rest) if rest else "")), flush=True)
-        for c in order:
-            cid = ids[(c["group"], c["name"])][0]
-            if chosen is not None and cid not in chosen:
-                continue
-            if runs.one(rnd, c, ids, lead) == "failed":
+                pairs = open_pairs(rows, rspec.get("min_context"))
+                again = {r["candidate_id"]: r["name"] for pair in pairs for r in pair}
+                ref = _reference(rows)
+                if again and ref:   # in every round: what a round's speeds are read against
+                    again[ref["candidate_id"]] = ref["name"]
+                chosen |= set(again)
+                print(f"round {rnd}, {g}: " + ("; ".join(f"{a['name']} against {b['name']}: {_speed_versus(a, b)}"
+                                                         for a, b in pairs) + ": still open, they run again"
+                                               if pairs else "every comparison is settled"), flush=True)
+        if not chosen:
+            break
+        for c in pool if rnd % 2 else pool[::-1]:
+            if ids[(c["group"], c["name"])][0] in chosen and runs.one(rnd, c, ids, lead) == "failed":
                 return "failed"
         if race:
             eliminate(con, run_id, rnd)
@@ -1114,13 +1108,15 @@ def progress(con, run_id: int) -> dict:
     will still run. A candidate the race stopped after round k counts k starts, not `rounds`."""
     run = con.execute("SELECT rounds FROM explore_run WHERE id=?", (run_id,)).fetchone()
     rounds = (run["rounds"] if run else 1) or 1
-    cands = con.execute("SELECT id, out_after_round FROM explore_candidate WHERE explore_run_id=?", (run_id,)).fetchall()
+    cands = con.execute("SELECT id, out_after_round, (SELECT COUNT(DISTINCT m.round) FROM explore_measure m WHERE"
+                        " m.candidate_id = c.id AND m.probe = 'end') AS ran FROM explore_candidate c"
+                        " WHERE explore_run_id=?", (run_id,)).fetchall()
     done = con.execute("SELECT COUNT(*) FROM (SELECT DISTINCT m.candidate_id, m.round FROM explore_measure m"
                        " JOIN explore_candidate c ON c.id = m.candidate_id WHERE c.explore_run_id=? AND m.probe='end')",
                        (run_id,)).fetchone()[0]
     total = 0
     for c in cands:
-        total += c["out_after_round"] if c["out_after_round"] is not None else rounds
+        total += c["out_after_round"] if c["out_after_round"] is not None else max(rounds, c["ran"])
     return {"starts_done": done, "starts_total": total, "candidates": len(cands),
             "dropped": sum(1 for c in cands if c["out_after_round"] is not None)}
 
@@ -1350,7 +1346,10 @@ def _from_rounds(r, rounds) -> dict:
 
 
 def comparable(rows, objective=None) -> list:
-    """The rows with speeds (and merit) over the rounds they all ran, as RAM is already compared."""
+    """The rows with speeds (and merit) over the rounds they all ran, as RAM is already compared. Rows with a
+    `compare` are compared in pairs, over the rounds each pair ran (`gain`), and stay as they are."""
+    if any(r.get("compare") for r in rows):
+        return list(rows)
     per = [set(r.get("speed_rounds") or {}) for r in rows]
     if not rows or not all(per):
         return list(rows)
@@ -1377,17 +1376,51 @@ def _ram_over(rows) -> list:
 
 
 def margin(rspec: dict, engine: str) -> float:
-    """How far apart two speeds of this engine must be to count as different in a run: in a run with `beat_noise`,
-    what the engine moved between two rounds in earlier studies (explore_race.value_noise) when that history is enough,
-    never more than TIE; else TIE."""
+    """The margin of a run without a measured spread (`compares`): in one started when evalkit stored the engine's
+    largest move between two rounds (`noise` in its spec), that move (explore_race.value_noise), never more than TIE;
+    else TIE."""
     noise = explore_race.value_noise(rspec.get("noise"), engine, rspec.get("objective")) \
         if rspec.get("beat_noise") else None
     return TIE if noise is None else min(noise, TIE)
 
 
-def _margin(*rows) -> float:
-    """The margin two or more rows are compared with (summary stores each row's group margin)."""
-    return max(r.get("margin", TIE) for r in rows)
+def compares(rspec: dict, engine: str) -> dict | None:
+    """What a run compares this engine's speeds with (explore_race.compare_spec), or None when the engine had too
+    little history when the run started: then the margin is fixed (`margin`) and every round runs."""
+    c = rspec.get("compare")
+    s = c and c["engines"].get(engine)
+    return {**{k: c[k] for k in ("gain", "z", "max_rounds")}, **s} if s and s["candidates"] >= c["min_candidates"] else None
+
+
+def last_round(rspec: dict, engine: str, rounds: int) -> int:
+    """The last pass-1 round a group may run: the study's `rounds`, or up to `max_rounds` while a comparison is
+    open. A study of one round, or without racing, runs what it says."""
+    c = compares(rspec, engine) if rspec.get("race", True) and rounds > 1 else None
+    return max(rounds, c["max_rounds"]) if c else rounds
+
+
+def _shared(a, b) -> list:
+    return sorted(a["pace"].keys() & b["pace"].keys())
+
+
+def gain(a, b) -> float:
+    """How much faster a is than b (0.01: 1%) in a run with a `compare`: the mean over the rounds both ran of the log
+    ratio of their values, so what moved both in a round (heat, other load) cancels. Without a round in common (one
+    failed), each over its own rounds."""
+    shared = _shared(a, b)
+    over = lambda r: statistics.mean(r["pace"][k] for k in shared or r["pace"])
+    return math.exp(over(a) - over(b)) - 1
+
+
+def _margin(a, b) -> float:
+    """How far apart two rows' speeds must be to count as different. With a `compare`: z standard errors of the mean
+    over the rounds both ran, twice that after one round (one odd round looks like a gain), at least half the gain
+    that matters and at most TIE. Otherwise the group's fixed margin (`margin`)."""
+    c = a.get("compare")
+    if not c:
+        return max(r.get("margin", TIE) for r in (a, b))
+    n = len(_shared(a, b))
+    return min(TIE, max(c["gain"] / 2, c["z"] * c["sd"] * (2 if n < 2 else 1 / math.sqrt(n))))
 
 
 def _pct(m) -> str:
@@ -1395,11 +1428,11 @@ def _pct(m) -> str:
 
 
 def _faster(a, b):     # a clearly faster than b
-    return value(a) > value(b) * (1 + _margin(a, b))
+    return gain(a, b) > _margin(a, b) if a.get("compare") else value(a) > value(b) * (1 + _margin(a, b))
 
 
 def _no_slower(a, b):  # a not clearly slower than b
-    return value(a) >= value(b) * (1 - _margin(a, b))
+    return gain(a, b) >= -_margin(a, b) if a.get("compare") else value(a) >= value(b) * (1 - _margin(a, b))
 
 
 def _ahead(r, ref) -> bool:
@@ -1409,8 +1442,35 @@ def _ahead(r, ref) -> bool:
         and value(r) > value(ref)
 
 
+def could_gain(a, b) -> bool:
+    """In a run with a `compare`: a is not clearly faster than b, but may still be faster by the gain that matters."""
+    return _valued(a, b) and not _faster(a, b) and gain(a, b) + _margin(a, b) >= a["compare"]["gain"]
+
+
+def _in_play(r, other, ref) -> bool:
+    """While rounds are left: another round may still show that r beats `other`."""
+    return could_gain(r, other) if r.get("compare") else _ahead(r, ref)
+
+
+def open_pairs(rows, min_context=None) -> list:
+    """The comparisons of a group another round can settle, as (a, b) where a must be faster than b to be preferred:
+    every candidate against the reference, and the fastest against the others (the one changing fewer options wins a
+    tie). rows: a group's summary rows still in the race, with a `compare`."""
+    rows = [r for r in _eligible(rows, min_context) if r["quality"] != DIFFERS]
+    ref, rest = _reference(rows), [r for r in rows if not r["is_reference"]]
+    pairs = [(r, ref) for r in rest if ref and could_gain(r, ref)]
+    if rest:
+        top = max(rest, key=value)
+        for r in rest:
+            if r is not top:
+                a, b = (r, top) if _changed_axes(r, ref) > _changed_axes(top, ref) else (top, r)
+                if could_gain(a, b):
+                    pairs.append((a, b))
+    return pairs
+
+
 def _valued(*rows):
-    return all(value(r) is not None for r in rows)
+    return all(value(r) is not None and (not r.get("compare") or r["pace"]) for r in rows)
 
 
 def dominates(a, b) -> bool:
@@ -1430,6 +1490,9 @@ def improves(a, b) -> bool:
 
 def _speed_versus(a, b) -> str:
     """How a's speed (the objective) compares with b's, in words: '3.6% slower'."""
+    if a.get("compare") and _valued(a, b):
+        n = len(_shared(a, b))
+        return f"{gain(a, b):+.1%} ± {_margin(a, b):.1%} over {n} round{'' if n == 1 else 's'}"
     sa, sb = value(a), value(b)
     return ("speed not compared" if not _valued(a, b) else "as fast within noise" if _no_slower(a, b) and _no_slower(b, a)
             else f"{sa / sb - 1:.1%} faster" if sa > sb else f"{1 - sa / sb:.1%} slower")
@@ -1473,15 +1536,24 @@ def _objective_failed(con, cand_ids, rnd, objective) -> bool:
         (*cand_ids, rnd, *probes)).fetchone())
 
 
-def _rounds_left(s, after_round: int) -> bool:
-    return after_round < (s["run"]["rounds"] or 0)
+def _rounds_left(s, g, after_round: int) -> bool:
+    """Whether group g may run another pass-1 round after this one (`last_round`)."""
+    rspec = json.loads(s["run"]["spec"] or "{}")
+    engine = next((r["engine"] for r in s["groups"][g]["rows"] if r["is_reference"]), None)
+    return after_round < last_round(rspec, engine, s["run"]["rounds"] or 0)
+
+
+def _last_round(con, run_id: int) -> int:
+    """The last pass-1 round any candidate of the run finished."""
+    return con.execute("SELECT MAX(m.round) FROM explore_measure m JOIN explore_candidate c ON c.id = m.candidate_id"
+                       " WHERE c.explore_run_id=? AND m.probe='end'", (run_id,)).fetchone()[0] or 0
 
 
 def prune_unhelpful(con, run_id: int, after_round: int):
     """Stage 1 of a planned study, after a pass-1 round: an option that is not clearly faster than the reference
     stops. It can neither win (within the margin the reference changes fewer options) nor be combined. A failed objective
-    probe leaves the candidate in, so a later round can still measure it, and so does being ahead of the reference
-    (`_ahead`) while rounds are left."""
+    probe leaves the candidate in, so a later round can still measure it, and so does a comparison with the reference
+    that is still open (`_in_play`) while rounds are left."""
     s = summary(con, run_id, max_round=after_round)
     rspec = json.loads(s["run"]["spec"] or "{}")
     objective = rspec.get("objective")
@@ -1495,7 +1567,7 @@ def prune_unhelpful(con, run_id: int, after_round: int):
                 continue
             if _objective_failed(con, [r["candidate_id"], ref["candidate_id"]], after_round, objective):
                 continue
-            if improves(r, ref) or (_rounds_left(s, after_round) and _ahead(r, ref)):
+            if improves(r, ref) or (_rounds_left(s, g, after_round) and _in_play(r, ref, ref)):
                 continue
             why = (f"not clearly faster than the reference ({_speed_versus(r, ref)}; an option helps when"
                    f" it is more than {_pct(_margin(r, ref))} faster)")
@@ -1508,7 +1580,7 @@ def prune_unhelpful(con, run_id: int, after_round: int):
 def race_out(rows, objective=None, rounds_left=False) -> dict:
     """{candidate id: (code, why)} for the candidates of one group the race stops (`eliminate`): failed ones, duplicates
     (the simplest of equivalent candidates stays) and dominated ones (`beaten_by`). rows: the group's summary rows.
-    rounds_left: more rounds follow, so a candidate ahead of the reference (`_ahead`) is no duplicate yet."""
+    rounds_left: more rounds follow, so a candidate that may still prove faster (`_in_play`) is no duplicate yet."""
     rows = comparable([r for r in rows if r["out_after_round"] is None], objective)
     ref = _reference(rows)
     out = {}
@@ -1521,8 +1593,8 @@ def race_out(rows, objective=None, rounds_left=False) -> dict:
     alive.sort(key=lambda r: (not r["is_reference"], _changed_axes(r, ref), r["candidate_id"]))
     kept = []
     for r in alive:
-        twin = next((k for k in kept if equivalent(k, r)), None)
-        if twin and not r["is_reference"] and not (rounds_left and _ahead(r, ref)):
+        twin = next((k for k in kept if equivalent(k, r) and not (rounds_left and _in_play(r, k, ref))), None)
+        if twin and not r["is_reference"]:
             out[r["candidate_id"]] = ("same_as", f"same as {twin['name']} (speed within noise, same quality)")
         else:
             kept.append(r)
@@ -1535,130 +1607,39 @@ def race_out(rows, objective=None, rounds_left=False) -> dict:
     return out
 
 
-def eliminate(con, run_id: int, after_round: int):
+def eliminate(con, run_id: int, after_round: int, rounds_left=None):
     """Racing, after a pass-1 round: duplicates and dominated candidates stop; failed ones stop (`race_out`). Stored
-    in explore_candidate.out_after_round / out_reason, so a resumed study keeps the same decisions."""
+    in explore_candidate.out_after_round / out_reason, so a resumed study keeps the same decisions. rounds_left: whether
+    another round may follow; by default what the group may still run (`_rounds_left`)."""
     s = summary(con, run_id, max_round=after_round)
     rspec = json.loads(s["run"]["spec"] or "{}")
     for g, gs in s["groups"].items():
         rows = [r for r in gs["rows"] if r["out_after_round"] is None]
-        out = race_out(rows, rspec.get("objective"), _rounds_left(s, after_round))
+        out = race_out(rows, rspec.get("objective"),
+                       _rounds_left(s, g, after_round) if rounds_left is None else rounds_left)
+        ran = {r["candidate_id"]: r["rounds"] for r in rows}
         for cid, (code, why) in out.items():
             con.execute("UPDATE explore_candidate SET out_after_round=?, out_code=?, out_reason=? WHERE id=? AND out_after_round IS NULL",
-                        (after_round, code, why, cid))
+                        (min(after_round, ran[cid] or after_round), code, why, cid))
         left = [r["name"] for r in rows if r["candidate_id"] not in out]
         if out:
             print(f"race after round {after_round}, {g}: {len(out)} out, still running: {', '.join(left)}", flush=True)
     con.commit()
 
 
-# ---------- adaptive rounds: another round only where it can change a decision ----------
-
-def decisions(rows, race=True, one_at_a_time=False, pick_of=None) -> tuple:
-    """What a group's measurements decide, as one comparable value: with `race`, who the race stops (`race_out`); for
-    stage 1 of a planned study, the options that helped on their own (explore_race.helped_options, what stage 2
-    combines); with `pick_of` (the study's run spec), the candidate the pick prefers before quality is known
-    (`ranking`), last."""
-    out = [frozenset(race_out(rows, (pick_of or {}).get("objective")))] if race else []
-    if one_at_a_time:
-        out.append(frozenset((o, lv) for o, lvs in explore_race.helped_options(
-            rows, (pick_of or {}).get("objective")).items() for lv, _ in lvs))
-    if pick_of is not None:
-        top = ranking([r for r in rows if r["out_after_round"] is None], pick_of.get("min_context"),
-                      pick_of.get("objective"))
-        out.append(top[0]["candidate_id"] if top else None)
-    return tuple(out)
-
-
-def _scaled(r, f) -> dict:
-    """A copy of r whose speeds, and so its value, are multiplied by f. comparable() recomputes merit from the
-    speeds, so changing merit alone would not move a decision."""
-    out = dict(r)
-    for k in ("decode_tps", "long_tps"):
-        if out.get(k) is not None:
-            out[k] = out[k] * f
-    prefill = {}
-    for d, p in (out.get("prefill") or {}).items():
-        p = dict(p) if isinstance(p, dict) else {"prompt_tps": p}
-        if p.get("prompt_tps") is not None:
-            p["prompt_tps"] = p["prompt_tps"] * f
-        prefill[d] = p
-    if prefill:
-        out["prefill"] = prefill
-    if out.get("speed_rounds"):
-        rounds = {}
-        for rnd, slot in out["speed_rounds"].items():
-            slot = dict(slot)
-            for k in ("decode_tps", "long_tps"):
-                if slot.get(k) is not None:
-                    slot[k] = slot[k] * f
-            pref = {}
-            for d, p in (slot.get("prefill") or {}).items():
-                p = dict(p) if isinstance(p, dict) else {"prompt_tps": p}
-                if p.get("prompt_tps") is not None:
-                    p["prompt_tps"] = p["prompt_tps"] * f
-                pref[d] = p
-            slot["prefill"] = pref
-            rounds[rnd] = slot
-        out["speed_rounds"] = rounds
-    out.pop("merit", None)
-    return out
-
-
-def near_boundary(r, rows, noise, **how) -> bool:
-    """Whether one more pass-1 round of r can change a decision (`decisions`): moving its speeds by the engine's
-    noise (explore_race.value_noise) either way changes what the race, stage 2 or the pick would decide. The rules
-    are the race's own: nothing here compares values."""
-    if not _valued(r):
-        return True
-    seen = set()
-    for f in (1 - noise, 1, 1 + noise):
-        moved = _scaled(r, f)
-        seen.add(decisions([moved if k is r else k for k in rows], **how))
-    return len(seen) > 1
-
-
-def reference_moved(con, ref_id: int, rnd: int, noise: dict, keys) -> str | None:
-    """How the reference's speeds the objective reads (explore_race.objective_speeds) changed between its round 1 and
-    round rnd, in words, when one moved more than the engine's noise for it (`noise`: one engine's entry of
-    explore_race.engine_noise), or when one is missing; None when none did. The protection interleaving gave against
-    drift (heat, other load), now that most candidates run one round."""
-    per = explore_race.round_speeds(con, [ref_id])[ref_id]
-    a, b = per.get(1) or {}, per.get(rnd) or {}
-    for k in keys:
-        if not a.get(k) or not b.get(k):
-            return f"{k} is missing in round 1 or {rnd}"
-        change = b[k] / a[k] - 1
-        if abs(change) > noise[k]["max"]:
-            return f"{k} {change:+.1%} since round 1, more than the noise ({noise[k]['max']:.1%})"
-    return None
-
-
-def group_noise(rspec: dict, engine: str) -> float | None:
-    """The noise a study's group uses to skip a later pass-1 round (explore_race.value_noise), or None: every
-    candidate still in the race runs every round. Only with racing, and only for a run whose spec stored the
-    history (`noise`) when it started."""
-    if not rspec.get("race", True):
-        return None
-    return explore_race.value_noise(rspec.get("noise"), engine, rspec.get("objective"))
-
-
-def rounds_note(rspec: dict, engine: str) -> str:
-    """Which candidates of a group run the pass-1 rounds after the first (`group_noise`), in words."""
+def rounds_note(rspec: dict, engine: str, rounds: int) -> str:
+    """Which candidates of a group run the pass-1 rounds after the first, in words."""
     if not rspec.get("race", True):
         return "every candidate (no racing)"
-    if "noise" not in rspec:
-        return "every candidate still in the race (the run stored no history of this engine's noise)"
-    ahead = " and any candidate ahead of the reference" if rspec.get("beat_noise") else ""
-    n = group_noise(rspec, engine)
-    if n is None:
-        per = ((rspec["noise"].get("engines") or {}).get(engine)) or {}
-        seen = min((per.get(k) or {"candidates": 0})["candidates"]
-                   for k in explore_race.objective_speeds(rspec.get("objective")))
+    c = compares(rspec, engine)
+    if c is None:
+        seen = (((rspec.get("compare") or {}).get("engines") or {}).get(engine) or {"candidates": 0})["candidates"]
         return (f"every candidate still in the race ({engine}: {seen} earlier candidate(s) with two rounds on this GPU,"
-                f" fewer than the {rspec['noise'].get('min_candidates', explore_race.NOISE_MIN)} its noise needs)")
-    return (f"only those one more round could move across a decision ({engine} moved at most {n:.1%} between two"
-            f" rounds on this GPU), the reference{ahead}; speeds within {_pct(margin(rspec, engine))} count as equal")
+                f" fewer than the {explore_race.NOISE_MIN} its spread needs); speeds within"
+                f" {_pct(margin(rspec, engine))} count as equal")
+    return (f"only for comparisons that may still hide a gain of {c['gain']:.0%}, up to round"
+            f" {last_round(rspec, engine, rounds)} ({engine}: two candidates' difference varies by {c['sd']:.2%} from"
+            " round to round)")
 
 
 def _med(xs):
@@ -1750,7 +1731,8 @@ def summary(con, run_id: int, max_round=None) -> dict:
         if spec and spec.get("args"):   # stored as pairs; the adapters read a config's list
             spec["args"] = server_args.listed(spec["args"])
         row = {"candidate_id": c["id"], "name": c["name"], "axes": json.loads(c["axes"] or "{}"),
-               "is_reference": c["is_reference"], "rounds": rounds_done, "stage": c["stage"] or 1,
+               "is_reference": c["is_reference"], "engine": (spec or {}).get("engine"),
+               "rounds": rounds_done, "stage": c["stage"] or 1,
                "rationale": c["rationale"], "hash": c["hash"],
                "context": engines.of(spec).settings(spec).get("context") if spec else None,
                "can_score": bool(spec) and engines.of(spec).scores, "weights": _weights(spec),
@@ -1817,7 +1799,18 @@ def summary(con, run_id: int, max_round=None) -> dict:
                 and ref["can_score"]
             r["moves_data"] = bool(r["axes"]) and all(kinds.get(g, {}).get(o) == "data" for o in r["axes"])
             r["merit"] = merit(r, ref, objective)
-        if rspec.get("beat_noise") and ref and ref["_spec"]:   # one margin per group: its engine's
+        c = compares(rspec, ref["engine"]) if ref else None
+        if c:
+            for r in rows:   # complete rounds only, as in the history
+                r["pace"] = explore_race.paces({rd: x for rd, x in r["speed_rounds"].items() if rd in r["ram_rounds"]},
+                                               objective)
+            c["sd"] = explore_race.own_spread(c, [[r["pace"][k] - ref["pace"][k] for k in _shared(r, ref)]
+                                                  for r in rows if r is not ref])
+            for r in rows:
+                r["compare"] = c
+                if objective:
+                    r["merit"] = 1 + gain(r, ref) if r["pace"] and ref["pace"] else None
+        elif rspec.get("beat_noise") and ref and ref["_spec"]:   # one margin per group: its engine's
             m = margin(rspec, ref["_spec"].get("engine"))
             for r in rows:
                 r.update(beat_noise=True, margin=m)
@@ -1836,7 +1829,7 @@ def summary(con, run_id: int, max_round=None) -> dict:
 def _eligible(rows, min_context=None):
     """Complete candidates still in the race that may be chosen on speed, before their quality is known: a candidate
     the race stopped is out, and so is one under the minimum context."""
-    return [r for r in rows if r["rounds"] and speed(r) and value(r) is not None
+    return [r for r in rows if r["rounds"] and speed(r) and _valued(r)
             and r.get("out_after_round") is None
             and not (min_context and r.get("context") and r["context"] < min_context)]
 
@@ -1844,8 +1837,8 @@ def _eligible(rows, min_context=None):
 def _choose(rows, ref=None):
     """The best by value(); within the margin of it, the one changing the fewest options from the reference `ref`.
     (winner, the others within the margin)."""
-    best = max(value(r) for r in rows)
-    close = [r for r in rows if value(r) >= best * (1 - _margin(*rows))]
+    best = max(rows, key=value)
+    close = [r for r in rows if r is best or _no_slower(r, best)]
     return min(close, key=lambda r: (_changed_axes(r, ref), -value(r))), close
 
 
@@ -1872,12 +1865,12 @@ def pick(rows, min_context=None, objective=None):
     if not ok:
         return None
     win, close = _choose(ok, _reference(rows))
-    best = max(value(r) for r in ok)
+    best = max(ok, key=value)
     why = (f"{value(win):.2f}x the reference on weighted speed, " if objective else "") + \
         f"{speed(win):.1f} tok/s, holds {(win['ram_held_mib'] or 0) / 1024:.1f} GiB RAM"
     if len(close) > 1:
-        why += (f"; {len(close) - 1} other(s) within {_pct(_margin(*ok))} of the "
-                + (f"best ({best:.2f}x)" if objective else f"fastest ({best:.1f})")
+        why += (f"; {len(close) - 1} other(s) within {_pct(_margin(win, best))} of the "
+                + (f"best ({value(best):.2f}x)" if objective else f"fastest ({value(best):.1f})")
                 + ", this one changes the fewest options")
     front = [r for r in ok if r is not win and not any(dominates(o, r) for o in ok if o is not r)
              and not equivalent(r, win)]

@@ -39,7 +39,7 @@ def test_a_grid_survivor_gets_pass_2_as_well(con, stage):
 
 def test_without_engine_history_every_survivor_still_gets_pass_2(con, stage):
     _, ids = stage({"reference": (100, 1000), "far": (120, 1000)},
-                   {**PLANNED, "noise": history(candidates=explore_race.NOISE_MIN - 1)}, pass2=True)
+                   {**PLANNED, "compare": history(candidates=explore_race.NOISE_MIN - 1)}, pass2=True)
     got = [r[0] for r in con.execute("SELECT probe FROM explore_measure WHERE candidate_id=?", (ids["far"],))]
     assert all(p in got for p in PASS2)
 

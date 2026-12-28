@@ -1,28 +1,32 @@
-"""Later pass-1 rounds: after round 1, a candidate runs again only where one more round can change a decision,
-judged against how much its engine's speeds moved between two rounds in earlier studies on this GPU
-(`explore_race.engine_noise`, stored in the run's spec as `noise`). When that history is missing, every candidate
-still in the race runs every round, so a noisy engine cannot pick the wrong config. Rounds run through
+"""Later pass-1 rounds: a comparison gets another round while it may still hide a gain that matters (1%), judged against
+how much two candidates' speeds differ from round to round in earlier studies on this GPU and in the study itself
+(`explore_race.engine_spread`, `own_spread`, stored in the run's spec as `compare`). When that history is missing, every
+candidate still in the race runs every round, so a noisy engine cannot pick the wrong config. Rounds run through
 `explore._run_stage` against the stub server of test_explore_passes."""
 import json
+import math
+import random
 
 import pytest
 
 from conftest import new_db
-from evalkit import explore, explore_plan, explore_race, migrations, runner
+from evalkit import explore, explore_race, migrations, runner
 from tests.test_explore_passes import DIST, PARAMS, Quiet, Srv, out, probes
 
 PASS1 = ["load", "first", "decode:short", "long", "prefill:16384", "end"]
 OBJECTIVE = {"decode": 1.0, "prefill": {16384: 0.5}}
 
 
-def history(noise=0.01, candidates=20, engine="llama-server"):
-    """A run spec's `noise`: every speed the objective reads moved at most `noise` over `candidates` candidates."""
-    speeds = {k: {"max": noise, "candidates": candidates} for k in ("decode", "long", "prefill:16384")}
-    return {"gpus": ["RTX"], "min_candidates": explore_race.NOISE_MIN, "engines": {engine: speeds}}
+def history(sd=0.0044, candidates=20, engine="llama-server"):
+    """A run spec's `compare`: two candidates' difference varied by `sd` over `candidates` candidates."""
+    return {"gain": explore_race.GAIN, "z": explore_race.Z, "max_rounds": explore_race.MAX_ROUNDS,
+            "min_candidates": explore_race.NOISE_MIN, "gpus": ["RTX"],
+            "engines": {engine: {"sd": sd, "candidates": candidates}}}
 
 
-PLANNED = {"consider": ["a"], "objective": OBJECTIVE, "noise": history()}
-GRID = {"objective": OBJECTIVE, "noise": history()}
+PLANNED = {"consider": ["a"], "objective": OBJECTIVE, "compare": history(), "beat_noise": True}
+GRID = {"objective": OBJECTIVE, "compare": history(), "beat_noise": True}
+SHORT = {**PLANNED, "compare": history(candidates=explore_race.NOISE_MIN - 1)}
 
 
 @pytest.fixture
@@ -49,7 +53,7 @@ def stage(con, tmp_path, monkeypatch):
     monkeypatch.setattr(runner, "Sampler", Quiet)
     state = {}
 
-    def go(cands, study, rounds=2, stage_no=1, run_id=None, pass2=False):
+    def go(cands, study, rounds=2, stage_no=1, run_id=None, pass2=False, earlier=()):
         if run_id is None:
             run_id = con.execute("INSERT INTO explore_run(study, study_hash, spec, rounds, started_at, status)"
                                  " VALUES ('s', 'h', ?, ?, 0, 'running')", (json.dumps(study), rounds)).lastrowid
@@ -69,7 +73,8 @@ def stage(con, tmp_path, monkeypatch):
         monkeypatch.setattr(explore, "_register", lambda *a, **k: reg)
         sc = [{"group": "g", "name": n, "is_reference": int(i == 0 and stage_no == 1),
                "cfg": {"engine": "llama-server"}} for i, n in enumerate(cands)]
-        assert explore._run_stage(con, tmp_path, run_id, study, sc, stage_no, rounds, PARAMS) == "done"
+        before = [{"group": "g", "name": n, "cfg": {"engine": "llama-server"}} for n in earlier]
+        assert explore._run_stage(con, tmp_path, run_id, study, sc, stage_no, rounds, PARAMS, earlier=before) == "done"
         if pass2:
             monkeypatch.setattr(explore, "measure_dist", lambda pr, srv, root, params: pr.store(
                 {"probe": "dist", "rep": 1, "status": "ok", "extra": DIST}))
@@ -86,100 +91,17 @@ def order(con, run_id, rnd):
         " c.explore_run_id=? AND m.round=? AND m.probe='load' ORDER BY m.id", (run_id, rnd))]
 
 
-# merit = decode ratio ** (2/3) at the reference's prefill speed: the boundary of an option that helps is 1.03
-
-def test_a_candidate_near_a_boundary_gets_round_2(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "near": (105.3, 1000)}, PLANNED)   # 1.035, noise 1%
-    assert probes(con, ids["near"], 2) == PASS1
-    assert order(con, run_id, 2) == ["reference", "near"]   # the reference first
-    assert explore.summary(con, run_id)["groups"]["g"]["rows"][1]["rounds"] == 2
-
-
-def test_a_candidate_far_from_every_boundary_does_not(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "far": (120, 1000)}, PLANNED)
-    assert probes(con, ids["far"], 2) == [] and out(con, ids["far"]) == (None, None)
-    assert order(con, run_id, 2) == ["reference"]
-    assert explore.summary(con, run_id)["groups"]["g"]["rows"][1]["rounds"] == 1
-
-
-def test_run_10s_two_options_that_helped_by_2_percent_more_than_the_boundary_run_one_round(con, stage):
-    # drafter_type=none and kv_q8 at 1.051 and 1.09 the reference; llama.cpp moved at most 1.46% (prefill:16384)
-    d = lambda m: round(100 * m ** 1.5, 3)
-    run_id, ids = stage({"reference": (100, 1000), "drafter": (d(1.051), 1000), "kv": (d(1.09), 1000)},
-                        {**PLANNED, "noise": history(0.0146)})
-    assert probes(con, ids["drafter"], 2) == probes(con, ids["kv"], 2) == []
-    assert order(con, run_id, 2) == ["reference"]
-
-
-def test_the_reference_moving_more_than_the_noise_sends_every_survivor_to_round_2(con, stage):
-    run_id, ids = stage({"reference": ([100, 104], 1000), "far": (120, 1000)}, PLANNED)
-    assert order(con, run_id, 2) == ["reference", "far"]
-
-
-def test_a_reference_moving_within_the_noise_does_not(con, stage):
-    run_id, ids = stage({"reference": ([100, 100.5], 1000), "far": (120, 1000)}, PLANNED)
-    assert order(con, run_id, 2) == ["reference"]
-
-
-def test_an_engine_without_enough_history_runs_every_round(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "far": (120, 1000)},
-                        {**PLANNED, "noise": history(candidates=explore_race.NOISE_MIN - 1)})
-    assert order(con, run_id, 2) == ["far", "reference"]   # as before: reversed
-
-
-def test_a_run_started_before_adaptive_rounds_runs_every_round(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "far": (120, 1000)},
-                        {k: v for k, v in PLANNED.items() if k != "noise"})
-    assert order(con, run_id, 2) == ["far", "reference"]
-
-
-def test_a_group_whose_only_candidate_left_is_its_reference_runs_no_more_rounds(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "slow": (90, 1000)}, PLANNED)
-    assert out(con, ids["slow"])[0] == 1 and order(con, run_id, 2) == []
-
-
-def test_a_lone_reference_runs_no_more_rounds_without_history_too(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "slow": (90, 1000)}, {**PLANNED, "noise": history(candidates=0)})
-    assert order(con, run_id, 2) == []
-
-
-def test_a_resumed_study_keeps_the_decisions(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "far": (120, 1000)}, PLANNED)
-    before = con.execute("SELECT COUNT(*) FROM explore_measure").fetchone()[0]
-    stage({"reference": (100, 1000), "far": (105.3, 1000)}, PLANNED, run_id=run_id)   # now it would be near
-    assert con.execute("SELECT COUNT(*) FROM explore_measure").fetchone()[0] == before
-
-
-def test_a_study_interrupted_in_round_2_decides_the_same_when_resumed(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "near": (105.3, 1000)}, PLANNED)
-    con.execute("DELETE FROM explore_measure WHERE round=2 AND candidate_id=?", (ids["near"],))   # stopped there
-    con.commit()
-    stage({"reference": (100, 1000), "near": (105.3, 1000)}, PLANNED, run_id=run_id)
-    assert order(con, run_id, 2) == ["reference", "near"]   # the reference did not run again, near did
-
-
-def test_a_pick_far_ahead_of_every_decision_skips_round_2(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "fast": (130, 1000)}, GRID)
-    assert order(con, run_id, 2) == ["reference"]
-    rows = {r["name"]: r for r in explore.summary(con, run_id)["groups"]["g"]["rows"]}
-    assert rows["fast"]["rounds"] == 1
-
-
-def test_the_round_rule_and_eliminate_share_one_rule(monkeypatch, con, stage):
-    seen = []
-    real = explore.race_out
-    monkeypatch.setattr(explore, "race_out", lambda *a, **k: seen.append(1) or real(*a, **k))
-    stage({"reference": (100, 1000), "far": (120, 1000)}, GRID)
-    assert seen   # eliminate and near_boundary both decide through race_out
-
-
-# ---------- beating the reference: another round, and the noise as the margin ----------
-
-BEAT = {**PLANNED, "beat_noise": True}   # what a new run stores (noise 1%)
+def d(merit):
+    """The decode speed that gives this weighted speed, at the reference's prefill speed (reference: 100 tok/s)."""
+    return 100 * merit ** 1.5
 
 
 def rows_of(con, run_id):
     return {r["name"]: r for r in explore.summary(con, run_id)["groups"]["g"]["rows"]}
+
+
+def rounds_of(con, run_id):
+    return {n: r["rounds"] for n, r in rows_of(con, run_id).items()}
 
 
 def picked(con, run_id):
@@ -187,36 +109,145 @@ def picked(con, run_id):
     return explore.ranking(list(rows_of(con, run_id).values()), objective=OBJECTIVE)[0]["name"]
 
 
-@pytest.mark.parametrize("study", [BEAT, {**GRID, "beat_noise": True}], ids=["planned", "grid"])
-def test_a_candidate_above_the_reference_within_the_noise_gets_round_2(con, stage, study):
-    run_id, ids = stage({"reference": (100, 1000), "a": (100.5, 1000), "b": (90, 1000)}, study)
-    assert sorted(order(con, run_id, 2)) == ["a", "reference"]
-    assert picked(con, run_id) == "reference"   # 0.3% above is still within the noise
+@pytest.mark.parametrize("study", [PLANNED, GRID], ids=["planned", "grid"])
+def test_a_gain_of_1_percent_wins_once_rounds_have_shown_it(con, stage, study):
+    run_id, ids = stage({"reference": (100, 1000), "a": (d(1.011), 1000)}, study)
+    assert rounds_of(con, run_id) == {"reference": 2, "a": 2} and picked(con, run_id) == "a"
+    assert probes(con, ids["a"], 2) == PASS1
 
 
-def test_a_gain_beyond_the_noise_wins_though_it_is_under_3_percent(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "a": (103, 1000)}, BEAT)   # 1.020 on the objective
-    assert rows_of(con, run_id)["a"]["rounds"] == 2 and picked(con, run_id) == "a"
+def test_a_close_call_gets_more_rounds_than_the_study_asks_for(con, stage):
+    # +0.7%: after two rounds the margin is 0.75%, after three 0.61%
+    run_id, ids = stage({"reference": (100, 1000), "a": (d(1.007), 1000)}, PLANNED)
+    assert rounds_of(con, run_id) == {"reference": 3, "a": 3} and picked(con, run_id) == "a"
 
 
-def test_a_gain_that_round_2_does_not_repeat_does_not_win(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "a": ([103, 97], 1000)}, BEAT)
+def test_an_option_stops_when_a_gain_of_1_percent_is_ruled_out(con, stage):
+    run_id, ids = stage({"reference": (100, 1000), "same": (100, 1000)}, PLANNED)
+    assert rounds_of(con, run_id)["same"] == 2 and out(con, ids["same"])[0] == 2
     assert picked(con, run_id) == "reference"
 
 
+def test_a_clear_gain_and_a_clear_loss_run_one_round(con, stage):
+    run_id, ids = stage({"reference": (100, 1000), "fast": (d(1.05), 1000), "slow": (d(0.97), 1000)}, PLANNED)
+    assert rounds_of(con, run_id) == {"reference": 1, "fast": 1, "slow": 1}
+    assert out(con, ids["slow"])[0] == 1 and picked(con, run_id) == "fast"
+
+
+def test_two_close_options_far_ahead_of_the_reference_are_compared_with_each_other(con, stage):
+    run_id, ids = stage({"reference": (100, 1000), "a": (d(1.10), 1000), "b": (d(1.115), 1000)}, GRID)
+    assert rounds_of(con, run_id) == {"reference": 2, "a": 2, "b": 2} and picked(con, run_id) == "b"
+
+
+def test_a_comparison_that_never_settles_stops_at_the_last_round_and_the_reference_stays(con, stage):
+    run_id, ids = stage({"reference": (100, 1000), "a": ([d(1.02), d(0.99)] * 3, 1000)}, PLANNED)
+    assert rounds_of(con, run_id)["a"] == explore_race.MAX_ROUNDS
+    assert picked(con, run_id) == "reference" and out(con, ids["a"])[0] == explore_race.MAX_ROUNDS
+
+
+def test_what_moves_both_candidates_in_a_round_cancels(con, stage):
+    run_id, ids = stage({"reference": ([100, 95], 1000), "a": ([d(1.02), 0.95 * d(1.02)], 1000)}, PLANNED)
+    a, ref = rows_of(con, run_id)["a"], rows_of(con, run_id)["reference"]
+    assert explore.gain(a, ref) == pytest.approx(0.02) and picked(con, run_id) == "a"
+
+
+def test_a_study_noisier_than_the_history_widens_its_own_margin(con, stage):
+    run_id, _ = stage({"reference": (100, 1000), "a": ([d(1.02), d(0.99)], 1000)}, PLANNED)
+    assert rows_of(con, run_id)["a"]["compare"]["sd"] > history()["engines"]["llama-server"]["sd"]
+
+
+def test_a_combination_gets_its_extra_rounds_together_with_the_reference(con, tmp_path, monkeypatch, stage):
+    first = {"reference": (100, 1000), "a": (d(1.05), 1000)}
+    run_id, ids = stage(first, PLANNED)
+    assert rounds_of(con, run_id) == {"reference": 1, "a": 1}
+    stage({"a+b": (d(1.06), 1000)}, PLANNED, stage_no=2, run_id=run_id, earlier=first)
+    # +1% over a: both sides of the comparison and the reference run, until it is settled
+    assert rounds_of(con, run_id) == {"reference": 2, "a": 2, "a+b": 2} and picked(con, run_id) == "a+b"
+
+
+def test_a_study_of_one_round_stays_at_one(con, stage):
+    run_id, _ = stage({"reference": (100, 1000), "a": (d(1.007), 1000)}, PLANNED, rounds=1)
+    assert rounds_of(con, run_id) == {"reference": 1, "a": 1}
+
+
+def test_an_engine_without_enough_history_runs_every_round(con, stage):
+    run_id, ids = stage({"reference": (100, 1000), "far": (120, 1000)}, SHORT)
+    assert order(con, run_id, 2) == ["far", "reference"]   # reversed
+    assert order(con, run_id, 3) == []
+
+
 def test_without_enough_history_the_margin_stays_3_percent(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "a": (103, 1000)}, {**BEAT, "noise": history(candidates=0)})
+    run_id, ids = stage({"reference": (100, 1000), "a": (103, 1000)}, SHORT)   # 1.020 on the objective
     assert rows_of(con, run_id)["a"]["rounds"] == 2 and picked(con, run_id) == "reference"
 
 
-def test_a_noisy_engine_never_needs_more_than_3_percent(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "a": (108, 1000)}, {**BEAT, "noise": history(0.31)})   # 1.053
-    assert picked(con, run_id) == "a"
+@pytest.mark.parametrize("study", [PLANNED, SHORT], ids=["spread", "no history"])
+def test_a_group_whose_only_candidate_left_is_its_reference_runs_no_more_rounds(con, stage, study):
+    run_id, ids = stage({"reference": (100, 1000), "slow": (90, 1000)}, study)
+    assert out(con, ids["slow"])[0] == 1 and order(con, run_id, 2) == []
 
 
-def test_a_run_started_before_this_rule_keeps_the_3_percent_margin(con, stage):
-    run_id, ids = stage({"reference": (100, 1000), "a": (103, 1000)}, PLANNED)
-    assert rows_of(con, run_id)["a"]["rounds"] == 1 and picked(con, run_id) == "reference"
+def test_a_resumed_study_keeps_the_decisions(con, stage):
+    run_id, ids = stage({"reference": (100, 1000), "far": (120, 1000)}, PLANNED)
+    before = con.execute("SELECT COUNT(*) FROM explore_measure").fetchone()[0]
+    stage({"reference": (100, 1000), "far": (d(1.007), 1000)}, PLANNED, run_id=run_id)   # now it would be close
+    assert con.execute("SELECT COUNT(*) FROM explore_measure").fetchone()[0] == before
+
+
+def test_a_study_interrupted_in_an_extra_round_goes_on_there(con, stage):
+    cands = {"reference": (100, 1000), "a": (d(1.007), 1000)}
+    run_id, ids = stage(cands, PLANNED)
+    con.execute("DELETE FROM explore_measure WHERE round=3 AND candidate_id=?", (ids["reference"],))   # stopped there
+    con.commit()
+    stage(cands, PLANNED, run_id=run_id)
+    assert rounds_of(con, run_id) == {"reference": 3, "a": 3}
+    assert order(con, run_id, 3) == ["a", "reference"]   # a did not run again
+
+
+def test_progress_counts_the_extra_rounds(con, stage):
+    run_id, ids = stage({"reference": (100, 1000), "a": (d(1.007), 1000)}, PLANNED)
+    p = explore.progress(con, run_id)
+    assert p["starts_done"] == p["starts_total"] == 6
+
+
+# a run whose spec holds a `noise` instead (started before runs stored a `compare`) keeps its pick in the report
+OLD = {"objective": OBJECTIVE, "noise": {"min_candidates": explore_race.NOISE_MIN, "engines": {"llama-server": {
+    k: {"max": 0.018, "candidates": 20} for k in ("decode", "long", "prefill:16384")}}}}
+
+
+@pytest.mark.parametrize("merit, beat, pick", [(1.011, True, "reference"), (1.02, True, "a"), (1.02, False, "reference")])
+def test_an_old_run_keeps_its_margin(con, stage, merit, beat, pick):
+    run_id, ids = stage({"reference": (100, 1000), "a": (d(merit), 1000)}, {**OLD, "beat_noise": beat})
+    assert picked(con, run_id) == pick
+
+
+def test_value_noise_needs_enough_candidates_for_every_speed_the_objective_reads():
+    noise = OLD["noise"]
+    assert explore_race.value_noise(noise, "llama-server", OBJECTIVE) == 0.018
+    assert explore_race.value_noise(noise, "llama-server", {"decode": 1.0, "prefill": {32768: 1}}) is None
+    assert explore_race.value_noise(noise, "strata", OBJECTIVE) is None
+
+
+def row(name, paces, sd=0.0044, ref=False):
+    c = {**history(), "sd": sd}
+    return {"name": name, "pace": dict(enumerate(paces, 1)), "compare": c, "merit": math.exp(sum(paces) / len(paces)),
+            "is_reference": ref}
+
+
+@pytest.mark.parametrize("true, least, most", [(0.0, 0, 0.04), (0.01, 0.94, 1), (0.02, 0.99, 1)])
+def test_the_rule_finds_1_percent_and_rarely_invents_a_gain(true, least, most):
+    """The numbers DESIGN.md gives for the rule, on llama.cpp's spread."""
+    rng, wins, trials = random.Random(1), 0, 600
+    for _ in range(trials):
+        a, b = [], []
+        for _ in range(explore_race.MAX_ROUNDS):
+            a.append(math.log(1 + true) + rng.gauss(0, 0.0044))
+            b.append(0.0)
+            x, y = row("a", a), row("reference", b, ref=True)
+            if not explore.could_gain(x, y):
+                break
+        wins += explore.improves(x, y)
+    assert least <= wins / trials <= most
 
 
 # ---------- the history ----------
@@ -238,33 +269,28 @@ def _past_run(con, gpu, rows, engine="llama-server"):
     con.commit()
 
 
-def test_engine_noise_is_the_largest_change_between_two_rounds_on_the_same_gpu(con):
-    _past_run(con, "RTX", {"a": [(100, 50, 1000), (101, 50, 990)], "b": [(80, 40, 800), (80, 40.4, 800)],
+def test_engine_spread_is_how_much_a_difference_varies_between_rounds_on_the_same_gpu(con):
+    _past_run(con, "RTX", {"a": [(100, 100, 1000), (101, 101, 1000)], "b": [(80, 80, 800), (80, 80, 800)],
                            "one round": [(100, 50, 1000)]})
     _past_run(con, "other", {"c": [(100, 50, 1000), (150, 50, 1000)]})
-    n = explore_race.engine_noise(con, ["RTX"])
-    assert n == {"llama-server": {"decode": {"max": 0.01, "candidates": 2}, "long": {"max": 0.01, "candidates": 2},
-                                  "prefill:16384": {"max": 0.01, "candidates": 2}}}
+    s = explore_race.engine_spread(con, ["RTX"], {"decode": 1.0})["llama-server"]
+    # a's two rounds are ln(1.01) apart: a variance of ln(1.01)**2 / 2 over 1 of 2 degrees of freedom, twice for a difference
+    assert s == {"sd": pytest.approx(math.log(1.01) / math.sqrt(2), abs=1e-6), "candidates": 2}
+
+
+def test_one_odd_round_does_not_set_the_spread(con):
+    _past_run(con, "RTX", {**{f"c{i}": [(100, 100, 1000), (100.3, 100.3, 1000)] for i in range(29)},
+                           "odd": [(100, 100, 1000), (102, 102, 1000)]})
+    assert explore_race.engine_spread(con, ["RTX"], {"decode": 1.0})["llama-server"]["sd"] < 0.005
 
 
 def test_a_round_without_its_end_snapshot_is_not_history(con):
     _past_run(con, "RTX", {"a": [(100, 50, 1000), (150, 50, 1000)]})
     con.execute("DELETE FROM explore_measure WHERE round=2 AND probe='end'")
-    assert explore_race.engine_noise(con, ["RTX"]) == {}
+    assert explore_race.engine_spread(con, ["RTX"], OBJECTIVE) == {}
 
 
-def test_value_noise_needs_enough_candidates_for_every_speed_the_objective_reads(con):
-    noise = history(0.01)
-    noise["engines"]["llama-server"]["prefill:16384"] = {"max": 0.02, "candidates": 20}
-    assert explore_race.value_noise(noise, "llama-server", OBJECTIVE) == 0.02
-    assert explore_race.value_noise(noise, "llama-server", {"decode": 1.0}) == 0.01
-    assert explore_race.value_noise(noise, "llama-server", {"decode": 1.0, "prefill": {32768: 1}}) is None
-    assert explore_race.value_noise(noise, "strata", OBJECTIVE) is None
-    noise["engines"]["llama-server"]["long"]["candidates"] = explore_race.NOISE_MIN - 1
-    assert explore_race.value_noise(noise, "llama-server", OBJECTIVE) is None
-
-
-def test_a_new_run_stores_the_noise_of_its_gpu_and_rounds_say_so(queue_root, monkeypatch, capsys):
+def test_a_new_run_stores_what_it_compares_with_and_rounds_say_so(queue_root, monkeypatch, capsys):
     from evalkit import configs
     rq = queue_root
 
@@ -281,8 +307,6 @@ def test_a_new_run_stores_the_noise_of_its_gpu_and_rounds_say_so(queue_root, mon
     with pytest.raises(Started):
         explore.run(con, rq.ROOT, "grid", rounds=2)
     spec = json.loads(con.execute("SELECT spec FROM explore_run WHERE study = 'grid'").fetchone()["spec"])
-    assert spec["noise"] == {"gpus": ["RTX"], "min_candidates": explore_race.NOISE_MIN,
-                             "engines": explore_race.engine_noise(con, ["RTX"])}
-    assert spec["noise"]["engines"]["llama-server"]["decode"] == {"max": 0.01, "candidates": 1}
+    assert spec["compare"] == explore_race.compare_spec(con, ["RTX"], spec.get("objective"))
+    assert spec["compare"]["engines"]["llama-server"]["candidates"] == 1 and "noise" not in spec
     assert "rounds after the first" in capsys.readouterr().out
-    assert spec["beat_noise"] is True

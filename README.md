@@ -183,12 +183,12 @@ A study (`explore/<name>.yaml`) tunes one model variant. It is not a set of extr
    consider: all      # or a list of option names; omit it to measure each group's base as it is
    ```
 
-   Defaults: two rounds, the standard probe, `min_context` the lowest context of the groups' base configs.
+   Defaults: two rounds (up to six for a comparison that may still hide a gain of 1%), the standard probe, `min_context` the lowest context of the groups' base configs.
    `evalkit explore <name> --survey` shows what fits and which options are worth trying. It stops a leftover
    model server and, on llama.cpp, runs llama-fit-params, so use it while the GPU is free. On QEngine, Strata and
    vLLM it measures only the card, the RAM and the settings.
 4. Queue it: `evalkit queue add -e <name>`. Later: `evalkit explore <name> --report`. The pick is the fastest
-   trusted candidate still in the race, or within the tie margin (the engine's measured noise, at most 3%) the one
+   trusted candidate still in the race, or within the margin (measured, about 0.5 to 1%; 3% for an engine with little history) the one
    changing the fewest options (DESIGN.md, "Picking a winner"). Quality is `same`, `holds`, `differs` or `not measured`. Only `same` and `holds` can be
    picked, and a `not measured` candidate whose options only move data.
 5. `evalkit explore <name> --adopt <group>` prints `key: old → new` and the `preferred:` text. Edit the yaml by

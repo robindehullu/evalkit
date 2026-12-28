@@ -110,11 +110,14 @@ replaces `consider`, `options` and `plan` with those of the study file it contin
 - `variant`: the model variant the study covers (`explore.variants`); absent in runs from before a study covered one;
 - `facts` and `plan` (a planned study): the survey's facts per group (`explore_plan.survey`) and per group every
   option kept or skipped and why (`explore_plan.plan`);
-- `noise`: the history later pass-1 rounds read (`explore_plan.engine_noise`): `gpus` (the GPUs it was taken on),
-  `min_candidates` (how many candidates with two complete rounds an engine needs before its noise is used) and
-  `engines`, per engine and speed (`decode`, `long`, `prefill:<depth>`) `max`, the largest relative change between
-  rounds 1 and 2 of one candidate in the study runs stored on the same GPUs, and `candidates`, how many it was seen
-  over. Absent in older runs, which run every round;
+- `compare`: what speeds are compared with (`explore_race.compare_spec`): `gain` (the gain that matters), `z` (standard
+  errors two speeds must differ by), `max_rounds`, `min_candidates` (how many candidates an engine needs before its
+  spread is used), `gpus` (the GPUs the history was taken on) and `engines`, per engine `sd`, the standard deviation
+  from round to round of the difference between two candidates' values on the objective (a fraction), and `candidates`,
+  how many it was seen over;
+- `noise` and `beat_noise`: in runs from before `compare`, the largest change per engine and speed between rounds 1 and
+  2, and that it was the margin. New runs still store `beat_noise`: for an engine without enough history, a candidate
+  ahead of the reference runs every round;
 - `score_fresh` (`--new`): only scores made in this run count.
 
 The quality probes are `explore_measure` rows too (`evalkit/explore.py`, `evalkit/scoring.py`):

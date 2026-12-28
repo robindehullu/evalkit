@@ -63,7 +63,7 @@ def test_a_resumed_planned_study_plans_the_options_its_file_names_now(planned_ro
     monkeypatch.setattr(explore, "_run_stage", stage)
     for step in ("_pass2", "_score_stage"):
         monkeypatch.setattr(explore, step, lambda *a, **k: "done")
-    monkeypatch.setattr(explore, "eliminate", lambda *a: None)
+    monkeypatch.setattr(explore, "eliminate", lambda *a, **k: None)
     monkeypatch.setattr(explore_race, "helped_options", lambda rows, objective: {"b": [("on", 1.0)]})
     con = new_db(planned_root / "data" / "e.sqlite")
     run_id = explore.run(con, planned_root, "plan")

@@ -77,7 +77,8 @@ rule in the report, the dashboard, the runner or the estimate.
 | How a backup is made and checked, which older ones are kept | `evalkit/backup.py` (`run`, `keep`) |
 | Hardware readings (`nvidia-smi`, `/proc/meminfo`, `/sys/class/hwmon`) | `evalkit/hw.py` |
 | The history of the hardware readings: which stored metrics it is made of, its time buckets | `evalkit/telemetry.py` (`history`); what is recorded: `telemetry/telegraf.conf` |
-| How far an engine's speeds moved between two rounds of one candidate in earlier studies on this GPU | `evalkit/explore_race.py` (`engine_noise`) |
+| How much two candidates' speeds differ from round to round (in earlier studies on this GPU, and in the study itself), the gain that matters, the most rounds | `evalkit/explore_race.py` (`engine_spread`, `own_spread`, `GAIN`, `MAX_ROUNDS`) |
+| Whether one candidate is faster than another in a study, and whether that needs another round | `evalkit/explore.py` (`gain`, `_margin`, `open_pairs`) |
 | A study's value for a candidate: the weighted speeds against the reference | `explore.merit` |
 | What code a model writes may not do, and how the prompt says it, for `python_tests` and the hard tasks alike | `evalkit/graders/pyrules.py` (`check`, `rules`); a change makes new versions of the coding and the hard tasks |
 | Which task.yaml answer key a grader reads (`expected`, `reference`) | `graders.TASK_KEYS` |
