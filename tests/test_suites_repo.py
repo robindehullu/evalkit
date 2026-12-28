@@ -54,9 +54,10 @@ def test_each_suite_is_told_apart_by_the_part_of_its_description_the_pages_show(
     assert all(len(x) <= 72 for x in shown)   # names.js cuts longer ones
 
 
-def test_the_full_benchmark_holds_every_suite():
+def test_the_full_benchmark_holds_every_graded_suite():
     defs = suites.load_all(ROOT)
-    assert set(suites.members("full-benchmark", defs)) == {n for n in defs if not suites.is_collection(n, defs)}
+    graded = {n for n in defs if not suites.is_collection(n, defs) and defs[n].get("grade", True)}
+    assert set(suites.members("full-benchmark", defs)) == graded
 
 
 def test_queue_tests_have_their_own_suite():

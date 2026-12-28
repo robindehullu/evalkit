@@ -39,7 +39,7 @@ content (`core`, `quality`, `all`) don't go in a suite name.
 One suite holds one kind of task. Tasks of one kind that need different params are separate suites, named for their
 content (`hard-python-regex-json-tilings`, `hard-python-strings-literals`). The suites of a collection share the
 start of their name (`short-…`, `agent-…`): the dashboard groups them by it. A collection is named for what it
-combines (`short-questions`, `agent-coding`, `hard-tasks`); `full-benchmark` combines every suite.
+combines (`short-questions`, `agent-coding`, `hard-tasks`); `full-benchmark` combines every graded suite.
 
 The pages show a suite by its description up to the first sentence end or ` (`, so that part must tell it apart from
 every other suite.

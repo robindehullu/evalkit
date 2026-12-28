@@ -276,7 +276,7 @@ commands and their output in the text. The judge is shown the whole conversation
 ## Suites, n/a, answer lines
 
 A suite lists tasks, reps and params. A collection lists suites. `evalkit list suites` shows both.
-`grade: false` makes a suite that only measures (`speed-memory`).
+`grade: false` makes a suite that only measures (`speed-memory`); `full-benchmark` leaves it out, so queue it by name.
 
 A question a config cannot take (no vision, prompt larger than its context) is **n/a**: not asked, not in its
 score. To add a capability (sound, making images), see the top of `evalkit/support.py`. Readers use the last sync and say when one is due (`evalkit/support.py`).

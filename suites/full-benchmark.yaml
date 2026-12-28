@@ -1,2 +1,2 @@
-description: "Full benchmark (every suite: short questions, explanations, speed and all hard tasks)"
-collection: [short-questions, written-explanations, python-duration-parser, speed-memory, hard-tasks]
+description: "Full benchmark (every graded suite: short questions, explanations and all hard tasks)"
+collection: [short-questions, written-explanations, python-duration-parser, hard-tasks]
