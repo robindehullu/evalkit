@@ -6,6 +6,7 @@ developers:
   NVIDIA: {country: US, url: "https://huggingface.co/nvidia"}
   OpenEuroLLM: {country: EU, url: "https://openeurollm.eu"}
   Black Forest Labs: {country: DE, url: "https://huggingface.co/black-forest-labs"}
+  Shanghai AI Laboratory: {country: CN, url: "https://huggingface.co/InternScience"}
   evalkit: {notes: test stub}
 
 models:
@@ -39,6 +40,18 @@ models:
      modalities: [text, image],
      source: "nvidia/NVIDIA-Nemotron-3.5-Bolt-74B-A9B-24GB-GGUF + mmproj + LiLiCorr dflash draft",
      notes: "served as the 24GB GGUF"}
+  mistral-5-nano-95b-a7b:
+    {family: Mistral 5, developer: Mistral AI, architecture: moe, params_b: 95, active_params_b: 7, context_max: 1048576,
+     modalities: [text, image], license: mistral-5-ecosystem-open-weight-license,
+     source: "unsloth/NemoChonk-Nano-95B-A7B-Preview-GGUF UD-Q4_K_XL + MTP head Q8_0 + mmproj F16, HF revision 230bd63684ec5070de38c6feecec8ce2767de429"}
+  sage-a1.5-27b:
+    {family: Sage A1.5, developer: Shanghai AI Laboratory, architecture: dense, params_b: 27, context_max: 262144,
+     modalities: [text, image], license: apache-2.0,
+     source: "InternScience/Sage-A1.5-27B-Q4_K_M-GGUF Q4_K_M + mmproj, HF revision bef4453699b60e6909456ad46f503d4a2657dd7f (base Qwen3.8-27B)"}
+  sage-a1.5-35b-a3b:
+    {family: Sage A1.5, developer: Shanghai AI Laboratory, architecture: moe, params_b: 35, active_params_b: 3,
+     context_max: 262144, modalities: [text, image], license: apache-2.0,
+     source: "InternScience/Sage-A1.5-Q4_K_M-GGUF Q4_K_M + mmproj, HF revision 10b179b52f2c841030db327627e707d076b4c8cf (base Qwen3.6-35B-A3B)"}
   prelude-9b-sft-v0.2:
     {family: Prelude, developer: OpenEuroLLM, architecture: dense (Qwen3 architecture), params_b: 9,
      source: "HF revision 5daebfa0c217444383ddb6403cfd80612e3f4ab8, converted locally to GGUF Q8_0; the BF16 checkpoint itself on vLLM",
