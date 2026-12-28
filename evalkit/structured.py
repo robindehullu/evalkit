@@ -70,47 +70,51 @@ def shape(prompt: str | None, expected: dict) -> list[tuple[str, str]]:
     return [(lab, value_kind(expected.get(lab))) for lab in answer_labels(prompt)]
 
 
-def _other_line(labels: list[str]) -> str:
-    """GBNF for a line (without its end) that does not start with one of `labels` and a colon, bold or not, and holds
-    no THINK_ENDS."""
+def _states(labels: list[str]) -> dict[str, str]:
+    """{what the line holds so far: rule name}, for as long as that can still become something else than text: an answer
+    label at the start of the line, bold or not, or one of THINK_ENDS anywhere in it (these start with "<")."""
     words = [f"{bold}{lab}:" for lab in labels for bold in ("", "**")]
-
-    def after(prefix: str) -> str:
-        nexts = sorted({w[len(prefix)] for w in words if w.startswith(prefix)})
-        ways = [f"[^{''.join(nexts)}<\\n] text", "tagged"]
-        ways += [f'"{c}" {after(prefix + c)}' for c in nexts if prefix + c not in words]
-        return f"({' | '.join(ways)})?"
-
-    return after("")
-
-
-def _text_rules() -> str:
-    """GBNF rules for text on one line without THINK_ENDS: `text` is any, `tagged` starts with "<". After a "<" comes
-    the start of a tag (`part`), and then a character that does not go on with it (`leave`), another "<" or the end."""
-    parts = sorted({end[1:n] for end in THINK_ENDS for n in range(1, len(end))})   # "" is one
-    leave = []
-    for part in parts:
-        nexts = sorted({end[len(part) + 1] for end in THINK_ENDS if end[1:].startswith(part)})
-        leave.append((f'"{part}" ' if part else "") + f"[^{''.join(nexts)}<\\n]")
-    return ('text ::= ([^<\\n] | open leave)* (open part?)?\n'
-            'tagged ::= open (leave text | part?)\n'
-            'open ::= "<" (part? "<")*\n'
-            f'part ::= {" | ".join(f'"{part}"' for part in parts if part)}\n'
-            f'leave ::= {" | ".join(leave)}\n')
+    starts = {w[:n] for w in [*words, *THINK_ENDS] for n in range(len(w))}
+    # letters only, as in the names of the other rules
+    return {start: "s" + chr(97 + i // 26) + chr(97 + i % 26) for i, start in enumerate(sorted(starts))}
 
 
 def grammar(lines: list[tuple[str, str]]) -> str:
+    """The grammar, one rule per state of a line: the next character alone says which rule comes next. vLLM's xgrammar
+    checks such a rule once for the whole vocabulary; rules that leave several readings open cost it 75 to 150 ms for
+    every token (docs/vllm.md)."""
+    labels = [lab for lab, _ in lines]
+    states = _states(labels)
+    begin = states[""]
     # a bold value that is free text needs no closing `**` of its own: `line` takes it
-    given = [f'("{lab}: " {kind} | "**{lab}: " {kind}{' "**"' if kind == "int" else ""})' for lab, kind in lines]
+    value = {f"{bold}{lab}:": f'" " {kind}' + (' "**"' if bold and kind == "int" else "")
+             for lab, kind in lines for bold in ("", "**")}
+    given = [f'("{lab}:" {value[lab + ":"]} | "**{lab}:" {value[f"**{lab}:"]})' for lab in labels]
+    rest = "".join(f" gap {g}" for g in given[1:]) + ' "\\n"?'   # what may follow the first answer up to the end
+
+    def goes_to(held: str) -> str:
+        if held in THINK_ENDS:
+            return begin
+        if held in value:
+            first = held.strip("*:") == labels[0]
+            return f"{value[held]} ({f'last | ' if first else ''}next)"
+        return states[held]
+
+    rules = [f"root ::= {begin}"]
+    for held, name in states.items():
+        nexts = sorted({w[len(held)] for w in [*value, *THINK_ENDS] if w.startswith(held) and len(w) > len(held)} - {"<"})
+        ways = [f'"\\n" {begin}', f'"<" {states["<"]}', f'[^{"".join(nexts)}<\\n] text']
+        ways += [f'"{c}" {goes_to(held + c)}' for c in nexts]
+        rules.append(f"{name} ::= {' | '.join(ways)}")
     ends = " | ".join(f'"{end}"' for end in ("\\n", *THINK_ENDS))
-    return (f'root ::= pre {" gap ".join(given)} "\\n"?\n'
-            f'pre ::= ((given | other) ({ends}))*\n'
-            f'given ::= {" | ".join(given)}\n'
-            f'other ::= {_other_line([lab for lab, _ in lines])}\n'
-            f'{_text_rules()}'
-            'gap ::= "\\n" "\\n"*\n'
-            f'int ::= {VALUE["int"][1]}\n'
-            f'line ::= {VALUE["line"][1]}\n')
+    return "\n".join([
+        *rules,
+        f'text ::= [^<\\n]* ("\\n" {begin} | "<" {states["<"]})',
+        f"last ::={rest}",
+        f"next ::= ({ends}) {begin}",
+        'gap ::= "\\n" "\\n"*',
+        f'int ::= {VALUE["int"][1]}',
+        f'line ::= {VALUE["line"][1]}']) + "\n"
 
 
 def fields(spec: dict, lines: list[tuple[str, str]]) -> dict:
