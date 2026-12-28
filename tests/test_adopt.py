@@ -1,6 +1,7 @@
 """`evalkit explore NAME --adopt GROUP` (evalkit/adopt.py): the pick's config change and its evidence. A temporary
 repo and database with made-up measurements and scores; no model and no server."""
 import json
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -207,6 +208,28 @@ def test_adopt_writes_nothing(study, repo):
 def test_write_is_refused(study):
     with pytest.raises(adopt.Refused, match="--write is gone"):
         adopt.adopt(study.con, study.root, "s", "g", write=True, log=lambda *a: None)
+
+
+# ---------- [files] dir: the config in a folder outside the repo ----------
+
+def test_a_config_in_the_files_folder_is_adopted_and_named_by_its_full_path(repo, tmp_path, monkeypatch, capsys):
+    own = tmp_path / "own"
+    shutil.copytree(repo / "configs", own / "configs")
+    (own / "explore").mkdir()
+    (repo / "explore" / "s.yaml").rename(own / "explore" / "s.yaml")
+    example = repo / "configs" / "base.yaml"   # the repo's example of the same name is not the one to edit
+    example.write_text(config_text(repo).replace("context: 8192", "context: 4096"))
+    shutil.copy(Path(__file__).resolve().parents[1] / "site.toml", repo)
+    (repo / "site.local.toml").write_text(f'[files]\ndir = "{own}"\n')
+    s = Study(repo)
+    s.rounds("reference", 100)
+    s.rounds("moe_cache=4g", 130)
+    s.con.close()
+    monkeypatch.setenv("EVALKIT_ROOT", str(repo))
+    cli.main(["explore", "s", "--adopt", "g"])
+    out = capsys.readouterr().out
+    assert f"change to {own / 'configs' / 'base.yaml'}:" in out
+    assert '"--jinja"] → ["-ngl", "auto", "--jinja", "--moe-cache-mib", "4096"]' in out
 
 
 # ---------- the command line ----------

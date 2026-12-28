@@ -174,7 +174,7 @@ def adopt(con, root: Path, study: str, group: str, run_id=None, write=False, log
     if base_name not in cfgs:
         raise Refused(f"the group's base config {base_name} is gone")
     path = config_file(root, base_name)
-    rel = path.relative_to(root)
+    rel = path.relative_to(root) if path.is_relative_to(root) else path   # outside the repo: [files] dir
     base = cfgs[base_name]
     log(f"pick: {p['name']} ({p['why']})")
     base_setup = _setup(con, base)
