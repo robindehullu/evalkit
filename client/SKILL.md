@@ -150,7 +150,7 @@ edit over SSH, read these on the host first:
 
 Editing a task or a config's setup makes a new version. Its earlier answers then count as out of date and run again,
 which can take hours of GPU time. Say so before you edit. A new build of the engine keeps the version and its answers
-(`evalkit set-aside` for a build shown to be wrong):
+(`evalkit set-aside` for a build shown to be wrong, or for runs whose speed was distorted):
 README.md, "Step 1: find the best way to run a model".
 
 ## Grading

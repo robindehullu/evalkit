@@ -23,6 +23,7 @@ INVALID_REASONS = {   # sample.invalid_code -> what was wrong with the answers s
     "seed_reused": "rep>1 ran with the rep-1 seed (runner bug, fixed in evalkit 2026-12-13)",
     "sampling_missing": "the request lacked the config's sampling params (runner bug, fixed 2026-12-13)",
     "build_unrepresentative": "made with an engine build shown not to give accurate or representative results",
+    "speed_unrepresentative": "something outside the config and its engine build distorted its speed and duration",
 }
 
 
@@ -384,10 +385,31 @@ def set_aside(con, config: str, build: str, reason: str, dry_run: bool = False) 
         "SELECT sample_id FROM fact_answer WHERE config = ? AND valid AND instr(engine_build, ?) = 1 ORDER BY sample_id",
         (config, build))]
     if not dry_run:
-        con.executemany("UPDATE sample SET invalid_code = 'build_unrepresentative', invalid_note = ? WHERE id = ?",
-                        [(f"build {build}: {reason}", i) for i in ids])
-        con.commit()
+        _mark_invalid(con, ids, "build_unrepresentative", f"build {build}: {reason}")
     return ids
+
+
+def set_aside_runs(con, config: str, runs: list[int], reason: str, dry_run: bool = False) -> list[int]:
+    """Set aside the answers `config` gave in `runs` (ids of table run), because something outside the config and its
+    build distorted their speed (`reason`: the evidence). As in set_aside, they stay, stop counting and are run again;
+    their scores stop counting too. Returns their ids; dry_run writes nothing."""
+    if not runs or not reason.strip():
+        raise SetAsideError("name at least one run, and give the evidence as a reason")
+    for run in runs:
+        got = con.execute("SELECT config FROM fact_run WHERE run_id = ?", (run,)).fetchone()
+        if got is None or got[0] != config:
+            raise SetAsideError(f"run {run} is " + ("not in the database" if got is None else f"a run of {got[0]}, not of {config}"))
+    ids = [r[0] for r in con.execute(
+        "SELECT sample_id FROM fact_answer WHERE valid AND run_id IN (SELECT value FROM json_each(?)) ORDER BY sample_id",
+        (json.dumps(runs),))]
+    if not dry_run:
+        _mark_invalid(con, ids, "speed_unrepresentative", reason)
+    return ids
+
+
+def _mark_invalid(con, ids: list[int], code: str, note: str):
+    con.executemany("UPDATE sample SET invalid_code = ?, invalid_note = ? WHERE id = ?", [(code, note, i) for i in ids])
+    con.commit()
 
 
 NATIVE = "native"            # config_version.provenance: made by this evalkit

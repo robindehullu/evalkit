@@ -203,6 +203,10 @@ evalkit set-aside -c <config> --build <commit> --reason "<evidence>" --dry-run
 evalkit set-aside -c <config> --build <commit> --reason "<evidence>"
 ```
 
+When something else distorted the speed of some runs (a fault in evalkit, another program on the GPU), name those runs
+with `--run <id>`, once for each, in place of `--build`. All answers of these runs are asked again, so their scores can
+change too.
+
 A study can compare two builds with `build` in a change.
 
 How studies measure, race and judge quality: DESIGN.md, "Studies". Thresholds live there, once.

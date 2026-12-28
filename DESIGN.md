@@ -145,6 +145,7 @@ The engine's build is not part of it (nor are the files of role `library/...`): 
 engine update costs more than it tells, so a new build keeps the version and its answers. A version can then hold
 answers of several builds; every run records its own (`run.engine_build`). Answers go out of date for a build only on
 evidence that it is wrong or unrepresentative: `evalkit set-aside` marks them with that evidence, and they run again.
+Runs whose speed something else distorted are set aside by run, with a code of their own, so the build is not blamed.
 A study still compares two builds (`build` in a change), since a setup's hash (`db.setup_hash`) covers the build.
 
 The config's name is part of each version's identity (one rule for everything that affects a result: identity =

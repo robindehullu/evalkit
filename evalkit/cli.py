@@ -150,11 +150,14 @@ def main(argv=None):
     ov.add_argument("--grader", help="the grader name whose latest grade is corrected (default: the grade the answer"
                     " is scored by)")
     ov.add_argument("--by", help="who makes the correction (default: your user name)")
-    sa = sp.add_parser("set-aside", help="set aside the answers a config gave with one engine build, with the"
-                       " evidence that it is wrong; they stay, stop counting and are run again")
+    sa = sp.add_parser("set-aside", help="set aside the answers a config gave with one engine build shown to be wrong,"
+                       " or in runs whose speed was distorted; they stay, stop counting and are run again")
     sa.add_argument("-c", "--config", required=True)
-    sa.add_argument("--build", required=True, help="the build's commit, at least 7 characters")
-    sa.add_argument("--reason", required=True, help="why its results are not accurate or representative")
+    which = sa.add_mutually_exclusive_group(required=True)
+    which.add_argument("--build", help="the build's commit, at least 7 characters")
+    which.add_argument("--run", type=int, action="append", metavar="ID", help="a run whose speed something outside the"
+                       " config and its build distorted; repeat it for more runs")
+    sa.add_argument("--reason", required=True, help="the evidence that the results are not accurate or representative")
     sa.add_argument("--dry-run", action="store_true", help="count the answers; changes nothing")
     rp = sp.add_parser("report"); rp.add_argument("-s", "--suite", required=True)
     rp.add_argument("-c", "--config", action="append"); rp.add_argument("--by", choices=["label", "task", "category", "suite"])
@@ -427,8 +430,14 @@ def command(a):
         if not a.dry_run:
             parallel.report(con, a.test, run_id, a.json)
     elif a.cmd == "set-aside":
-        ids = db.set_aside(con_(write=not a.dry_run), a.config, a.build, a.reason, a.dry_run)
-        print(f"{len(ids)} answers of {a.config} with build {a.build} {'would be ' if a.dry_run else ''}set aside")
+        con = con_(write=not a.dry_run)
+        if a.run:
+            ids = db.set_aside_runs(con, a.config, a.run, a.reason, a.dry_run)
+            which = f"in run {', '.join(map(str, a.run))}"
+        else:
+            ids = db.set_aside(con, a.config, a.build, a.reason, a.dry_run)
+            which = f"with build {a.build}"
+        print(f"{len(ids)} answers of {a.config} {which} {'would be ' if a.dry_run else ''}set aside")
     elif a.cmd == "corrections":
         con = con_()
         for r in con.execute("SELECT o.*, g.sample_id, g.grader, g.grader_version FROM grade_override o"

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from evalkit import db, migrations
+from evalkit import cli, db, migrations
 from test_fixture import synced
 
 QUIET = dict(log=lambda *a: None)
@@ -73,3 +73,43 @@ def test_answers_of_one_build_are_set_aside_and_run_again(history):
                       " (SELECT value FROM json_each(?))", (json.dumps(ids),)).fetchall()
     assert [tuple(r) for r in got] == [("build_unrepresentative", f"build {OLD[:9]}: wrong tool calls")]
     assert todo() > before
+
+
+def test_answers_of_chosen_runs_are_set_aside_for_their_speed_and_run_again(history):
+    """A slow answer grammar gave 18 answers of a run a wrong speed: the build was fine, and so was the rest."""
+    _, con = history
+    config, run = con.execute("SELECT config, run_id FROM fact_answer WHERE done ORDER BY sample_id").fetchone()
+    valid = lambda: {r[0] for r in con.execute("SELECT sample_id FROM fact_answer WHERE valid")}
+    ids = [r[0] for r in con.execute("SELECT sample_id FROM fact_answer WHERE run_id = ? AND valid ORDER BY 1", (run,))]
+    todo = lambda: con.execute("SELECT COUNT(*) FROM to_run WHERE config = ?", (config,)).fetchone()[0]
+    before, others = todo(), valid() - set(ids)
+
+    assert db.set_aside_runs(con, config, [run], "slow grammar", dry_run=True) == ids
+    assert todo() == before
+    assert db.set_aside_runs(con, config, [run], "slow grammar") == ids
+    got = con.execute("SELECT DISTINCT invalid_code, invalid_note FROM sample WHERE id IN"
+                      " (SELECT value FROM json_each(?))", (json.dumps(ids),)).fetchall()
+    assert [tuple(r) for r in got] == [("speed_unrepresentative", "slow grammar")]
+    assert valid() == others
+    assert todo() > before
+
+
+def test_a_run_of_another_config_sets_nothing_aside(history):
+    _, con = history
+    config, run = con.execute("SELECT config, run_id FROM fact_answer WHERE done ORDER BY sample_id").fetchone()
+    other = con.execute("SELECT run_id FROM fact_answer WHERE config <> ?", (config,)).fetchone()[0]
+    count = lambda: con.execute("SELECT COUNT(*) FROM fact_answer WHERE valid").fetchone()[0]
+    before = count()
+    for runs in ([run, other], [run, 10**6], []):
+        with pytest.raises(db.SetAsideError):
+            db.set_aside_runs(con, config, runs, "slow grammar")
+    with pytest.raises(db.SetAsideError):
+        db.set_aside_runs(con, config, [run], " ")
+    assert count() == before
+
+
+def test_the_command_takes_runs_or_a_build(capsys):
+    for which in ([], ["--build", "a" * 9, "--run", "1"]):
+        with pytest.raises(SystemExit) as stop:
+            cli.main(["set-aside", "-c", "a", "--reason", "r", *which])
+        assert stop.value.code == 2
