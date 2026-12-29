@@ -13,7 +13,7 @@ Scopes (a suite or a collection) and their numbers:
   leaderboard_category, leaderboard_group, leaderboard_task_mean, benchmark_item, benchmark_score, benchmark_config
 What a config cannot take and what is still to run: config_task_na, config_na_kind, to_run
 What the dashboard shows: config_summary, scope_summary, leaderboard_variant, scope_cannot_take, usage_day,
-  usage_total, usage_grader, usage_config, usage_variant, usage_model, run_answer, run_todo, run_progress
+  usage_total, usage_grader, usage_config, usage_variant, usage_model, task_mean, run_answer, run_todo, run_progress
 Dimensions: dim_model, dim_config, dim_config_version, dim_task_version, dim_scope_member, dim_grader.
 """
 import json
@@ -505,6 +505,18 @@ FROM (SELECT c.label AS variant, c.vision, MAX(cs.model) AS model, COALESCE(SUM(
 SELECT model, SUM(answers) AS answers, SUM(gen_tokens) AS gen_tokens, SUM(active_hours) AS active_hours,
        CASE WHEN SUM(speed_replies) > 0 THEN SUM(tps * speed_replies) / SUM(speed_replies) END AS tps
 FROM usage_variant GROUP BY model""",
+    # how the model variants (a config's label and vision) do on a question asked with one set of generation params:
+    # each variant's own means over its answers that count, then the mean over the variants, so each weighs the same.
+    # Archived and test configs are left out. score is over the graded answers
+    "task_mean": f"""
+SELECT task_version_id, params_hash, task_id, COUNT(*) AS variants, SUM(answers) AS answers, AVG(score) AS score,
+       AVG(task_duration_s) AS task_duration_s, AVG(tokens) AS tokens
+FROM (SELECT f.task_version_id, f.params_hash, f.task_id, COUNT(*) AS answers, AVG(f.score) AS score,
+             {reps_duration_sql('f')} AS task_duration_s, AVG(f.gen_tokens) AS tokens
+      FROM fact_answer f JOIN config c ON c.id = f.config_id
+      WHERE f.counts AND COALESCE(c.status, '') NOT IN ('test', 'archived')
+      GROUP BY f.task_version_id, f.params_hash, c.label, c.vision)
+GROUP BY task_version_id, params_hash""",
     # A running run shows its answers as one continuous run: run_answer lists, per run, the answers of this exact
     # config version that count in the run's suite version (kept: made by earlier runs too; an out-of-date answer
     # format still counts until this run replaces it) and the run's own answers, failed ones too. for_run: the run

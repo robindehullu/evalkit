@@ -1,6 +1,9 @@
 """How far a run is comes from the to_run view (what the runner counts), not from arithmetic of the dashboard's own."""
+import sqlite3
 import sys
 from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_dashboard_http import client, dash  # noqa: E402,F401  (fixtures)
@@ -36,3 +39,54 @@ def test_a_run_todo_lists_what_the_to_run_view_lists(dash):
             "SELECT * FROM to_run WHERE config = ? AND suite_version_id = (SELECT suite_version_id FROM run WHERE id = ?)",
             (config, run_id))}
         assert todo == want and todo
+
+
+def set_answers(dash, config, task, values):
+    """Give config's counting answers to `task` in the suite core these (score, duration, generated tokens), by rep."""
+    ids = [r["sample_id"] for r in dash.rows("SELECT sample_id FROM scope_answer WHERE scope = 'core' AND config = ?"
+                                             " AND task_id = ? AND counts ORDER BY rep", (config, task))]
+    assert len(ids) == len(values)
+    con = sqlite3.connect(dash.DB)
+    for sid, (score, duration, tokens) in zip(ids, values):
+        con.execute("UPDATE sample SET duration_s = ?, gen_tokens = ? WHERE id = ?", (duration, tokens, sid))
+        con.execute("UPDATE grade SET score = ? WHERE sample_id = ?", (score, sid))
+    con.commit()
+    con.close()
+
+
+def set_config(dash, config, **cols):
+    con = sqlite3.connect(dash.DB)
+    for k, v in cols.items():
+        con.execute(f"UPDATE config SET {k} = ? WHERE name = ?", (v, config))
+    con.commit()
+    con.close()
+
+
+@pytest.fixture
+def two_variants(dash):
+    set_config(dash, "gamma", status="archived")   # leaves alpha and beta, two model variants
+
+
+def test_the_task_being_worked_on_shows_its_mean_over_the_model_variants(dash, running, two_variants):
+    """Each model variant weighs the same, whatever its number of answers; archived and test configs are left out."""
+    run = dash.live()["active"][0]
+    task = next(x["task_id"] for x in run["reps"] if x["status"] == "running")
+    assert task == "math.mul"
+    set_answers(dash, "alpha", task, [(1.0, 10, 100)])
+    set_answers(dash, "beta", task, [(0.0, 4, 200), (0.5, 9, 400)])   # score 0.25, 6 s, 300 tokens
+    assert dash.live()["active"][0]["task_mean"] == {
+        "task_id": task, "variants": 2, "answers": 3, "score": pytest.approx(0.625),
+        "task_duration_s": pytest.approx(8), "tokens": pytest.approx(200)}
+    for status in ("archived", "test"):
+        set_config(dash, "beta", status=status)
+        m = dash.live()["active"][0]["task_mean"]
+        assert (m["variants"], m["answers"], m["score"], m["tokens"]) == (1, 1, 1.0, 100), status
+    set_config(dash, "alpha", status="archived")
+    assert dash.live()["active"][0]["task_mean"] is None
+
+
+def test_two_configs_of_a_model_variant_are_one_in_a_tasks_mean(dash, running, two_variants):
+    label, vision = dash.rows("SELECT label, vision FROM config WHERE name = 'alpha'")[0].values()
+    set_config(dash, "beta", label=label, vision=vision)
+    m = dash.live()["active"][0]["task_mean"]
+    assert (m["variants"], m["answers"]) == (1, 3)
