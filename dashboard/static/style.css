@@ -81,7 +81,7 @@ tr:hover td{background:var(--hover)}
 tr.grp td{border-bottom:0;padding-bottom:3px;white-space:normal;overflow-wrap:anywhere}
 tr.rep td{padding-top:4px;padding-bottom:4px;border-bottom:0}
 tr.rep:has(+tr:not(.rep)) td{border-bottom:.5px solid var(--line);padding-bottom:8px}
-tr.mean td{color:var(--muted)}
+tr.grp td.n{color:var(--muted)}
 td.branch{position:relative;padding-left:28px}
 td.branch::before{content:"";position:absolute;left:14px;top:0;bottom:0;border-left:1.5px solid var(--muted);opacity:.5}
 tr.rep:has(+tr:not(.rep)) td.branch::before,tr.rep:last-child td.branch::before{bottom:8px}

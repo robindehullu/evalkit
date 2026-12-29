@@ -53,8 +53,6 @@ export const WORD = {
     .filter(([n]) => n).map(([n, what]) => `Answers that ${what}: ${n}.`).join(" "),
   toGrade: n => `${n} to grade`,
   gradedOf: (graded, all) => graded ? `${graded} of ${all} graded` : "none graded",
-  taskMean: n => n === 1 ? "1 model variant" : `mean of ${n} model variants`,
-  taskMeanTip: "How the model variants do on this task: the mean over them, each counted once whatever its number of answers. Archived configs are left out.",
   imported: "imported",
   importedTip: n => n ? `${n} imported answers` : "Imported from another run: no speed or energy was measured.",
   builds: n => `${n} builds`,
