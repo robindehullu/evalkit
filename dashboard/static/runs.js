@@ -71,21 +71,22 @@ const rowAttr = (x, r) => x.out_of_date ? ` style="opacity:.75" title="Answered 
   : x.run_id !== r.run_id ? ` style="opacity:.6" title="Answered by run #${x.run_id}; this run reuses it"` : "";
 
 /** rows for every task of a run (a.reps, whose reps of a task follow each other). A task with one rep, or whose reps all
-    wait, is one row; else the task name gets its own row and each rep a row under it, led by its number. The name row of
-    the task being worked on shows how the model variants do on it (a.task_mean), so with one rep it has a name row too.
-    cells(x) and meanCells(a.task_mean) give the other columns. */
+    wait, is one row; else the task name gets its own row and each rep a row under it, led by its number. The name row
+    shows how the model variants do on the task (a.task_means), so a task that has that gets one for a single rep too,
+    unless the rep waits or is n/a: its row has room for them. cells(x, mean) gives the other columns of a rep,
+    meanCells(mean) those of a name row. */
 export function repRows(a, cols, cells, meanCells) {
   const started = new Set(a.reps.filter(x => x.status !== "pending").map(x => x.task_id));
   const list = a.reps.filter((x, i) => started.has(x.task_id) || a.reps[i - 1]?.task_id !== x.task_id);
   const n = {}, name = x => `<a class="plain" href="${esc(resultsHref({scope: a.suite, task: x.task_id, config: a.config}))}" title="Read its answers">${esc(x.task_id)}</a>`;
-  const mean = x => a.task_mean?.task_id === x.task_id;
+  const mean = x => a.task_means[x.task_id], noNumbers = x => x.status === "pending" || x.status === "na";
   for (const x of list) n[x.task_id] = (n[x.task_id] || 0) + 1;
   return list.map((x, i) => {
     const old = x.out_of_date ? outdatedPill() : "";
-    if (n[x.task_id] === 1 && !mean(x)) {
-      return `<tr${rowAttr(x, a)}><td><div class="one"><span>${name(x)}${x.rep > 1 && started.has(x.task_id) ? ` <span class="muted">#${x.rep}</span>` : ""}</span>${old}</div></td>${cells(x)}</tr>`;
+    if (n[x.task_id] === 1 && (!mean(x) || noNumbers(x))) {
+      return `<tr${rowAttr(x, a)}><td><div class="one"><span>${name(x)}${x.rep > 1 && started.has(x.task_id) ? ` <span class="muted">#${x.rep}</span>` : ""}</span>${old}</div></td>${cells(x, mean(x))}</tr>`;
     }
-    return (list[i - 1]?.task_id !== x.task_id ? `<tr class="grp">${mean(x) ? `<td>${name(x)}</td>${meanCells(a.task_mean)}` : `<td colspan="${cols}">${name(x)}</td>`}</tr>` : "") +
+    return (list[i - 1]?.task_id !== x.task_id ? `<tr class="grp">${mean(x) ? `<td>${name(x)}</td>${meanCells(mean(x))}<td></td>` : `<td colspan="${cols}">${name(x)}</td>`}</tr>` : "") +
       `<tr class="rep"${rowAttr(x, a)}><td class="branch">#${x.rep} ${old}</td>${cells(x)}</tr>`;
   }).join("");
 }

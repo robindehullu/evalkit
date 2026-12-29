@@ -258,18 +258,18 @@ def live():
                                             "duration_s", "score", "passed", "started_at", "finished_at",
                                             "gpu_power_avg_w", "out_of_date")}
                      for t in order for a in sorted(tasks[t], key=lambda a: a.get("rep") or 0)]
-        r["task_mean"] = nxt and task_mean(rid, nxt[1])
+        r["task_means"] = task_means(rid)
         r["eta"] = run_eta(r)
     return {"active": act, "studies": live_studies(), "parallels": live_parallels()}
 
 
-def task_mean(run_id, task_id):
-    """How the model variants do on a task of a run, asked as the run asks it (the task_mean view); None when none of
-    them has answered it."""
-    r = rows("SELECT task_id, variants, answers, score, task_duration_s, tokens FROM task_mean WHERE (task_version_id,"
-             " params_hash) = (SELECT sl.task_version_id, sl.params_hash FROM run r JOIN suite_version_slot sl"
-             " ON sl.suite_version_id = r.suite_version_id WHERE r.id = ? AND sl.task_id = ?)", (run_id, task_id))
-    return r[0] if r else None
+def task_means(run_id):
+    """task -> how the model variants do on it, for the tasks of a run, asked as the run asks them (the task_mean view).
+    A task none of them has answered is not in it."""
+    return {r.pop("task_id"): r for r in rows(
+        "SELECT task_id, variants, answers, score, task_duration_s, tokens FROM task_mean WHERE (task_version_id,"
+        " params_hash) IN (SELECT sl.task_version_id, sl.params_hash FROM run r JOIN suite_version_slot sl"
+        " ON sl.suite_version_id = r.suite_version_id WHERE r.id = ?)", (run_id,))}
 
 
 def live_parallels():

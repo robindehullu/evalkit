@@ -67,26 +67,28 @@ def two_variants(dash):
     set_config(dash, "gamma", status="archived")   # leaves alpha and beta, two model variants
 
 
-def test_the_task_being_worked_on_shows_its_mean_over_the_model_variants(dash, running, two_variants):
+def test_a_runs_tasks_show_their_means_over_the_model_variants(dash, running, two_variants):
     """Each model variant weighs the same, whatever its number of answers; archived and test configs are left out."""
     run = dash.live()["active"][0]
     task = next(x["task_id"] for x in run["reps"] if x["status"] == "running")
     assert task == "math.mul"
     set_answers(dash, "alpha", task, [(1.0, 10, 100)])
     set_answers(dash, "beta", task, [(0.0, 4, 200), (0.5, 9, 400)])   # score 0.25, 6 s, 300 tokens
-    assert dash.live()["active"][0]["task_mean"] == {
-        "task_id": task, "variants": 2, "answers": 3, "score": pytest.approx(0.625),
+    means = dash.live()["active"][0]["task_means"]
+    assert {"math.old", "knowledge.capital"} < set(means) <= {x["task_id"] for x in run["reps"]}   # not only the running one
+    assert means[task] == {
+        "variants": 2, "answers": 3, "score": pytest.approx(0.625),
         "task_duration_s": pytest.approx(8), "tokens": pytest.approx(200)}
     for status in ("archived", "test"):
         set_config(dash, "beta", status=status)
-        m = dash.live()["active"][0]["task_mean"]
+        m = dash.live()["active"][0]["task_means"]["math.mul"]
         assert (m["variants"], m["answers"], m["score"], m["tokens"]) == (1, 1, 1.0, 100), status
     set_config(dash, "alpha", status="archived")
-    assert dash.live()["active"][0]["task_mean"] is None
+    assert dash.live()["active"][0]["task_means"] == {}
 
 
 def test_two_configs_of_a_model_variant_are_one_in_a_tasks_mean(dash, running, two_variants):
     label, vision = dash.rows("SELECT label, vision FROM config WHERE name = 'alpha'")[0].values()
     set_config(dash, "beta", label=label, vision=vision)
-    m = dash.live()["active"][0]["task_mean"]
+    m = dash.live()["active"][0]["task_means"]["math.mul"]
     assert (m["variants"], m["answers"]) == (1, 3)

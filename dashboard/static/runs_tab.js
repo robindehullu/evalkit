@@ -133,12 +133,12 @@ function newRun() {
 
 /** a run in progress: how far it is, its numbers, and every task with its reps. suite: also name its suite (the title names a collection) */
 function runBody(a, suite) {
-  const cells = x => noAnswer(x) ? `<td></td><td></td><td class="n">${repDuration(x)}</td><td></td><td></td><td class="muted">${noAnswer(x)}</td>` :
+  const meanCells = m => `<td class="n muted">${fmt(m.tokens)}</td><td></td><td class="n muted">${dur(m.task_duration_s)}</td><td></td><td class="n muted">${pct(m.score)}</td>`;
+  const cells = (x, mean) => noAnswer(x) && mean ? `${meanCells(mean)}<td class="muted">${noAnswer(x)}</td>` : noAnswer(x) ? `<td></td><td></td><td class="n">${repDuration(x)}</td><td></td><td></td><td class="muted">${noAnswer(x)}</td>` :
     `<td class="n">${fmt(x.gen_tokens)}</td><td class="n">${fmt(x.gen_tps, 1)}</td><td class="n">${repDuration(x)}</td>
      <td class="n">${x.gpu_power_avg_w ? fmt(x.gpu_power_avg_w) + " " + UNIT.watt : "–"}</td>
      <td class="n" style="color:${scoreColor(x)}">${x.status !== "ok" ? "failed" : pct(x.score)}</td>
      <td class="muted">${ago(x.finished_at)}${x.run_id !== a.run_id ? ` · run #${x.run_id}` : ""}</td>`;
-  const meanCells = m => `<td class="n">${fmt(m.tokens)}</td><td></td><td class="n">${dur(m.task_duration_s)}</td><td></td><td class="n">${pct(m.score)}</td><td></td>`;
   return `${suite ? `<div class="part">${suiteHtml(a.suite)}${runFacts({...a, collection: null})}</div>` : ""}${runBar(a)}
     ${runStats(a)}
     <div style="overflow:auto"><table style="margin-top:12px"><tr><th>task</th><th class="n">generated tokens</th><th class="n" title="Generation speed">${UNIT.tps}</th><th class="n">duration</th><th class="n">power</th><th class="n">score</th><th>finished</th></tr>
