@@ -2,10 +2,25 @@
 does not change n/a until `evalkit sync`; a dry run and a report say when a sync is due."""
 import sqlite3
 
+import pytest
 import yaml
 
-from evalkit import estimate, migrations, sync
+from evalkit import estimate, migrations, support, sync
 from test_fixture import synced
+
+
+@pytest.mark.parametrize("cfg, thinks", [
+    ({"engine": "llama-server"}, True),
+    ({"engine": "llama-server", "args": ["--reasoning", "on", "--reasoning-budget", "512"]}, True),
+    ({"engine": "llama-server", "args": ["--jinja", "-rea", "off"]}, False),
+    ({"engine": "llama-server", "args": ["--reasoning-budget", "0"]}, False),
+    ({"engine": "vllm", "args": ["--reasoning-parser", "qwen3"]}, True),
+    ({"engine": "vllm", "request_extra": {"chat_template_kwargs": {"enable_thinking": False}}}, False),
+    ({"engine": "llama-server", "request_extra": {"chat_template_kwargs": {"enable_thinking": True}}}, True),
+    ({"engine": "command", "info": {"model": "plain"}}, False),
+])
+def test_whether_a_config_thinks(cfg, thinks):
+    assert support.thinks(cfg, {"plain": {"thinking": False}}) is thinks
 
 
 def numbers(con, config):

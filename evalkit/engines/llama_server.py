@@ -105,6 +105,11 @@ class LlamaServer(Engine):
     def takes_images(self, cfg):
         return bool((cfg.get("model") or {}).get("vision")) and (cfg.get("settings") or {}).get("vision") != "off"
 
+    def thinks(self, cfg):
+        args = cfg.get("args") or []
+        off = server_args.get(args, "--reasoning") == "off" or server_args.get(args, "--reasoning-budget") == "0"
+        return False if off else super().thinks(cfg)
+
     def files(self, cfg):
         """The model (every shard), the projector and the drafter when they are used, and every .gguf in `args`."""
         out = [("model" if i == 1 else f"model/{i}", str(f)) for i, f in enumerate(shards(cfg["model"]["file"]), 1)]

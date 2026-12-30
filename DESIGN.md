@@ -174,7 +174,9 @@ variant (`configs.display_name`: model, quant and `info.mode` for real variation
 model reads them (Strata): it is a variant of its own with its own head, so a faster text-only setup does not take the
 place of the one that answers the image questions (`configs.variant`; `support.config_support` decides, from the model's
 modalities and the engine; no yaml key). Both show the same name, which is what a study tunes (one study may hold both); the pages put an icon
-after a name for each kind of question the config cannot take, and that tells them apart. Where only text fits (a select), the config's name follows a repeated name.
+after a name for each kind of question the config cannot take, and that tells them apart. A config that answers without thinking has an icon there
+too (`support.thinks`: the model has none, or the config switches it off). It is no capability: such a config takes every
+question, so nothing is n/a for it. The dashboard reads it from the yamls, not from the last sync. Where only text fits (a select), the config's name follows a repeated name.
 `evalkit lint` checks that each variant has one config that is
 not archived (the config that heads the variant) and a note on every archived one. Configs with a `test:` note (the
 stub server) run but never show.

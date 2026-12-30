@@ -58,6 +58,7 @@ models:
      notes: experimental SFT checkpoint}
   flung-8b:
     {family: FLUNG, developer: Black Forest Labs, architecture: flow / block-diffusion, params_b: 8, context_max: 16384,
+     thinking: false,
      license: CC BY-NC, source: "HF revision 38e2406e4850e04e78f2032a7ad4c07e57ce81fe"}
   stub:
     {family: test stub, developer: evalkit, notes: tests/fake_server.py}

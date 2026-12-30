@@ -75,6 +75,12 @@ class Engine:
         """Whether its server gets a vision projector; None when evalkit cannot see that."""
         return None
 
+    def thinks(self, cfg: dict) -> bool | None:
+        """False when the config switches the model's thinking off; None when it does not say. Here: the chat template's
+        own switch, which every request carries. An engine with a switch on its server adds it."""
+        kwargs = (cfg.get("request_extra") or {}).get("chat_template_kwargs") or {}
+        return False if kwargs.get("enable_thinking") is False else None
+
     # ---------- identity ----------
 
     def files(self, cfg: dict) -> list[tuple[str, str]]:

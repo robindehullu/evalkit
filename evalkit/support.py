@@ -76,6 +76,14 @@ def config_support(cfg: dict, models: dict) -> dict:
     return {"vision": vision, "context": context(cfg, m)}
 
 
+def thinks(cfg: dict, models: dict) -> bool:
+    """Whether a config yaml lets the model think before it answers: not when the model cannot (`thinking: false` in
+    models.yaml) or the config switches it off (Engine.thinks). It takes every question either way, so this is no
+    capability and nothing is n/a for it: the pages only show it as an icon after the name."""
+    m = models.get((cfg.get("info") or {}).get("model")) or {}
+    return m.get("thinking") is not False and engines.of(cfg).thinks(cfg) is not False
+
+
 def context(cfg: dict, model: dict) -> int | None:
     """The context of a config yaml (or of {info, settings} of a version), in tokens; None when unknown."""
     asked = (cfg.get("settings") or {}).get("context") or (cfg.get("info") or {}).get("context")

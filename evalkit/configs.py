@@ -101,6 +101,12 @@ def variant(cfg: dict, models: dict) -> tuple[str, bool]:
     return display_name(cfg, models), support.config_support(cfg, models)["vision"]
 
 
+def without_thinking(root: Path) -> dict:
+    """{config: its model variant} of the configs that answer without thinking (support.thinks), as the yamls are now."""
+    models = load_models(root)
+    return {name: variant(c, models) for name, c in load_all(root).items() if not support.thinks(c, models)}
+
+
 def load_all(root: Path, archived: bool = True) -> dict:
     """Every config by name, with its role in c["status"]:
     - preferred: the setup to use for its model variant (model + quant), chosen with the evidence its `preferred:`

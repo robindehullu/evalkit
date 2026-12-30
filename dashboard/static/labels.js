@@ -42,6 +42,8 @@ export const WORD = {
   syncDue: parts => `sync due: ${parts.join(", ")} changed since the last sync. These numbers are as of that sync; the queue syncs before the run starts.`,
   na: "n/a",
   naTip: why => `n/a (${why}): this model cannot take this task, so it is not part of its score.`,
+  noThinking: "no thinking",
+  noThinkingTip: "No thinking: it answers at once, because its thinking is switched off or the model has none.",
   archived: "archived",
   archivedTip: "An archived config of this model variant, kept for reference.",
   retired: "retired",

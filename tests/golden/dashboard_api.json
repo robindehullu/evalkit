@@ -202,13 +202,15 @@
      "vision": "no vision"
     },
     "model": "textm",
-    "status": "active"
+    "status": "active",
+    "thinking": true
    },
    "beta": {
     "label": "Visionm Q8",
     "missing": {},
     "model": "visionm",
-    "status": "active"
+    "status": "active",
+    "thinking": true
    },
    "gamma": {
     "label": "Textm Q2",
@@ -216,7 +218,8 @@
      "vision": "no vision"
     },
     "model": "textm",
-    "status": "active"
+    "status": "active",
+    "thinking": true
    }
   },
   "/api/leaderboard?suite=core&questions=all": {
@@ -939,7 +942,8 @@
      "speed_replies": 3,
      "tps": 20.0,
      "variant": "Textm Q2",
-     "vision": 0
+     "vision": 0,
+     "thinking": true
     },
     {
      "active_hours": 0.005,
@@ -949,7 +953,8 @@
      "speed_replies": 15,
      "tps": 41.538461538,
      "variant": "Textm Q4",
-     "vision": 0
+     "vision": 0,
+     "thinking": true
     },
     {
      "active_hours": 0.004444444,
@@ -959,7 +964,8 @@
      "speed_replies": 12,
      "tps": 20.416666667,
      "variant": "Visionm Q8",
-     "vision": 1
+     "vision": 1,
+     "thinking": true
     }
    ]
   }

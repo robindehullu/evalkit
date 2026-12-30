@@ -149,7 +149,8 @@ A pale line on that chart is the Pareto frontier: it runs through the models no 
 the x axis you picked. Point at it to mark it and dim the rest.
 A pale bar in the list means the score is not final: some of its answers are out of date, or answers are missing
 or not scored yet. The icons after
-the name say which of these apply, and what the model cannot take. Two model variants can have the same name: a crossed-out eye marks the setup that takes no images. Under the combined
+the name say which of these apply, and what the model cannot take. Two model variants can have the same name: a crossed-out eye marks the setup that takes no images.
+A crossed-out thought bubble marks a setup that answers without thinking. Under the combined
 board, click a chip to add a suite or model variant to the comparison or leave it out: filled is compared, dashed is left
 out. Variants of one model share a row, and so do suites of one collection. Only gaps are written out, under the model:
 "9 of 10 graded" when answers are missing or not graded, "8 to grade" for answers that wait for a score. A gap is orange
@@ -167,7 +168,7 @@ failed.
 A study (`explore/<name>.yaml`) tunes one model variant. It is not a set of extra configs. Read
 `explore/LEARNINGS.md` before writing one.
 
-1. Add the model to `models.yaml` (`context_max`, `modalities`) and write one `configs/<name>.yaml` per quant and
+1. Add the model to `models.yaml` (`context_max`, `modalities`, and `thinking: false` if it has no thinking) and write one `configs/<name>.yaml` per quant and
    engine (`llama-server`, `qengine`, `strata`, `vllm`; keys: the engine's file in `evalkit/engines/`). A study cannot
    change an `external` or `command` config. Strata packs: [docs/strata.md](docs/strata.md). vLLM, which runs Hugging
    Face checkpoints: [docs/vllm.md](docs/vllm.md).

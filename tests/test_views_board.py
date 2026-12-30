@@ -76,6 +76,20 @@ def test_a_setup_that_takes_no_images_heads_its_own_variant_of_the_same_name(cli
     assert "vision" in missing["alpha"] and "vision" not in missing["beta"]
 
 
+def test_a_config_that_does_not_think_is_marked_and_keeps_every_task(client, dash):
+    before = client.get("/api/labels")[1]
+    assert {c: v["thinking"] for c, v in before.items()} == {"alpha": True, "beta": True, "gamma": True}
+    f = dash.ROOT / "configs" / "alpha.yaml"
+    f.write_text(yaml.safe_dump({**yaml.safe_load(f.read_text()),
+                                 "request_extra": {"chat_template_kwargs": {"enable_thinking": False}}}))
+    after = client.get("/api/labels")[1]
+    assert after == {**before, "alpha": {**before["alpha"], "thinking": False}}   # `missing` is as it was
+    assert {v["variant"]: v["thinking"] for v in client.get("/api/usage")[1]["variants"]} == {
+        "Textm Q4": False, "Textm Q2": True, "Visionm Q8": True}
+    f.write_text("engine: [")   # a yaml being edited: the names still show
+    assert client.get("/api/labels") == (200, before)
+
+
 def test_a_config_without_a_label_is_its_own_variant(client, dash):
     assert {r["config"]: r["variant_rank"] for r in lb(client)["rows"]} == {"alpha": 1, "beta": 1, "gamma": 1}
 
