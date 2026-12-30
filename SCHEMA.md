@@ -55,7 +55,7 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | View | One row per | Holds |
 |---|---|---|
 | `answer_state` | answer | the state columns of `fact_answer` without the measurements (cheap to join), and the `provenance` of its config version |
-| `config_task_na` | config × current question it cannot take | why (`na`: "no vision", "prompt does not fit in its 8k context") and `na_kind` (the capability it lacks: vision, long_context); rule in `support.na_sql` |
+| `config_task_na` | config × current question it cannot take | why (`na`: "no vision", "prompt does not fit in its 8k context", "no Dutch") and `na_kind` (the capability it lacks: vision, long_context, language); rule in `support.na_sql` |
 | `config_na_kind` | config × kind of question it cannot take | kind and why |
 | `suite_version_slot` | suite version × question version × rep | params hash, whether the suite grades |
 | `to_run` | suite version × config × slot still to run | the slots of the questions the config can take that have no `done` answer, for configs that are not retired; `outdated_format` when an answer counts but is rerun with the enforced answer format |
@@ -89,7 +89,7 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `task`, `category` | the question and its category (current names). Labels live on `task_version.labels` |
 | `suite`, `suite_version`, `suite_version_task` | a suite (`kind` suite or collection; `retired` 1 when its file is gone: a suite keeps its current version, a collection loses its members), each exact set of question versions + params it has had, and the link to those questions |
 | `suite_member` | the member suites of each collection, in order |
-| `config` | one config: its name (the yaml file), its role (`status`, `status_note`), the name it is shown with (`label`; with `vision` and `thinking` it is the model variant), `retired` (1 when its yaml is gone; the last role and label stay), and what it can take (`vision`, `context` in tokens), and `thinking` (0 when it answers without thinking). Sync writes a row per yaml, so a config exists before its first run. Readers use the last sync and say when one is due |
+| `config` | one config: its name (the yaml file), its role (`status`, `status_note`), the name it is shown with (`label`; with `vision` and `thinking` it is the model variant), `retired` (1 when its yaml is gone; the last role and label stay), and what it can take (`vision`, `context` in tokens, `languages`: a JSON list of codes, NULL when the maker's list is not known), and `thinking` (0 when it answers without thinking). Sync writes a row per yaml, so a config exists before its first run. Readers use the last sync and say when one is due |
 | `config_version`, `config_version_info` | one exact setup of a config: version number, resolved spec (engine, build, settings, arguments, variables, file hashes by role, sampling; `launch`: the command, paths and port it was first started with, and the files it was started with (`write`, Engine.launch_files: Strata's run config), not part of the hash), hash = `db.config_hash(config name, spec)` (which leaves out the build; the spec keeps the build the version was first stored with, a run has its own), is_current, `provenance` (`native`, or `imported:<source>` for answers imported from elsewhere; not part of the hash); and what it is (model, quant, variant, engine) |
 | `model`, `developer` | from `models.yaml` |
 | `environment` | hardware/OS/driver snapshot per run |
@@ -165,7 +165,8 @@ Schema 15 adds the tables of the parallel tests, `queue_item.parallel` and `leas
 `queue_item` and `lease`, whose CHECK lists did not allow the kind and the purpose `parallel`. Schema 17 rebuilds
 `queue_item` for a hold in the queue and adds `queue_item.poweroff`. Schema 18 renames: a hold is a pause of the queue
 (kind `pause`, `queue_control.paused`) and a paused item is postponed (state, `stop_asked`, `postponed_at`,
-`requeued_at`). It drops `held_at` and the outcome `held`, which nothing writes any more.
+`requeued_at`). It drops `held_at` and the outcome `held`, which nothing writes any more. Schema 19 adds
+`config.thinking`, schema 20 `config.languages`.
 
 ## Measurement notes
 

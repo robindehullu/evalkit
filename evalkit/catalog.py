@@ -123,18 +123,19 @@ def set_config_info(con, config_version_id, info: dict, spec: dict | None, model
 
 
 def set_config_support(con, name: str, cfg: dict, models: dict):
-    """vision, context and thinking of one config yaml (evalkit/support.py), stored on its config row."""
+    """vision, context, languages and thinking of one config yaml (evalkit/support.py), stored on its config row."""
     sup = support.config_support(cfg, models)
-    con.execute("UPDATE config SET vision=?, context=?, thinking=? WHERE name=?",
-                (int(sup["vision"]), sup["context"], int(support.thinks(cfg, models)), name))
+    con.execute("UPDATE config SET vision=?, context=?, languages=?, thinking=? WHERE name=?",
+                (int(sup["vision"]), sup["context"], jdump(sup["languages"]) if sup["languages"] else None,
+                 int(support.thinks(cfg, models)), name))
 
 
 def sync_configs(con, root: Path, log=print):
-    """For every config yaml: a config row (created here when the yaml is new), what it can take (vision, context), whether it thinks,
-    which of its versions is current, and config_version_info for each version. A config whose yaml is gone is
-    retired (config.retired = 1): it cannot run again, and everything else stays as it was (its current version, so
-    its answers' state, and its vision and context, so its n/a and coverage). Restoring the yaml brings it back once
-    the yaml resolves.
+    """For every config yaml: a config row (created here when the yaml is new), what it can take (vision, context,
+    languages), whether it thinks, which of its versions is current, and config_version_info for each version. A
+    config whose yaml is gone is retired (config.retired = 1): it cannot run again, and everything else stays as it was (its current
+    version, so its answers' state, and its vision, context and languages, so its n/a and coverage). Restoring the
+    yaml brings it back once the yaml resolves.
 
     Answers imported from elsewhere are filed under the config that reproduces their setup: their versions belong
     to that config, keep their own spec and provenance `imported:<source>`, and get the yaml's `info`, overridden by
@@ -175,8 +176,8 @@ def sync_configs(con, root: Path, log=print):
 
 def retire_configs(con, active: list[str], log=print):
     """Retire every config not in `active` (its yaml is gone, or is back but does not resolve yet): config.retired =
-    1. Nothing else changes and no row is deleted; a retired config keeps its vision and context, so its n/a and
-    coverage stay."""
+    1. Nothing else changes and no row is deleted; a retired config keeps its vision, context and languages, so
+    its n/a and coverage stay."""
     marks = ",".join("?" * len(active))
     new = [r[0] for r in con.execute(f"SELECT name FROM config WHERE retired = 0 AND name NOT IN ({marks})"
                                      " ORDER BY name", active)]

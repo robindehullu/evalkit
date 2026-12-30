@@ -80,6 +80,30 @@ def test_images_do_not_move_a_score_while_vision_is_off(client, dash):
     assert scores() == before
 
 
+@pytest.fixture
+def dutch(dash):
+    """knowledge.capital as a question in Dutch, which the maker of alpha's and gamma's model does not list."""
+    with contextlib.closing(sqlite3.connect(dash.DB)) as con, con:
+        con.execute("UPDATE task_version SET spec = json_set(spec, '$.language', 'nl') WHERE task_id = 'knowledge.capital'")
+        con.execute("""UPDATE config SET languages = '["en"]' WHERE name IN ('alpha', 'gamma')""")
+
+
+def test_other_languages_count_by_default_and_leave_out_the_models_without_them(client, dutch):
+    d = lb(client, "core", "capabilities=language")
+    assert on(d) == {"vision": False, "long_context": False, "language": True}
+    assert ids(d) == PLAIN and [r["config"] for r in d["rows"]] == ["beta"]
+    assert {c["config"]: c["why"] for c in d["cannot_take"]} == {"alpha": "no Dutch", "gamma": "no Dutch"}
+    assert on(lb(client))["language"] and on(board(client))["language"]
+    c = board(client, capabilities="language")
+    assert [x["config"] for x in c["configs"]] == ["beta"] and {x["config"] for x in c["left_out"]} == {"alpha", "gamma"}
+
+
+def test_other_languages_switched_off_are_dropped_for_every_model(client, dutch):
+    d = lb(client, "core", "capabilities=")
+    assert ids(d) == [t for t in PLAIN if t != "knowledge.capital"]
+    assert sorted(r["config"] for r in d["rows"]) == ["alpha", "beta", "gamma"] and d["cannot_take"] == []
+
+
 def test_a_dropped_question_is_no_gap(client):
     c = {x["config"]: x for x in board(client, capabilities="", suites="core")["configs"]}
     core = next(g for g in c["beta"]["gaps"] if g["suite"] == "core")
@@ -111,7 +135,7 @@ def test_an_unknown_capability_is_400(client, path):
 def test_a_new_capability_needs_only_its_entry(monkeypatch):
     """The rule, the n/a SQL and what a question needs all come from support.CAPABILITIES."""
     sound = dataclasses.replace(support.CAPABILITIES["vision"], label="Sound", needs=lambda tv: f"({tv}.sound)",
-                                lacks=lambda cs, tv: f"({tv}.sound AND NOT {cs}.hears)", why=lambda cs: "'no hearing'")
+                                lacks=lambda cs, tv: f"({tv}.sound AND NOT {cs}.hears)", why=lambda cs, tv: "'no hearing'")
     monkeypatch.setitem(support.CAPABILITIES, "sound", sound)
     why, kind = support.na_sql("cs", "tv")
     assert "no hearing" in why and "'sound'" in kind and "tv.sound" in support.needs_json_sql("tv")

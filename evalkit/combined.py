@@ -3,7 +3,7 @@ pages offer.
 
 A question (a benchmark item: task x generation settings) counts in the combined score only if every selected config
 has a graded answer to it, so no model is helped or hurt by what it has not run yet. The person picks the capabilities
-to compare on (support.pick: vision, long context): the questions of one that is off are dropped, and a config that
+to compare on (support.pick: vision, long context, other languages): the questions of one that is off are dropped, and a config that
 cannot take one of the remaining questions is left out, so every config on the board is scored on the same questions.
 Score = mean over categories (each category weighs the same) or the plain mean over questions. The columns show groups of categories
 (catalog.CATEGORY_GROUPS), averaged the same way; they do not change the score. This depends on which suites and configs the person

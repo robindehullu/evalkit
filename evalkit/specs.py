@@ -286,10 +286,15 @@ def _conversation(v, where, errs):
         errs.append(f"{where}: a harness task builds its own conversation: leave out `conversation`")
 
 
+# The languages a task can be in (task.yaml `language`), by ISO 639-1 code, with the name a person reads
+LANGUAGES = {"en": "English", "nl": "Dutch"}
+# models.yaml `languages`: the languages the maker lists, which can be ones no task is in
+MODEL_LANGUAGES = List(Str(pattern="[a-z]{2}"), min=1)
+
 TURN = Obj({"role": Enum("user", "assistant"), "text": Str()}, required=("role", "text"))
 TASK = Obj({
     "id": Str(), "title": Str(), "labels": List(Str()), "difficulty": Str(), "description": Str(),
-    "prompt": Str(), "prompt_file": Str(), "answer_format": Enum("answer_line", "python_block"), "conversation": List(TURN, min=2),
+    "language": Enum(*LANGUAGES), "prompt": Str(), "prompt_file": Str(), "answer_format": Enum("answer_line", "python_block"), "conversation": List(TURN, min=2),
     "expected": Any(), "reference": Str(),
     "image": Str(),
     "harness": Obj({"module": Str(), "task": Str(), "files": List(Str())}, required=("module", "task")),
@@ -315,6 +320,15 @@ def _answer_key(spec: dict, where: str) -> list[str]:
         need = [t for t in types if TASK_KEYS.get(t) == (key, True)]
         if need and not given:
             errs.append(f"{where}: the {need[0]} grader needs `{key}`")
+    return errs
+
+
+def check_models(models: dict) -> list[str]:
+    """The `languages` of every model in models.yaml: a wrong list would make questions n/a, or ask them, unseen."""
+    errs = []
+    for name, m in models.items():
+        if "languages" in (m or {}):
+            MODEL_LANGUAGES.check(m["languages"], f"models.yaml: {name}.languages", errs)
     return errs
 
 

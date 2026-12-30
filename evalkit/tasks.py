@@ -8,8 +8,8 @@ the expected-answer script or the question creates a new version. How the prompt
 inline or in prompt_file, with the ANSWER line spelled out or asked for by `answer_format: answer_line` (and the rules
 for code by `answer_format: python_block`, written from what the grader refuses). The turns
 before it (`conversation`) are part of the version. Naming
-metadata (id, title, labels, difficulty, description) is left out too: renaming or relabelling a task keeps its
-version and all its results (see NAMING.md). Nor is the name of the key that holds the answer key: `expected`
+metadata (id, title, labels, difficulty, description) and `language` (which models are asked it: evalkit/support.py) are
+left out too: renaming or relabelling a task keeps its version and all its results (see NAMING.md). Nor is the name of the key that holds the answer key: `expected`
 (automatic graders) and `reference` (the judge) hash as the one key `golden` they replaced (HASHED_AS). A task whose
 folder is deleted is retired: none of its versions is current.
 
@@ -31,7 +31,7 @@ from .paths import PACKAGE
 ANSWER_SUFFIX = ("\n\nThink it through, then end your reply with a final line in exactly this form:\n"
                  "ANSWER: <value>")
 SKIP = {"__pycache__", ".pytest_cache"}
-META = ("id", "title", "labels", "difficulty", "description")
+META = ("id", "title", "labels", "difficulty", "description", "language")
 # Only the grader's type is part of the task version: how answers are graded does not change them. Editing a grader's
 # settings (a rubric, a pass bar) keeps the task version and its answers; the grader's own version changes, so the
 # grades go stale. (The type stays so two tasks with one prompt but different kinds of grading stay apart.)

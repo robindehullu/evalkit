@@ -13,6 +13,7 @@ const IC = {
   vision: '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 13.5l11-11"/>',
   long_context: '<path d="M2 4h12M2 7h12M2 10h7"/><path d="M2.5 14.5l11-11"/>',
   no_thinking: '<path d="M4.3 10.5a2.8 2.8 0 0 1-.3-5.5 4 4 0 0 1 7.8-.4 3 3 0 0 1-.1 5.9z"/><path d="M12 13h.01M14.4 14.8h.01M2.5 13.5l11-11"/>',
+  language: '<path d="M2 3h12v8H7.5L4.5 13.5V11H2z"/><path d="M2.5 14.5l11-13"/>',
   outdated: '<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/>',
   incomplete: '<circle cx="8" cy="8" r="6"/><path d="M8 5v3.5M8 11h.01"/>',
   builds: '<rect x="2" y="2.5" width="12" height="4" rx="1"/><rect x="2" y="9.5" width="12" height="4" rx="1"/>',
@@ -22,6 +23,7 @@ const mark = (kind, text, tip) => `<span class="ic" role="img" aria-label="${esc
 
 /** a capability without an icon of its own yet */
 IC.other = '<circle cx="8" cy="8" r="6"/><path d="M3.8 12.2l8.4-8.4"/>';
+/** the words for a missing capability; one that is not here (language) is named by its reason */
 const NOSUP = {vision: "no vision", long_context: "no long context"};
 /** what cannot be taken ({kind: why}), as icons alone: the tooltip has the words */
 const supIcons = missing => Object.entries(missing || {}).map(([k, why]) => " " + mark(IC[k] ? k : "other", NOSUP[k] ?? why, WORD.naTip(why))).join("");

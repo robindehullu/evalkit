@@ -33,6 +33,10 @@ def test_the_answer_key_is_still_part_of_the_version():
     assert h({**JUDGE, "reference": "Another text."}) != BEFORE["judge"]
 
 
+def test_the_language_of_a_task_is_not_part_of_the_version():
+    assert h({**JUDGE, "reference": "A good answer says why.", "language": "nl"}) == BEFORE["judge"]
+
+
 def test_a_task_with_both_keys_keeps_them_apart():
     both = {**EXACT, "grader": [{"type": "exact"}, {"type": "judge", "rubric": "1. Why."}], "expected": 12}
     assert h({**both, "reference": "Twelve, because."}) != h(both)

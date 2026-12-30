@@ -5,7 +5,7 @@ import sqlite3
 import pytest
 import yaml
 
-from evalkit import estimate, migrations, support, sync
+from evalkit import configs, estimate, migrations, specs, support, sync
 from test_fixture import synced
 
 
@@ -63,3 +63,42 @@ def test_a_yaml_edited_after_the_last_sync_does_not_change_n_a_until_sync(tmp_pa
     sync.run(con, root, log=lambda *a: None)
     assert ("alpha", "long_context.doc") not in numbers(con, "alpha")[2]
     con.close()
+
+
+def test_a_question_in_a_language_the_maker_does_not_list_is_na_and_makes_no_new_version(tmp_path):
+    """alpha and gamma run textm, whose list the test changes; beta's model has no list, so it is asked everything."""
+    root, path = synced(tmp_path)
+    con = migrations.migrated(path)
+
+    def edit(f, change):
+        d = yaml.safe_load(f.read_text())
+        change(d)
+        f.write_text(yaml.safe_dump(d))
+
+    def state(languages):
+        edit(root / "models.yaml", lambda d: d["models"]["textm"].update(languages=languages))
+        sync.run(con, root, log=lambda *a: None)
+        na = {(r["config"], r["na"]) for r in con.execute(
+            "SELECT config, na FROM config_task_na WHERE task_id = 'knowledge.capital' AND na_kind = 'language'")}
+        counted = {r[0] for r in con.execute(
+            "SELECT DISTINCT config FROM fact_answer WHERE task_id = 'knowledge.capital' AND counts")}
+        return na, counted
+
+    versions = "SELECT id, version, is_current FROM task_version WHERE task_id = 'knowledge.capital'"
+    before = [tuple(r) for r in con.execute(versions)]
+    edit(root / "tasks" / "knowledge" / "capital" / "task.yaml", lambda d: d.update(language="nl"))
+    everyone = state(["en", "nl"])
+    assert everyone[0] == set() and {"alpha", "beta"} <= everyone[1]
+    na, counted = state(["en"])
+    assert na == {("alpha", "no Dutch"), ("gamma", "no Dutch")}
+    assert counted == everyone[1] - {"alpha", "gamma"}
+    assert state(["en", "nl"]) == everyone   # the answers were left out, not lost
+    assert [tuple(r) for r in con.execute(versions)] == before
+    con.close()
+
+
+@pytest.mark.parametrize("languages", ["en", ["Dutch"], [False], []])   # yaml reads `no` (Norwegian) as false
+def test_a_wrong_language_list_in_models_yaml_is_refused(tmp_path, languages):
+    (tmp_path / "models.yaml").write_text(yaml.safe_dump({"models": {"m": {"languages": languages}}}))
+    with pytest.raises(specs.SpecError, match="models.yaml: m.languages"):
+        configs.load_models(tmp_path)

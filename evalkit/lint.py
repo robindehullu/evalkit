@@ -80,7 +80,11 @@ def check(root: Path) -> list[str]:
 
 
 def _config_and_study_errors(root: Path) -> list[str]:
-    errs, shown, models = [], {}, configs.load_models(root)
+    errs, shown, models = [], {}, {}
+    try:
+        models = configs.load_models(root)
+    except specs.SpecError as e:
+        errs += str(e).splitlines()
     try:
         cfgs = configs.load_all(root)
     except specs.SpecError as e:   # load_all checked every file against its schema; these are all the problems

@@ -551,11 +551,31 @@ def test_step_19_adds_thinking_and_changes_nothing_the_second_time(tmp_path):
     migrations.stamp(con, 18)
     con.commit()
     before = table_rows(path, "config")["config"]
-    assert dict(migrations.migrate(con, **QUIET)) == {19: {"columns added": 1}}
+    assert dict(migrations.migrate(con, **QUIET))[19] == {"columns added": 1}
     assert table_rows(path, "config")["config"] == [{**r, "thinking": 1} for r in before]
     after = shape(path)
     migrations.stamp(con, 18)
     con.commit()
-    assert dict(migrations.migrate(con, **QUIET)) == {19: {}}
+    assert dict(migrations.migrate(con, **QUIET))[19] == {}
     con.close()
     assert shape(path) == after
+
+
+# ---------- step 20: the languages of a config's model ----------
+
+def test_step_20_adds_the_languages_of_a_config_as_unknown(schema_17, monkeypatch):
+    migrate_to(schema_17, 19, monkeypatch)
+    con = db.open_raw(schema_17)
+    con.execute("INSERT INTO config (name, created_at, vision, context) VALUES ('step-20', 1, 1, 4096)")
+    con.commit()
+    con.close()
+    before = table_rows(schema_17, "config")["config"]
+    con = migrations.migrated(schema_17)
+    assert db.schema_version(con) == migrations.LATEST
+    con.close()
+    assert table_rows(schema_17, "config")["config"] == [{**r, "languages": None} for r in before]
+    con = db.open_raw(schema_17)
+    migrations.stamp(con, 19)   # as if its stamp were lost: the state says it is done
+    con.commit()
+    assert dict(migrations.migrate(con, **QUIET))[20] == {}
+    con.close()

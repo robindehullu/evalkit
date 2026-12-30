@@ -39,7 +39,7 @@ names.
 
 ### Task versions
 Changing what the model receives, the answer key or any other file in a task folder creates a new version on the
-next `evalkit sync`; names, labels, grader settings and how the prompt is written down do not. Old answers stay
+next `evalkit sync`; names, labels, the task's `language`, grader settings and how the prompt is written down do not. Old answers stay
 linked to the version they actually ran. Reports use the current version by default (`--all-versions` to include
 old ones). Deleting a task folder retires the task: none of its versions is current, and its answers stay as history.
 
@@ -495,14 +495,18 @@ definitions; the reasons:
   for it. An answer from an older setup of the config keeps counting until a rerun replaces it: the model and the
   question are the same, and dropping it would leave holes in the leaderboard until the rerun has run. The report
   shows how many such answers each row holds (out of date).
-- A question a config cannot take (no vision, a prompt larger than its context: `evalkit/support.py`) is n/a: not
-  asked, not in its score, and not counted against it.
+- A question a config cannot take (no vision, a prompt larger than its context, a language its model does not support:
+  `evalkit/support.py`) is n/a: not asked, not in its score, and not counted against it.
+- Every model can try a question in any language, so the language rule needs a source other than the answers: the list the
+  model's maker publishes. Deciding it from scores would leave out the failures of weak models. A model without a list is
+  asked, and its score stands.
 - Leaderboards compare models on the same questions. A score over only what each model can take would favour the models
   that are also asked the easy image questions. So the person picks the capabilities to compare on
   (`support.CAPABILITIES`): on, its questions count and the models that cannot take one of them are left out; off, its
   questions are dropped for every model. No model on a board has an n/a, and task duration and tokens are over the same
   questions too. The defaults are long context on and vision off: most setups take the long documents, many good ones
-  take no images. A suite whose every question needs a capability keeps it on. The Results tab and `evalkit report`
+  take no images. Other languages is on, because good Dutch matters here: a model whose maker does not list Dutch is left
+  out of a board with a Dutch question until the person switches it off. A suite whose every question needs a capability keeps it on. The Results tab and `evalkit report`
   describe one config at a time and keep every question it can take.
 - A collection counts each (question version, params, rep) once, under its first member suite that asks it, so a
   question two member suites share is not counted twice.

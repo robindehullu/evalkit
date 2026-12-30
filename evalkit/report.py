@@ -57,7 +57,7 @@ def report(con, suite, config_names=None, by=None, all_versions=False, title=Non
         print("  ".join(str(c).ljust(w) for c, w in zip(l, widths)).rstrip())
         if i == 0:
             print("  ".join("-" * w for w in widths))
-    # questions a config cannot take (no vision, prompt larger than its context) are n/a: never in its score
+    # questions a config cannot take (evalkit/support.py) are n/a: never in its score
     configs = sorted({r["config"] for r in rows})
     tids = sorted({t for p in ps for t in p["task_ids"]})
     na = con.execute(f"SELECT config, na, COUNT(*) AS n FROM config_task_na WHERE config IN"

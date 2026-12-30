@@ -637,7 +637,7 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
         con.commit()
     params, ph = suite["params"], suite["params_hash"]
 
-    # questions this config cannot take (no vision, prompt larger than its context) are not asked: n/a everywhere
+    # questions this config cannot take (evalkit/support.py) are not asked: n/a everywhere
     skipped = dict(con.execute(
         "SELECT task_id, na FROM config_task_na WHERE config = ? AND task_id IN"
         f" ({','.join('?' * len(suite['task_ids']))})",

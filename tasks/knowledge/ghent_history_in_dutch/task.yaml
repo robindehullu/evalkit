@@ -5,6 +5,7 @@ labels:
 - history
 - knowledge
 difficulty: medium
+language: nl
 description: Judged because good Dutch is a skill that matters here and no script can check it.
 prompt: Beschrijf in het Nederlands de geschiedenis van de stad Gent in ongeveer 250 woorden.
 grader:

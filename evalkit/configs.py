@@ -58,8 +58,11 @@ def expand(x):
 
 
 def load_models(root: Path) -> dict:
+    """models.yaml `models`; SpecError for a wrong `languages` (specs.check_models)."""
     p = root / "models.yaml"
-    return ((yaml.safe_load(p.read_text()) or {}).get("models") or {}) if p.exists() else {}
+    models = ((yaml.safe_load(p.read_text()) or {}).get("models") or {}) if p.exists() else {}
+    specs.raise_if(specs.check_models(models))
+    return models
 
 
 def model_display(key: str, models: dict | None = None) -> str:

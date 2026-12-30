@@ -11,7 +11,7 @@ reader uses, on a database that reached schema 11 with the code before this squa
 `explore_candidate.out_code`. Step 14
 rehashes config versions without the engine build. Step 15 adds the parallel tests' tables and rebuilds `queue_item`
 and `lease` for them; step 17 rebuilds `queue_item` for its holds, and step 18 rebuilds it and `queue_control`
-for the words pause (the queue) and postpone (an item). Step 19 adds `config.thinking`. A database older than schema 11 is refused: migrate it with an evalkit checkout that
+for the words pause (the queue) and postpone (an item). Step 19 adds `config.thinking`, step 20 `config.languages`. A database older than schema 11 is refused: migrate it with an evalkit checkout that
 still has those steps (commit b8ad32e), then migrate with this code.
 
 Adding a migration (take the next free number, one above the highest step below):
@@ -555,6 +555,15 @@ def _thinking(con) -> dict:
         return {}
     _drop_views(con)   # `migrate` stores them again
     con.execute("ALTER TABLE config ADD COLUMN thinking INTEGER NOT NULL DEFAULT 1")
+    return {"columns added": 1}
+
+
+@step(20, "a config has the languages its model's maker lists")
+def _languages(con) -> dict:
+    """Schema 20: config.languages, a JSON list. NULL = unknown until the next sync writes it from models.yaml."""
+    if "languages" in _columns(con, "config"):
+        return {}
+    con.execute("ALTER TABLE config ADD COLUMN languages TEXT")
     return {"columns added": 1}
 
 

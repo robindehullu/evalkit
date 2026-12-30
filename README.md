@@ -137,8 +137,9 @@ names on the Leaderboards and Runs tabs lead to it. A collection lists all its s
 collection inside it. For an agent task the answer is the project's final files; the tool calls are not stored.
 On the Leaderboards tab, "Compare on" picks what the models must be able to take. Filled: its tasks count, and models that
 cannot take them are left out. Dashed: its tasks are dropped, and those models are
-compared too. It starts with Long context on and Vision off. Switch Long context off to compare short-context models as
-well, or Vision on to compare only models that read images, on the image tasks too. Every model shown is scored on the
+compared too. It starts with Long context and Other languages on and Vision off. Switch Long context off to compare short-context
+models as well, Other languages off to compare the models whose maker lists only English too, or Vision on to compare only
+models that read images, on the image tasks too. Every model shown is scored on the
 same tasks. A suite only offers the switches its tasks need. The Results tab counts every task a model can take, so
 its score of a suite can differ from the leaderboard's. The tab's quality vs speed card is a chart with the list of its model variants beside it, best score first. The
 list has each model's score as a bar and its value on the x axis you picked; a model without that value is in the list
@@ -248,6 +249,7 @@ One folder `tasks/<category>/<subject>/` with a `task.yaml` (names: NAMING.md):
 id: math.coins_in_a_row
 title: ...
 labels: [math, combinatorics]
+language: nl                 # only when the question is not in English; the codes: LANGUAGES in evalkit/specs.py
 answer_format: answer_line   # or python_block, for python_tests; never write out what it adds to the prompt
 prompt: ...                  # or prompt_file: prompt.md
 conversation:                # optional; the turns before the prompt, user first and assistant last
@@ -279,8 +281,9 @@ commands and their output in the text. The judge is shown the whole conversation
 A suite lists tasks, reps and params. A collection lists suites. `evalkit list suites` shows both.
 `grade: false` makes a suite that only measures (`speed-memory`); `full-benchmark` leaves it out, so queue it by name.
 
-A question a config cannot take (no vision, prompt larger than its context) is **n/a**: not asked, not in its
-score. To add a capability (sound, making images), see the top of `evalkit/support.py`. Readers use the last sync and say when one is due (`evalkit/support.py`).
+A question a config cannot take (no vision, prompt larger than its context, a language that the model's maker does not list)
+is **n/a**: not asked, not in its score. The maker's list is `languages` in `models.yaml`; a model without one is asked every
+language. To add a capability (sound, making images), see the top of `evalkit/support.py`. Readers use the last sync and say when one is due (`evalkit/support.py`).
 
 Tasks whose prompt ends with `ANSWER: <value>` get a llama.cpp grammar on engines that take one (`llama-server`,
 `vllm`, `external`). Format and coding tasks are never constrained. Details: `evalkit/structured.py`.

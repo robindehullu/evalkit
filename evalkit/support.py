@@ -1,7 +1,7 @@
 """What a config can take as input, and which questions it can therefore not be asked.
 
 A question a setup cannot take is n/a: it is left out of that config's scores and coverage, and still counts for
-every config that can take it. Two things are checked, both about the input:
+every config that can take it. Three things are checked:
 
 - vision: the question has an image. A config has vision when its model lists `image` in models.yaml `modalities`
   and the server gets a projector (Engine.takes_images). `info: {vision: false}` in the config yaml says no for a
@@ -9,8 +9,12 @@ every config that can take it. Two things are checked, both about the input:
 - context: the prompt, with the conversation before it, does not fit in the config's context (settings.context, else
   info.context, at most the model's context_max). A model that runs out of context while answering did take the question: that stays a real
   score.
+- language: the question is in a language (task.yaml `language`, English when left out) that is not in the list the model's
+  maker publishes (models.yaml `languages`). A model can always try, so only the maker's list decides, never how well it
+  answers: else a weak model would have its failures left out. A model without a list is asked everything, and an
+  English question is asked of every model.
 
-config_support() reads a config yaml; sync stores the result on the config row (vision, context), and that context
+config_support() reads a config yaml; sync stores the result on the config row (vision, context, languages), and that context
 is also dim_config_version.context. Readers use the last sync and say when one is due. na_sql() is the rule itself, in SQL: the views (config_task_na, and the n/a of
 every answer in fact_answer) are the only place it is applied.
 
@@ -23,7 +27,7 @@ Nothing here is part of a task or config version, so it never makes an answer ou
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from . import engines
+from . import engines, specs
 
 CHARS_PER_TOKEN = 2.35     # the contract prompts: 59,841 characters = 24.5k tokens, 106,338 = 45.2k (2026-12)
 REPLY_ROOM = 1000          # tokens that must be left for an answer
@@ -32,7 +36,7 @@ LONG_PROMPT = 16000        # tokens; from here a question counts as a long-conte
 
 @dataclass(frozen=True)
 class Capability:
-    """Something a question can need. needs, lacks, why: SQL over a task_version row (tv) and a config row (cs): the
+    """Something a question can need. needs, lacks, why: SQL over a config row (cs) and a task_version row (tv): the
     question needs it; the config cannot take the question for lack of it; the reason a person reads. default: whether
     the leaderboards count its questions until the person switches it."""
     label: str
@@ -40,7 +44,7 @@ class Capability:
     default: bool
     needs: Callable[[str], str]
     lacks: Callable[[str, str], str]
-    why: Callable[[str], str]
+    why: Callable[[str, str], str]
 
 
 def _tokens(tv):
@@ -52,28 +56,42 @@ def _image(tv):
     return f"(COALESCE(json_extract({tv}.spec, '$.image'), '') NOT IN ('', 0))"
 
 
+def _language(tv):
+    return f"COALESCE(json_extract({tv}.spec, '$.language'), 'en')"
+
+
+def _language_name(tv):
+    return f"CASE {_language(tv)} " + " ".join(f"WHEN '{k}' THEN '{name}'" for k, name in specs.LANGUAGES.items()) + " END"
+
+
 # in the order the reasons are checked: a config that lacks two gets the first as its reason
 CAPABILITIES = {
     "vision": Capability(
         "Vision", "questions about an image", False, needs=_image,
-        lacks=lambda cs, tv: f"({_image(tv)} AND NOT {cs}.vision)", why=lambda cs: "'no vision'"),
+        lacks=lambda cs, tv: f"({_image(tv)} AND NOT {cs}.vision)", why=lambda cs, tv: "'no vision'"),
     "long_context": Capability(
         "Long context", f"questions with a prompt of {LONG_PROMPT // 1000}k tokens or more", True,
         needs=lambda tv: f"({_tokens(tv)} >= {LONG_PROMPT})",
         # also a shorter prompt that is too large for a very small context
         lacks=lambda cs, tv: f"({cs}.context AND ({_tokens(tv)} + {REPLY_ROOM}) > {cs}.context)",
-        why=lambda cs: f"'prompt does not fit in its ' || ({cs}.context / 1024) || 'k context'"),
+        why=lambda cs, tv: f"'prompt does not fit in its ' || ({cs}.context / 1024) || 'k context'"),
+    "language": Capability(
+        "Other languages", "questions in another language than English", True,
+        needs=lambda tv: f"({_language(tv)} <> 'en')",
+        lacks=lambda cs, tv: f"({_language(tv)} <> 'en' AND {cs}.languages IS NOT NULL AND {_language(tv)} NOT IN"
+                             f" (SELECT value FROM json_each({cs}.languages)))",
+        why=lambda cs, tv: f"'no ' || {_language_name(tv)}"),
 }
 
 
 def config_support(cfg: dict, models: dict) -> dict:
-    """{vision: bool, context: tokens or None when unknown} of a config yaml."""
+    """{vision: bool, context: tokens, languages: codes} of a config yaml; context and languages are None when unknown."""
     info = cfg.get("info") or {}
     m = models.get(info.get("model")) or {}
     vision = "image" in (m.get("modalities") or ["text"]) and info.get("vision") is not False
     if engines.of(cfg).takes_images(cfg) is False:
         vision = False
-    return {"vision": vision, "context": context(cfg, m)}
+    return {"vision": vision, "context": context(cfg, m), "languages": m.get("languages")}
 
 
 def thinks(cfg: dict, models: dict) -> bool:
@@ -107,7 +125,7 @@ def na_sql(cs="cs", tv="tv") -> tuple[str, str]:
     about the config. kind: the capability it lacks."""
     def case(value):
         return "CASE " + " ".join(f"WHEN {c.lacks(cs, tv)} THEN {value(k, c)}" for k, c in CAPABILITIES.items()) + " END"
-    return case(lambda k, c: c.why(cs)), case(lambda k, c: f"'{k}'")
+    return case(lambda k, c: c.why(cs, tv)), case(lambda k, c: f"'{k}'")
 
 
 class UnknownCapability(ValueError):
