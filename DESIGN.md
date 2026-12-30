@@ -50,7 +50,8 @@ user and assistant text only, alternating. Tool calls would test each engine's c
 asks for another tool could not be graded; commands and their output are part of the assistant's or the user's text.
 
 ### Suites that reuse answers
-A suite has a list of tasks and generation params (`max_tokens`, `reasoning_effort`, sampling overrides).
+A suite has a list of tasks and generation params (`reasoning_effort`, sampling overrides, and `max_tokens`
+where a short reply is part of the question).
 `reps` is NOT part of an answer's key: rep 1 and 2 from a 2-rep suite are reused by a 3-rep suite.
 Rule of thumb: keep generation params identical across suites that ask the same questions, and vary only the
 tasks and reps; then a later suite reuses everything an earlier one already ran.
@@ -460,6 +461,13 @@ definitions; the reasons:
   that change a little each round: the time limit ends those.
 - A cut answer is an answer, not an error: it is graded on the text it has, and its duration is the measured one. A
   server that has sent nothing for ten minutes when the hour is up hangs, and that is the error `timeout`, run again.
+- No suite caps a graded reply: it ends when the model stops, its context is full, it loops or the hour is up. A cap is
+  the benchmark's choice, and it scored 0 what the model only needed longer for; how long that takes is what the user
+  feels, and the duration shows it. Agent tasks keep their limits on turns and total tokens, because an agent can go on
+  forever without repeating itself. Answers from when suites had caps (before schema 22) stay valid when no limit touched
+  them: a reply that ended before its cap is the same reply without it, so the cap left the answer key. Where a limit
+  held one rep back, every rep of that task is asked again (`outdated_limit`), since a second chance for the failures alone
+  would raise the score.
 - How an answer ended is a code (`sample.ended_by`), because the server's `finish_reason` says `length` for a full
   context and for a token limit alike. It is NULL where the numbers do not tell: when a server has a guard of its own
   (Strata ends a reply that repeats one token 256 times and calls it `length`), or refused an agent's next request.

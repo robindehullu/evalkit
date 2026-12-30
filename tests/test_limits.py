@@ -1,0 +1,208 @@
+"""Replies end at the config's context, not at a cap a suite chose (schema 22): what is asked for, how the harness tasks
+end, which older answers are asked again, and how their reruns replace them."""
+import json
+import types
+
+import pytest
+
+import yaml
+
+from evalkit import db, estimate, harness, migrations, runner, structured, suites, sync
+from test_fixture import synced
+from test_stream import ROOT, server  # noqa: F401  (server is a fixture)
+
+CAPS = {"MAX_TOKENS", "SINGLE_TOKENS", "AGENT_REPLY", "CTX"}
+
+
+# ---------- what is asked for ----------
+
+def test_only_an_ungraded_suite_limits_its_replies():
+    defs = suites.load_all(ROOT)
+    params = {n: d.get("params") or {} for n, d in defs.items() if not suites.is_collection(n, defs)}
+    assert [n for n, p in params.items() if "max_tokens" in p] == ["speed-memory"]
+    assert not [n for n, p in params.items() if CAPS & set(p.get("harness_overrides") or {})]
+    assert "max_tokens" not in suites.DEFAULT_PARAMS
+
+
+def test_a_reply_may_fill_the_context_unless_the_suite_or_task_says_less():
+    def asked(params, context, **spec):
+        tv = {"system": None, "prompt": "hi", "spec": json.dumps(spec), "files": "{}", "expected": None}
+        return runner.build_request(tv, {}, params, context=context).get("max_tokens")
+    assert asked({}, 65536) == 65536
+    assert asked({"max_tokens": 512}, 65536) == 512
+    assert asked({}, 65536, limits={"max_tokens": 100}) == 100
+    assert asked({"max_tokens": 512}, 65536, limits={"max_tokens": 100}) == 100
+    assert asked({}, None) is None   # nothing is known: the server's own limit
+
+
+# ---------- the harness tasks ----------
+
+def ending(finish, prompt, tokens):
+    """A server script: one reply that ends as said."""
+    def script(send, n):
+        send({"content": "Once"})
+        send({}, finish)
+        send(usage={"prompt_tokens": prompt, "completion_tokens": tokens},
+             timings={"prompt_n": prompt, "predicted_n": tokens, "predicted_ms": 50})
+    return script
+
+
+def harness_run(stub, module, cat, context=None, **params):
+    mod = harness._module(ROOT, module)
+    task = next(t["id"] for t in mod.all_tasks() if t.get("cat") == cat)
+    srv = types.SimpleNamespace(base=stub.base, url=stub.url)
+    spec = {"name": "s", "engine": "external", "url": stub.base + "/v1", "served_model": "m", "settings": {}}
+    before = {k: getattr(mod, k) for k in CAPS if hasattr(mod, k)}
+    request, rec, failure = harness.run(ROOT, srv, spec, {"harness": {"module": module, "task": task}},
+                                        {"seed": 1, **params}, 1, context=context)
+    assert {k: getattr(mod, k) for k in before} == before   # put back
+    return request, runner.harness_row(rec, failure)
+
+
+def chats(stub):
+    return [b for b in stub.bodies if "messages" in b and "max_tokens" in b]
+
+
+@pytest.mark.parametrize("module, cat", [("h2h2", "single"), ("h2h2", "agent"), ("h2h3", "single"), ("h2h3", "agent")])
+def test_a_harness_reply_may_fill_the_context_of_the_config(server, module, cat):  # noqa: F811
+    s = server(ending("stop", 9, 5))
+    request, row = harness_run(s, module, cat, context=100_000)
+    assert row["ended_by"] == "model"
+    asked = chats(s)[0]["max_tokens"]
+    assert asked == 100_000 if module == "h2h2" else 80_000 < asked < 100_000   # h2h3 takes the prompt off itself
+    assert {v for k, v in request["settings"].items() if k in CAPS} == {100_000}
+
+
+def test_a_harness_reply_that_fills_its_room_ended_at_the_context(server):  # noqa: F811
+    """h2h3 asks for the room its own count leaves, so the reply ends a little before the context: not at a cap."""
+    for cat in ("single", "agent"):
+        _, row = harness_run(server(ending("length", 100, 99_000)), "h2h3", cat, context=100_000)
+        assert row["ended_by"] == "context", cat
+        made = []   # its count of the prompt was far too high: the reply has all it was given, not all there is
+        made.append(server(lambda send, n: ending("length", 100, chats(made[0])[-1]["max_tokens"])(send, n)))
+        _, row = harness_run(made[0], "h2h3", cat, context=20_000)
+        assert row["ended_by"] == "context", cat
+
+
+def test_a_cap_a_suite_sets_is_a_cap(server):  # noqa: F811
+    _, row = harness_run(server(ending("length", 100, 2000)), "h2h2", "single", context=100_000,
+                         harness_overrides={"MAX_TOKENS": 2000})
+    assert row["ended_by"] == "token_cap"
+
+
+def test_a_first_reply_can_use_up_an_agent_tasks_tokens(server):  # noqa: F811
+    _, row = harness_run(server(ending("length", 100, 250_000)), "h2h3", "agent", context=1_000_000)
+    assert row["ended_by"] == "agent_limit"
+    _, row = harness_run(server(ending("length", 100, 999_500)), "h2h3", "single", context=1_000_000)
+    assert row["ended_by"] == "context"   # a single reply has no such limit
+
+
+# ---------- the answers from before ----------
+
+TODO = ("SELECT t.config, t.suite, t.task_id, t.rep FROM to_run t JOIN dim_scope_member m"
+        " ON m.suite_version_id = t.suite_version_id AND m.scope = t.suite ORDER BY 1, 2, 3, 4")
+SCORES = "SELECT scope, config, answers, score, pass, out_of_date FROM leaderboard ORDER BY 1, 2"
+
+
+def rows(con, sql):
+    return [tuple(r) for r in con.execute(sql)]
+
+
+def moved(tmp_path, *updates):
+    """The fixture's history as schema 21 left it, with `updates` made to it, then migrated and synced with suite files
+    without caps: (con, what step 22 did, the scores and the slots to run from before)."""
+    root, path = synced(tmp_path)
+    con = db.connect(path)
+    before = rows(con, SCORES), rows(con, TODO)
+    con.close()
+    con = db.open_raw(path)   # without the TEMP views, which read the column
+    migrations._drop_views(con)
+    con.execute("ALTER TABLE sample DROP COLUMN outdated_limit")
+    con.execute("UPDATE sample SET ended_by = 'model' WHERE status = 'ok'")
+    for sql in updates:
+        con.execute(sql)
+    migrations.stamp(con, 21)
+    con.commit()
+    done = dict(migrations.migrate(con, log=lambda *a: None))[22]
+    migrations.stamp(con, 21)   # as if its stamp were lost: the state says it is done
+    con.commit()
+    assert dict(migrations.migrate(con, log=lambda *a: None))[22] == {}
+    con.close()
+    for f in (root / "suites").glob("*.yaml"):
+        s = yaml.safe_load(f.read_text())
+        if s.get("grade", True) and "params" in s:
+            del s["params"]["max_tokens"]
+            f.write_text(yaml.safe_dump(s))
+    con = db.connect(path)
+    sync.run(con, root, log=lambda *a: None)
+    return con, done, before
+
+
+def outdated(con):
+    return [r[0] for r in con.execute("SELECT id FROM sample WHERE outdated_limit ORDER BY id")]
+
+
+def test_answers_that_no_limit_touched_stay_valid(tmp_path):
+    con, _, before = moved(tmp_path)
+    assert (rows(con, SCORES), rows(con, TODO)) == before and before[0]
+    assert outdated(con) == []
+    assert con.execute("SELECT json_extract(params, '$.max_tokens') FROM sample WHERE id = 20").fetchone()[0] == 100
+    # an answer to an older version of its question keeps its key; so does an ungraded suite's
+    key = {i: con.execute("SELECT params_hash FROM sample WHERE id = ?", (i,)).fetchone()[0] for i in (14, 15, 17)}
+    old = {n: suites.params_key({**suites.DEFAULT_PARAMS, "max_tokens": m, **x})
+           for n, m, x in (("core", 100, {}), ("speed", 50, {"grade": False}))}
+    assert key == {14: old["core"], 15: suites.params_key(suites.DEFAULT_PARAMS), 17: old["speed"]}
+    # the runs from before still show their answers
+    assert con.execute("SELECT COUNT(*) FROM run_answer a JOIN sample s ON s.id = a.sample_id"
+                       " WHERE a.kept AND s.id = 20 AND a.for_run = s.run_id").fetchone()[0] == 1
+
+
+def test_every_rep_of_a_task_with_a_limited_answer_is_asked_again(tmp_path):
+    record = """json_object('harness_record', json_object('compactions', 1))"""
+    con, _, before = moved(
+        tmp_path, "UPDATE sample SET ended_by = 'token_cap' WHERE id IN (20, 32, 40, 14)",   # 32: speed, 40: imported
+        "UPDATE sample SET ended_by = 'time_limit', duration_s = 1800 WHERE id = 27",
+        "UPDATE sample SET ended_by = 'time_limit', duration_s = 3600.4 WHERE id = 26",      # today's limit
+        # beta has a context of 32768: one history was shortened for less, the other for h2h3's 65536
+        f"UPDATE sample SET extra = {record}, request = json_object('settings', json_object('CTX', 16384)) WHERE id = 22",
+        f"UPDATE sample SET extra = {record} WHERE id = 24")
+    assert outdated(con) == [20, 21, 22, 23, 27, 28]
+    new = set(rows(con, TODO)) - set(before[1])
+    assert {(c, t, r) for c, _, t, r in new} == {("beta", t, r) for t in ("math.add", "math.mul", "vision.count")
+                                                 for r in (1, 2)}
+    # they count until they are replaced
+    assert [r[:3] for r in rows(con, SCORES)] == [r[:3] for r in before[0]]
+    assert con.execute("SELECT out_of_date FROM leaderboard WHERE scope = 'core' AND config = 'beta'").fetchone()[0] == 6
+
+
+def test_a_rerun_replaces_a_limited_answer_of_the_same_config_version(tmp_path):
+    con, _, _ = moved(tmp_path, "UPDATE sample SET ended_by = 'token_cap' WHERE id = 20")
+    for sid in (20, 21):
+        old = con.execute("SELECT * FROM sample WHERE id = ?", (sid,)).fetchone()
+        row = {k: old[k] for k in ("run_id", "task_version_id", "config_version_id", "params_hash", "params", "rep",
+                                   "request", "started_at")}
+        with pytest.raises(db.sqlite3.IntegrityError):
+            structured.insert_replacing(con, {**row, "status": "ok", "run_id": None})
+        assert con.execute("SELECT superseded_by FROM sample WHERE id = ?", (sid,)).fetchone()[0] is None
+        failed = structured.insert_replacing(con, {**row, "status": "error", "error_kind": "timeout"})
+        assert con.execute("SELECT superseded_by FROM sample WHERE id = ?", (sid,)).fetchone()[0] is None
+        new = structured.insert_replacing(con, {**row, "status": "ok", "ended_by": "context"})
+        assert new > failed
+        assert con.execute("SELECT superseded_by FROM sample WHERE id = ?", (sid,)).fetchone()[0] == new
+        # done at once, also while the other rep still waits for its rerun
+        assert con.execute("SELECT done FROM answer_state WHERE sample_id = ?", (new,)).fetchone()[0] == 1
+        with pytest.raises(db.sqlite3.IntegrityError):   # an answer that is not out of date is not replaced
+            structured.insert_replacing(con, {**row, "status": "ok"})
+    assert not [r for r in rows(con, TODO) if r[0] == "beta" and r[2] == "math.add"]
+    assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+# ---------- the estimate ----------
+
+def test_a_guessed_answer_fits_the_context_and_the_time_limit():
+    def h(config, task, tokens, tps, duration):
+        return dict(config=config, task_id=task, params_hash="p", gen_tokens=tokens, gen_tps=tps, prompt_tokens=0,
+                    prompt_tps=None, duration_s=duration)
+    T = estimate.Times([h("a", "long", 50_000, 100, 500), h("b", "other", 1000, 10, 100)])
+    assert T.answer("b", "long", "p", 8000) == (800, "tokens")
+    assert T.answer("b", "long", "p") == (3600, "tokens")   # 5,000 s of writing, cut at the limit

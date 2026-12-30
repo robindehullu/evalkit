@@ -5,5 +5,4 @@ tasks:
 - reasoning.train_arrival_across_timezone
 reps: 2
 params:
-  max_tokens: 32768
   seed: 1000

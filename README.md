@@ -180,8 +180,8 @@ A study (`explore/<name>.yaml`) tunes one model variant. It is not a set of extr
    engine (`llama-server`, `qengine`, `strata`, `vllm`; keys: the engine's file in `evalkit/engines/`). A study cannot
    change an `external` or `command` config. Strata packs: [docs/strata.md](docs/strata.md). vLLM, which runs Hugging
    Face checkpoints: [docs/vllm.md](docs/vllm.md).
-2. Set `settings.context` as high as the model and the GPU allow. Aim for 110,592 tokens or more so every
-   single-reply task gets its full reply budget; 65,536 is the minimum for all suites. Find the model's own limit;
+2. Set `settings.context` as high as the model and the GPU allow without losing speed. A reply ends when the context
+   is full, so a larger one gives a long answer more room; 65,536 is the minimum for all suites. Find the model's own limit;
    don't copy another config's context. Stop before weights or experts move to system RAM.
 3. Write the study and look at its plan:
 
@@ -295,8 +295,9 @@ language. To add a capability (sound, making images), see the top of `evalkit/su
 Tasks whose prompt ends with `ANSWER: <value>` get a llama.cpp grammar on engines that take one (`llama-server`,
 `vllm`, `external`). Format and coding tasks are never constrained. Details: `evalkit/structured.py`.
 
-The suites of `hard-tasks` run `harnesses/h2h/`. The harness files set the reply budget that counts; suite `max_tokens`
-is part of the answer key and is not passed into the harness (`harnesses/h2h/PATCHES.md`).
+A reply may fill the config's context. A suite sets `max_tokens` only when a short reply is part of the question
+(`speed-memory`). The suites of `hard-tasks` run `harnesses/h2h/`, where the same holds; its agent tasks keep their limits on
+turns and total tokens (`harnesses/h2h/PATCHES.md`).
 
 An answer may take an hour, an agent task an hour in all. evalkit ends it then, and earlier when a reply keeps repeating
 itself, and grades what is there; the Results tab says how each answer ended.

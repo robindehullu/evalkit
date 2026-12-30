@@ -3,8 +3,8 @@
 For each answer a run still has to make (question x rep) with config C, the first rule that applies:
   own     C answered this question before (any version or rep, same params preferred): mean duration of those answers.
   tokens  Other configs answered it: answer length = their mean length (per config, then averaged) x C's verbosity,
-          capped at the suite's max_tokens; time = prompt tokens / C's prompt speed + answer tokens / C's
-          generation speed. Verbosity = how long C's answers are next to the other configs' on the questions both
+          capped at the suite's max_tokens, else at C's context; time = prompt tokens / C's prompt speed +
+          answer tokens / C's generation speed, at most the time limit (stream.TIME_LIMIT_S). Verbosity = how long C's answers are next to the other configs' on the questions both
           answered (geometric mean of the ratios); 1 when they share none.
   others  C has no answers with speeds yet: the other configs' median duration for the question.
   config  Nobody answered the question: C's mean duration over all its answers.
@@ -24,7 +24,7 @@ import time
 from collections import defaultdict
 from statistics import mean, median
 
-from . import db, paths, runqueue, views
+from . import db, paths, runqueue, stream, views
 
 
 ROOT = paths.root()
@@ -109,7 +109,7 @@ class Times:
             tok = mean(x[0] for x in o) * self.verbosity(c)
             if max_tokens:
                 tok = min(tok, max_tokens)
-            return tok / gen + (mean(x[1] for x in o) / pp if pp else 0), "tokens"
+            return min(tok / gen + (mean(x[1] for x in o) / pp if pp else 0), stream.TIME_LIMIT_S), "tokens"
         if o:
             return median(x[2] for x in o), "others"
         if duration:
@@ -150,14 +150,14 @@ the repo changed since).
     slots = defaultdict(list)
     for r in con.execute(
             "SELECT m.suite, sl.task_version_id, sl.task_id, sl.params_hash, sl.rep,"
-            " json_extract(sv.params, '$.max_tokens') AS max_tokens, (tr.rep IS NOT NULL) AS todo"
+            " COALESCE(json_extract(sv.params, '$.max_tokens'), (SELECT context FROM config WHERE name = ?)) AS max_tokens, (tr.rep IS NOT NULL) AS todo"
             " FROM dim_scope_member m JOIN suite_version sv ON sv.id = m.suite_version_id"
             " JOIN suite_version_slot sl ON sl.suite_version_id = m.suite_version_id"
             " LEFT JOIN (SELECT * FROM to_run WHERE config = ?) tr ON tr.suite_version_id = sl.suite_version_id"
             "  AND tr.task_version_id = sl.task_version_id AND tr.rep = sl.rep"
             " WHERE m.scope = ? AND NOT EXISTS (SELECT 1 FROM config_task_na n WHERE n.config = ?"
             "  AND n.task_id = sl.task_id)"
-            " ORDER BY m.position, sl.rep, sl.task_id", (config, name, config)):   # the runner's order: rep 1 first
+            " ORDER BY m.position, sl.rep, sl.task_id", (config, config, name, config)):   # the runner's order: rep 1 first
         slots[r["suite"]].append(r)
     members = [r["suite"] for r in con.execute("SELECT suite FROM dim_scope_member WHERE scope = ? ORDER BY position",
                                                (name,))]

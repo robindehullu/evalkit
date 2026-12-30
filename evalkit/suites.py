@@ -8,10 +8,11 @@ suites/<name>.yaml
   reps: 2
   grade: false                         # optional: answers are not graded (speed probes)
   params:                              # generation params (part of the answer key, keep stable within a family)
-    max_tokens: 8192
     reasoning_effort: low              # passed as chat_template_kwargs.reasoning_effort
     seed: 42
     sampling: {}                       # overrides of the config's sampling (temperature, top_p, ...)
+    max_tokens: 512                    # only when a short reply is part of the question (speed probes): without it a
+                                       # reply may fill the config's context
 
 A task is one question and exists once; any number of suites can list it, each with its own settings. Only
 generation params (and `grade: false`) are in the answer key. reps is not: a 3-rep suite reuses reps 1-2 of a 2-rep
@@ -35,7 +36,12 @@ import yaml
 from . import specs
 from .db import sha
 
-DEFAULT_PARAMS = {"max_tokens": 8192, "seed": 42, "reasoning_effort": None, "sampling": {}}
+DEFAULT_PARAMS = {"seed": 42, "reasoning_effort": None, "sampling": {}}
+
+
+def params_key(params: dict) -> str:
+    """The params' part of the answer key (sample.params_hash)."""
+    return sha(params)[:16]
 
 
 def load_all(root: Path, check=True) -> dict:
@@ -97,4 +103,4 @@ def resolve(name: str, suites: dict, tasks: list[dict]) -> dict:
     if s.get("grade", True) is False:   # only when off, so the params (and answers) of graded suites stay as they were
         params["grade"] = False
     return {"name": name, "task_ids": sorted(listed), "reps": int(s.get("reps", 1)), "params": params,
-            "params_hash": sha(params)[:16], "description": s.get("description")}
+            "params_hash": params_key(params), "description": s.get("description")}

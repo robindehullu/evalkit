@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import code_state, configs, db, engines, graders, hw, paths, runqueue, stream, structured, suites, tasks
+from . import code_state, configs, db, engines, graders, hw, paths, runqueue, stream, structured, suites, support, tasks
 
 
 class Sampler(threading.Thread):
@@ -569,7 +569,9 @@ class Server:
             raise err from e
 
 
-def build_request(tv, spec, params, rep=1, root=None) -> dict:
+def build_request(tv, spec, params, rep=1, root=None, context=None) -> dict:
+    """The chat request of a task. A reply may fill `context` (the config's, support.context), unless the suite or the
+    task says less as part of the question."""
     msgs = []
     if tv["system"]:
         msgs.append({"role": "system", "content": tv["system"]})
@@ -583,7 +585,8 @@ def build_request(tv, spec, params, rep=1, root=None) -> dict:
     else:
         msgs.append({"role": "user", "content": tv["prompt"]})
     limits = tspec.get("limits", {})
-    body = {"messages": msgs, "max_tokens": min(params["max_tokens"], limits.get("max_tokens", 10**9)),
+    caps = [x["max_tokens"] for x in (params, limits) if x.get("max_tokens")]
+    body = {"messages": msgs, "max_tokens": min(caps, default=context),
             # one seed per rep: seed, seed+1, ...
             "seed": None if params.get("seed") is None else params["seed"] + rep - 1,
             **spec.get("sampling", {}), **params.get("sampling", {}),
@@ -700,6 +703,7 @@ def _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_na
          db.jdump(spec["build"]) if spec.get("build") else None)).lastrowid
     con.commit()
     lease.attach(run_id=run_id)
+    context = support.config_support(cfgs[config_name], configs.load_models(root))["context"]
     foreign, holders = foreign_vram(root / "data")
     if foreign is not None and foreign > FOREIGN_VRAM_WARN:
         who = ", ".join(f"{n} {m}" for n, m in holders[:6]) or "driver/graphics"
@@ -714,7 +718,7 @@ def _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_na
             for i, t in enumerate(todo, 1):
                 lease.check()   # another process took the GPU (this one was stopped too long): stop here
                 tv = con.execute("SELECT * FROM task_version WHERE id=?", (t["task_version_id"],)).fetchone()
-                sid = _one(con, srv, run_id, config_version_id, tv, spec, params, ph, t["rep"], root)
+                sid = _one(con, srv, run_id, config_version_id, tv, spec, params, ph, t["rep"], root, context)
                 s = con.execute("SELECT status, error_kind, error_detail, ended_by, gen_tps, gen_tokens, duration_s FROM sample"
                                 " WHERE id=?", (sid,)).fetchone()
                 msg = (f"[{i}/{len(todo)}] {t['task_id']} rep{t['rep']}: {s['status']} {s['gen_tokens']} tok"
@@ -760,11 +764,11 @@ def common_reply(engine, reply) -> dict:
     return engine.common_reply(reply)
 
 
-def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=None) -> int:
+def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=None, context=None) -> int:
     if json.loads(tv["spec"]).get("harness"):
-        return _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root)
+        return _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root, context)
     engine = engines.of(spec)
-    body = engine.chat_request(spec, build_request(tv, spec, params, rep, root))
+    body = engine.chat_request(spec, build_request(tv, spec, params, rep, root, context))
     sampler = Sampler(srv.pid)
     sampler.start()
     t0, done = time.time(), None
@@ -785,7 +789,7 @@ def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=No
                    draft_n=tm.get("draft_n"), draft_accepted=tm.get("draft_n_accepted"))
         row.update(ended_by=got.cut or stream.ended_by(
             row["finish_reason"], row["gen_tokens"], body.get("max_tokens"),
-            us.get("prompt_tokens", row["prompt_tokens"]), (spec.get("settings") or {}).get("context")))
+            us.get("prompt_tokens", row["prompt_tokens"]), context))
     except AnswerError as e:   # stored; the next run asks it again
         row.update(status="error", error_kind=e.kind, error_detail=str(e))
     finally:
@@ -794,7 +798,7 @@ def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=No
     return structured.insert_replacing(con, row)
 
 
-def _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root) -> int:
+def _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root, context) -> int:
     from . import harness
     sampler = Sampler(srv.pid)
     sampler.start()
@@ -803,7 +807,7 @@ def _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep,
                params=db.jdump(params), rep=rep, request=db.jdump({"harness": json.loads(tv["spec"])["harness"]}),
                started_at=t0)
     try:
-        req, rec, failure = harness.run(root, srv, spec, json.loads(tv["spec"]), params, rep)
+        req, rec, failure = harness.run(root, srv, spec, json.loads(tv["spec"]), params, rep, context)
         row.update(harness_row(rec, failure), request=db.jdump(req))
     except AnswerError as e:   # a request of the harness failed and the harness did not catch it
         row.update(status="error", error_kind=e.kind, error_detail=str(e))

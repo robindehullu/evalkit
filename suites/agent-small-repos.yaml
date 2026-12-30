@@ -7,6 +7,5 @@ tasks:
 - agent.refactor_caches_into_base_class
 reps: 2
 params:
-  max_tokens: 32768
   seed: 2000
   seed_step: 100

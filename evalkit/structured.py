@@ -140,9 +140,9 @@ def for_task(root, spec: dict, tv) -> dict:
 
 
 def insert_replacing(con, row: dict) -> int:
-    """Insert a new answer. When it is ok it replaces (sample.superseded_by) the same answer by an older, not
-    imported version of the config. Replaced answers keep their rows. All of it or nothing: a failed insert
-    replaces nothing.
+    """Insert a new answer. When it is ok it replaces (sample.superseded_by) the same answer when that is out of
+    date: made by an older, not imported version of the config, or held back by a limit evalkit no longer sets.
+    Replaced answers keep their rows. All of it or nothing: a failed insert replaces nothing.
 
     It takes the write lock before it reads (BEGIN IMMEDIATE). Under WAL, a transaction that read first cannot upgrade
     to a write once another connection (the queue, the dashboard) has committed: SQLite answers "database is locked"
@@ -150,14 +150,19 @@ def insert_replacing(con, row: dict) -> int:
     con.commit()
     con.execute("BEGIN IMMEDIATE")
     try:
-        new = con.execute(f"INSERT INTO sample({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
-                          list(row.values())).lastrowid
+        # the replaced answer first: one of the same config version holds the new one's place (ux_sample_ok), so its
+        # reference to the new row waits for that row until the commit
+        con.execute("PRAGMA defer_foreign_keys = ON")
+        new = con.execute("SELECT COALESCE(MAX(id), 0) + 1 FROM sample").fetchone()[0]
         if row.get("status") == "ok":
             replaced = [r[0] for r in con.execute(
                 "SELECT sample_id FROM answer_state WHERE config_id = (SELECT config_id FROM config_version"
-                " WHERE id = ?) AND valid AND outdated_config AND task_version_id = ? AND params_hash = ? AND rep = ?",
+                " WHERE id = ?) AND valid AND (outdated_config OR outdated_limit) AND task_version_id = ?"
+                " AND params_hash = ? AND rep = ?",
                 (row["config_version_id"], row["task_version_id"], row["params_hash"], row["rep"]))]
             con.executemany("UPDATE sample SET superseded_by=? WHERE id=?", [(new, i) for i in replaced])
+        row = {"id": new, **row}
+        con.execute(f"INSERT INTO sample({', '.join(row)}) VALUES ({', '.join('?' * len(row))})", list(row.values()))
     except BaseException:
         con.rollback()
         raise

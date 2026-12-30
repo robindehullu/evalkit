@@ -4,6 +4,5 @@ tasks:
 - agent.sql_engine_null_semantics
 reps: 2
 params:
-  max_tokens: 64000
   seed: 3000
   seed_step: 100

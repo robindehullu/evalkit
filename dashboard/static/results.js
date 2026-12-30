@@ -179,13 +179,13 @@ function answerHtml(a, key) {
 }
 
 function repCard(r) {
-  const a = r.answer, tag = a && a.outdated_config && a.state !== "error" ? ` <span class="pill outdated" title="${esc(WORD.outdatedTip)}">${WORD.outdated}</span>` : "";
+  const a = r.answer, tag = a && (a.outdated_config || a.outdated_limit) && a.state !== "error" ? ` <span class="pill outdated" title="${esc(WORD.outdatedTip)}">${WORD.outdated}</span>` : "";
   const state = r.shows === "answer" ? verdict(a) || `<span class="pill waiting">${ANSWER.pill[a.grading]}</span>` : `<span class="pill ${r.shows === "failed" ? "fail" : "waiting"}">${SHOWS[r.shows][0]}</span>`;
   return card(`Rep ${r.rep} ${state}${tag}`, r.shows === "answer" ? answerHtml(a, "rep" + r.rep)
     : `<p class="muted">${esc(r.shows === "na" ? WORD.naTip(r.na) : SHOWS[r.shows][1])}</p>${a ? answerHtml(a, "rep" + r.rep) : ""}`);
 }
 
-const why = a => a.state !== "ok" ? ANSWER.state[a.state] : a.outdated_task ? ANSWER.oldTask : a.na ? WORD.na : a.outdated_config ? ANSWER.oldConfig : ANSWER.newer;
+const why = a => a.state !== "ok" ? ANSWER.state[a.state] : a.outdated_task ? ANSWER.oldTask : a.na ? WORD.na : a.outdated_config ? ANSWER.oldConfig : a.outdated_limit ? ANSWER.oldLimit : ANSWER.newer;
 function earlierHtml(list) {
   if (!list.length) return "";
   return card("Other answers to this task", `<p class="muted" style="margin-top:0">Kept in the database, not part of the score.</p><table><tr><th>rep</th><th>made</th><th>why it does not count</th><th class="n">score</th><th></th></tr>

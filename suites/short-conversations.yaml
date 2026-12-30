@@ -7,5 +7,4 @@ tasks:
 - reasoning.start_folder_after_stale_copy
 reps: 2
 params:
-  max_tokens: 32768
   seed: 1000

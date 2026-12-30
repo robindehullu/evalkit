@@ -5,8 +5,5 @@ tasks:
 - hard_coding.strict_json_parser_without_json
 reps: 2
 params:
-  max_tokens: 64000
   seed: 2000
   seed_step: 100
-  harness_overrides:
-    MAX_TOKENS: 64000

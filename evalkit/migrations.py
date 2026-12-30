@@ -12,7 +12,7 @@ reader uses, on a database that reached schema 11 with the code before this squa
 rehashes config versions without the engine build. Step 15 adds the parallel tests' tables and rebuilds `queue_item`
 and `lease` for them; step 17 rebuilds `queue_item` for its holds, and step 18 rebuilds it and `queue_control`
 for the words pause (the queue) and postpone (an item). Step 19 adds `config.thinking`, step 20 `config.languages`, step 21
-`sample.ended_by`. A database older than schema 11 is refused: migrate it with an evalkit checkout that
+`sample.ended_by`, step 22 `sample.outdated_limit`, and takes the reply caps out of the answer key. A database older than schema 11 is refused: migrate it with an evalkit checkout that
 still has those steps (commit b8ad32e), then migrate with this code.
 
 Adding a migration (take the next free number, one above the highest step below):
@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import db, harness, stream
+from . import db, harness, stream, suites
 
 IGNORE_RUNS = "EVALKIT_MIGRATE_IGNORE_RUNS"   # run ids the migration may leave unfinished (crashed runs)
 BASELINE = 11
@@ -615,6 +615,57 @@ def _ended_by(con) -> dict:
     return {"answers filled": len(ends) - len(unknown),
             **({f"answers left unknown ({', '.join(map(str, unknown[:20]))}{' ...' if len(unknown) > 20 else ''})":
                 len(unknown)} if unknown else {})}
+
+
+def _without_caps(params: dict) -> dict:
+    """Generation params without the caps on a reply that graded suites had before schema 22."""
+    if params.get("grade", True) is False:   # a speed probe: its cap is part of the question
+        return params
+    out = {k: v for k, v in params.items() if k not in ("max_tokens", "harness_overrides")}
+    overrides = {k: v for k, v in (params.get("harness_overrides") or {}).items() if k != "MAX_TOKENS"}
+    return {**out, **({"harness_overrides": overrides} if overrides else {})}
+
+
+H2H3_CTX = 65536   # the context h2h3 shortened every agent's history for, whatever the config's was
+# answer s was held back by a limit evalkit no longer sets: a cap on its reply, less time than today's limit, or a history
+# shortened for a smaller context than its config c has
+LIMITED = f"""(s.ended_by = 'token_cap' OR (s.ended_by = 'time_limit' AND s.duration_s < {stream.TIME_LIMIT_S})
+  OR (COALESCE(json_extract(s.extra, '$.harness_record.compactions'), 0) > 0
+      AND COALESCE(json_extract(s.request, '$.settings.CTX'), {H2H3_CTX}) < c.context))"""
+
+
+@step(22, "replies end at the context, not at a suite's cap")
+def _no_reply_caps(con) -> dict:
+    """Schema 22: the caps on a reply leave the answer key (params_hash of sample, run and suite_version; `params` keeps
+    what was sent), since a reply that ended before its cap is the same reply without it. Only answers to current
+    questions move: older ones never count again, and two of them can differ in nothing but the cap. sample.outdated_limit
+    marks every rep of a config version's task of which a rep was held back (LIMITED), once: later answers have no such
+    limit."""
+    if "outdated_limit" in _columns(con, "sample"):
+        return {}
+    _drop_views(con)   # `migrate` stores them again
+    con.execute("ALTER TABLE sample ADD COLUMN outdated_limit INTEGER NOT NULL DEFAULT 0")
+    current = "task_version_id IN (SELECT id FROM task_version WHERE is_current = 1)"
+    moved = 0
+    for params, old in con.execute(f"SELECT DISTINCT params, params_hash FROM sample WHERE {current}").fetchall():
+        new = suites.params_key(_without_caps(json.loads(params)))
+        if new != old:
+            moved += con.execute(f"UPDATE sample SET params_hash = ? WHERE params = ? AND params_hash = ? AND {current}",
+                                 (new, params, old)).rowcount
+    for sv in con.execute("SELECT id, params, params_hash FROM suite_version").fetchall():
+        new = suites.params_key(_without_caps(json.loads(sv["params"])))
+        if new != sv["params_hash"]:
+            con.execute("UPDATE suite_version SET params_hash = ? WHERE id = ?", (new, sv["id"]))
+            con.execute("UPDATE run SET params_hash = ? WHERE suite_version_id = ?", (new, sv["id"]))
+    group = "config_version_id, task_version_id, params_hash"
+    ok = "status = 'ok' AND superseded_by IS NULL AND invalid_code IS NULL"
+    marked = con.execute(
+        f"UPDATE sample SET outdated_limit = 1 WHERE {ok} AND ({group}) IN (SELECT s.config_version_id,"
+        " s.task_version_id, s.params_hash FROM sample s JOIN config_version v ON v.id = s.config_version_id"
+        " JOIN config c ON c.id = v.config_id JOIN task_version t ON t.id = s.task_version_id"
+        " WHERE s.status = 'ok' AND s.superseded_by IS NULL AND s.invalid_code IS NULL AND t.is_current = 1"
+        f" AND v.provenance = 'native' AND COALESCE(json_extract(s.params, '$.grade'), 1) <> 0 AND {LIMITED})").rowcount
+    return {"answers whose key lost its cap": moved, "answers to ask again": marked}
 
 
 def _broken_references(con) -> list:

@@ -31,8 +31,7 @@ Since 2026-12-30 evalkit sends the chat requests itself (`evalkit/harness.py`): 
 task one hour in all instead of `AGENT_WALL` (30 minutes in h2h2) and h2h2's 1,300 s per request. The files here are
 unchanged, so the tasks keep their versions.
 
-The harness files set the reply budget that counts, as in November: h2h2 `MAX_TOKENS`
-(32768, or 64000 when `hard-python-regex-json-tilings` overrides it), h2h3 `SINGLE_TOKENS` 64000 for a single-shot
-reply and `AGENT_REPLY` 48000 for an agent reply. Suite `max_tokens` is part of the answer key; it is not
-passed into the harness. The h2h3 suites say 64000 because that is the single-shot and recall budget; agent
-replies (`agent-sql-spreadsheet`) still use 48000.
+A reply may fill the config's context, whatever the files say: evalkit sets h2h2's `MAX_TOKENS`, and h2h3's
+`SINGLE_TOKENS`, `AGENT_REPLY` and `CTX` (the context it shortens an agent's history for), to the config's. The limits on
+an agent's turns and total tokens (`AGENT_TURNS`, `AGENT_TOKENS`) are the files' own. In November the caps were 32768 (64000
+for the regex, JSON and tilings tasks), 64000, 48000 and 65536.

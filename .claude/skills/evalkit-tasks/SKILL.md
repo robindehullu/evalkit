@@ -127,7 +127,7 @@ ORDER BY config, rep;
 | engines differ, the model is the same | a grader that relies on the grammar, or a request one server refuses |
 | several models give the same "wrong" value | the answer key, an ambiguous question, a notation |
 | the answer talks about the setting ("I never ran this") | a situation the prompt does not explain |
-| `token_cap` without an answer, for many models | a reply budget that is too small: the task measures the budget |
+| `context` or `time_limit` without an answer, for many models | a task that asks for more than fits: it measures the room |
 | capable models fail only on side facts | a rubric or question about the wrong thing |
 | everyone passes, or nobody | a task that tells models apart no longer, or never did |
 

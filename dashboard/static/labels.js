@@ -37,7 +37,7 @@ export const WORD = {
   capTip: c => c.fixed ? `Every task here is one of the ${c.text}, so this stays on.` : c.on ? `On: ${c.text} count (${c.questions}), and models that cannot take them are left out. Click to drop them and compare every model.`
     : `Off: ${c.text} (${c.questions}) are dropped. Click to count them and leave out the models that cannot take them.`,
   outdated: "out of date",
-  outdatedTip: "Out of date: made with an older version of the config, or before the current answer format was enforced. A run makes it again; the old answer stays in the database as replaced.",
+  outdatedTip: "Out of date: made with an older version of the config, before the current answer format was enforced, or held back (it or another rep) by a reply limit that is gone. A run makes it again; the old answer stays in the database as replaced.",
   outdatedCount: n => `${n} out of date`,
   outdatedCountTip: n => `${n} ${n === 1 ? "answer was" : "answers were"} made with an older version of this config. ${n === 1 ? "It still counts" : "They still count"} in this row's numbers until a run makes ${n === 1 ? "it" : "them"} again. An answer to an older version of a task never counts.`,
   syncDue: parts => `sync due: ${parts.join(", ")} changed since the last sync. These numbers are as of that sync; the queue syncs before the run starts.`,
@@ -81,6 +81,7 @@ export const ANSWER = {
     loop: "evalkit cut it: it kept repeating itself", time_limit: "it reached the time limit", agent_limit: "the task ran out of turns or tokens"},
   oldTask: "answers an older version of the question",
   oldConfig: "made with an older version of the config, and a newer answer exists",
+  oldLimit: "held back (it or another rep) by a reply limit that is gone, and a newer answer exists",
   newer: "a newer answer exists",
   oldJudge: "Judged with an older version of the judge: it still counts, but the rubric shown is today's.",
 };

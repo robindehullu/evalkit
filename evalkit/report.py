@@ -42,7 +42,7 @@ def report(con, suite, config_names=None, by=None, all_versions=False, title=Non
     for r in sorted(rows, key=lambda r: (r["config"], str(r["key"]) if by else "")):
         lines.append([r["config"], (r["key"] or "") if by else "", f"{r['answers']}", f"{r['graded']}",
                       # still counted until a rerun replaces them: answer format not enforced, or an older
-                      # version of the config (fact_answer.outdated_format, outdated_config)
+                      # version of the config, or a reply limit that is gone (views.OUT_OF_DATE)
                       str(r["out_of_date"] or ""),
                       fmt(r["score"]), fmt(None if r["pass"] is None else 100 * r["pass"], 0),
                       fmt(r["tps"], 1), fmt(None if r["tokens"] is None else round(r["tokens"])),

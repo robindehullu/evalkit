@@ -3,5 +3,4 @@ tasks:
 - knowledge.ghent_history_in_dutch
 reps: 3
 params:
-  max_tokens: 16384
   seed: 42

@@ -14,7 +14,7 @@ from .graders.explain import explain
 NUMBERS = ("answers", "graded", "score", "pass", "task_duration_s", "tps", "tokens", "out_of_date", "imported_answers")
 MEASURED = ("sample_id", "rep", "run_id", "state", "counts", "grading", "score", "passed", "grader", "started_at", "duration_s",
             "gen_tokens", "gen_tps", "prompt_tokens", "gpu_energy_j", "finish_reason", "ended_by", "config_version", "imported",
-            "outdated_config", "outdated_task", "error_kind", "error_detail", "superseded_note", "invalid_note", "na")
+            "outdated_config", "outdated_limit", "outdated_task", "error_kind", "error_detail", "superseded_note", "invalid_note", "na")
 
 
 class Unknown(LookupError):

@@ -40,11 +40,11 @@ def test_list_suites_is_the_reduced_set():
     assert not (names & DROPPED)
 
 
-def test_hard_coding_single_shot_tasks_are_asked_at_64k_only():
+def test_hard_coding_single_shot_tasks_are_asked_in_two_suites():
     defs = suites.load_all(ROOT)
-    asked = [(name, defs[name]["params"]["max_tokens"]) for name in suites.members("full-benchmark", defs)
+    asked = [name for name in suites.members("full-benchmark", defs)
              if any(t.startswith("hard_coding.") for t in defs[name]["tasks"])]
-    assert asked == [("hard-python-regex-json-tilings", 64000), ("hard-python-strings-literals", 64000)]
+    assert asked == ["hard-python-regex-json-tilings", "hard-python-strings-literals"]
     assert ONESHOT == set(defs["hard-python-regex-json-tilings"]["tasks"])
 
 

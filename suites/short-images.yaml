@@ -6,5 +6,4 @@ tasks:
 - vision.tallest_bar_colour
 reps: 2
 params:
-  max_tokens: 32768
   seed: 1000

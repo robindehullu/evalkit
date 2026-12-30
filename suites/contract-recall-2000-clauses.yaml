@@ -3,6 +3,5 @@ tasks:
 - long_context.contract_recall_harder
 reps: 2
 params:
-  max_tokens: 64000
   seed: 3000
   seed_step: 100

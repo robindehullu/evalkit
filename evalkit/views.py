@@ -87,6 +87,8 @@ def reps_duration_sql(row: str, over: str = "") -> str:
     return f"EXP(AVG(LN(MAX({row}.duration_s, 0.01))){over})"
 
 
+# answer f still counts, and a run makes it again
+OUT_OF_DATE = "f.outdated_config OR f.outdated_format OR f.outdated_limit"
 # One definition of a scope's numbers, for every grouping: the leaderboards, `evalkit report --by ...`, the heat map.
 # f.reps_duration_s and f.reps_timed (leaderboard_sql) are the same on every rep of a task, so each of its n timed reps
 # adds 1/n of the task.
@@ -96,13 +98,14 @@ AGGREGATES = f"""COUNT(*) AS answers, SUM(f.score IS NOT NULL) AS graded, AVG(f.
        CASE WHEN AVG(f.score) > 0 THEN {TASK_DURATION} / AVG(f.score) END AS duration_per_solved_s,
        AVG(f.gen_tokens) AS tokens, NULLIF(MAX(COALESCE(f.vram_peak_mib, 0)), 0) AS vram,
        AVG(f.gpu_energy_j) AS energy_j, AVG(f.draft_accept_rate) AS draft_accept,
-       SUM(f.outdated_config OR f.outdated_format) AS out_of_date, MAX(f.finished_at) AS last,
+       SUM({OUT_OF_DATE}) AS out_of_date, MAX(f.finished_at) AS last,
        MIN(f.imported) AS imported, SUM(f.imported) AS imported_answers,
        COUNT(DISTINCT f.engine_build) AS builds"""
 # what AGGREGATES reads of an answer. Not f.*: the window would sort every answer's text along
 AGGREGATED = ", ".join("f." + c for c in (
     "scope", "config_id", "config", "score", "passed", "gen_tps", "gen_tokens", "vram_peak_mib", "gpu_energy_j",
-    "draft_accept_rate", "outdated_config", "outdated_format", "finished_at", "imported", "engine_build"))
+    "draft_accept_rate", "outdated_config", "outdated_format", "outdated_limit", "finished_at",
+    "imported", "engine_build"))
 CATEGORY_GROUP = "CASE f.category " + " ".join(
     f"WHEN '{c}' THEN '{name}'" for name, cats in catalog.CATEGORY_GROUPS.items() for c in cats) + " END"
 GROUPS = {None: None, "task": "f.task_id", "category": "f.category", "group": CATEGORY_GROUP, "suite": "f.scope_suite",
@@ -237,9 +240,13 @@ WHERE n = 1""",
     #   outdated_task    made for an older version of the question
     #   outdated_config  made by an older version of its config (imported versions are never out of date); a retired
     #                    config keeps its last current version, so retiring changes no answer's state
+    #   outdated_limit   held back by a reply limit evalkit no longer sets, or another rep of its task was (step 22 of
+    #                    migrations.py): every rep is asked again, since a second chance for the failures alone would
+    #                    raise the score
     #   imported         made elsewhere (config_version.provenance imported:<source>), provenance beside it
     #   na               why its config cannot take the question (evalkit/support.py), NULL when it can
-    #   done             valid, by the config's current version and the current question: nothing to rerun
+    #   done             valid, by the config's current version and the current question, not outdated_limit: nothing
+    #                    to rerun
     "answer_state": f"""
 SELECT s.id AS sample_id, s.run_id, cv.config_id, c.name AS config, s.config_version_id, cv.version AS config_version,
        s.task_version_id, tv.task_id, s.params_hash, s.rep, s.started_at, s.status, s.error_kind, s.superseded_by,
@@ -249,11 +256,11 @@ SELECT s.id AS sample_id, s.run_id, cv.config_id, c.name AS config, s.config_ver
        {VALID} AS valid,
        (tv.is_current = 0) AS outdated_task,
        (cv.is_current = 0 AND cv.provenance = 'native') AS outdated_config,
-       0 AS outdated_format,
+       0 AS outdated_format, s.outdated_limit,
        {NA_WHY} AS na, {NA_KIND} AS na_kind,
        ({VALID} AND tv.is_current = 1
         AND cv.is_current = 1
-        AND cv.provenance = 'native') AS done
+        AND cv.provenance = 'native' AND NOT s.outdated_limit) AS done
 FROM sample s
 JOIN config_version cv ON cv.id = s.config_version_id
 JOIN config c ON c.id = cv.config_id
@@ -261,13 +268,13 @@ JOIN task_version tv ON tv.id = s.task_version_id
 LEFT JOIN config cs ON cs.id = c.id""",
     # is_newest: the newest valid answer per config, question version, params and rep (a config holds answers of
     # several versions: imported rows, older setups). counts: newest, the current question, not n/a; leaderboards
-    # and reports count only these. An answer out of date by its config or format still counts until a rerun
+    # and reports count only these. An answer out of date by its config, format or limit still counts until a rerun
     # replaces it. grading: graded | awaiting_judge | awaiting_grader (no grade yet) | not_graded (its suite or
     # task does not grade).
     "fact_answer": f"""
 SELECT a.sample_id, a.run_id, r.suite, r.collection, r.suite_version_id, a.config_id, a.config, a.config_version_id,
        a.config_version, ci.model_id, a.imported, a.is_newest, a.counts, a.counts_all_versions, a.done, a.valid,
-       a.state, a.outdated_task, a.outdated_config, a.outdated_format, a.na, a.na_kind,
+       a.state, a.outdated_task, a.outdated_config, a.outdated_format, a.outdated_limit, a.na, a.na_kind,
        r.environment_id, a.task_version_id, a.task_id, t.category, a.rep, a.params_hash, a.status, a.error_kind,
        s.error_detail, a.superseded_by, s.superseded_note, a.invalid_code, s.invalid_note, a.structured,
        CASE WHEN NOT a.valid THEN NULL
@@ -523,17 +530,17 @@ GROUP BY task_version_id, params_hash""",
     # config version that count in the run's suite version (kept: made by earlier runs too; an out-of-date answer
     # format still counts until this run replaces it) and the run's own answers, failed ones too. for_run: the run
     # that shows the answer; run_id: the run that made it
-    "run_answer": """
+    "run_answer": f"""
 SELECT r.id AS for_run, f.sample_id, f.run_id, f.task_id, f.rep, f.state AS status, f.gen_tokens,
        f.gen_tps, f.duration_s, f.score, f.passed, f.started_at, f.finished_at, f.gpu_power_avg_w,
-       (f.outdated_config OR f.outdated_format) AS out_of_date,
+       ({OUT_OF_DATE}) AS out_of_date,
        (f.config_version_id = r.config_version_id AND f.counts AND EXISTS (
             SELECT 1 FROM suite_version_slot sl WHERE sl.suite_version_id = r.suite_version_id
             AND sl.task_version_id = f.task_version_id AND sl.params_hash = f.params_hash AND sl.rep = f.rep)) AS kept
 FROM run r JOIN fact_answer f ON f.run_id = r.id
 UNION ALL
 SELECT r.id, f.sample_id, f.run_id, f.task_id, f.rep, f.state, f.gen_tokens, f.gen_tps, f.duration_s, f.score, f.passed,
-       f.started_at, f.finished_at, f.gpu_power_avg_w, (f.outdated_config OR f.outdated_format), 1
+       f.started_at, f.finished_at, f.gpu_power_avg_w, ({OUT_OF_DATE}), 1
 FROM run r JOIN fact_answer f ON f.config_version_id = r.config_version_id AND f.counts AND f.run_id <> r.id
 JOIN suite_version_slot sl ON sl.suite_version_id = r.suite_version_id AND sl.task_version_id = f.task_version_id
   AND sl.params_hash = f.params_hash AND sl.rep = f.rep""",

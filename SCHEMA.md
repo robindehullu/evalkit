@@ -33,7 +33,7 @@ erDiagram
 
 | View | Grain | Holds |
 |---|---|---|
-| `fact_answer` | one model answer (a sample) | ids of every dimension, `imported` and `provenance` (of its config version), the answer's state and what counts (see [What counts](#what-counts)): `state`, `valid`, `is_newest`, `counts`, `counts_all_versions`, `done`, `outdated_task`, `outdated_config`, `outdated_format` (always 0: answer-format states were deleted), `na` (why it is n/a) and `na_kind`, `grading`; status, `error_kind`, `error_detail`, `superseded_by`, `superseded_note`, `invalid_code`, `invalid_note`; tokens, tok/s, `duration_s` (from sending the task to the finished answer) and `finished_at`, draft acceptance, VRAM/RSS/RAM peaks, CPU %, GPU power avg/peak, GPU energy (J) and J/token, GPU temp peak, GPU util and clock, the primary grade (score, passed, grader), answer text and reasoning, `engine_build` (its run's, as in `fact_run`) |
+| `fact_answer` | one model answer (a sample) | ids of every dimension, `imported` and `provenance` (of its config version), the answer's state and what counts (see [What counts](#what-counts)): `state`, `valid`, `is_newest`, `counts`, `counts_all_versions`, `done`, `outdated_task`, `outdated_config`, `outdated_format` (always 0: answer-format states were deleted), `outdated_limit`, `na` (why it is n/a) and `na_kind`, `grading`; status, `error_kind`, `error_detail`, `superseded_by`, `superseded_note`, `invalid_code`, `invalid_note`; tokens, tok/s, `duration_s` (from sending the task to the finished answer) and `finished_at`, draft acceptance, VRAM/RSS/RAM peaks, CPU %, GPU power avg/peak, GPU energy (J) and J/token, GPU temp peak, GPU util and clock, the primary grade (score, passed, grader), answer text and reasoning, `engine_build` (its run's, as in `fact_run`) |
 | `fact_grade` | one grade | sample, grader + version, judge model, score, passed (by the grader's pass rule), details, `is_latest`; score, passed and details with the grade's latest correction applied, `override_id` and `override_reason` naming it (NULL: not corrected) |
 | `fact_run` | one run | suite version, config and config version (and how many versions the config has), `engine_build` (the build it used: `run.engine_build`'s commit, else, for runs from before schema 11, its version's build as `dim_config_version` shows it), `imported` and `provenance`, environment, duration, load time, samples (`samples_ok` still valid, `samples_replaced` superseded or invalid, `samples_failed` error), tokens, energy, VRAM peak, mean score of its answers, when its last answer finished; `live`: status running and the GPU lease held for it (a crashed run keeps status running and is not live) |
 | `dim_model` | model | family, developer (+ country), architecture, total/active params, context, modalities, license |
@@ -79,7 +79,7 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 
 | Table | What |
 |---|---|
-| `sample` | every answer: request, raw response, answer, reasoning, timings, resource measurements, `extra` (harness records); `status` ok (the server replied) or error, `error_kind` (server_down, server_error, timeout, token_limit, harness, request: a key of table `error_kind`) and `error_detail` (the message, for people); `ended_by` (how an answer that is no error ended: model, context, token_cap, loop, time_limit, agent_limit, a key of table `ended_by`; NULL: not known) beside `finish_reason` (the server's or the harness's own word); `reasoning` (for a harness task that of every reply, NULL before schema 21); `superseded_by` (the answer that replaced it) and `superseded_note` (why, as text: the notes of answers replaced before schema 5, such as "superseded by sample 1233: newer version of the config (config id 4 -> 21)"), `invalid_code` (why it is set aside, `invalid_reason`) and `invalid_note`; triggers `sample_status_insert` and `sample_status_update` refuse any status but ok and error |
+| `sample` | every answer: request, raw response, answer, reasoning, timings, resource measurements, `extra` (harness records); `status` ok (the server replied) or error, `error_kind` (server_down, server_error, timeout, token_limit, harness, request: a key of table `error_kind`) and `error_detail` (the message, for people); `ended_by` (how an answer that is no error ended: model, context, token_cap, loop, time_limit, agent_limit, a key of table `ended_by`; NULL: not known) beside `finish_reason` (the server's or the harness's own word); `outdated_limit` (1: asked again because of a limit that is gone, see [What counts](#what-counts)); `reasoning` (for a harness task that of every reply, NULL before schema 21); `superseded_by` (the answer that replaced it) and `superseded_note` (why, as text: the notes of answers replaced before schema 5, such as "superseded by sample 1233: newer version of the config (config id 4 -> 21)"), `invalid_code` (why it is set aside, `invalid_reason`) and `invalid_note`; triggers `sample_status_insert` and `sample_status_update` refuse any status but ok and error |
 | `invalid_reason` | the codes an answer can be set aside with, and what each means (`db.INVALID_REASONS`) |
 | `error_kind` | the kinds an answer can fail with, and what each means. `evalkit migrate` stores the kinds of `db.ERROR_KINDS`; a writing connection refuses a database that lacks one |
 | `ended_by` | the ways an answer can end, and what each means (`db.ENDED_BY`), stored like `error_kind` |
@@ -167,7 +167,7 @@ Schema 15 adds the tables of the parallel tests, `queue_item.parallel` and `leas
 `queue_item` for a hold in the queue and adds `queue_item.poweroff`. Schema 18 renames: a hold is a pause of the queue
 (kind `pause`, `queue_control.paused`) and a paused item is postponed (state, `stop_asked`, `postponed_at`,
 `requeued_at`). It drops `held_at` and the outcome `held`, which nothing writes any more. Schema 19 adds
-`config.thinking`, schema 20 `config.languages`, schema 21 `sample.ended_by` with its table (filled once for the older answers).
+`config.thinking`, schema 20 `config.languages`, schema 21 `sample.ended_by` with its table (filled once for the older answers). Schema 22 adds `sample.outdated_limit` and takes the reply caps of graded suites out of `params_hash` (`sample`, `run`, `suite_version`; `params` keeps what was sent).
 
 ## Measurement notes
 
@@ -210,12 +210,13 @@ Defined once, in the views (`evalkit/views.py`); DESIGN.md says why.
   several versions: imported rows, older setups).
 - Out of date: `outdated_task` (an older version of the question), `outdated_config` (an older, non-imported
   version of the config; a retired config keeps its last current version), `outdated_format` (always 0: answer-format
-  states were deleted).
+  states were deleted), `outdated_limit` (it, or another rep of its task, was held back by a reply limit evalkit no longer
+  sets; stored once by schema 22, 0 for every later answer).
 - `na`: the config cannot take the question (`config_task_na`).
 - `counts` = valid, newest, not `outdated_task`, not n/a. Leaderboards and `evalkit report` count only these; an
-  answer out of date by its config keeps counting until a rerun replaces it. `counts_all_versions`
+  answer out of date by its config or a limit keeps counting until a rerun replaces it. `counts_all_versions`
   drops the `outdated_task` condition (`report --all-versions`).
-- `done` (the runner reuses it): valid, current question version, not `outdated_format`, made by the config's
+- `done` (the runner reuses it): valid, current question version, not `outdated_limit`, made by the config's
   current, non-imported version. `to_run` = a suite version's slots × config, minus n/a, minus `done`.
 - `grading`: graded, awaiting_judge, awaiting_grader (no grade yet), not_graded (its suite does not grade or its
   task has no grader); NULL when it is not valid (an error, replaced or set aside). An answer judged only by an

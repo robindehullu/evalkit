@@ -8,5 +8,4 @@ tasks:
 - math.factorial_trailing_zeros_base12
 reps: 2
 params:
-  max_tokens: 32768
   seed: 1000

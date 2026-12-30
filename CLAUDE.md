@@ -62,7 +62,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | Which tasks count on the combined board for a set of model variants | `evalkit/combined.py` |
 | Why an answer failed | `runner.AnswerError` and its kinds (`db.ERROR_KINDS`), set where the request fails; an error known only as text (old rows, harness records without a watched request): `db.legacy_error_kind` |
 | Reading a chat reply as it is written, when a reply is cut (the loop rule, the time limit), how an answer ended (`sample.ended_by`, `db.ENDED_BY`) | `evalkit/stream.py` (`ask`, `loops`, `LoopWatch`, `ended_by`); what a harness record's own words mean: `harness.ENDS` |
-| Suite and collection resolution | `evalkit/suites.py` (`members`, `resolve`) |
+| Suite and collection resolution, the generation params' part of the answer key | `evalkit/suites.py` (`members`, `resolve`, `params_key`) |
 | What a config yaml resolves to, what is part of its identity | `evalkit/configs.py` (`resolve`), `db.setup_hash` |
 | Which version a setup's hash stands for | `db.version_for` |
 | Everything that differs between engines (keys, command line, files, build, readiness, abilities) | the engine's adapter in `evalkit/engines/`; other code asks it and never compares engine names |
@@ -173,7 +173,7 @@ Use these words in code, the UI and the docs. Database names stay as they are.
 | pause (in the queue) | a queue item that pauses the queue when it is reached | hold |
 | failed | a request that gave no answer | error |
 | n/a | a question this config can't take | not supported, skipped, not asked |
-| out of date | made with an older task or config version | stale, superseded (unless you mean exactly that state) |
+| out of date | made with an older task or config version, or held back by a reply limit that is gone | stale, superseded (unless you mean exactly that state) |
 
 Names follow NAMING.md. History names (`round1`, `r1_`, `smoke`, `quick`, `legacy`) don't go in new code, files or
 grader versions.
