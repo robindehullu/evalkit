@@ -535,6 +535,10 @@ def _check_one_variant(study, cfgs, where) -> list[str]:
     from . import explore
     variants = explore.variants(study, cfgs)
     if len(variants) < 2:
+        quiet = explore.without_thinking(study, cfgs)
+        if quiet and len(quiet) < sum(map(len, variants.values())):
+            return [f"{where}: the groups {', '.join(quiet)} answer without thinking and the others think, which a pick"
+                    " by speed cannot weigh: write one study for each"]
         return []
     return [f"{where}: a study covers one model variant, these groups are of "
             + "; ".join(f"{v} ({', '.join(gs)})" for v, gs in variants.items())

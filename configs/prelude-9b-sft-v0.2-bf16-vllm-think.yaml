@@ -1,5 +1,5 @@
 description: OpenEuroLLM Prelude 9B, experimental SFT v0.2 (thinking on), the BF16 checkpoint on vLLM, 28k context
-info: {model: prelude-9b-sft-v0.2, quant: BF16, engine: vLLM, variant: thinking on, mode: thinking on}   # descriptive only, not part of the config's identity
+info: {model: prelude-9b-sft-v0.2, quant: BF16, engine: vLLM, variant: thinking on}   # descriptive only, not part of the config's identity
 engine: vllm
 build: ~/src/vllm/.venv
 model:

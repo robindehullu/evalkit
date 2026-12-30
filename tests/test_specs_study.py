@@ -238,6 +238,18 @@ def test_a_study_may_hold_a_text_only_setup_of_the_same_weights():
     assert not any("one model variant" in e for e in problems(study, cfgs=cfgs))
 
 
+def test_a_study_does_not_mix_thinking_and_no_thinking():
+    """Their names are the same, but no thinking is faster and answers differently, which a pick by speed cannot weigh."""
+    info = {"info": {"model": "m-8b", "quant": "Q8_0"}}
+    cfgs = {**CFGS, "think": {**CFGS["base"], "name": "think", **info},
+            "quiet": {**CFGS["base"], "name": "quiet", **info,
+                      "request_extra": {"chat_template_kwargs": {"enable_thinking": False}}}}
+    errs = problems(mutate(BASE, groups={"a": {"base": "think"}, "b": {"base": "quiet"}}), cfgs=cfgs)
+    assert any("the groups b answer without thinking" in e for e in errs), errs
+    for both in ("think", "quiet"):
+        assert problems(mutate(BASE, groups={"a": {"base": both}, "b": {"base": both}}), cfgs=cfgs) == []
+
+
 def test_groups_whose_config_names_no_model_have_no_variant_to_compare():
     cfgs = {**CFGS, "q8": {**CFGS["base"], "name": "q8", "info": {"model": "m-8b", "quant": "Q8_0"}}}
     assert problems(mutate(BASE, groups={"a": {"base": "base"}, "b": {"base": "q8"}}), cfgs=cfgs) == []

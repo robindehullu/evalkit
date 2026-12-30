@@ -31,7 +31,7 @@ from pathlib import Path
 
 import yaml
 
-from . import code_state, configs, db, engines, explore_plan, explore_race, hw, runner, runqueue, scoring, server_args, site_config, specs
+from . import code_state, configs, db, engines, explore_plan, explore_race, hw, runner, runqueue, scoring, server_args, site_config, specs, support
 from .engines import llama_server
 
 MAX_FAILED = 3  # candidate rounds failing one after another: something is wrong beyond one candidate, stop
@@ -214,6 +214,13 @@ def variants(study, cfgs) -> dict:
         if base is not None and (base.get("info") or {}).get("model"):
             out.setdefault(configs.display_name(apply_change(base, grp.get("change"))), []).append(g)
     return out
+
+
+def without_thinking(study, cfgs) -> list:
+    """The groups of `variants` whose setup answers without thinking (support.thinks). models.yaml is not asked: a model
+    that has none is the same in every group."""
+    return [g for gs in variants(study, cfgs).values() for g in gs
+            if not support.thinks(apply_change(cfgs[study["groups"][g]["base"]], study["groups"][g].get("change")), {})]
 
 
 def group_base(study, cfgs, group) -> dict:

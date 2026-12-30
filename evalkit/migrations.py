@@ -11,7 +11,7 @@ reader uses, on a database that reached schema 11 with the code before this squa
 `explore_candidate.out_code`. Step 14
 rehashes config versions without the engine build. Step 15 adds the parallel tests' tables and rebuilds `queue_item`
 and `lease` for them; step 17 rebuilds `queue_item` for its holds, and step 18 rebuilds it and `queue_control`
-for the words pause (the queue) and postpone (an item). A database older than schema 11 is refused: migrate it with an evalkit checkout that
+for the words pause (the queue) and postpone (an item). Step 19 adds `config.thinking`. A database older than schema 11 is refused: migrate it with an evalkit checkout that
 still has those steps (commit b8ad32e), then migrate with this code.
 
 Adding a migration (take the next free number, one above the highest step below):
@@ -545,6 +545,17 @@ def _postpone(con) -> dict:
             dropped=("paused_at", "resumed_at", "held_at"))
         _rebuild(con, "queue_control", QUEUE_CONTROL_18, {"paused": "on_hold"}, dropped=("on_hold",))
     return {"tables rebuilt": 2}
+
+
+@step(19, "whether a config thinks before it answers")
+def _thinking(con) -> dict:
+    """Schema 19: config.thinking. Every config counts as thinking until the next sync writes it from the yamls, in the
+    same step as the labels that no longer say it."""
+    if "thinking" in _columns(con, "config"):
+        return {}
+    _drop_views(con)   # `migrate` stores them again
+    con.execute("ALTER TABLE config ADD COLUMN thinking INTEGER NOT NULL DEFAULT 1")
+    return {"columns added": 1}
 
 
 def _broken_references(con) -> list:

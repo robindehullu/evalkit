@@ -79,7 +79,8 @@ def config_support(cfg: dict, models: dict) -> dict:
 def thinks(cfg: dict, models: dict) -> bool:
     """Whether a config yaml lets the model think before it answers: not when the model cannot (`thinking: false` in
     models.yaml) or the config switches it off (Engine.thinks). It takes every question either way, so this is no
-    capability and nothing is n/a for it: the pages only show it as an icon after the name."""
+    capability and nothing is n/a for it. It is part of the model variant (configs.variant), which the pages show as an
+    icon after the name. Sync stores it on the config row."""
     m = models.get((cfg.get("info") or {}).get("model")) or {}
     return m.get("thinking") is not False and engines.of(cfg).thinks(cfg) is not False
 

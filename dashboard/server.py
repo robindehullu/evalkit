@@ -25,8 +25,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-import yaml
-
 from evalkit import paths
 
 ROOT = paths.root()
@@ -43,7 +41,6 @@ from evalkit import explore  # noqa: E402  (studies: summary)
 from evalkit import graders  # noqa: E402  (what waits for the judge)
 from evalkit import parallel  # noqa: E402  (parallel tests: summary)
 from evalkit import results  # noqa: E402  (the Results tab: a config's answers and why they got their grade)
-from evalkit import specs  # noqa: E402  (what a broken yaml raises)
 from evalkit import telemetry  # noqa: E402  (the history of the hardware readings)
 from evalkit import site_config  # noqa: E402  (this machine's values: the default port)
 from evalkit import db as edb  # noqa: E402
@@ -207,15 +204,6 @@ def missing_kinds() -> dict:
     for r in rows("SELECT config, kind, why FROM config_na_kind"):
         out.setdefault(r["config"], {})[r["kind"]] = r["why"]
     return out
-
-
-def without_thinking() -> dict:
-    """configs.without_thinking; {} while a yaml is broken (`evalkit lint` and the sync say so): the pages still show
-    every name then, without this icon."""
-    try:
-        return configs.without_thinking(ROOT)
-    except (specs.SpecError, yaml.YAMLError):
-        return {}
 
 
 def suites_list():
@@ -384,12 +372,9 @@ def usage():
     names = configs.load_models(ROOT)
     models = [{**m, "name": m["model"] and configs.model_display(m["model"], names)}
               for m in rows("SELECT * FROM usage_model ORDER BY model")]
-    quiet = set(without_thinking().values())
-    variants = [{**v, "thinking": (v["variant"], bool(v["vision"])) not in quiet}
-                for v in rows("SELECT * FROM usage_variant ORDER BY variant, vision DESC")]
     return {"days": rows("SELECT * FROM usage_day ORDER BY day"), "judge_waiting": waiting,
             "total": total, "graders": rows("SELECT * FROM usage_grader ORDER BY n DESC, grader"),
-            "models": models, "variants": variants}
+            "models": models, "variants": rows("SELECT * FROM usage_variant ORDER BY variant, vision DESC, thinking DESC")}
 
 
 def combined_board(q):
@@ -425,10 +410,10 @@ def results_task(q):
 def labels():
     """config name -> how it is shown (configs.display_name) and the kinds of question it cannot take, with why, and
     whether it thinks (the icons after its name), its status and its model, for every page."""
-    missing, quiet = missing_kinds(), without_thinking()
+    missing = missing_kinds()
     return {r["config"]: {"label": r["variant"], "missing": missing.get(r["config"], {}),
-                          "thinking": r["config"] not in quiet, "status": r["status"], "model": r["model"]}
-            for r in rows("SELECT config, config_label AS variant, config_status AS status, model FROM dim_config")}
+                          "thinking": bool(r["thinking"]), "status": r["status"], "model": r["model"]}
+            for r in rows("SELECT config, config_label AS variant, config_status AS status, model, thinking FROM dim_config")}
 
 
 # ---------- requests ----------

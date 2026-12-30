@@ -76,18 +76,20 @@ def test_a_setup_that_takes_no_images_heads_its_own_variant_of_the_same_name(cli
     assert "vision" in missing["alpha"] and "vision" not in missing["beta"]
 
 
-def test_a_config_that_does_not_think_is_marked_and_keeps_every_task(client, dash):
-    before = client.get("/api/labels")[1]
-    assert {c: v["thinking"] for c, v in before.items()} == {"alpha": True, "beta": True, "gamma": True}
-    f = dash.ROOT / "configs" / "alpha.yaml"
-    f.write_text(yaml.safe_dump({**yaml.safe_load(f.read_text()),
-                                 "request_extra": {"chat_template_kwargs": {"enable_thinking": False}}}))
-    after = client.get("/api/labels")[1]
-    assert after == {**before, "alpha": {**before["alpha"], "thinking": False}}   # `missing` is as it was
-    assert {v["variant"]: v["thinking"] for v in client.get("/api/usage")[1]["variants"]} == {
-        "Textm Q4": False, "Textm Q2": True, "Visionm Q8": True}
-    f.write_text("engine: [")   # a yaml being edited: the names still show
-    assert client.get("/api/labels") == (200, before)
+def test_a_setup_that_does_not_think_heads_its_own_variant_of_the_same_name(client, dash):
+    """All three show as `X`: thinking tells alpha from beta, and gamma, which thinks too, shares beta's variant."""
+    set_config(dash, "alpha", label="X", vision=1, thinking=0, status="active")
+    set_config(dash, "beta", label="X", vision=1, thinking=1, status="preferred")
+    set_config(dash, "gamma", label="X", vision=1, thinking=1, status="active")
+    assert {r["config"]: (r["variant_rank"], r["head"]) for r in lb(client)["rows"]} == {
+        "alpha": (1, "alpha"), "beta": (1, "beta"), "gamma": (2, "beta")}
+    assert {c["config"]: c["name"] for c in board(client)["configs"]} == {
+        "alpha": "X", "beta": "X · beta", "gamma": "X · gamma"}
+    labels = client.get("/api/labels")[1]
+    assert {c: v["thinking"] for c, v in labels.items()} == {"alpha": False, "beta": True, "gamma": True}
+    assert "thinking" not in labels["alpha"]["missing"]   # it takes every question
+    usage = client.get("/api/usage")[1]["variants"]
+    assert [(v["variant"], v["thinking"]) for v in usage] == [("X", 1), ("X", 0)]
 
 
 def test_a_config_without_a_label_is_its_own_variant(client, dash):

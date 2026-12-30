@@ -51,7 +51,8 @@ CREATE TABLE IF NOT EXISTS config (        -- one per config yaml; sync writes t
   label       TEXT,                      -- the name it is shown with (configs.display_name)
   retired     INTEGER NOT NULL DEFAULT 0,
   vision      INTEGER NOT NULL DEFAULT 0, -- what the yaml can take (evalkit/support.py)
-  context     INTEGER                    -- tokens, NULL = unknown
+  context     INTEGER,                   -- tokens, NULL = unknown
+  thinking    INTEGER NOT NULL DEFAULT 1 -- 0: it answers without thinking (support.thinks)
 );
 
 CREATE TABLE IF NOT EXISTS config_version (

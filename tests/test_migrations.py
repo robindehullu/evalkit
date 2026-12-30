@@ -515,7 +515,7 @@ def test_step_18_changes_nothing_the_second_time(schema_17):
     con = db.open_raw(schema_17)
     migrations.stamp(con, 17)
     con.commit()
-    assert dict(migrations.migrate(con, **QUIET)) == {18: {}}
+    assert dict(migrations.migrate(con, **QUIET))[18] == {}
     con.close()
     assert shape(schema_17) == before
 
@@ -539,3 +539,23 @@ def test_a_database_older_than_the_baseline_is_refused_and_told_which_commit_mig
     con.commit()
     with pytest.raises(migrations.OldSchema, match=r"schema 10, older than .*git checkout b8ad32e"):
         migrations.migrate(con, **QUIET)
+
+
+# ---------- step 19: whether a config thinks ----------
+
+def test_step_19_adds_thinking_and_changes_nothing_the_second_time(tmp_path):
+    _, path = build(tmp_path)
+    con = db.open_raw(path)
+    migrations._drop_views(con)
+    con.execute("ALTER TABLE config DROP COLUMN thinking")
+    migrations.stamp(con, 18)
+    con.commit()
+    before = table_rows(path, "config")["config"]
+    assert dict(migrations.migrate(con, **QUIET)) == {19: {"columns added": 1}}
+    assert table_rows(path, "config")["config"] == [{**r, "thinking": 1} for r in before]
+    after = shape(path)
+    migrations.stamp(con, 18)
+    con.commit()
+    assert dict(migrations.migrate(con, **QUIET)) == {19: {}}
+    con.close()
+    assert shape(path) == after

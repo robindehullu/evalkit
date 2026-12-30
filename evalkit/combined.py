@@ -156,8 +156,8 @@ def board(con, root, suites=None, configs=None, capabilities=None, weight="categ
 
     def name_of(c):
         """The name of a config; with the config's name too when another shown config is of the same model variant
-        (configs.variant). Two variants can share a name: the icon after it tells them apart."""
-        variant = lambda x: (d.configs[x]["variant"], d.configs[x]["vision"])
+        (configs.variant). Two variants can share a name: the icons after it tell them apart."""
+        variant = lambda x: tuple(d.configs[x][k] for k in ("variant", "vision", "thinking"))
         same = [x for x in d.configs if visible(x) and variant(x) == variant(c)]
         return f"{d.configs[c]['variant']} · {c}" if len(same) > 1 else d.configs[c]["variant"]
 

@@ -943,7 +943,7 @@
      "tps": 20.0,
      "variant": "Textm Q2",
      "vision": 0,
-     "thinking": true
+     "thinking": 1
     },
     {
      "active_hours": 0.005,
@@ -954,7 +954,7 @@
      "tps": 41.538461538,
      "variant": "Textm Q4",
      "vision": 0,
-     "thinking": true
+     "thinking": 1
     },
     {
      "active_hours": 0.004444444,
@@ -965,7 +965,7 @@
      "tps": 20.416666667,
      "variant": "Visionm Q8",
      "vision": 1,
-     "thinking": true
+     "thinking": 1
     }
    ]
   }

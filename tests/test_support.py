@@ -31,12 +31,18 @@ def numbers(con, config):
     return plan["to_run"], plan["reused"], na, expected.get(config)
 
 
-def test_sync_writes_a_config_row_with_vision_and_context(tmp_path):
+def test_sync_writes_a_config_row_with_vision_context_and_thinking(tmp_path):
     root, path = synced(tmp_path)
     con = migrations.migrated(path)
     rows = {r["name"]: (r["vision"], r["context"]) for r in con.execute("SELECT name, vision, context FROM config")}
     assert rows["alpha"] == (0, 4096)
     assert rows["beta"][0] == 1
+    assert dict(con.execute("SELECT name, thinking FROM config").fetchall()) == {"alpha": 1, "beta": 1, "gamma": 1}
+    f = root / "configs" / "alpha.yaml"
+    f.write_text(yaml.safe_dump({**yaml.safe_load(f.read_text()),
+                                 "request_extra": {"chat_template_kwargs": {"enable_thinking": False}}}))
+    sync.run(con, root, log=lambda *a: None)
+    assert dict(con.execute("SELECT name, thinking FROM config").fetchall()) == {"alpha": 0, "beta": 1, "gamma": 1}
     assert ("alpha", "vision.count") in {(r[0], r[1]) for r in con.execute("SELECT config, task_id FROM config_task_na")}
     con.close()
 

@@ -123,14 +123,14 @@ def set_config_info(con, config_version_id, info: dict, spec: dict | None, model
 
 
 def set_config_support(con, name: str, cfg: dict, models: dict):
-    """vision and context of one config yaml (evalkit/support.py), stored on its config row."""
+    """vision, context and thinking of one config yaml (evalkit/support.py), stored on its config row."""
     sup = support.config_support(cfg, models)
-    con.execute("UPDATE config SET vision=?, context=? WHERE name=?",
-                (int(sup["vision"]), sup["context"], name))
+    con.execute("UPDATE config SET vision=?, context=?, thinking=? WHERE name=?",
+                (int(sup["vision"]), sup["context"], int(support.thinks(cfg, models)), name))
 
 
 def sync_configs(con, root: Path, log=print):
-    """For every config yaml: a config row (created here when the yaml is new), what it can take (vision, context),
+    """For every config yaml: a config row (created here when the yaml is new), what it can take (vision, context), whether it thinks,
     which of its versions is current, and config_version_info for each version. A config whose yaml is gone is
     retired (config.retired = 1): it cannot run again, and everything else stays as it was (its current version, so
     its answers' state, and its vision and context, so its n/a and coverage). Restoring the yaml brings it back once

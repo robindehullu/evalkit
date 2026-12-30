@@ -80,10 +80,10 @@ def model_display(key: str, models: dict | None = None) -> str:
 
 def display_name(cfg: dict, models: dict | None = None) -> str:
     """The name a config is shown with, everywhere: the weights it runs, as model, quant and mode (Qwen4-35B-A3B IQ4_XS,
-    Prelude-9B-SFT-v0.2 Q8_0 · thinking off). How it is run (the engine, where a table lives, a cache) is left out,
-    and so is what the setup cannot take: the pages show that as an icon after the name, so two model variants can have
-    the same name (variant). A study tunes one of these names (explore.variants). `info.mode` is for real variations of
-    the model's behaviour, never an engine. `info.label` overrides the name."""
+    Dory-2.0-4B BF16 · 2 loops). How it is run (the engine, where a table lives, a cache) is left out,
+    and so are what the setup cannot take and whether it thinks: the pages show those as icons after the name, so two
+    model variants can have the same name (variant). A study tunes one of these names (explore.variants). `info.mode` is for real variations of
+    the model's behaviour, never an engine and never thinking on or off. `info.label` overrides the name."""
     info = cfg.get("info") or {}
     if info.get("label"):
         return str(info["label"])
@@ -94,17 +94,12 @@ def display_name(cfg: dict, models: dict | None = None) -> str:
     return name + (f" · {info['mode']}" if info.get("mode") else "")
 
 
-def variant(cfg: dict, models: dict) -> tuple[str, bool]:
-    """A config's model variant: its name and whether it takes images. Setups of the same weights that both take images
-    are one variant, which its preferred config heads; a setup that takes none is a variant of its own, since it cannot
-    be asked the image questions. Sync stores both on the config row (label, vision), where the views read them."""
-    return display_name(cfg, models), support.config_support(cfg, models)["vision"]
-
-
-def without_thinking(root: Path) -> dict:
-    """{config: its model variant} of the configs that answer without thinking (support.thinks), as the yamls are now."""
-    models = load_models(root)
-    return {name: variant(c, models) for name, c in load_all(root).items() if not support.thinks(c, models)}
+def variant(cfg: dict, models: dict) -> tuple[str, bool, bool]:
+    """A config's model variant: its name, whether it takes images and whether it thinks. Setups of the same weights
+    that agree on both are one variant, which its preferred config heads. A setup that takes no images is a variant of
+    its own, since it cannot be asked the image questions, and so is one that answers without thinking, since it answers
+    differently. Sync stores all three on the config row (label, vision, thinking), where the views read them."""
+    return display_name(cfg, models), support.config_support(cfg, models)["vision"], support.thinks(cfg, models)
 
 
 def load_all(root: Path, archived: bool = True) -> dict:
