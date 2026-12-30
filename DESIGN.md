@@ -178,9 +178,16 @@ after a name for each kind of question the config cannot take, and that tells th
 variant of its own too, with an icon there (`support.thinks`: the model has none, or the config switches it off; sync
 stores it). Don't write thinking into `info.mode`: the name leaves it to the icon. It is no capability: such a config
 takes every question, so nothing is n/a for it. A study keeps to one of the two. Where only text fits (a select), the config's name follows a repeated name.
-`evalkit lint` checks that each variant has one config that is
-not archived (the config that heads the variant) and a note on every archived one. Configs with a `test:` note (the
-stub server) run but never show.
+`evalkit lint` checks that each variant with configs in use has one that heads it, that every model keeps a config in
+use, and that every archived one has a note. Configs with a `test:` note (the stub server) run but never show.
+
+Which configs of a model stay. The leaderboards compare models at their best on this machine, so each model keeps its
+best-scoring config and its fastest one (often the same). A config, or every config of a quant, may be archived only
+when another config of the same model that stays in use scores at least as well, has a task duration at least as short,
+and takes the same kinds of questions (images, long context, languages). Compare them on the tasks both have answers
+for (the combined board), and write the numbers in the `archived:` note. A mean can hide one task that ran long, so look at
+the tasks one by one too. Thinking on or off and the number of loops are compared apart: they answer differently.
+Lint checks only that a model keeps a config in use; the comparison is made by whoever archives, since results change.
 
 ### Graders
 Graders are registered Python functions (`graders.REGISTRY`). A grade's version is `<grader>@<hash8>`, the hash of

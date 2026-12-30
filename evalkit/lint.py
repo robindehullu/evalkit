@@ -107,6 +107,13 @@ def _config_and_study_errors(root: Path) -> list[str]:
             errs.append(f"configs {', '.join(names)} all show as {v!r}: mark exactly one `preferred:` (with the"
                         " evidence), archive the setups it beat (configs/archive/, with a note), or set info.mode if"
                         " they are different variations (another number of loops), never for an engine")
+    # the leaderboards compare models at their best, so archiving never takes a model's last config
+    in_use = {}
+    for c in (cfgs or {}).values():
+        if (model := (c.get("info") or {}).get("model")) and c["status"] != "test":
+            in_use[model] = in_use.get(model, False) or c["status"] != "archived"
+    errs += [f"model {m}: no config in use, every one is archived; keep its best one in configs/"
+             for m, used in in_use.items() if not used]
     return errs
 
 

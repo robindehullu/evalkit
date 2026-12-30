@@ -109,3 +109,14 @@ def test_a_text_model_has_one_variant(tmp_path):
     _config(root, "m-8b-q4-llama", "Q4")
     cfgs, models = configs.load_all(root), configs.load_models(root)
     assert configs.display_name(cfgs["m-8b-q4-llama"], models) == "M-8B Q4"
+
+
+def test_every_model_keeps_a_config_in_use(tmp_path):
+    """A quant may be archived whole when another quant of its model beats it, but the leaderboards compare models, so
+    the last config of a model stays. A test config is on no leaderboard, so it does not count."""
+    root = repo(tmp_path, [{"id": "math.a", "prompt": "A?"}], ["math.a"])
+    _config(root, "m-8b-q4-llama", "Q4", archived=True)
+    _config(root, "m-8b-q8-llama", "Q8")
+    assert not [e for e in lint.check(root) if "no config in use" in e]
+    _config(root, "m-8b-q8-llama", "Q8", test="a stand-in")
+    assert ["m-8b" in e for e in lint.check(root) if "no config in use" in e] == [True]

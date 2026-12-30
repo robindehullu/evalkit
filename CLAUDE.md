@@ -133,6 +133,8 @@ owner and delete the copy.
 
 - Changing what the model receives, the answer key or any other file in a task folder makes a new task version, and
   editing a config's setup makes a new config version. Earlier answers then count as out of date and get run again. Say so before you make such an edit.
+- Every model keeps its best-scoring and its fastest config in use, so that the leaderboards compare models at their best.
+  Before you archive a config, compare it as DESIGN.md, "Config roles", says.
 - Trust in a task and its grading comes before keeping answers: fix the cause, also when that makes answers out of date.
 - Keep one task.yaml style: `answer_format` plus `expected` for exact, or `reference` for the judge, with the
   grader in `grader:`. Don't write the answer instructions into the prompt.
