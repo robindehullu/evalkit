@@ -167,6 +167,21 @@ class Engine:
 
     # ---------- requests and replies ----------
 
+    # What makes a chat request a streamed one (evalkit/stream.py). An engine that can tell its token counts while it
+    # writes asks for them: a reply that evalkit cuts never gets to the figures at its end.
+    stream_fields: dict = {"stream": True, "stream_options": {"include_usage": True}}
+
+    def count_text(self, base: str, text: str) -> int | None:
+        """The tokens of a text the model wrote, by the running server; None when it cannot say."""
+        if not self.own_token_count:
+            return None
+        def count(t):
+            return self.count_tokens(base, [{"role": "user", "content": t}])
+        try:
+            return max(count("x\n" + text) - count("x\n"), 0)
+        except (OSError, http.client.HTTPException, ValueError):   # only a measurement: the answer stands without it
+            return None
+
     def grammar_fields(self, grammar: str) -> dict:
         """The request fields that make the reply follow a llama.cpp GBNF grammar; {} when the engine enforces none
         (evalkit/structured.py)."""

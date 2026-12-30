@@ -11,7 +11,8 @@ reader uses, on a database that reached schema 11 with the code before this squa
 `explore_candidate.out_code`. Step 14
 rehashes config versions without the engine build. Step 15 adds the parallel tests' tables and rebuilds `queue_item`
 and `lease` for them; step 17 rebuilds `queue_item` for its holds, and step 18 rebuilds it and `queue_control`
-for the words pause (the queue) and postpone (an item). Step 19 adds `config.thinking`, step 20 `config.languages`. A database older than schema 11 is refused: migrate it with an evalkit checkout that
+for the words pause (the queue) and postpone (an item). Step 19 adds `config.thinking`, step 20 `config.languages`, step 21
+`sample.ended_by`. A database older than schema 11 is refused: migrate it with an evalkit checkout that
 still has those steps (commit b8ad32e), then migrate with this code.
 
 Adding a migration (take the next free number, one above the highest step below):
@@ -39,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import db
+from . import db, harness, stream
 
 IGNORE_RUNS = "EVALKIT_MIGRATE_IGNORE_RUNS"   # run ids the migration may leave unfinished (crashed runs)
 BASELINE = 11
@@ -565,6 +566,55 @@ def _languages(con) -> dict:
         return {}
     con.execute("ALTER TABLE config ADD COLUMN languages TEXT")
     return {"columns added": 1}
+
+
+def _old_end(r) -> str | None:
+    """How an answer from before schema 21 ended, from what its row says; None when that does not tell."""
+    record = json.loads(r["extra"] or "{}").get("harness_record")
+    request = json.loads(r["request"] or "{}")
+    if record is None:
+        return stream.ended_by(r["finish_reason"], r["gen_tokens"], request.get("max_tokens"), r["prompt_tokens"],
+                               r["context"])
+    stop = str(record.get("stop") or "")
+    if stop in harness.ENDS:
+        return harness.ENDS[stop]
+    if harness.stop_end(stop) == 400:   # refused after the model had worked
+        return stream.CONTEXT if "exceeds the context" in stop or "exceed_context_size_error" in stop else None
+    if stop not in ("length", "reply hit token limit"):
+        return None
+    # The record has the tokens of the whole task, and of an agent task's last reply nothing. h2h2's cap is the module's
+    # MAX_TOKENS (32768) or the suite's; h2h3's is in the record, and lies below a context of 65,536 or more.
+    cap = record.get("max_reply") or (request.get("settings") or {}).get("MAX_TOKENS")
+    if cap is None:
+        cap = 64000 if (r["gen_tokens"] or 0) == 64000 else 32768
+    tokens, prompt, context = r["gen_tokens"] or 0, r["prompt_tokens"] or 0, r["context"]
+    if record.get("turns", 1) > 1 and tokens >= 250000:   # AGENT_TOKENS of h2h3: the last reply was given what was left
+        return stream.AGENT_LIMIT
+    if record.get("turns", 1) == 1 or tokens < cap:
+        return stream.ended_by("length", tokens, cap, prompt, context)
+    room = context is not None and (prompt + tokens < context or (record.get("max_reply") and context >= 65536))
+    return stream.TOKEN_CAP if room else None
+
+
+@step(21, "how each answer ended")
+def _ended_by(con) -> dict:
+    """Schema 21: sample.ended_by and the table of its codes. Answers that are no errors get theirs from their row
+    once; the ones whose row does not tell stay NULL, and are counted."""
+    if "ended_by" in _columns(con, "sample"):
+        return {}
+    _drop_views(con)   # `migrate` stores them again
+    con.execute("CREATE TABLE IF NOT EXISTS ended_by (code TEXT PRIMARY KEY, meaning TEXT NOT NULL)")
+    con.executemany("INSERT OR IGNORE INTO ended_by(code, meaning) VALUES (?, ?)", db.ENDED_BY.items())
+    con.execute("ALTER TABLE sample ADD COLUMN ended_by TEXT REFERENCES ended_by(code)")
+    ends = [(_old_end(r), r["id"]) for r in con.execute(
+        "SELECT s.id, s.finish_reason, s.gen_tokens, s.prompt_tokens, s.extra, s.request,"
+        " json_extract(v.spec, '$.settings.context') AS context FROM sample s"
+        " JOIN config_version v ON v.id = s.config_version_id WHERE s.status = 'ok'").fetchall()]
+    con.executemany("UPDATE sample SET ended_by = ? WHERE id = ?", [e for e in ends if e[0]])
+    unknown = [i for e, i in ends if e is None]
+    return {"answers filled": len(ends) - len(unknown),
+            **({f"answers left unknown ({', '.join(map(str, unknown[:20]))}{' ...' if len(unknown) > 20 else ''})":
+                len(unknown)} if unknown else {})}
 
 
 def _broken_references(con) -> list:

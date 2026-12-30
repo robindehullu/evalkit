@@ -61,6 +61,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | Score over duration: which answers count within x, who leads where and when a lead counts | `evalkit/curve.py` (`curve`, `at`, `leads`) |
 | Which tasks count on the combined board for a set of model variants | `evalkit/combined.py` |
 | Why an answer failed | `runner.AnswerError` and its kinds (`db.ERROR_KINDS`), set where the request fails; an error known only as text (old rows, harness records without a watched request): `db.legacy_error_kind` |
+| Reading a chat reply as it is written, when a reply is cut (the loop rule, the time limit), how an answer ended (`sample.ended_by`, `db.ENDED_BY`) | `evalkit/stream.py` (`ask`, `loops`, `LoopWatch`, `ended_by`); what a harness record's own words mean: `harness.ENDS` |
 | Suite and collection resolution | `evalkit/suites.py` (`members`, `resolve`) |
 | What a config yaml resolves to, what is part of its identity | `evalkit/configs.py` (`resolve`), `db.setup_hash` |
 | Which version a setup's hash stands for | `db.version_for` |

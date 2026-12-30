@@ -31,7 +31,7 @@ from pathlib import Path
 
 import yaml
 
-from . import code_state, configs, db, engines, explore_plan, explore_race, hw, runner, runqueue, scoring, server_args, site_config, specs, support
+from . import code_state, configs, db, engines, explore_plan, explore_race, hw, runner, runqueue, scoring, server_args, site_config, specs, stream, support
 from .engines import llama_server
 
 MAX_FAILED = 3  # candidate rounds failing one after another: something is wrong beyond one candidate, stop
@@ -73,7 +73,6 @@ TIE = 0.03          # speeds within 3% count as equal: then the candidate changi
                     # knows its engine's spread (spec `compare`) measures its margin instead (`_margin`)
 RAM_TOL = 0.05      # RAM within 5% (and at least RAM_TOL_MIB) counts as equal, for the report
 RAM_TOL_MIB = 512
-LOOP_TAIL, LOOP_REPS = 600, 4   # an answer loops when its last LOOP_TAIL characters repeat a block LOOP_REPS+ times
 
 # ---------- study files ----------
 
@@ -1232,12 +1231,6 @@ def trusted(r) -> bool:
     return r["quality"] in (SAME, HOLDS) or (r["quality"] == NOT_MEASURED and bool(r.get("moves_data")))
 
 
-def loops(text) -> bool:
-    """The end of an answer repeats one block of up to LOOP_TAIL / LOOP_REPS characters, LOOP_REPS times or more."""
-    t = (text or "")[-LOOP_TAIL:]
-    return len(t) == LOOP_TAIL and any(t[p:] == t[:-p] for p in range(1, LOOP_TAIL // LOOP_REPS + 1))
-
-
 def _limit(probe, params):
     """max_tokens of a probe's answer."""
     if probe.startswith("decode:"):
@@ -1260,7 +1253,7 @@ def answer_checks(ms, params) -> dict:
         x = out.setdefault((m["probe"], m["rep"]), {"empty": False, "max_tokens": False, "loop": False, "short": True})
         x["max_tokens"] |= n is not None and n >= lim
         x["empty"] |= not (n is not None and n >= lim) and not text.split("\n</think>\n")[-1].strip()   # Probe.ask
-        x["loop"] |= loops(text)
+        x["loop"] |= stream.loops(text)
         x["short"] &= n is not None and n < lim / 2
     return out
 

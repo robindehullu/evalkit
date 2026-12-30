@@ -17,14 +17,24 @@ for an agent reply. Suite max_tokens is part of the answer key; it is not passed
 Structured output (evalkit/structured.py): the long-document recall tasks get the answer-line grammar added to the
 harness's tool-free requests, for every config that enforces it.
 Requests and replies: the engine's adapter makes a chat request one its server takes (Engine.chat_request) and gives
-the reply in llama.cpp's form, which the harness reads (Engine.common_reply).
+the reply in llama.cpp's form, which the harness reads (Engine.common_reply). Chat replies are read as they are written
+(evalkit/stream.py) instead of by the harness's own post: one that loops is cut, and the whole task ends at
+stream.TIME_LIMIT_S, whatever time limits the harness files name. The harness reads a cut reply as one that hit its token
+limit; the record's `ended_by` says what it was, and `reasoning` has the reasoning of every reply, which the harness drops.
 Tool calls: a `path` that is no text gets the harness's own error for a bad path (_text_path), in its record too.
 """
 import importlib
 import sys
+import time
 from pathlib import Path
 
-from . import engines
+from . import engines, stream
+
+# The words a harness record's `stop` can have for an end that says it all -> how the answer ended (db.ENDED_BY). The
+# others ("length", "reply hit token limit") are a reply's end, and that reply tells which limit it was.
+ENDS = {"stop": stream.MODEL, "finish": stream.MODEL, "stopped without finish": stream.MODEL,
+        "turn limit": stream.AGENT_LIMIT, "token limit": stream.AGENT_LIMIT, "time limit": stream.TIME_LIMIT,
+        "context full": stream.CONTEXT}
 
 _MODS = {}
 
@@ -42,12 +52,13 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tup
     """(request, harness record, failure): failure is the runner.AnswerError of the harness's last request when that
     request failed (the task ended on it), else None."""
     from .runner import REQUEST_ERRORS, answer_error
+    deadline = time.monotonic() + stream.TIME_LIMIT_S
     h = tspec["harness"]
     mod = _module(root, h["module"])
     managed = engines.of(spec).managed
     model = spec.get("served_model") or spec["name"]
     seed = params.get("seed", 0) + (rep - 1) * params.get("seed_step", 1)
-    settings = dict(params.get("harness_overrides", {}))
+    settings = {"AGENT_WALL": stream.TIME_LIMIT_S, **params.get("harness_overrides", {})}
     if h["module"] == "h2h2":
         settings["URL"] = srv.url
     else:
@@ -63,11 +74,9 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tup
             setattr(mod, k, v)
         task = {t["id"]: t for t in mod.all_tasks()}[h["task"]]
         extra = _structured(mod, spec, task)
-        post = old["post"]
-        if extra:   # the harness builds its own requests: add the grammar where it posts (tool-free requests only)
-            post = _with_fields(post, extra)
         eng = engines.of(spec)
-        post = _common(post, eng, spec)
+        replies = []
+        post = _streamed(old["post"], eng, spec, srv, extra, deadline, replies)
         if h["module"] != "h2h2" and eng.own_token_count:
             post = _counted(post, eng, srv.base)
         last = []   # the error of the last request, [] once a request succeeds
@@ -85,7 +94,14 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int) -> tup
             return reply
         mod.post = watched
         tools.tool = _text_path(tool)
-        rec = mod.do_task(model, task, seed)
+        try:
+            rec = mod.do_task(model, task, seed)
+        except REQUEST_ERRORS as e:   # a single-reply task does not catch the error of its request
+            if last and last[0] is not e:
+                raise last[0] from e
+            raise
+        rec["ended_by"] = _ended(rec, replies, last, mod)
+        rec["reasoning"] = _reasoning(replies)
     finally:
         tools.tool = tool
         for k, v in old.items():
@@ -107,15 +123,51 @@ def _text_path(tool):
     return checked
 
 
-def _common(post, eng, spec):
-    """The harness's post, with chat requests as the engine takes them and chat replies in the form the harness reads.
-    h2h2 posts (body), always a chat; h2h3 posts (path, body), also to llama.cpp's token routes."""
-    def common(*args, **kw):
+def _streamed(post, eng, spec, srv, extra, deadline, replies):
+    """The harness's post, with its chat requests sent as the engine takes them and their replies read as they are
+    written, up to the task's deadline, in the form the harness reads. h2h2 posts (body), always a chat; h2h3 posts
+    (path, body), also to llama.cpp's token routes. extra: fields for the tool-free requests (the answer grammar).
+    replies: gets (message, how it ended) of each."""
+    def streamed(*args, **kw):
         *path, body = args
         if path and not path[0].endswith("/chat/completions"):
             return post(*args, **kw)
-        return eng.common_reply(post(*path, eng.chat_request(spec, body), **kw))
-    return common
+        body = eng.chat_request(spec, body)
+        if not body.get("tools"):
+            body = {**body, **extra}
+        got = stream.ask(srv.base + path[0] if path else srv.url, {**body, **eng.stream_fields}, deadline,
+                         worked=bool(replies))
+        reply = stream.timed(eng, srv.base, eng.common_reply(got.reply), got)
+        choice, usage, times = reply["choices"][0], reply.get("usage") or {}, reply.get("timings") or {}
+        replies.append((choice["message"], got.cut or stream.ended_by(
+            choice.get("finish_reason"), times.get("predicted_n", usage.get("completion_tokens")), body.get("max_tokens"),
+            usage.get("prompt_tokens", times.get("prompt_n")), (spec.get("settings") or {}).get("context"))))
+        if got.cut:   # to the harness, a limit: it stops there
+            reply = {**reply, "choices": [{**choice, "finish_reason": "length"}]}
+        return reply
+    return streamed
+
+
+def _ended(rec, replies, last, mod) -> str | None:
+    """How a task of the harness ended (db.ENDED_BY); None when it is not known (a refused request, say)."""
+    from .runner import ContextFull
+    end = replies[-1][1] if replies else None
+    if last:
+        return stream.CONTEXT if isinstance(last[0], ContextFull) else None
+    if end in (stream.LOOP, stream.TIME_LIMIT):
+        return end
+    if rec.get("turns", 1) > 1 and rec["tokens"] >= mod.AGENT_TOKENS:   # its last reply was given only what was left
+        return stream.AGENT_LIMIT
+    return ENDS.get(rec.get("stop"), end)
+
+
+def _reasoning(replies) -> str | None:
+    """The reasoning of every reply, each under its number when there are several."""
+    from .runner import split_think
+    texts = [split_think(m.get("content"), m.get("reasoning_content"))[1] for m, _ in replies]
+    if len(texts) == 1:
+        return texts[0]
+    return "\n\n".join(f"--- reply {n} ---\n{t}" for n, t in enumerate(texts, 1) if t) or None
 
 
 def _counted(post, eng, base):
@@ -168,10 +220,3 @@ def _structured(mod, spec: dict, task: dict) -> dict:
     from . import structured
     key = {f"ANSWER{k}": v for k, v in src.LONG_KEY.items()}
     return structured.fields(spec, structured.shape(src.long_doc(), key))
-
-
-def _with_fields(post, extra: dict):
-    def wrapped(*args, **kw):
-        args = [({**a, **extra} if isinstance(a, dict) and "messages" in a and not a.get("tools") else a) for a in args]
-        return post(*args, **kw)
-    return wrapped

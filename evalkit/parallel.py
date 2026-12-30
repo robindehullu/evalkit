@@ -51,7 +51,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from . import code_state, configs, db, engines, explore, runner, runqueue, site_config, specs
+from . import code_state, configs, db, engines, explore, runner, runqueue, site_config, specs, stream
 
 # prompt_tokens: the most a prompt takes with its first line and the chat template, for the check that it fits in
 # `context`. The long text is 7,700-8,500 tokens on the six tokenizers here (llama-tokenize, 2026-12-22).
@@ -68,7 +68,6 @@ MIN_REQUESTS = 24         # per level: P95_MIN and room for a few that fail
 ROUNDS = 4                # requests per client at the least, so the busy time is most of a level
 REQUEST_TIMEOUT = 900     # s for one request, its wait for a free place included
 MAX_FAILURES = 3          # requests in a row that find no server or time out: the config's part of the run ends
-TEXT_KEYS = ("content", "reasoning_content", "reasoning")   # where a chunk's delta carries generated text
 CHECK_S = 2.0             # how often a level looks whether the queue asked it to stop
 # with no speed measured before, the estimate assumes these (tokens/s, tokens/s, s)
 GUESS_GEN_TPS, GUESS_PROMPT_TPS, GUESS_LOAD_S = 40, 1000, 60
@@ -164,41 +163,21 @@ def request_body(spec: dict, prompt: str, max_tokens: int, n: int) -> dict:
     return {**body, "model": spec["served_model"]} if "served_model" in spec else body
 
 
-def _stream_error(url: str, error) -> runner.AnswerError:
-    """The AnswerError for an error a server sends inside a stream it has started: classified like the HTTP error
-    the same message would have been before the stream began."""
-    error = error if isinstance(error, dict) else {"message": str(error)}
-    code = error.get("code")
-    code = code if isinstance(code, int) and 400 <= code < 600 else 500
-    return runner.answer_error(urllib.error.HTTPError(url, code, "in the stream", {},
-                                                      io.BytesIO(json.dumps({"error": error}).encode())))
-
-
 def read_stream(url: str, lines, clock, deadline: float) -> dict:
     """Read a streamed chat reply: {first (clock() at the first generated text, None without any), usage}. An error in
     the stream, one that ends early and one without usage raise the AnswerError they are."""
     first = usage = None
-    for raw in lines:
+    for chunk in stream.chunks(url, lines):
         if clock() > deadline:
             raise runner.AnswerTimeout(f"no complete reply within {REQUEST_TIMEOUT} s")
-        line = raw.strip()
-        if not line.startswith(b"data:"):
-            continue   # the blank line between events, or a keep-alive comment
-        data = line[5:].strip()
-        if data == b"[DONE]":
-            if not usage or usage.get("completion_tokens") is None:
-                raise runner.RequestRefused("the stream gave no token usage")
-            return {"first": first, "usage": usage}
-        try:
-            chunk = json.loads(data)
-        except ValueError:
-            raise runner.RequestRefused(f"a chunk of the stream is not JSON: {data[:200]!r}") from None
-        if chunk.get("error"):
-            raise _stream_error(url, chunk["error"])
+        if chunk is None:
+            continue
         usage = chunk.get("usage") or usage
-        if first is None and any((c.get("delta") or {}).get(k) for c in chunk.get("choices") or [] for k in TEXT_KEYS):
+        if first is None and stream.text_of(chunk):
             first = clock()
-    raise runner.ServerUnavailable("the stream ended before its [DONE]")
+    if not usage or usage.get("completion_tokens") is None:
+        raise runner.RequestRefused("the stream gave no token usage")
+    return {"first": first, "usage": usage}
 
 
 class Clients:

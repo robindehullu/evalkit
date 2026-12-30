@@ -313,13 +313,13 @@ def test_a_run_that_lost_the_gpu_stops_at_its_next_answer_and_is_interrupted(syn
     rq = synced
     asked = []
 
-    def chat(self, body, timeout):
+    def answer(self, body, limit_s):
         asked.append(1)
         if len(asked) == 2:
             steal(rq)
-        return {"choices": [{"message": {"role": "assistant", "content": "ANSWER: yes"}, "finish_reason": "stop"}],
-                "timings": {"prompt_n": 1, "predicted_n": 1, "predicted_per_second": 1.0}}
-    monkeypatch.setattr(runner.Server, "chat", chat)
+        return runner.stream.Read({"choices": [{"message": {"role": "assistant", "content": "ANSWER: yes"}, "finish_reason": "stop"}],
+                "timings": {"prompt_n": 1, "predicted_n": 1, "predicted_per_second": 1.0}})
+    monkeypatch.setattr(runner.Server, "answer", answer)
     monkeypatch.setattr(runner.Server, "__enter__", lambda self: self)
     monkeypatch.setattr(runner.Server, "__exit__", lambda self, *a: None)
     con = db.connect(rq.db_file())
@@ -343,13 +343,13 @@ def test_an_items_run_whose_ctrl_c_was_lost_stops_at_its_next_answer_when_asked(
     monkeypatch.setenv(rq.ITEM_ENV, str(iid))
     asked_n = []
 
-    def chat(self, body, timeout):
+    def answer(self, body, limit_s):
         asked_n.append(1)
         if len(asked_n) == 2:
             set_item(rq, iid, stop_asked=asked)   # rq.postpone/cancel without the signal: it never arrives
-        return {"choices": [{"message": {"role": "assistant", "content": "ANSWER: yes"}, "finish_reason": "stop"}],
-                "timings": {"prompt_n": 1, "predicted_n": 1, "predicted_per_second": 1.0}}
-    monkeypatch.setattr(runner.Server, "chat", chat)
+        return runner.stream.Read({"choices": [{"message": {"role": "assistant", "content": "ANSWER: yes"}, "finish_reason": "stop"}],
+                "timings": {"prompt_n": 1, "predicted_n": 1, "predicted_per_second": 1.0}})
+    monkeypatch.setattr(runner.Server, "answer", answer)
     monkeypatch.setattr(runner.Server, "__enter__", lambda self: self)
     monkeypatch.setattr(runner.Server, "__exit__", lambda self, *a: None)
     con = db.connect(rq.db_file())

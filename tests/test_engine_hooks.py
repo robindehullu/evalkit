@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from conftest import new_db, serve
+from conftest import answer_harness, new_db, serve
 from evalkit import engines, explore, harness, runner, server_args, specs, structured, sync
 from evalkit.engines.external import External
 from test_engines import NAMES, files, resolve, run_config, setup, setups   # noqa: F401 (files: a fixture)
@@ -101,7 +101,7 @@ def test_a_harness_record_of_another_shape_has_its_speeds(foreign, monkeypatch, 
             return {"prompt": "p"}
         return {"tokens": [1, 2, 3]} if path.endswith("/tokenize") else copy.deepcopy(RAW)
 
-    monkeypatch.setattr(mod, "post", post)
+    answer_harness(monkeypatch, mod, post)
     spec = {"name": "f", "engine": "foreign", "url": "http://127.0.0.1:9/v1", "served_model": "m"}
     srv = types.SimpleNamespace(base="http://127.0.0.1:9", url="http://127.0.0.1:9/v1/chat/completions")
     _, rec, failure = harness.run(ROOT, srv, spec, {"harness": {"module": module, "task": task}}, {"seed": 1}, 1)

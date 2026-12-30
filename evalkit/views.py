@@ -281,7 +281,7 @@ SELECT a.sample_id, a.run_id, r.suite, r.collection, r.suite_version_id, a.confi
             WHEN pg.sample_id IS NOT NULL THEN 'graded' ELSE 'awaiting_grader' END AS grading,
        date(s.started_at, 'unixepoch', 'localtime') AS day, s.started_at, s.duration_s,
        s.started_at + COALESCE(s.duration_s, 0) AS finished_at,
-       s.prompt_tokens, s.gen_tokens, s.prompt_tps, s.gen_tps, s.finish_reason,
+       s.prompt_tokens, s.gen_tokens, s.prompt_tps, s.gen_tps, s.finish_reason, s.ended_by,
        s.draft_n, s.draft_accepted, CASE WHEN s.draft_n > 0 THEN 1.0 * s.draft_accepted / s.draft_n END AS draft_accept_rate,
        s.vram_peak_mib, s.rss_peak_mib, s.ram_used_peak_mib, s.cpu_util_avg_pct,
        s.gpu_power_avg_w, s.gpu_power_peak_w, s.gpu_energy_j,

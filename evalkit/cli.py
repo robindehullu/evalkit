@@ -453,7 +453,7 @@ def command(a):
         print("--- prompt ---\n" + tasks.asked(tv))
         if s["reasoning"]:
             print("--- reasoning ---\n" + s["reasoning"][:4000])
-        state = [f"{k}: {s[k]}" for k in ("error_kind", "superseded_by", "invalid_code", "invalid_note")
+        state = [f"{k}: {s[k]}" for k in ("error_kind", "ended_by", "superseded_by", "invalid_code", "invalid_note")
                  if s[k] is not None]
         if state:
             print("  ".join(state))

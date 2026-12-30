@@ -168,9 +168,10 @@ function answerHtml(a, key) {
   const rest = first?.primary ? others : a.grades;
   const facts = [["answer", `#${a.sample_id}, run #${a.run_id}`], ["made", dt(a.started_at)], ["config version", `v${a.config_version}${a.imported ? " (imported)" : ""}`], ["duration", dur(a.duration_s)],
     ["generated tokens", fmt(a.gen_tokens)], ["generation speed", a.gen_tps == null ? "–" : `${fmt(a.gen_tps, 1)} ${UNIT.tps}`], ["prompt tokens", fmt(a.prompt_tokens)],
-    ["energy", a.gpu_energy_j == null ? "–" : `${fmt(a.gpu_energy_j)} ${UNIT.joule}`], ["the server stopped because", a.finish_reason || "–"]];
+    ["energy", a.gpu_energy_j == null ? "–" : `${fmt(a.gpu_energy_j)} ${UNIT.joule}`], ["how it ended", ANSWER.ended[a.ended_by] || "not known"], ["the server's own word", a.finish_reason || "–"]];
+  const cut = a.ended_by && a.ended_by !== "model" ? `<p class="tag warn">How it ended: ${ANSWER.ended[a.ended_by]}.</p>` : "";
   return `${a.state === "error" ? `<p class="err wrap">${esc(a.error_detail || a.error_kind)}</p>` : `<h4>Why this score</h4>
-      ${a.judge === "out_of_date" ? `<p class="tag warn">${ANSWER.oldJudge}</p>` : ""}${why}`}
+      ${a.judge === "out_of_date" ? `<p class="tag warn">${ANSWER.oldJudge}</p>` : ""}${cut}${why}`}
     ${a.content || a.state !== "error" ? `<h4>Answer</h4>${a.content ? textBox(key + "-answer", a.content) : `<p class="muted">The model wrote no answer${a.reasoning ? ", only reasoning" : ""}.</p>`}` : ""}
     ${a.reasoning ? more(key + "-reasoning", `Reasoning (${plural(a.reasoning.length, "character")})`, textBox(key + "-reasoningtext", a.reasoning)) : ""}
     ${rest.length ? more(key + "-grades", `Other grades (${rest.length}), not used for the score`, rest.map((g, i) => `<div class="other">${verdict(g)}${whyHtml(g, `${key}-g${i}`)}</div>`).join("")) : ""}

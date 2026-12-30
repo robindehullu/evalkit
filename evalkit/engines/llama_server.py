@@ -169,6 +169,8 @@ class LlamaServer(Engine):
     def served_parallel(self, base):
         return int(get_json(base + "/props")["total_slots"])   # what --parallel asked: it does not run with fewer
 
+    stream_fields = {**Engine.stream_fields, "timings_per_token": True}
+
     def grammar_fields(self, grammar):
         return {"grammar": grammar}
 

@@ -19,6 +19,20 @@ def saved(name) -> dict:
     return json.loads((REPLIES / f"{name}.json").read_text())
 
 
+def streamed(body) -> list[str]:
+    """A saved whole reply as the events vLLM would stream it in (docs/vllm.md, Stream)."""
+    choice, top = body["choices"][0], {k: v for k, v in body.items() if k not in ("choices", "usage", "metrics")}
+    message = choice["message"]
+    deltas = [{"role": "assistant", "content": ""}]
+    deltas += [{k: message[k][i:i + 40]} for k in ("reasoning", "content") if message.get(k)
+               for i in range(0, len(message[k]), 40)]
+    deltas += [{"content": None, "tool_calls": [{**c, "index": i}]} for i, c in enumerate(message.get("tool_calls") or [])]
+    out = [{**top, "choices": [{"index": 0, "delta": d, "finish_reason": None}]} for d in deltas]
+    out.append({**top, "choices": [{"index": 0, "delta": {}, "finish_reason": choice["finish_reason"]}]})
+    out.append({**top, "choices": [], "usage": body["usage"], "metrics": body.get("metrics")})
+    return ["data: " + json.dumps(c) for c in out] + ["data: [DONE]"]
+
+
 class Handler(BaseHTTPRequestHandler):
     """Answers like vLLM: a saved chat reply (`chat`), the saved model list, and tokens and scores of fake_model."""
     def log_message(self, *a):
@@ -46,7 +60,7 @@ class Handler(BaseHTTPRequestHandler):
             if too_many:
                 return self.send(reply["status"], reply["body"])
             if body.get("stream"):
-                events = reply["first"] + reply["middle"] + reply["last"]
+                events = reply["first"] + reply["middle"] + reply["last"] if "first" in reply else streamed(reply["body"])
                 return self.send(200, "".join(e + "\n\n" for e in events).encode(), "text/event-stream")
             return self.send(reply["status"], reply["body"])
         if self.path == "/tokenize":

@@ -95,11 +95,13 @@ with llama.cpp's `/apply-template` and `/tokenize`, and on QEngine and Strata th
 their `/v1/messages/count_tokens`, on vLLM through its own `/tokenize`. The same place keeps a model's malformed tool
 call (a path that is no text) from ending the run: the harness answers it with its own error.
 
-Five of the adapter's answers are about requests. `Engine.chat_request` makes a request one the server takes: vLLM
+Seven of the adapter's answers are about requests. `Engine.chat_request` makes a request one the server takes: vLLM
 refuses a `max_tokens` above its context, so it is asked for the context. `Engine.grammar_fields` gives the request fields that enforce an
 answer grammar, none when the engine cannot. `Engine.common_reply` gives a chat reply in the one form evalkit reads,
 llama.cpp's (`reasoning_content`, `timings`); the runner, the studies and the harness all read replies through it, and
-`sample.response` keeps the reply as it came. `Engine.for_parallel` changes a config so that its server answers n
+`sample.response` keeps the reply as it came, put together from its chunks. `Engine.stream_fields` makes a request a
+streamed one, and `Engine.count_text` counts the tokens of a reply that evalkit cut on an engine that says its figures
+only at the end. `Engine.for_parallel` changes a config so that its server answers n
 requests at once with a given context each, or says that the engine cannot. Engines divide `settings.context`
 differently, so only the adapter knows what to ask for: on llama.cpp and QEngine it is the total of all requests
 (llama.cpp caps each request at its share, QEngine does not), on Strata and vLLM every request has all of it. QEngine,
@@ -450,9 +452,20 @@ definitions; the reasons:
   (`server_error`) is kept apart from one that is gone (`server_down`): both are run again, but only `server_down`
   answers in a row stop a run. The usual case is llama-server failing to read the model's tool call, which is no
   mark against the model's answer: the server should have kept the model to the tools it was given.
+- A reply is read as it is written (`evalkit/stream.py`), so evalkit can end it. It does so for two reasons, the same for
+  every model: the reply loops (its last 600 characters repeat one block, and still do 2,000 characters later), or the
+  answer takes an hour, for an agent task over all its replies. The loop rule waits those 2,000 characters because a
+  wrong cut would cost a good answer and a late one only seconds; replayed on the 4,316 stored answers that finished by
+  themselves it cut none. It does not look at tool calls, where a file can rightly repeat itself, and it misses loops
+  that change a little each round: the time limit ends those.
+- A cut answer is an answer, not an error: it is graded on the text it has, and its duration is the measured one. A
+  server that has sent nothing for ten minutes when the hour is up hangs, and that is the error `timeout`, run again.
+- How an answer ended is a code (`sample.ended_by`), because the server's `finish_reason` says `length` for a full
+  context and for a token limit alike. It is NULL where the numbers do not tell: when a server has a guard of its own
+  (Strata ends a reply that repeats one token 256 times and calls it `length`), or refused an agent's next request.
 - A schema change that moves data is one transaction with the version written last, and waits for unfinished runs:
   a half-done migration, or a run on older code writing into the new shape, would leave a database neither version
-  of the code can read. The codes columns hold (`error_kind`, `invalid_reason`) are tables, not CHECKs, so they can
+  of the code can read. The codes columns hold (`error_kind`, `ended_by`, `invalid_reason`) are tables, not CHECKs, so they can
   grow without rebuilding `sample`.
 - Opening the database, changing its schema and reading the repo into it are three separate steps (`db.connect`,
   `evalkit migrate`, `evalkit sync`). As side effects of one another, a dry run or a report would change the

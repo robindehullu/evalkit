@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from evalkit import parallel, runner
+from evalkit import parallel, runner, stream
 
 
 def req(start, end, tokens=10, first=None, error=None, **k):
@@ -94,7 +94,7 @@ def read(*events, deadline=1000):
     return parallel.read_stream("http://x/v1", lines(*events), lambda: next(ticks), deadline)
 
 
-@pytest.mark.parametrize("key", parallel.TEXT_KEYS)
+@pytest.mark.parametrize("key", stream.TEXT_KEYS)
 def test_the_first_token_is_the_first_chunk_with_text_reasoning_included(key):
     # clock() is read once per line until the text is found: 0 and 1 for the chunks without text, 2 and 3 for the text
     got = read(delta(role="assistant", content=""), delta(content=None), delta(**{key: "Hi"}), delta(content="!"),

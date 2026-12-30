@@ -295,8 +295,11 @@ language. To add a capability (sound, making images), see the top of `evalkit/su
 Tasks whose prompt ends with `ANSWER: <value>` get a llama.cpp grammar on engines that take one (`llama-server`,
 `vllm`, `external`). Format and coding tasks are never constrained. Details: `evalkit/structured.py`.
 
-The suites of `hard-tasks` run `harnesses/h2h/`. The harness files set the reply budget that counts; suite `max_tokens` is
-part of the answer key and is not passed into the harness (`harnesses/h2h/PATCHES.md`).
+The suites of `hard-tasks` run `harnesses/h2h/`. The harness files set the reply budget that counts; suite `max_tokens`
+is part of the answer key and is not passed into the harness (`harnesses/h2h/PATCHES.md`).
+
+An answer may take an hour, an agent task an hour in all. evalkit ends it then, and earlier when a reply keeps repeating
+itself, and grades what is there; the Results tab says how each answer ended.
 
 ## Grading
 

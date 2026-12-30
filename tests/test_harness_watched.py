@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import answer_harness
 from evalkit import harness, runner
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,7 +26,7 @@ def run_with(monkeypatch, failure):
 
     asked = []
     real = runner.answer_error
-    monkeypatch.setattr(mod, "post", post)
+    answer_harness(monkeypatch, mod, post)
     monkeypatch.setattr(runner, "answer_error", lambda e: asked.append(e) or real(e))
     srv = types.SimpleNamespace(base="http://127.0.0.1:9",
                                 url="http://127.0.0.1:9/v1/chat/completions")

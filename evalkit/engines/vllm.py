@@ -216,6 +216,8 @@ class Vllm(Engine):
 
     # ---------- requests and replies ----------
 
+    stream_fields = {"stream": True, "stream_options": {"include_usage": True, "continuous_usage_stats": True}}
+
     def grammar_fields(self, grammar):
         return {"structured_outputs": {"grammar": grammar}}
 

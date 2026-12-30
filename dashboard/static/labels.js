@@ -78,6 +78,8 @@ export const ANSWER = {
   grading: {graded: "", awaiting_judge: "Waits for the judge.", awaiting_grader: "Waits for an automatic grader.", not_graded: "Not graded: this suite or task only measures."},
   pill: {graded: "graded", awaiting_judge: "waits for the judge", awaiting_grader: "to grade", not_graded: "not graded"},
   state: {error: "the request failed", superseded: "replaced by a later answer", invalid: "set aside"},
+  ended: {model: "the model stopped by itself", context: "its context was full", token_cap: "it reached its token limit",
+    loop: "evalkit cut it: it kept repeating itself", time_limit: "it reached the time limit", agent_limit: "the task ran out of turns or tokens"},
   oldTask: "answers an older version of the question",
   oldConfig: "made with an older version of the config, and a newer answer exists",
   newer: "a newer answer exists",

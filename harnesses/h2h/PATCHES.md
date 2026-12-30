@@ -27,6 +27,10 @@ Changes from the originals (sha256 prefixes of the originals: h2h2 168c99830844c
 
 Changes 3 to 7 are of 2026-12-26 and made new versions of all 13 tasks. The November results belong to the older versions.
 
+Since 2026-12-30 evalkit sends the chat requests itself (`evalkit/harness.py`): it cuts a reply that loops, and gives every
+task one hour in all instead of `AGENT_WALL` (30 minutes in h2h2) and h2h2's 1,300 s per request. The files here are
+unchanged, so the tasks keep their versions.
+
 The harness files set the reply budget that counts, as in November: h2h2 `MAX_TOKENS`
 (32768, or 64000 when `hard-python-regex-json-tilings` overrides it), h2h3 `SINGLE_TOKENS` 64000 for a single-shot
 reply and `AGENT_REPLY` 48000 for an agent reply. Suite `max_tokens` is part of the answer key; it is not

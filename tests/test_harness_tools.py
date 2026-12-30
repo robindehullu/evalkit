@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from conftest import answer_harness
 from evalkit import harness
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,7 +29,7 @@ def run_with(monkeypatch, module, name, args):
         seen[:] = [m["content"] for m in body["messages"] if m["role"] == "tool"]
         return replies.pop(0)
 
-    monkeypatch.setattr(mod, "post", post)
+    answer_harness(monkeypatch, mod, post)
     srv = types.SimpleNamespace(base="http://127.0.0.1:9", url="http://127.0.0.1:9/v1/chat/completions")
     task = next(t["id"] for t in mod.all_tasks() if t.get("cat") == "agent")
     spec = {"name": "stub", "engine": "external", "url": srv.url, "served_model": "stub"}

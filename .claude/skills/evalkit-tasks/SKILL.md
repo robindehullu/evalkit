@@ -111,7 +111,7 @@ Put these in `tests/test_short_questions_graders.py` or a test file like it. The
 Before you trust a score, read every failed answer of the capable models. Query read-only:
 
 ```sql
-SELECT sample_id, config, rep, score, finish_reason, gen_tokens, substr(content, -300)
+SELECT sample_id, config, rep, score, ended_by, gen_tokens, substr(content, -300)
 FROM fact_answer
 WHERE valid AND is_newest AND NOT outdated_task AND NOT passed AND task_id = '<task id>'
 ORDER BY config, rep;
@@ -123,11 +123,11 @@ ORDER BY config, rep;
 | Sign | Look for |
 |---|---|
 | `refused` in the details | a ban the prompt does not mention, or a scratch file that was graded |
-| `finish_reason` is `length`, but the answer is already in the text | an ending the grammar does not accept |
+| `ended_by` is `token_cap`, `context` or `loop`, but the answer is already in the text | an ending the grammar does not accept |
 | engines differ, the model is the same | a grader that relies on the grammar, or a request one server refuses |
 | several models give the same "wrong" value | the answer key, an ambiguous question, a notation |
 | the answer talks about the setting ("I never ran this") | a situation the prompt does not explain |
-| `length` without an answer, for many models | a reply budget that is too small: the task measures the budget |
+| `token_cap` without an answer, for many models | a reply budget that is too small: the task measures the budget |
 | capable models fail only on side facts | a rubric or question about the wrong thing |
 | everyone passes, or nobody | a task that tells models apart no longer, or never did |
 

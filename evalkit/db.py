@@ -19,6 +19,15 @@ ERROR_KINDS = {
     "harness": "an external harness (harnesses/) ended the task with an error of its own",
     "request": "the server refused this request (HTTP 4xx) or sent a reply evalkit cannot read",
 }
+# sample.ended_by: how an answer that is no error ended (evalkit/stream.py sets it). Stored in table ended_by, as above.
+ENDED_BY = {
+    "model": "the model stopped by itself",
+    "context": "its context was full",
+    "token_cap": "it reached the token limit evalkit or the harness set, below its context",
+    "loop": "evalkit cut it, because it kept repeating itself",
+    "time_limit": "it reached the time limit",
+    "agent_limit": "the agent task ran out of its total turns or tokens",
+}
 INVALID_REASONS = {   # sample.invalid_code -> what was wrong with the answers set aside
     "seed_reused": "rep>1 ran with the rep-1 seed (runner bug, fixed in evalkit 2026-12-13)",
     "sampling_missing": "the request lacked the config's sampling params (runner bug, fixed 2026-12-13)",
@@ -293,7 +302,7 @@ class SetAsideError(ValueError):
 
 
 class CodesMissing(SchemaMismatch):
-    """The database is at this code's schema but lacks codes this code may write (error_kind, invalid_reason)."""
+    """The database is at this code's schema but lacks codes this code may write (error_kind, ended_by, invalid_reason)."""
 
     def __init__(self, path, have: int, missing: list[str]):
         self.have, self.want, self.missing = have, have, missing
@@ -425,16 +434,26 @@ def check_provenance(provenance: str) -> str:
     return provenance
 
 
+def _has_ended_by(con) -> bool:
+    """Table ended_by comes with migration step 21; the steps before it store and check codes too."""
+    return con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ended_by'").fetchone() is not None
+
+
 def seed_codes(con):
-    """The codes sample.error_kind and sample.invalid_code may hold (db.ERROR_KINDS, db.INVALID_REASONS). `evalkit
-    migrate` stores them; a writing connection refuses a database that lacks one (codes_missing)."""
+    """The codes sample.error_kind, sample.ended_by and sample.invalid_code may hold (db.ERROR_KINDS, db.ENDED_BY,
+    db.INVALID_REASONS). `evalkit migrate` stores them; a writing connection refuses a database that lacks one (codes_missing)."""
     con.executemany("INSERT OR IGNORE INTO error_kind(kind, meaning) VALUES (?, ?)", ERROR_KINDS.items())
+    if _has_ended_by(con):
+        con.executemany("INSERT OR IGNORE INTO ended_by(code, meaning) VALUES (?, ?)", ENDED_BY.items())
     con.executemany("INSERT OR IGNORE INTO invalid_reason(code, meaning) VALUES (?, ?)", INVALID_REASONS.items())
 
 
 def codes_missing(con) -> list[str]:
-    have = {r[0] for r in con.execute("SELECT kind FROM error_kind UNION ALL SELECT code FROM invalid_reason")}
-    return sorted((set(ERROR_KINDS) | set(INVALID_REASONS)) - have)
+    tables = {"error_kind": ("kind", ERROR_KINDS), "invalid_reason": ("code", INVALID_REASONS)}
+    if _has_ended_by(con):
+        tables["ended_by"] = ("code", ENDED_BY)
+    return sorted(code for table, (column, codes) in tables.items()
+                  for code in set(codes) - {r[0] for r in con.execute(f"SELECT {column} FROM {table}")})
 
 
 # Errors stored as text before they had a kind (sample.error before schema 5): legacy_error_kind reads them.

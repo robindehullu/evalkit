@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import code_state, configs, db, engines, graders, hw, paths, runqueue, structured, suites, tasks
+from . import code_state, configs, db, engines, graders, hw, paths, runqueue, stream, structured, suites, tasks
 
 
 class Sampler(threading.Thread):
@@ -555,6 +555,19 @@ class Server:
             body = {**body, "model": self.spec["served_model"]}
         return _post(self.url, body, timeout)
 
+    def answer(self, body, limit_s) -> "stream.Read":
+        """The reply to a task's request, read as it is written (evalkit/stream.py): cut when it loops, or after limit_s
+        seconds. Raises the AnswerError a failed request is."""
+        if "served_model" in self.spec:
+            body = {**body, "model": self.spec["served_model"]}
+        try:
+            return stream.ask(self.url, {**body, **self.engine.stream_fields}, time.monotonic() + limit_s)
+        except REQUEST_ERRORS as e:
+            err = answer_error(e)
+            if err is None or err is e:
+                raise
+            raise err from e
+
 
 def build_request(tv, spec, params, rep=1, root=None) -> dict:
     msgs = []
@@ -702,10 +715,12 @@ def _run_todo(con, root, suite_name, suite, reps, skipped, collection, config_na
                 lease.check()   # another process took the GPU (this one was stopped too long): stop here
                 tv = con.execute("SELECT * FROM task_version WHERE id=?", (t["task_version_id"],)).fetchone()
                 sid = _one(con, srv, run_id, config_version_id, tv, spec, params, ph, t["rep"], root)
-                s = con.execute("SELECT status, error_kind, error_detail, gen_tps, gen_tokens, duration_s FROM sample"
+                s = con.execute("SELECT status, error_kind, error_detail, ended_by, gen_tps, gen_tokens, duration_s FROM sample"
                                 " WHERE id=?", (sid,)).fetchone()
                 msg = (f"[{i}/{len(todo)}] {t['task_id']} rep{t['rep']}: {s['status']} {s['gen_tokens']} tok"
                        f" {s['gen_tps']} tok/s {s['duration_s']}s")
+                if s["ended_by"] not in (None, stream.MODEL):
+                    msg += f" ({db.ENDED_BY[s['ended_by']]})"
                 if auto_grade and s["status"] == "ok":
                     g = graders.grade_sample(con, sid)
                     if g:
@@ -748,29 +763,34 @@ def common_reply(engine, reply) -> dict:
 def _one(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root=None) -> int:
     if json.loads(tv["spec"]).get("harness"):
         return _one_harness(con, srv, run_id, config_version_id, tv, spec, params, ph, rep, root)
-    body = engines.of(spec).chat_request(spec, build_request(tv, spec, params, rep, root))
+    engine = engines.of(spec)
+    body = engine.chat_request(spec, build_request(tv, spec, params, rep, root))
     sampler = Sampler(srv.pid)
     sampler.start()
-    t0 = time.time()
+    t0, done = time.time(), None
     row = dict(run_id=run_id, task_version_id=tv["id"], config_version_id=config_version_id, params_hash=ph,
                params=db.jdump(params), rep=rep, request=db.jdump(body), started_at=t0)
     try:
-        r = srv.chat(body, timeout=json.loads(tv["spec"]).get("limits", {}).get("timeout_s", 3600))
-        read = common_reply(engines.of(spec), r)
+        got = srv.answer(body, json.loads(tv["spec"]).get("limits", {}).get("timeout_s", stream.TIME_LIMIT_S))
+        done = time.time()
+        read = stream.timed(engine, srv.base, common_reply(engine, got.reply), got)
         choice, tm, us = read["choices"][0], read.get("timings", {}), read.get("usage", {})
         msg = choice["message"]
         content, reasoning = split_think(msg.get("content"), msg.get("reasoning_content"))
-        row.update(status="ok", response=db.jdump(r), content=content,
+        row.update(status="ok", response=db.jdump(got.reply), content=content,
                    reasoning=reasoning, finish_reason=choice.get("finish_reason"),
                    prompt_tokens=tm.get("prompt_n", us.get("prompt_tokens")),
                    gen_tokens=tm.get("predicted_n", us.get("completion_tokens")),
                    prompt_tps=tm.get("prompt_per_second"), gen_tps=tm.get("predicted_per_second"),
                    draft_n=tm.get("draft_n"), draft_accepted=tm.get("draft_n_accepted"))
+        row.update(ended_by=got.cut or stream.ended_by(
+            row["finish_reason"], row["gen_tokens"], body.get("max_tokens"),
+            us.get("prompt_tokens", row["prompt_tokens"]), (spec.get("settings") or {}).get("context")))
     except AnswerError as e:   # stored; the next run asks it again
         row.update(status="error", error_kind=e.kind, error_detail=str(e))
     finally:
         sampler.stop()
-    row.update(duration_s=round(time.time() - t0, 2), **sampler.columns())
+    row.update(duration_s=round((done or time.time()) - t0, 2), **sampler.columns())
     return structured.insert_replacing(con, row)
 
 
@@ -818,9 +838,11 @@ def harness_row(rec: dict, failure: AnswerError | None = None) -> dict:
         content = "\n\n".join(f"### {k}\n{v}" for k, v in sorted(rec["files"].items()))
     gen_s = rec.get("gen_s") or 0
     return dict(status="error" if failed else "ok", error_kind=kind if failed else None,
-                error_detail=f"{rec.get('stop')}" if failed else None, content=content,
+                error_detail=f"{rec.get('stop')}" if failed else None, content=content, reasoning=rec.get("reasoning"),
+                ended_by=None if failed else rec.get("ended_by", harness.ENDS.get(stop)),
                 finish_reason=rec.get("stop") or None, prompt_tokens=rec.get("prompt_tokens"),
                 gen_tokens=rec.get("tokens"),
                 gen_tps=round(rec["tokens"] / gen_s, 1) if gen_s and rec.get("tokens") else None,
                 prompt_tps=round(rec["prompt_tokens"] / rec["prompt_s"], 1) if rec.get("prompt_s") else None,
-                extra=db.jdump({"harness_record": {k: v for k, v in rec.items() if k != "content"}}))
+                extra=db.jdump({"harness_record": {k: v for k, v in rec.items()
+                                                    if k not in ("content", "reasoning", "ended_by")}}))

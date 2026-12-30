@@ -314,3 +314,15 @@ def free_port():
 def listening(port):
     with socket.socket() as s:
         return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def answer_harness(monkeypatch, mod, post):
+    """Let `post` stand in for the model server of a harness task (harness.run): it gets the chat requests, which
+    evalkit sends itself (stream.ask), and h2h3's token routes, as (body) for h2h2 and (path, body) for h2h3."""
+    from evalkit import stream
+
+    def ask(url, body, deadline, worked=False):
+        path = url.removeprefix("http://127.0.0.1:9")
+        return stream.Read(post(body) if mod.__name__ == "h2h2" else post(path, body))
+    monkeypatch.setattr(mod, "post", post)
+    monkeypatch.setattr(stream, "ask", ask)

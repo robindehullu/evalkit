@@ -335,7 +335,12 @@ def record(history, server, chat, suite="extra"):
     server.chat = chat
     run_id = runner.run(con, root, suite, "alpha", reps=1, auto_grade=False)
     rows = con.execute("SELECT * FROM sample WHERE run_id = ?", (run_id,)).fetchall()
-    assert rows and all(json.loads(r["response"]) == saved(chat)["body"] for r in rows if r["status"] == "ok")
+    body, message = saved(chat)["body"], saved(chat)["body"]["choices"][0]["message"]
+    for r in (json.loads(r["response"]) for r in rows if r["status"] == "ok"):   # as vLLM words it, put together again
+        got = r["choices"][0]["message"]
+        assert (got["content"], got.get("reasoning")) == (message["content"] or "", message.get("reasoning"))
+        assert (r["usage"], r["metrics"]) == (body["usage"], body["metrics"])
+    assert rows
     return rows
 
 
