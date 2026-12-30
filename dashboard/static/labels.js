@@ -43,7 +43,6 @@ export const WORD = {
   syncDue: parts => `sync due: ${parts.join(", ")} changed since the last sync. These numbers are as of that sync; the queue syncs before the run starts.`,
   na: "n/a",
   curveAxis: "answered within (log scale)",
-  curveHint: "Point at the chart to see who leads. Click a line or a name to keep its model in colour.",
   leadTip: "Another takes the lead when it is more than 1 point ahead, and not just for a moment.",
   pinTip: "Click to keep this model in colour.",
   naTip: why => `n/a (${why}): this model cannot take this task, so it is not part of its score.`,

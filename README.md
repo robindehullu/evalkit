@@ -145,8 +145,8 @@ its score of a suite can differ from the leaderboard's. The tab's quality vs spe
 score over duration: a line per model variant with the score it reaches (y) when an answer only counts if it finished within x.
 The right end of a line is its score. The strip under the chart says who leads where, with a dashed line where that changes:
 another takes the lead when it is more than 1 point ahead, and not just for a moment. On the board of one suite, a model with
-answers missing gets a line but cannot lead. Point at the chart to mark a section and read the best scores there (or use the
-arrow keys), and click a line or a name to keep that model in colour. Fill in "within" (`90s`, `5m`, `1h`) to add the score reached by then to the list and the table, which
+answers missing gets a line but cannot lead. Point at the chart (or use the arrow keys) to mark a section: the
+list then shows every score reached by that duration, with the highest one marked. Click a line or a name to keep that model in colour. Fill in "within" (`90s`, `5m`, `1h`) to add the score reached by then to the list and the table, which
 then sorts on it; empty it for no limit. A model with an answer whose duration is unknown (imported) has no line.
 Beside the chart is the list of its model variants, best score first, each with its score as a bar. Each entry has a number, and
 the colour of its model, so variants of one model share a colour; their lines differ in style. All are the same in chart and list.

@@ -1,14 +1,14 @@
 /* Score over duration: a line per model variant, the score it reaches (y) when an answer only counts if it finished within x.
    evalkit/curve.py makes the steps and says who leads where; this file draws them and reads values off them. Colour is the
    model, the number is the one in the list, and variants of one model differ by the style of their line. Pointing at the chart
-   marks the section of whoever leads there and says the best scores; pointing at a line or its row keeps that model in
+   marks the section of whoever leads there, and the list then shows the scores reached by that duration; pointing at a line or its row keeps that model in
    colour, and a click keeps it so. */
-import {dotStyles, keyList, logTicks} from "./charts.js";
-import {dur, esc, fmt} from "./format.js";
-import {WORD} from "./labels.js";
+import {dotStyles, keyList, logTicks, solid} from "./charts.js";
+import {dur, esc, fmt, pct} from "./format.js";
+import {COLUMN, WORD} from "./labels.js";
 
 const W = 640, H = 400, P = {top: 26, right: 14, bottom: 66, left: 44}, DASH = ["", "8 4", "2 3", "10 3 2 3"];
-let shown = null, pinned = null, at = null;   // what is drawn; the model kept in colour; where the keyboard points (0..1)
+let shown = null, pinned = null, hover = null;   // what is drawn; the model kept in colour; where the chart is pointed at (x in the drawing)
 
 /** the score of a curve within t seconds */
 const read = (steps, t) => { let y = 0; for (const [x, v] of steps) { if (x > t) break; y = v; } return y; };
@@ -30,18 +30,18 @@ export function curves(points, leads, within) {
   if (!all.some(q => q.m === pinned)) pinned = null;
   const name = q => `<svg class="dash" viewBox="0 0 24 6" width="24" height="6" aria-hidden="true"><line x2="24" y1="3" y2="3" stroke-dasharray="${q.dash}"/></svg>`
     + `<button type="button" class="pin" data-pin="${esc(q.m)}" aria-pressed="${q.m === pinned}" title="${esc(q.k)}. ${esc(WORD.pinTip)}">${esc(q.k)}</button>`;
-  return `<div class="scatter curves"><div>${on.length ? chart(on, leads, within) : `<p class="muted">No model variant shown has a duration for every answer.</p>`}</div>
+  return `<div class="scatter curves"><div>${on.length ? chart(on, all, leads, within) : `<p class="muted">No model variant shown has a duration for every answer.</p>`}</div>
     <div>${keyList(all, within ? `in ${dur(within)}` : "", q => !within ? "" : q.within == null ? "–" : pct1(q.within), () => true, name)}</div></div>`;
 }
 
-function chart(on, leads, within) {
+function chart(on, all, leads, within) {
   const ticks = logTicks(on.flatMap(q => [q.curve[0][0], q.curve.at(-1)[0]]), "seconds"), lo = Math.log(ticks[0]), hi = Math.log(ticks.at(-1));
   const right = W - P.right, base = H - P.bottom;
   const X = t => P.left + (right - P.left) * (Math.log(Math.min(Math.max(t, ticks[0]), ticks.at(-1))) - lo) / (hi - lo), Y = v => base - (base - P.top) * v;
   const T = x => Math.exp(lo + (hi - lo) * (x - P.left) / (right - P.left));
   const by = Object.fromEntries(on.map(q => [q.config, q]));
   const sections = leads.filter(s => by[s.config]).map(s => ({...s, x0: X(s.from), x1: s.to == null ? right : X(s.to), q: by[s.config]}));
-  shown = {on, sections, X, Y, T, right, base};
+  shown = {on, all, sections, X, Y, T, right, base};
   let g = sections.map((s, i) => `<rect class="sect" data-sect="${i}" style="${s.q.style}" x="${s.x0}" y="${P.top}" width="${s.x1 - s.x0}" height="${base - P.top}"/>`).join("");
   for (const v of [0, .2, .4, .6, .8, 1]) g += `<line x1="${P.left}" x2="${right}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--grid)"/><text x="${P.left - 6}" y="${Y(v) + 4}" text-anchor="end">${100 * v}%</text>`;
   let free = 0;   // where the next label may start
@@ -55,10 +55,10 @@ function chart(on, leads, within) {
   if (within) g += `<line class="limit" x1="${X(within)}" x2="${X(within)}" y1="${P.top}" y2="${base}"><title>${esc(`limit: ${dur(within)}`)}</title></line>`;
   g += strip(sections, base);
   g += places(on, X, Y, right, base).map(({q, x, y}) => `<g class="pt" data-pt="${q.i}" data-m="${esc(q.m)}" style="${q.style}"><title>${esc(q.k)}</title><circle cx="${x}" cy="${y}" r="8.5"/><text x="${x}" y="${y + 3.5}" text-anchor="middle">${q.i + 1}</text></g>`).join("");
-  g += `<line class="cursor" y1="${P.top}" y2="${base}" visibility="hidden"/><text x="${(P.left + right) / 2}" y="${H - 4}" text-anchor="middle">${esc(WORD.curveAxis)}</text>`;
+  g += `<g class="cursor" visibility="hidden"><line y1="${P.top}" y2="${base}"/><rect x="-26" y="${base + 3}" width="52" height="17" rx="5"/><text y="${base + 15}" text-anchor="middle"></text></g><text x="${(P.left + right) / 2}" y="${H - 4}" text-anchor="middle">${esc(WORD.curveAxis)}</text>`;
   const say = sections.map(s => `${s.q.k} leads from ${dur(s.from)}${s.to == null ? "" : ` to ${dur(s.to)}`}`).join("; ");
   return `<svg class="curve" viewBox="0 0 ${W} ${H}" width="100%" tabindex="0" role="img" aria-label="${esc(`Score over duration. ${say}. Use the arrow keys to read it.`)}">${g}</svg>
-    <p class="curveinfo" aria-live="polite" aria-atomic="true">${WORD.curveHint}</p>`;
+    <p class="curvesay sr-only" aria-live="polite" aria-atomic="true"></p>`;
 }
 
 /** who leads where, under the axis: a coloured part per section with its number, and its name where that fits; a dashed line and the
@@ -103,19 +103,32 @@ function focus(box, model) {
   box.querySelectorAll(".ptkey li").forEach(e => e.classList.toggle("in", e.querySelector(".pin").dataset.pin === model));
 }
 
-/** point at x (in the drawing's units): mark the section there and say who leads and the best scores */
-function point(svg, x) {
-  const {on, sections, T, right} = shown;
-  x = Math.min(right, Math.max(P.left, x));
-  const t = T(x), i = sections.findLastIndex(s => s.from <= t), s = sections[i];
+/** point at x (in the drawing's units): mark the section there, say the duration on the axis, and let the list show every score
+    reached by then, with the highest one marked (not one with answers missing). null: the list shows the final scores again */
+function point(box, x) {
+  const {on, all, sections, T, right} = shown, svg = box.querySelector("svg.curve"), cursor = svg.querySelector(".cursor");
+  hover = x == null ? null : Math.min(right, Math.max(P.left, x));
+  const t = hover == null ? null : T(hover), i = t == null ? -1 : sections.findLastIndex(s => s.from <= t);
   svg.querySelectorAll(".sect").forEach(e => e.classList.toggle("on", +e.dataset.sect === i));
-  const c = svg.querySelector(".cursor");
-  c.setAttribute("x1", x); c.setAttribute("x2", x); c.setAttribute("visibility", "visible");
-  const top = on.map(q => [q, read(q.curve, t)]).filter(([, y]) => y > 0).sort((a, b) => b[1] - a[1]).slice(0, 3);
-  const first = top.find(([q]) => !q.partial), gap = s && first ? first[1] - read(s.q.curve, t) : 0;   // someone else may be ahead by too little to take the lead
-  const ahead = gap > 0 ? `${first[0].i + 1} is ahead by ${pct1(gap).replace("%", "")} points here, too little or too briefly to take the lead. ` : "";
-  svg.nextElementSibling.innerHTML = (s ? `<b>${esc(s.q.k)} leads from ${dur(s.from)}${s.to == null ? " on" : ` to ${dur(s.to)}`}.</b> ${ahead}` : "No model variant has a score yet. ")
-    + `Within ${dur(t)}: ${top.map(([q, y]) => `${q.i + 1} · ${esc(q.k)} ${pct1(y)}${q.partial ? ` (${WORD.incomplete})` : ""}`).join(", ") || "–"}`;
+  cursor.setAttribute("visibility", t == null ? "hidden" : "visible");
+  const y = q => t == null ? q.y : q.curve ? read(q.curve, t) : null;
+  let top = null;
+  if (t != null) {
+    cursor.setAttribute("transform", `translate(${hover.toFixed(1)} 0)`);
+    cursor.querySelector("text").textContent = dur(t);
+    const lead = sections[i]?.q;   // of equals, the one the strip names
+    for (const q of on) if (!q.partial && y(q) > 0 && (!top || y(q) > y(top) || (y(q) === y(top) && q === lead))) top = q;
+  }
+  box.classList.toggle("reading", t != null);
+  box.querySelector(".pthead span:nth-child(2)").textContent = t == null ? COLUMN.score[0] : `${COLUMN.score[0]} within ${dur(t)}`;
+  box.querySelectorAll(".ptkey li").forEach(li => {
+    const q = all[li.dataset.pt], v = y(q), bar = li.querySelector(".bar i");
+    li.classList.toggle("top", q === top);
+    bar.style.width = `${100 * (v ?? 0)}%`;
+    bar.style.background = solid(v);
+    li.querySelector(".n").textContent = t == null ? pct(v) : v == null ? "–" : pct1(v);
+  });
+  box.querySelector(".curvesay").textContent = t == null ? "" : `Within ${dur(t)}: ${top ? `${top.k} is highest with ${pct1(y(top))}` : "no score yet"}`;
 }
 
 /** the model whose line is nearest to (x, y), at most 9 units away */
@@ -134,8 +147,7 @@ export function wireCurves(root) {
     const svg = e.target.closest?.("svg.curve");
     if (!svg) return;
     const [x, y] = place(svg, e);
-    at = (x - P.left) / (shown.right - P.left);
-    point(svg, x);
+    point(svg.closest(".curves"), x);
     focus(svg.closest(".curves"), near(x, y) ?? pinned);
   };
   const pin = (box, model) => {
@@ -154,19 +166,21 @@ export function wireCurves(root) {
   for (const over of ["pointerover", "focusin"]) root.addEventListener(over, e => { const li = row(e); if (li) focus(li.closest(".curves"), li.querySelector(".pin").dataset.pin); });
   for (const out of ["pointerout", "focusout"]) root.addEventListener(out, e => {
     const box = e.target.closest?.(".curves");
+    const svg = e.target.closest?.("svg.curve");
+    if (svg && !svg.contains(e.relatedTarget) && e.pointerType !== "touch") point(box, null);
     if (box && (row(e) || !box.contains(e.relatedTarget))) focus(box, pinned);
   });
   root.addEventListener("keydown", e => {
-    const d = {ArrowRight: .02, ArrowLeft: -.02}[e.key], svg = e.target.closest?.("svg.curve");
+    const d = {ArrowRight: 10, ArrowLeft: -10}[e.key], svg = e.target.closest?.("svg.curve");
     if (!d || !svg) return;
     e.preventDefault();
-    at = Math.min(1, Math.max(0, at == null ? 0 : at + d));
-    point(svg, P.left + at * (shown.right - P.left));
+    point(svg.closest(".curves"), hover == null ? P.left : hover + d);
   });
 }
 
-/** the page was drawn again: the model kept in colour stays so */
+/** the page was drawn again: the model kept in colour stays so, and so does the place pointed at */
 export function restoreCurves(root) {
   const box = root.querySelector(".curves");
   if (box && pinned != null) focus(box, pinned);
+  if (box && shown && hover != null) point(box, hover);
 }
