@@ -8,6 +8,7 @@ export const UNIT = {gib: "GiB", watt: "W", celsius: "°C", tps: "tok/s", mhz: "
 export const COLUMN = {
   model: ["model variant", "A config's label. Several configs of one model variant share a row; open it to see them."],
   score: ["score", "Mean score of the answers that count."],
+  score_within: ["score in", "The score when an answer only counts if it finished within the limit you set."],
   pass: ["pass", "Share of graded answers that passed."],
   task_duration_s: ["task duration", "Mean time to do a task once, from sending it to the finished answer. The reps of a task are combined by geometric mean, so one slow rep counts for less."],
   tps: [`generation speed (${UNIT.tps})`, "Mean speed at which the model writes."],
@@ -41,6 +42,10 @@ export const WORD = {
   outdatedCountTip: n => `${n} ${n === 1 ? "answer was" : "answers were"} made with an older version of this config. ${n === 1 ? "It still counts" : "They still count"} in this row's numbers until a run makes ${n === 1 ? "it" : "them"} again. An answer to an older version of a task never counts.`,
   syncDue: parts => `sync due: ${parts.join(", ")} changed since the last sync. These numbers are as of that sync; the queue syncs before the run starts.`,
   na: "n/a",
+  curveAxis: "answered within (log scale)",
+  curveHint: "Point at the chart to see who leads. Click a line or a name to keep its model in colour.",
+  leadTip: "Another takes the lead when it is more than 1 point ahead, and not just for a moment.",
+  pinTip: "Click to keep this model in colour.",
   naTip: why => `n/a (${why}): this model cannot take this task, so it is not part of its score.`,
   noThinking: "no thinking",
   noThinkingTip: "No thinking: it answers at once, because its thinking is switched off or the model has none.",
@@ -79,14 +84,13 @@ export const ANSWER = {
   oldJudge: "Judged with an older version of the judge: it still counts, but the rubric shown is today's.",
 };
 
-/** the x axes of the quality vs speed chart; `lower`: a lower value is better */
+/** the x axes of the quality vs speed chart as dots; `lower`: a lower value is better. Against duration it is a line per model
+    (curves.js), which is the option `curve` */
 export const XMETRIC = {
-  duration: {label: "task duration (log) ← faster", log: true, lower: true, unit: "seconds"},
-  solved: {label: "duration per solved task (log) ← faster", log: true, lower: true, unit: "seconds"},
   tokens: {label: "tokens per answer (log) ← shorter", log: true, lower: true, unit: "tokens"},
   tps: {label: `generation speed (${UNIT.tps}) → faster`, log: false, lower: false, unit: "tps"},
 };
-export const XMETRIC_OPTION = {duration: "task duration", solved: "duration per solved task", tokens: "tokens per answer", tps: "generation speed"};
+export const XMETRIC_OPTION = {curve: "score over duration", tokens: "tokens per answer", tps: "generation speed"};
 export const PARETO_TIP = "Pareto frontier";
 
 /** how an estimate of the time left was made (evalkit/estimate.py), by rule */

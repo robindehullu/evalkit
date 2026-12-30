@@ -141,10 +141,17 @@ compared too. It starts with Long context and Other languages on and Vision off.
 models as well, Other languages off to compare the models whose maker lists only English too, or Vision on to compare only
 models that read images, on the image tasks too. Every model shown is scored on the
 same tasks. A suite only offers the switches its tasks need. The Results tab counts every task a model can take, so
-its score of a suite can differ from the leaderboard's. The tab's quality vs speed card is a chart with the list of its model variants beside it, best score first. The
-list has each model's score as a bar and its value on the x axis you picked; a model without that value is in the list
-only. Each entry has a number, and the colour of its model, so variants of one model share a colour; both are the same
-in chart and list. The dot is full if the entry is on the Pareto frontier, a ring if not. Point at a dot or a row to find
+its score of a suite can differ from the leaderboard's. The tab's quality vs speed card shows
+score over duration: a line per model variant with the score it reaches (y) when an answer only counts if it finished within x.
+The right end of a line is its score. The strip under the chart says who leads where, with a dashed line where that changes:
+another takes the lead when it is more than 1 point ahead, and not just for a moment. On the board of one suite, a model with
+answers missing gets a line but cannot lead. Point at the chart to mark a section and read the best scores there (or use the
+arrow keys), and click a line or a name to keep that model in colour. Fill in "within" (`90s`, `5m`, `1h`) to add the score reached by then to the list and the table, which
+then sorts on it; empty it for no limit. A model with an answer whose duration is unknown (imported) has no line.
+Beside the chart is the list of its model variants, best score first, each with its score as a bar. Each entry has a number, and
+the colour of its model, so variants of one model share a colour; their lines differ in style. All are the same in chart and list.
+The card can also show score against tokens per answer or generation speed, a dot per model variant; a model without that value is in the
+list only. The dot is full if the entry is on the Pareto frontier, a ring if not. Point at a dot or a row to find
 the other. Both axes fit the models shown (quality need not start at 0).
 A pale line on that chart is the Pareto frontier: it runs through the models no other model shown beats on both axes, for
 the x axis you picked. Point at it to mark it and dim the rest.

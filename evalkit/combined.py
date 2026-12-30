@@ -13,7 +13,7 @@ The dashboard calls `board` and draws what it returns."""
 import json
 from collections import Counter
 
-from . import catalog, graders, support, views
+from . import catalog, curve, graders, support, views
 
 
 WEIGHTS = ("category", "task")
@@ -86,7 +86,7 @@ class Data:
             key = f"{r['task_id']}@{r['params_hash']}"
             it = self.items.setdefault(key, {
                 "task_id": r["task_id"], "category": r["category"], "suites": [], "reps": {},
-                "needs": json.loads(r["needs"]), "scores": {}, "graded": {}, "duration": {}, "tokens": {}})
+                "needs": json.loads(r["needs"]), "scores": {}, "graded": {}, "duration": {}, "timed": {}, "tokens": {}})
             it["suites"].append(r["suite"])
             it["reps"][r["suite"]] = r["reps"]
         for r in con.execute("SELECT * FROM benchmark_score"):
@@ -94,6 +94,7 @@ class Data:
             it["scores"][r["config"]] = r["score"]
             it["graded"][r["config"]] = json.loads(r["reps"])
             it["duration"][r["config"]] = r["task_duration_s"]
+            it["timed"][r["config"]] = json.loads(r["timed"])
             it["tokens"][r["config"]] = r["tokens"]
         info = {r["config"]: dict(r) for r in con.execute("SELECT * FROM config_summary")}
         self.configs = {}   # config -> description, in name order
@@ -110,11 +111,12 @@ class Data:
         return graded, askable
 
 
-def board(con, root, suites=None, configs=None, capabilities=None, weight="category", archived=False) -> dict:
+def board(con, root, suites=None, configs=None, capabilities=None, weight="category", archived=False, within=None) -> dict:
     """The combined board. root: the repo (the judge's version is a hash of its rules); suites: the suites to include
     (default: every suite with a graded answer or one that waits for a score); configs: the
     configs to compare (default: the widest fair comparison, see `_best_set`); capabilities: the ones to compare
-    on (support.pick; default: its defaults); weight: score by category or by question (WEIGHTS); archived: list archived configs too. Raises
+    on (support.pick; default: its defaults); weight: score by category or by question (WEIGHTS); archived: list archived configs too; within: also the score reached
+    within this many seconds (curve.board). Raises
     BadSelection for a name or option the board does not have, support.UnknownCapability for such a capability."""
     if weight not in WEIGHTS:
         raise BadSelection(f"weight must be one of {', '.join(WEIGHTS)}")
@@ -183,6 +185,14 @@ def board(con, root, suites=None, configs=None, capabilities=None, weight="categ
     def got(i, c):
         return sum(1 for r in i["graded"].get(c, []) if r <= need(i))
 
+    n_in = Counter(i["category"] for i in common)
+
+    def share(i):
+        """What a question weighs in the score."""
+        return 1 / (len(n_in) * n_in[i["category"]]) if weight == "category" else 1 / len(common)
+
+    curves = {c: curve.curve((x, s * share(i) / len(i["timed"][c])) for i in common for x, s in i["timed"][c]) for c in chosen}
+
     models = []
     for c in chosen:
         by = {}
@@ -235,6 +245,7 @@ def board(con, root, suites=None, configs=None, capabilities=None, weight="categ
             "left_out": [{"config": c, "label": d.configs[c]["variant"], "why": left_out[c]}
                          for c in d.configs if offered(c) and c in left_out],
             "pool": len(pool), "common": len(common), "nobody": nobody, "categories": cats, "groups": groups, "models": models,
+            "over_duration": curve.board(curves, within),
             "configs": rows, "archived_configs": sum(1 for c in d.configs.values() if c["status"] == "archived")}
 
 

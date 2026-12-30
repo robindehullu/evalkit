@@ -424,6 +424,12 @@ definitions; the reasons:
   a rep that takes 70 times longer is chance (a loop), and the geometric mean lets it count for less. Tasks differ in
   how much work they are, so a long one keeps its full weight, and the number stays in seconds one would wait. With two
   reps a runaway one is damped, not removed. The run estimate keeps plain means, because it adds up to a total.
+- Quality against speed is a curve, not a dot: the score reached when an answer only counts if it finished within x
+  (`evalkit/curve.py`). A failure has no fair duration: where it stopped depends on a limit we chose, or on chance, and a mean
+  duration counts it all the same, so quick wrong answers make a model look fast. On the curve a failure never adds anything,
+  and a slow right answer adds late, which says whether it is worth the wait. A mean also hides where a model is strong: one that
+  is behind on both score and mean duration can still lead for someone who waits two minutes. x is how long you wait for any
+  answer, not how long a task is.
 - The dashboard's own questions have owners too: which config heads a model variant, which configs cannot take a
   suite, the Usage sums and a running run's progress are views (`leaderboard_variant`, `scope_cannot_take`,
   `usage_*`, `run_progress`); the combined board depends on what the person selects, so `evalkit/combined.py`

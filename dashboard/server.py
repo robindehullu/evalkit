@@ -36,6 +36,7 @@ from . import queue_api  # run management
 from .errors import BadRequest, HttpError, NotFound, is_busy
 from evalkit import catalog, combined, support  # noqa: E402  (the category groups; the combined board, the list of suites)
 from evalkit import configs  # noqa: E402  (how a model is named)
+from evalkit import curve  # noqa: E402  (score over duration)
 from evalkit import estimate as est  # noqa: E402  (time estimates)
 from evalkit import explore  # noqa: E402  (studies: summary)
 from evalkit import graders  # noqa: E402  (what waits for the judge)
@@ -108,6 +109,14 @@ def capabilities(q):
     return None if raw is None else [x for x in raw.split(",") if x]
 
 
+def within(q):
+    """The limit in the query, in seconds (absent: None)."""
+    try:
+        return curve.limit(q.get("within", [None])[0])
+    except curve.BadLimit as e:
+        raise BadRequest(str(e)) from None
+
+
 def suite_board(q):
     """The leaderboard of a suite for the capabilities in the query; questions=all: every question, n/a where a config
     cannot take it (the Results tab)."""
@@ -115,19 +124,21 @@ def suite_board(q):
         raise BadRequest("questions can only be all")
     suite = text(q, "suite")
     if "questions" in q:
-        return leaderboard(suite)
+        return leaderboard(suite, limit=within(q))
     needs = [json.loads(r["needs"]) for r in rows("SELECT DISTINCT sl.task_id, t.needs FROM scope_slot sl JOIN"
                                                   " dim_task_version t ON t.task_version_id = sl.task_version_id"
                                                   " WHERE sl.scope = ?", (suite,))]
     try:
-        return leaderboard(suite, support.pick(capabilities(q), needs))
+        return leaderboard(suite, support.pick(capabilities(q), needs), within(q))
     except support.UnknownCapability as e:
         raise BadRequest(str(e)) from None
 
 
-def leaderboard(suite, pick=support.EVERYTHING):
+def leaderboard(suite, pick=support.EVERYTHING, limit=None):
     """The numbers of a suite or collection. pick (support.Pick): the questions that count; the configs that cannot take
-    one of them are left out (cannot_take). support.EVERYTHING: every question, each config scored on what it can take."""
+    one of them are left out (cannot_take). support.EVERYTHING: every question, each config scored on what it can take. limit: also the score
+    reached within this many seconds. over_duration has a curve per variant's headline config and a score within the limit per config; `leads` compares the ones that
+    have every answer and are not archived, `leads_archived` archived ones too."""
     off = pick.off
     info = scope_info(suite)
     if not info:
@@ -150,6 +161,7 @@ def leaderboard(suite, pick=support.EVERYTHING):
                   if desc[c]["config_status"] not in (None, "test", "archived")]
     with reading() as c:
         waiting = combined.unscored(c, ROOT, [suite], off)
+        curves = curve.of_scope(c, suite, off)
     out = []
     for r in rows(f"SELECT * FROM ({views.scope_leaderboard_sql(off)}) WHERE scope = ?", (suite,)):
         if r["config"] not in ranks:
@@ -166,6 +178,15 @@ def leaderboard(suite, pick=support.EVERYTHING):
                     "energy_j": r["energy_j"], "last": r["last"],
                     "unscored": waiting.get(r["config"], {}).get(suite, {"judge": 0, "rejudge": 0, "grader": 0})})
     out.sort(key=lambda r: (r["score"] is None, -(r["score"] or 0)))
+
+    heads = {r["config"]: curves.get(r["config"]) for r in out if r["variant_rank"] == 1 and r["score"] is not None}
+    in_use = {r["config"] for r in out if r["status"] != "archived"}
+    # one with answers missing or not graded yet has its score over other questions than the rest: it cannot lead
+    whole = {r["config"]: heads[r["config"]] for r in out if r["config"] in heads and r["answers"] >= r["expected"]
+             and not r["unscored"]["judge"] + r["unscored"]["grader"]}
+    over_duration = {**curve.board({r["config"]: curves.get(r["config"]) for r in out}, limit), "curves": heads,
+                     "leads": curve.leads({k: c for k, c in whole.items() if k in in_use}),
+                     "leads_archived": curve.leads(whole)}
 
     def by_key(by):
         return rows(f"SELECT config, key, score FROM ({views.leaderboard_sql(by, off=off)}) WHERE scope = ?", (suite,))
@@ -195,7 +216,7 @@ def leaderboard(suite, pick=support.EVERYTHING):
     return {"suite": suite, "capabilities": pick.switches, "asked": pick.asked, "suite_version": info["version"], "reps": info["reps"], "n_tasks": len(tids),
             "rows": out, "categories": sorted({r["key"] for r in cat_rows if r["key"]}), "heat": heat,
             "groups": groups, "group_heat": group_heat, "na_groups": na_groups, "tasks": hardest, "na": na,
-            "cannot_take": cannot}
+            "cannot_take": cannot, "over_duration": over_duration}
 
 
 def missing_kinds() -> dict:
@@ -390,7 +411,7 @@ def combined_board(q):
         with reading() as c:
             return combined.board(c, ROOT, suites=names("suites"), configs=names("configs"),
                                   capabilities=capabilities(q), weight=q.get("weight", ["category"])[0],
-                                  archived=archived == "1")
+                                  archived=archived == "1", within=within(q))
     except (combined.BadSelection, support.UnknownCapability) as e:
         raise BadRequest(str(e)) from None
 

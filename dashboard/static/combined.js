@@ -5,10 +5,11 @@
    A selection that is null is the server's choice: every graded suite, the widest fair comparison of models. */
 import {ApiError, get} from "./api.js";
 import {heat, scatter} from "./charts.js";
+import {curves, restoreCurves} from "./curves.js";
 import {$, card, clearError, keepScroll, showError} from "./dom.js";
 import {dur, esc, fmt, groupBy, pct, plural} from "./format.js";
 import {COLUMN} from "./labels.js";
-import {capSwitches, state, xsel} from "./boardstate.js";
+import {capSwitches, state, withinColumn, xsel} from "./boardstate.js";
 import {barState, cfgIcons, gapLine, groupCells, impTag, modelCell, oodTag} from "./model.js";
 import {cfgModel, modelFamily, suiteFamily, suiteName} from "./names.js";
 import {resultsHref} from "./results.js";
@@ -27,6 +28,7 @@ export async function loadCombined(suiteSel, current = () => true) {
     const q = new URLSearchParams();
     if (selS) q.set("suites", [...selS].join(","));
     if (state.asked) q.set("capabilities", state.asked.join(","));
+    if (state.within) q.set("within", state.within);
     if (selC) q.set("configs", [...selC].join(","));
     return get("/api/combined?" + q);
   };
@@ -47,6 +49,8 @@ export async function loadCombined(suiteSel, current = () => true) {
 
 /** the board shown now, as the server sent it */
 export const combinedBoard = () => R;
+
+export const sortCombined = s => { sort = s; };
 
 /** the person left this board: an answer still on its way is dropped */
 export const leaveCombined = () => { gen++; };
@@ -78,13 +82,13 @@ export function drawCombined(suiteSel) {
   head = suiteSel || head;
   if (!R) return;
   const graded = R.suites.filter(s => s.counts), cfgs = [...R.configs].sort((a, b) => a.name.localeCompare(b.name)), by = Object.fromEntries(R.configs.map(c => [c.config, c]));
-  const C_ = R.models, groups = R.groups;
+  const C_ = R.models, groups = R.groups, over = R.over_duration;
   const point = r => {
     const c = by[r.config];
-    return {k: r.name, m: cfgModel(r.config), y: r.score,x: {duration: r.task_duration_s, solved: r.duration_per_solved_s, tokens: r.tokens, tps: r.tps}[state.xmetric],
+    return {k: r.name, m: cfgModel(r.config), y: r.score, config: r.config, curve: over.curves[r.config], within: over.scores[r.config], x: {tokens: r.tokens, tps: r.tps}[state.xmetric],
       ...barState(r.config, {outdated: c.out_of_date, incomplete: !c.complete})};
   };
-  const cols = [{key: "model", label: COLUMN.model[0], value: r => r.name, tip: COLUMN.model[1]}, {key: "score", label: COLUMN.score[0], num: true, value: r => r.score},
+  const cols = [{key: "model", label: COLUMN.model[0], value: r => r.name, tip: COLUMN.model[1]}, {key: "score", label: COLUMN.score[0], num: true, value: r => r.score}, ...withinColumn(r => over.scores[r.config]),
     ...groups.map(g => ({key: "group:" + g.name, label: esc(g.name), num: true, value: r => r.groups[g.name], tip: g.text})),
     {key: "task_duration_s", label: COLUMN.task_duration_s[0], num: true, value: r => r.task_duration_s, tip: COLUMN.task_duration_s[1]},
     {key: "tokens", label: COLUMN.tokens[0], num: true, value: r => r.tokens, tip: COLUMN.tokens[1]},
@@ -95,16 +99,16 @@ export function drawCombined(suiteSel) {
   let h = `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px">${head}${capSwitches(R)}
     <span class="muted" title="A task counts once every ticked model variant has answered it.">${plural(C_.length, "model variant")} · ${R.common < R.pool ? `${R.common} of ${plural(R.pool, "task")} shared` : plural(R.common, "shared task")}${R.nobody ? ` (${R.nobody} not answered by any model variant yet)` : ""}</span></div>`;
   if (!R.common) h += `<p class="err" role="alert">The ticked model variants share no graded tasks. Leave out those with gaps, under “Model variants and suites to compare”.</p>`;
-  const unit = state.xmetric;
-  h += card("Quality vs speed, on the shared tasks" + xsel(), scatter(C_.filter(r => r.score != null).map(point), state.xmetric, v => ["duration", "solved"].includes(unit) ? dur(v) : fmt(v)));
+  const points = C_.filter(r => r.score != null).map(point);
+  h += card("Quality vs speed, on the shared tasks" + xsel(), state.xmetric === "curve" ? curves(points, over.leads, state.within) : scatter(points, state.xmetric, fmt));
   h += card("Combined leaderboard", `<div class="hs"><table class="heat" data-table="combined"><tr>${header(cols, sort, "combined")}</tr>
     ${rows.map((r, i) => `<tr><td style="text-align:left">${modelCell(`<b>${i + 1}.</b>`, r.config, r.name, `${impTag(by[r.config].imported)}${oodTag(by[r.config].out_of_date)}`, resultsHref({config: r.config}))}</td>
-      <td style="background:${heat(r.score)}"><b>${pct(r.score)}</b></td>
+      <td style="background:${heat(r.score)}"><b>${pct(r.score)}</b></td>${state.within ? `<td style="background:${heat(over.scores[r.config])}">${pct(over.scores[r.config])}</td>` : ""}
       ${groupCells(groups, r.groups, {}, r.categories)}
       <td>${dur(r.task_duration_s)}</td><td>${fmt(r.tokens)}</td><td>${fmt(r.tps, 1)}</td><td class="muted" title="${r.reps}/${r.need_all} answers graded (tasks × reps)">${r.done}/${r.of}</td></tr>`).join("")}</table></div>`, "margin-top:16px");
   h += card("Model variants and suites to compare", picker(cfgs, graded), "margin-top:16px");
   shownCols = cols;
-  keepScroll($("#board-body"), ".hs", () => { $("#board-body").innerHTML = h; });
+  keepScroll($("#board-body"), ".hs", () => { $("#board-body").innerHTML = h; restoreCurves($("#board-body")); });
 }
 
 /** the controls of the combined board; `redraw` draws what the server last said again (sorting, the chart's axis) */

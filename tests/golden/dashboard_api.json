@@ -479,7 +479,28 @@
      "mean": 1.0,
      "task_id": "long_context.doc"
     }
-   ]
+   ],
+   "over_duration": {
+    "curves": {
+     "alpha": [
+      [
+       1.0,
+       0.614285714
+      ]
+     ],
+     "beta": [
+      [
+       1.0,
+       0.772727273
+      ]
+     ],
+     "gamma": null
+    },
+    "leads": [],
+    "leads_archived": [],
+    "scores": {},
+    "within": null
+   }
   },
   "/api/leaderboard?suite=everything&questions=all": {
    "asked": [],
@@ -739,7 +760,28 @@
      "mean": 1.0,
      "task_id": "long_context.doc"
     }
-   ]
+   ],
+   "over_duration": {
+    "curves": {
+     "alpha": [
+      [
+       1.0,
+       0.614285714
+      ]
+     ],
+     "beta": [
+      [
+       1.0,
+       0.772727273
+      ]
+     ],
+     "gamma": null
+    },
+    "leads": [],
+    "leads_archived": [],
+    "scores": {},
+    "within": null
+   }
   },
   "/api/leaderboard?suite=speed&questions=all": {
    "asked": [],
@@ -827,7 +869,14 @@
    ],
    "suite": "speed",
    "suite_version": 1,
-   "tasks": []
+   "tasks": [],
+   "over_duration": {
+    "curves": {},
+    "leads": [],
+    "leads_archived": [],
+    "scores": {},
+    "within": null
+   }
   },
   "/api/suites": [
    {

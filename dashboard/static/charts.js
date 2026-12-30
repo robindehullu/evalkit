@@ -91,7 +91,7 @@ const SECONDS = [.1, .2, .5, 1, 2, 5, 10, 20, 30, 60, 120, 300, 600, 1200, 1800,
 const ONE_TWO_FIVE = Array.from({length: 30}, (_, i) => [1, 2, 5][i % 3] * 10 ** (Math.floor(i / 3) - 1));
 
 /** the ticks of a log axis around xs: the last round value below them, those between, the first above (past the list: the value itself with some room) */
-function logTicks(xs, unit) {
+export function logTicks(xs, unit) {
   const all = unit === "seconds" ? SECONDS : ONE_TWO_FIVE, min = Math.min(...xs) * .95, max = Math.max(...xs) * 1.05;
   return [all.findLast(v => v < min) ?? min, ...all.filter(v => v >= min && v <= max), all.find(v => v > max) ?? max];
 }
@@ -109,7 +109,7 @@ function ink(hex) {
 }
 
 /** the style of each entry's dot, by its model: variants of one model share its colour */
-function dotStyles(models) {
+export function dotStyles(models) {
   return models.map(m => {
     if (!slots.has(m)) slots.set(m, slots.size);
     const c = DOTS[slots.get(m) % DOTS.length];
@@ -121,7 +121,7 @@ function dotStyles(models) {
     no room). points are [{k: label, m: model, y, x, icons, pale}] and metric a key of XMETRIC. The list has every model, best quality
     first: its number and colour in the chart, its name with `icons` (markup), its score as a bar and both values. `pale`:
     why the score is not final; its bar is drawn pale and says why. A model without this measure is in the list only.
-    Each model has its own colour, shared by its variants: a full dot on the Pareto frontier, a ring if not. Pointing at a
+    Score over duration is curves.js. Each model has its own colour, shared by its variants: a full dot on the Pareto frontier, a ring if not. Pointing at a
     dot or its row marks both (wireScatter). The Pareto frontier is drawn as pale steps; pointing at it marks it and dims
     the models that are not on it, in the chart and in the list (style.css). */
 export function scatter(pts, metric, fmtx) {
@@ -129,12 +129,18 @@ export function scatter(pts, metric, fmtx) {
   pts = [...pts].sort((a, b) => b.y - a.y);
   const style = dotStyles(pts.map(q => q.m ?? q.k)), all = pts.map((q, i) => ({...q, i, style: style[i]})), on = all.filter(q => q.x > 0);
   const best = new Set(frontier(on, XMETRIC[metric].lower));
-  const row = q => `<li data-pt="${q.i}" class="${best.has(q) ? "" : "dim"}" style="${q.style}">${badge(q.i + 1, best.has(q))}
-    <span class="k"><span title="${esc(q.k)}">${esc(q.k)}</span>${q.icons ?? ""}</span>
-    <div class="bar${q.pale ? " pale" : ""}"${q.pale ? ` title="${esc(q.pale)}"` : ""}><i style="width:${100 * q.y}%;background:${solid(q.y)}"></i></div>
-    <span class="n">${pct(q.y)}</span><span class="n x">${q.x > 0 ? fmtx(q.x) : "–"}</span></li>`;
   return `<div class="scatter"><div>${on.length ? plot(on, best, metric, fmtx) : `<p class="muted">No model variant shown has this measure yet.</p>`}</div>
-    <div><div class="pthead"><span>model variant</span><span>score</span><span class="n x">${XMETRIC_OPTION[metric]}</span></div><ol class="ptkey">${all.map(row).join("")}</ol></div></div>`;
+    <div>${keyList(all, XMETRIC_OPTION[metric], q => q.x > 0 ? fmtx(q.x) : "–", q => best.has(q))}</div></div>`;
+}
+
+/** the list beside a chart: every entry with its number, name, score as a bar and `value` under `heading`. full: its number is
+    on a dot, not a ring; name: the markup of its name */
+export function keyList(all, heading, value, full = () => true, name = q => `<span title="${esc(q.k)}">${esc(q.k)}</span>`) {
+  const row = q => `<li data-pt="${q.i}" class="${full(q) ? "" : "dim"}" style="${q.style}">${badge(q.i + 1, full(q))}
+    <span class="k">${name(q)}${q.icons ?? ""}</span>
+    <div class="bar${q.pale ? " pale" : ""}"${q.pale ? ` title="${esc(q.pale)}"` : ""}><i style="width:${100 * q.y}%;background:${solid(q.y)}"></i></div>
+    <span class="n">${pct(q.y)}</span><span class="n x">${value(q)}</span></li>`;
+  return `<div class="pthead"><span>model variant</span><span>score</span><span class="n x">${heading}</span></div><ol class="ptkey">${all.map(row).join("")}</ol>`;
 }
 
 /** an entry's number in the list, drawn like its dot in the chart: SVG places the digits the same at every zoom, a line of

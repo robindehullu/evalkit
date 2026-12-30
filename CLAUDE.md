@@ -58,6 +58,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | What the Results tab shows: a config's numbers per suite and task, which answer each rep shows, its other answers | `evalkit/results.py` (`tree`, `task`, `answer`) |
 | A grader's version, what waits for a grade or the judge | `evalkit/graders/version.py`; `graders.pending`, `graders.judge_waiting` |
 | The capabilities a question can need (vision, long context, another language), which ones a leaderboard counts, which models it leaves out for them | `evalkit/support.py` (`CAPABILITIES`, `pick`, `left_out`); in SQL: `views.dropped_sql` |
+| Score over duration: which answers count within x, who leads where and when a lead counts | `evalkit/curve.py` (`curve`, `at`, `leads`) |
 | Which tasks count on the combined board for a set of model variants | `evalkit/combined.py` |
 | Why an answer failed | `runner.AnswerError` and its kinds (`db.ERROR_KINDS`), set where the request fails; an error known only as text (old rows, harness records without a watched request): `db.legacy_error_kind` |
 | Suite and collection resolution | `evalkit/suites.py` (`members`, `resolve`) |

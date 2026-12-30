@@ -403,10 +403,11 @@ FROM scope_slot sl JOIN dim_task_version t ON t.task_version_id = sl.task_versio
 WHERE sl.kind = 'suite' AND sl.grades <> 0 AND t.gradable
 GROUP BY sl.suite, sl.task_id, sl.params_hash""",
     # each config's graded answers to a benchmark item: mean score, the reps graded, how long it takes
-    # to do once (reps_duration_sql), mean tokens and speed
+    # to do once (reps_duration_sql), mean tokens and speed; timed: [duration, score] of each answer (curve.py)
     "benchmark_score": f"""
 SELECT f.task_id, f.params_hash, f.config, AVG(f.score) AS score, json_group_array(f.rep ORDER BY f.rep) AS reps,
-       {reps_duration_sql('f')} AS task_duration_s, AVG(f.gen_tokens) AS tokens, AVG(f.gen_tps) AS tps, COUNT(*) AS answers
+       {reps_duration_sql('f')} AS task_duration_s, AVG(f.gen_tokens) AS tokens, AVG(f.gen_tps) AS tps, COUNT(*) AS answers,
+       json_group_array(json_array(f.duration_s, f.score)) AS timed
 FROM fact_answer f JOIN (SELECT task_id, params_hash, MAX(reps) AS reps FROM benchmark_item GROUP BY 1, 2) i
   ON i.task_id = f.task_id AND i.params_hash = f.params_hash AND f.rep <= i.reps
 WHERE f.counts AND f.score IS NOT NULL

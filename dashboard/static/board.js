@@ -5,15 +5,16 @@
    the chart's axis do not ask again. */
 import {get} from "./api.js";
 import {heat, scatter, wireScatter} from "./charts.js";
+import {curves, restoreCurves, wireCurves} from "./curves.js";
 import {$, card, clearError, keepScroll, showError} from "./dom.js";
 import {dt, dur, esc, fmt, pct} from "./format.js";
-import {COLUMN, XMETRIC} from "./labels.js";
+import {COLUMN} from "./labels.js";
 import {archTag, buildsTag, impTag, modelCell, naCell, oodTag, retTag, barState, cfgIcons, groupCells} from "./model.js";
 import {shared, suiteName, suiteOf} from "./names.js";
 import {resultsHref} from "./results.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
-import {ALL, capSwitches, state, switchCap, xsel} from "./boardstate.js";
-import {combinedBoard, drawCombined, leaveCombined, loadCombined, wireCombined} from "./combined.js";
+import {ALL, capSwitches, seconds, state, switchCap, withinColumn, xsel} from "./boardstate.js";
+import {combinedBoard, drawCombined, leaveCombined, loadCombined, sortCombined, wireCombined} from "./combined.js";
 
 let sort = {key: "score", dir: -1}, last = null, gen = 0, busy = false;
 const open = new Set();   // variants whose configs are shown, by their headline config
@@ -38,7 +39,10 @@ const COLS = [
   ["last", v => v.head.last, true], ["engine", v => v.head.engine, false],
 ].map(([key, value, num]) => ({key, label: COLUMN[key][0], tip: COLUMN[key][1], num, value, right: key === "last" ? false : num}));
 
-const numbers = r => `<td class="n">${pct(r.score)}</td><td class="n">${pct(r.pass)}</td><td class="n">${dur(r.task_duration_s)}</td><td class="n">${fmt(r.tps, 1)}</td>
+/** the columns shown: with a limit set, also the score within it */
+const columns = () => [...COLS.slice(0, 2), ...withinColumn(v => last.d.over_duration.scores[v.head.config]), ...COLS.slice(2)];
+
+const numbers = r => `<td class="n">${pct(r.score)}</td>${state.within ? `<td class="n">${pct(last.d.over_duration.scores[r.config])}</td>` : ""}<td class="n">${pct(r.pass)}</td><td class="n">${dur(r.task_duration_s)}</td><td class="n">${fmt(r.tps, 1)}</td>
   <td class="n">${fmt(r.tokens)}</td><td class="n">${r.vram_gib == null ? "–" : fmt(r.vram_gib, 1)}</td><td class="n">${fmt(r.energy_j)}</td>
   <td class="n" ${r.answers < r.expected ? `style="color:var(--warn)" title="${r.expected - r.answers} answers still missing"` : ""}>${r.answers}/${r.expected}</td>
   <td class="muted">${dt(r.last)}</td><td class="muted">${esc(r.engine || "")}</td>`;
@@ -54,6 +58,9 @@ function tableRows(vs) {
   }).join("");
 }
 
+/** answers are missing or wait for a score: its score may change, and it cannot take the lead (dashboard/server.py) */
+const isPartial = r => r.answers < r.expected || r.unscored.judge + r.unscored.grader > 0;
+
 function suiteSelect() {
   const opt = s => `<option ${s.name === state.suite ? "selected" : ""} value="${esc(s.name)}" title="suite ${esc(s.name)}">${esc(suiteName(s.name))} (${s.collection ? `collection of ${s.collection.length} suites, ${s.n_tasks} tasks` : `${s.n_tasks} tasks × ${s.reps}`})</option>`;
   return `<label class="sr-only" for="suitesel">Suite</label><select id="suitesel"><option value="${ALL}" ${state.suite === ALL ? "selected" : ""}>★ Shared tasks, all suites</option>${shared.suites.map(opt).join("")}</select>`;
@@ -63,13 +70,15 @@ function draw() {
   const {d, head} = last, desc = suiteOf(state.suite)?.description || "";
   const nArch = d.rows.filter(r => r.status === "archived").length;
   const vs = variants(d.rows.filter(r => state.showArchived || r.status !== "archived"));
-  const R = sortRows(vs, COLS, sort), heads = vs.map(v => v.head);
-  const point = r => ({k: r.label, m: r.model, y: r.score,x: {duration: r.task_duration_s, solved: r.duration_per_solved_s, tokens: r.tokens, tps: r.tps}[state.xmetric], ...barState(r.config, {outdated: r.out_of_date,
-    incomplete: r.answers < r.expected || r.unscored.judge + r.unscored.grader > 0})});
-  const unit = XMETRIC[state.xmetric].unit;
+  const cols = columns(), over = d.over_duration;
+  if (!cols.some(c => c.key === sort.key)) sort = {key: "score", dir: -1};
+  const R = sortRows(vs, cols, sort), heads = vs.map(v => v.head);
+  const point = r => ({k: r.label, m: r.model, y: r.score, config: r.config, curve: over.curves[r.config], within: over.scores[r.config], partial: isPartial(r), x: {tokens: r.tokens, tps: r.tps}[state.xmetric], ...barState(r.config, {outdated: r.out_of_date,
+    incomplete: isPartial(r)})});
+  const points = heads.filter(r => r.score != null).map(point);
   let h = `<div style="display:flex;gap:12px;align-items:center;margin-bottom:14px;flex-wrap:wrap">${head}${capSwitches(d)}<span class="muted">${esc(desc)}</span>${nArch ? `<button id="arch" class="pill done" type="button" style="border:0;cursor:pointer;padding:6px 12px">${state.showArchived ? "Hide" : "Show"} ${nArch} archived config${nArch > 1 ? "s" : ""}</button>` : ""}</div>
-    ${card("Quality vs speed" + xsel(), scatter(heads.filter(r => r.score != null).map(point), state.xmetric, v => unit === "seconds" ? dur(v) : fmt(v)))}
-    ${card("Leaderboard", `<div class="hs"><table data-table="leaderboard"><tr>${header(COLS, sort, "leaderboard")}</tr>${tableRows(R)}</table></div>`, "margin-top:16px")}`;
+    ${card("Quality vs speed" + xsel(), state.xmetric === "curve" ? curves(points, state.showArchived ? over.leads_archived : over.leads, state.within) : scatter(points, state.xmetric, fmt))}
+    ${card("Leaderboard", `<div class="hs"><table data-table="leaderboard"><tr>${header(cols, sort, "leaderboard")}</tr>${tableRows(R)}</table></div>`, "margin-top:16px")}`;
   if (d.groups.length > 1) {
     const cs = heads.filter(r => d.heat[r.config]);
     h += card("Score by category", `<div class="hs"><table class="heat"><tr><th>${COLUMN.model[0]}</th>${d.groups.map(g => `<th title="${esc(g.text)}">${esc(g.name)}</th>`).join("")}</tr>
@@ -77,7 +86,7 @@ function draw() {
   }
   h += card("Per task (hardest first)", `<div class="hs"><table class="heat"><tr><th>task</th><th>mean</th>${heads.map(r => `<th title="config ${esc(r.config)}">${esc(r.label)}${cfgIcons(r.config)}</th>`).join("")}</tr>
     ${d.tasks.map(t => `<tr><td style="text-align:left"><a class="plain" href="${esc(resultsHref({scope: state.suite, task: t.task_id}))}">${esc(t.task_id)}</a></td><td>${pct(t.mean)}</td>${heads.map(r => (d.na[r.config] || {})[t.task_id] ? naCell(d.na[r.config][t.task_id]) : `<td style="background:${heat(t.by[r.config])}"><a class="plain" href="${esc(resultsHref({scope: state.suite, task: t.task_id, config: r.config}))}" title="Read its answers">${pct(t.by[r.config])}</a></td>`).join("")}</tr>`).join("")}</table></div>`, "margin-top:16px");
-  keepScroll($("#board-body"), ".hs", () => { $("#board-body").innerHTML = h; });
+  keepScroll($("#board-body"), ".hs", () => { $("#board-body").innerHTML = h; restoreCurves($("#board-body")); });
 }
 
 /** (re)load what the tab shows and draw it */
@@ -90,20 +99,32 @@ export async function loadBoard() {
     await loadCombined(suiteSelect(), () => g === gen);
     return;
   }
-  const d = await get("/api/leaderboard?suite=" + encodeURIComponent(state.suite) + (state.asked ? "&capabilities=" + state.asked.join(",") : ""));
+  const d = await get("/api/leaderboard?suite=" + encodeURIComponent(state.suite) + (state.asked ? "&capabilities=" + state.asked.join(",") : "") + (state.within ? "&within=" + state.within : ""));
   if (g !== gen) return;   // the suite was switched meanwhile
   last = {d, head: suiteSelect()};
   draw();
 }
 
-/** answers are graded and saved one by one during a run, so the board refreshes itself while it is open; not while a dropdown has focus (an open menu would close) */
+/** answers are graded and saved one by one during a run, so the board refreshes itself while it is open; not while a dropdown or the limit has focus (an open menu would close, typed text would go) */
 export async function refreshBoard() {
-  if (busy || document.activeElement?.closest?.("#board select")) return;
+  if (busy || document.activeElement?.closest?.("#board select, #within")) return;
   busy = true;
   try { await loadBoard(); } finally { busy = false; }
 }
 
 export const redraw = () => state.suite === ALL ? drawCombined(suiteSelect()) : draw();
+
+/** the person set or cleared the limit: the tables then sort on the score within it, and back on the score */
+function setLimit(input) {
+  const s = seconds(input.value);
+  input.setAttribute("aria-invalid", s === undefined);
+  input.setCustomValidity(s === undefined ? "Write a duration, for example 90s, 5m or 1h." : "");
+  if (s === undefined) { input.reportValidity(); return; }
+  state.within = s;
+  sort = {key: s ? "score_within" : "score", dir: -1};
+  sortCombined(sort);
+  loadBoard().then(() => clearError("board"), err => showError("board", err));
+}
 
 export function initBoard() {
   const root = $("#board");
@@ -113,6 +134,7 @@ export function initBoard() {
       switchCap((state.suite === ALL ? combinedBoard() : last.d).asked, e.target.dataset.cap, e.target.checked);
       loadBoard().then(() => clearError("board"), err => showError("board", err));
     }
+    else if (e.target.id === "within") setLimit(e.target);
     else if (e.target.classList.contains("xsel")) { state.xmetric = e.target.value; redraw(); }
   });
   root.addEventListener("click", e => {
@@ -120,7 +142,8 @@ export function initBoard() {
     if (f) { open.has(f.dataset.fold) ? open.delete(f.dataset.fold) : open.add(f.dataset.fold); draw(); }
     if (e.target.closest("#arch")) { state.showArchived = !state.showArchived; draw(); }
   });
-  onSort(root, "leaderboard", key => { sort = nextSort(sort, key, COLS); draw(); });
+  onSort(root, "leaderboard", key => { sort = nextSort(sort, key, columns()); draw(); });
   wireScatter(root);
+  wireCurves(root);
   wireCombined(root, redraw);
 }
