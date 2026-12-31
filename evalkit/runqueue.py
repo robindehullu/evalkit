@@ -487,7 +487,10 @@ def group_alive(pgid) -> bool:
 # ---------- the items ----------
 
 def names(kind):
-    """The names of the yaml files of a kind: suites, configs, explore (studies) or parallel."""
+    """The names of a kind: suites, configs (with the efforts of each file), explore (studies) or parallel."""
+    if kind == "configs":
+        from . import configs
+        return configs.names(ROOT)
     d = (ROOT if kind == "suites" else site_config.files_root(ROOT)) / kind
     return sorted(p.stem for p in d.glob("*.yaml"))
 
@@ -673,9 +676,11 @@ def add_parallel(test, notes=None, front=False):
 def add(suite, config, reps=None, notes=None, front=False, estimate=None):
     if suite not in names("suites"):
         raise ValueError(f"unknown suite {suite!r}")
-    from . import configs
+    from . import configs, suites, tasks
     try:
-        configs.runnable(ROOT, config)
+        cfg = configs.runnable(ROOT, config)
+        if cfg.get("effort_of"):
+            configs.check_suite_effort(cfg, suites.parts(suite, suites.load_all(ROOT), tasks.index(ROOT)))
     except configs.CannotRun as e:
         raise ValueError(str(e)) from None
     if reps is not None and not (1 <= int(reps) <= 20):

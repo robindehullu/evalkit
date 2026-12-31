@@ -373,10 +373,23 @@ def check_suite(spec, where="suite") -> list[str]:
 
 _INFO = {"model": Str(), "quant": Str(), "variant": Str(), "mode": Str(), "engine": Str(), "engine_build": Str(),
          "context": Int(min=1), "sampling": _SAMPLING, "label": Str(), "vision": Bool()}
+EFFORTS = ("off", "low", "medium", "high", "xhigh", "max")   # lowest first; off: without thinking
+
+
+class Effort(Node):
+    """One of EFFORTS. yaml reads a bare `off` as no, so the message says to quote it."""
+
+    def check(self, v, where, errs):
+        if isinstance(v, bool):
+            errs.append(f"{where}: is a yes/no value; quote it: \"off\"")
+        else:
+            Enum(*EFFORTS).check(v, where, errs)
+
+
 CONFIG = {   # the keys every config can have; its engine adds its own (Engine.fields)
     "name": Str(), "description": Str(), "info": Obj(_INFO), "imported": Obj(_INFO), "engine": Str(),
     "sampling": _SAMPLING, "request_extra": Map(Any()), "structured_output": Bool(),
-    "preferred": Str(), "archived": Str(), "test": Str(),
+    "preferred": Str(), "archived": Str(), "test": Str(), "effort": Effort(), "efforts": List(Effort(), min=1),
 }
 
 
@@ -392,9 +405,31 @@ def check_config(spec, where="config", stem=None) -> list[str]:
     eng = engines.of(spec)
     errs = run(Obj({**CONFIG, **eng.fields}, required=("engine", *eng.required)), spec, where)
     if not errs:
-        errs += eng.check(spec, where)
+        errs += eng.check(spec, where) + _check_effort(spec, eng, where)
     if stem and isinstance(spec, dict) and spec.get("name") not in (None, stem):
         errs.append(f"{where}: `name` is {spec['name']!r} but the file is {stem}.yaml; drop `name` or make them match")
+    return errs
+
+
+def _check_effort(spec, eng, where) -> list[str]:
+    """`effort` says what the config does and `efforts` what else it is run with (configs.with_efforts)."""
+    own, more = spec.get("effort"), spec.get("efforts") or []
+    if own is None:
+        return [f"{where}: `efforts` needs `effort`: how hard the model thinks when it is not asked"] if more else []
+    errs = []
+    quiet = eng.thinks(spec) is False
+    if quiet and own != "off":
+        errs.append(f"{where}: `effort` is {own}, but it answers without thinking: write \"off\"")
+    if own == "off" and not quiet:
+        errs.append(f"{where}: `effort` is off, but it lets the model think")
+    if quiet and more:
+        errs.append(f"{where}: a config that answers without thinking has no `efforts`: write them in the one that thinks")
+    asked = ((spec.get("request_extra") or {}).get("chat_template_kwargs") or {}).get("reasoning_effort")
+    if asked is not None and asked != own:
+        errs.append(f"{where}: `effort` is {own}, but `request_extra` asks for {asked}")
+    if own in more:
+        errs.append(f"{where}: `efforts`: {own} is this file's own `effort`")
+    errs += [f"{where}: `efforts` has {e} twice" for e in EFFORTS if more.count(e) > 1]
     return errs
 
 
@@ -532,6 +567,9 @@ def check_study(study, *, names, catalogue=None, configs=None, where="study") ->
             base = (configs or {}).get(grp.get("base"))
             if base is None:
                 errs.append(f"{where}.groups.{g}: base config {grp.get('base')!r} does not exist")
+            elif base.get("effort_of"):
+                errs.append(f"{where}.groups.{g}: base config {grp['base']} is an effort of {base['effort_of']}: a study"
+                            " tunes the file's own config, and its efforts follow")
             elif not engines.of(base).studies:
                 errs.append(f"{where}.groups.{g}: studies cannot change the setup of base config {grp['base']}"
                             f" (engine {base['engine']})")

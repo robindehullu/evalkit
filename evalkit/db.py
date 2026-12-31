@@ -62,7 +62,9 @@ CREATE TABLE IF NOT EXISTS config (        -- one per config yaml; sync writes t
   vision      INTEGER NOT NULL DEFAULT 0, -- what the yaml can take (evalkit/support.py)
   context     INTEGER,                   -- tokens, NULL = unknown
   thinking    INTEGER NOT NULL DEFAULT 1, -- 0: it answers without thinking (support.thinks)
-  languages   TEXT                       -- JSON list of codes the model's maker lists, NULL = unknown (evalkit/support.py)
+  languages   TEXT,                      -- JSON list of codes the model's maker lists, NULL = unknown (evalkit/support.py)
+  effort      TEXT,                      -- how hard it thinks (specs.EFFORTS), NULL = not stated (support.effort)
+  effort_of   TEXT                       -- the config whose file made this one for a further effort, NULL: a file's own
 );
 
 CREATE TABLE IF NOT EXISTS config_version (

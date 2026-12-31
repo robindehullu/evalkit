@@ -77,7 +77,7 @@ function draw() {
     incomplete: isPartial(r)})});
   const points = heads.filter(r => r.score != null).map(point);
   let h = `<div style="display:flex;gap:12px;align-items:center;margin-bottom:14px;flex-wrap:wrap">${head}${capSwitches(d)}<span class="muted">${esc(desc)}</span>${nArch ? `<button id="arch" class="pill done" type="button" style="border:0;cursor:pointer;padding:6px 12px">${state.showArchived ? "Hide" : "Show"} ${nArch} archived config${nArch > 1 ? "s" : ""}</button>` : ""}</div>
-    ${card("Quality vs speed" + xsel(), state.xmetric === "curve" ? curves(points, state.showArchived ? over.leads_archived : over.leads, state.within) : scatter(points, state.xmetric, fmt))}
+    ${card("Quality vs speed" + xsel(), ["curve", "settings"].includes(state.xmetric) ? curves(points, state.showArchived ? over.leads_archived : over.leads, state.within) : scatter(points, state.xmetric, fmt))}
     ${card("Leaderboard", `<div class="hs"><table data-table="leaderboard"><tr>${header(cols, sort, "leaderboard")}</tr>${tableRows(R)}</table></div>`, "margin-top:16px")}`;
   if (d.groups.length > 1) {
     const cs = heads.filter(r => d.heat[r.config]);

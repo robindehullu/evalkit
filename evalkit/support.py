@@ -103,6 +103,12 @@ def thinks(cfg: dict, models: dict) -> bool:
     return m.get("thinking") is not False and engines.of(cfg).thinks(cfg) is not False
 
 
+def effort(cfg: dict, models: dict) -> str | None:
+    """How hard a config makes the model think (specs.EFFORTS): what its yaml states, "off" for one that does not think, None when
+    it is not stated. Sync stores it on the config row."""
+    return cfg.get("effort") or (None if thinks(cfg, models) else "off")
+
+
 def context(cfg: dict, model: dict) -> int | None:
     """The context of a config yaml (or of {info, settings} of a version), in tokens; None when unknown."""
     asked = (cfg.get("settings") or {}).get("context") or (cfg.get("info") or {}).get("context")

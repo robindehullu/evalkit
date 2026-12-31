@@ -142,7 +142,7 @@ models as well, Other languages off to compare the models whose maker lists only
 models that read images, on the image tasks too. Every model shown is scored on the
 same tasks. A suite only offers the switches its tasks need. The Results tab counts every task a model can take, so
 its score of a suite can differ from the leaderboard's. The tab's quality vs speed card shows
-score over duration: a line per model variant with the score it reaches (y) when an answer only counts if it finished within x.
+score over duration (the next paragraphs are about the board of one suite; "Shared tasks, all suites" is described after them): a line per model variant with the score it reaches (y) when an answer only counts if it finished within x.
 The right end of a line is its score. The strip under the chart says who leads where, with a dashed line where that changes:
 another takes the lead when it is more than 1 point ahead, and not just for a moment. On the board of one suite, a model with
 answers missing gets a line but cannot lead. Point at the chart (or use the arrow keys) to mark a section: the
@@ -155,10 +155,19 @@ list only. The dot is full if the entry is on the Pareto frontier, a ring if not
 the other. Both axes fit the models shown (quality need not start at 0).
 A pale line on that chart is the Pareto frontier: it runs through the models no other model shown beats on both axes, for
 the x axis you picked. Point at it to mark it and dim the rest.
+On "Shared tasks, all suites" the list beside the chart has two groups. "Tied for best": the difference from the highest score is
+within its margin (about 95%), so these tasks do not show which of them is better. "Behind": it is larger. A higher score can be behind
+while a lower one is tied, because the margin depends on how evenly the difference is spread over the tasks. "Not final" are the models with
+answers missing: nothing is said of them, and they are never the best. With too few tasks (fewer than 10 more than there are
+categories) there are no groups. Point at the chart to see who is tied within that duration.
+A model variant there is what is loaded (model, size, images), and has one line and one table row: its main entry, its highest score or a
+faster effort within 1 point of that. Answering without thinking is an effort of the same variant ("off"). Click a variant to
+see its other efforts, in a stronger shade the higher the effort, and how far it is behind; click more variants to compare them: the
+strip then says which of all their efforts is highest where. "Clear" ends it. "task duration" in the card's menu shows the same as dots.
 A pale bar in the list means the score is not final: some of its answers are out of date, or answers are missing
 or not scored yet. The icons after
 the name say which of these apply, and what the model cannot take. Two model variants can have the same name: a crossed-out eye marks the setup that takes no images.
-A crossed-out thought bubble marks one that answers without thinking; a name never says it. Under the combined
+A crossed-out thought bubble marks one that answers without thinking; a name never says it, but it does say a further effort ("· low"). Under the combined
 board, click a chip to add a suite or model variant to the comparison or leave it out: filled is compared, dashed is left
 out. Variants of one model share a row, and so do suites of one collection. Only gaps are written out, under the model:
 "9 of 10 graded" when answers are missing or not graded, "8 to grade" for answers that wait for a score. A gap is orange
@@ -183,7 +192,16 @@ A study (`explore/<name>.yaml`) tunes one model variant. It is not a set of extr
 2. Set `settings.context` as high as the model and the GPU allow without losing speed. A reply ends when the context
    is full, so a larger one gives a long answer more room; 65,536 is the minimum for all suites. Find the model's own limit;
    don't copy another config's context. Stop before weights or experts move to system RAM.
-3. Write the study and look at its plan:
+3. If the model has reasoning efforts, state in the yaml which one it uses when it is not asked, and which others to run. The
+   chat template names those it accepts. Quote "off", which yaml reads as no:
+
+   ```yaml
+   effort: high
+   efforts: ["off", low, xhigh]   # makes the configs <name>-off, <name>-low and <name>-xhigh
+   ```
+
+   Stating them keeps the answers there are. Each effort is queued like any config: `evalkit queue add -s <suite> -c <name>-low`.
+4. Write the study and look at its plan:
 
    ```yaml
    description: "<model>: fastest way to run it here"
@@ -196,11 +214,11 @@ A study (`explore/<name>.yaml`) tunes one model variant. It is not a set of extr
    `evalkit explore <name> --survey` shows what fits and which options are worth trying. It stops a leftover
    model server and, on llama.cpp, runs llama-fit-params, so use it while the GPU is free. On QEngine, Strata and
    vLLM it measures only the card, the RAM and the settings.
-4. Queue it: `evalkit queue add -e <name>`. Later: `evalkit explore <name> --report`. The pick is the fastest
+5. Queue it: `evalkit queue add -e <name>`. Later: `evalkit explore <name> --report`. The pick is the fastest
    trusted candidate still in the race, or within the margin (measured, about 0.5 to 1%; 3% for an engine with little history) the one
    changing the fewest options (DESIGN.md, "Picking a winner"). Quality is `same`, `holds`, `differs` or `not measured`. Only `same` and `holds` can be
    picked, and a `not measured` candidate whose options only move data.
-5. `evalkit explore <name> --adopt <group>` prints `key: old → new` and the `preferred:` text. Edit the yaml by
+6. `evalkit explore <name> --adopt <group>` prints `key: old → new` and the `preferred:` text. Edit the yaml by
    hand, commit, `evalkit sync`. Writing the pick makes a new config version, so earlier answers go out of date.
 
 A new engine build keeps the config version and its answers: rebuild in place, or point `build:` at another

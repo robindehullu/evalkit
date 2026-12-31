@@ -43,6 +43,12 @@ export const WORD = {
   syncDue: parts => `sync due: ${parts.join(", ")} changed since the last sync. These numbers are as of that sync; the queue syncs before the run starts.`,
   na: "n/a",
   curveAxis: "answered within (log scale)",
+  tied: "tied for best",
+  tiedTip: "The difference from the highest score is within the margin (about 95%): these tasks do not show which is better.",
+  noVerdict: "Not final",
+  noVerdictTip: "Answers are missing or have no duration, so it is not said whether it is tied.",
+  noMarginTip: "Too few tasks, or answers missing, to say who is tied.",
+  effortRule: "Thick line or large dot: the main entry of a variant, its highest score or a faster effort within 1 point of it. Stronger shade: higher effort. The shading is not a margin.",
   leadTip: "Another takes the lead when it is more than 1 point ahead, and not just for a moment.",
   pinTip: "Click to keep this model in colour.",
   naTip: why => `n/a (${why}): this model cannot take this task, so it is not part of its score.`,
@@ -92,7 +98,7 @@ export const XMETRIC = {
   tokens: {label: "tokens per answer (log) ← shorter", log: true, lower: true, unit: "tokens"},
   tps: {label: `generation speed (${UNIT.tps}) → faster`, log: false, lower: false, unit: "tps"},
 };
-export const XMETRIC_OPTION = {curve: "score over duration", tokens: "tokens per answer", tps: "generation speed"};
+export const XMETRIC_OPTION = {curve: "score over duration", settings: "task duration", tokens: "tokens per answer", tps: "generation speed"};
 export const PARETO_TIP = "Pareto frontier";
 
 /** how an estimate of the time left was made (evalkit/estimate.py), by rule */

@@ -123,16 +123,17 @@ def set_config_info(con, config_version_id, info: dict, spec: dict | None, model
 
 
 def set_config_support(con, name: str, cfg: dict, models: dict):
-    """vision, context, languages and thinking of one config yaml (evalkit/support.py), stored on its config row."""
+    """vision, context, languages, thinking and effort of one config yaml (evalkit/support.py), and the config it is an
+    effort of, stored on its config row."""
     sup = support.config_support(cfg, models)
-    con.execute("UPDATE config SET vision=?, context=?, languages=?, thinking=? WHERE name=?",
+    con.execute("UPDATE config SET vision=?, context=?, languages=?, thinking=?, effort=?, effort_of=? WHERE name=?",
                 (int(sup["vision"]), sup["context"], jdump(sup["languages"]) if sup["languages"] else None,
-                 int(support.thinks(cfg, models)), name))
+                 int(support.thinks(cfg, models)), support.effort(cfg, models), cfg.get("effort_of"), name))
 
 
 def sync_configs(con, root: Path, log=print):
     """For every config yaml: a config row (created here when the yaml is new), what it can take (vision, context,
-    languages), whether it thinks, which of its versions is current, and config_version_info for each version. A
+    languages), whether and how hard it thinks, which of its versions is current, and config_version_info for each version. A
     config whose yaml is gone is retired (config.retired = 1): it cannot run again, and everything else stays as it was (its current
     version, so its answers' state, and its vision, context and languages, so its n/a and coverage). Restoring the
     yaml brings it back once the yaml resolves.

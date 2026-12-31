@@ -59,10 +59,12 @@ rule in the report, the dashboard, the runner or the estimate.
 | A grader's version, what waits for a grade or the judge | `evalkit/graders/version.py`; `graders.pending`, `graders.judge_waiting` |
 | The capabilities a question can need (vision, long context, another language), which ones a leaderboard counts, which models it leaves out for them | `evalkit/support.py` (`CAPABILITIES`, `pick`, `left_out`); in SQL: `views.dropped_sql` |
 | Score over duration: which answers count within x, who leads where and when a lead counts | `evalkit/curve.py` (`curve`, `at`, `leads`) |
+| How sure a difference between two scores is, who is tied for best (also within a duration), which config is a model variant's main entry | `evalkit/margin.py` (`compare`, `groups`, `pick`, `board`) |
 | Which tasks count on the combined board for a set of model variants | `evalkit/combined.py` |
 | Why an answer failed | `runner.AnswerError` and its kinds (`db.ERROR_KINDS`), set where the request fails; an error known only as text (old rows, harness records without a watched request): `db.legacy_error_kind` |
 | Reading a chat reply as it is written, when a reply is cut (the loop rule, the time limit), how an answer ended (`sample.ended_by`, `db.ENDED_BY`) | `evalkit/stream.py` (`ask`, `loops`, `LoopWatch`, `ended_by`); what a harness record's own words mean: `harness.ENDS` |
 | Suite and collection resolution, the generation params' part of the answer key | `evalkit/suites.py` (`members`, `resolve`, `params_key`) |
+| How hard a config makes the model think (`config.effort`) | `evalkit/support.py` (`effort`); the efforts there are, lowest first: `specs.EFFORTS`; the configs a file's `efforts` make, and which suites they can't run: `evalkit/configs.py` (`with_efforts`, `check_suite_effort`) |
 | What a config yaml resolves to, what is part of its identity | `evalkit/configs.py` (`resolve`), `db.setup_hash` |
 | Which version a setup's hash stands for | `db.version_for` |
 | Everything that differs between engines (keys, command line, files, build, readiness, abilities) | the engine's adapter in `evalkit/engines/`; other code asks it and never compares engine names |
@@ -161,6 +163,9 @@ Use these words in code, the UI and the docs. Database names stay as they are.
 | config | one `configs/<name>.yaml`: a named way to run a model | setup |
 | config version | one exact resolved setup of a config | config (when you mean the version) |
 | model variant | a config's `label` (the name the pages show), whether it takes images and whether it thinks (`configs.variant`) | top config, label (in the UI) |
+| effort | how hard a model is asked to think; "off" is without thinking | reasoning level, mode |
+| main entry | the config that stands for a model variant on the shared board (`margin.pick`) | best config, default |
+| tied / behind | within the margin of the highest score / further below it | equal, significant |
 | suite / collection | a list of tasks / a list of suites | block, family, set |
 | run / queue item / study | one suite on one config / an entry in the queue / one exploration (`explore/<name>.yaml`) | exploration run, explore run |
 | task duration | how long doing a task once takes, from sending it to the finished answer: the geometric mean over a task's reps, the mean over tasks (`views.reps_duration_sql`) | time per answer, answer duration, s/answer, wall time |

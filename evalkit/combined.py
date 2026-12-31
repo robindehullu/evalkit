@@ -13,7 +13,7 @@ The dashboard calls `board` and draws what it returns."""
 import json
 from collections import Counter
 
-from . import catalog, curve, graders, support, views
+from . import catalog, curve, graders, margin, specs, support, views
 
 
 WEIGHTS = ("category", "task")
@@ -111,12 +111,36 @@ class Data:
         return graded, askable
 
 
-def board(con, root, suites=None, configs=None, capabilities=None, weight="category", archived=False, within=None) -> dict:
+def _variants(infos, duration) -> list[dict]:
+    """The configs by model variant and what tells those of one variant apart: [{id, name, model, settings: [{config,
+    effort}]}], a setting per config, lowest effort first (by duration when one is not stated). Here a variant is what is loaded
+    (name and images): one that does not think, and one made for a further effort, are efforts of the same variant. infos:
+    {config: its description}; duration: {config: seconds or None}."""
+    by = {}
+    for c, info in infos.items():
+        by.setdefault((info["base_variant"], info["vision"]), []).append(c)
+    out = []
+    for (name, _), cs in by.items():
+        stated = all(infos[c]["effort"] for c in cs)
+
+        def place(c):
+            e = infos[c]["effort"]
+            return specs.EFFORTS.index(e) if stated else e != "off", duration[c] is None, duration[c] or 0, c
+        cs = sorted(cs, key=place)
+        effort = {c: infos[c]["effort"] or ("default" if len(cs) > 1 else "") for c in cs}
+        same = Counter(effort.values())   # two setups at the same effort: only their config names tell them apart
+        out.append({"id": min(cs), "name": name, "model": infos[cs[0]]["model"] or name,
+                    "settings": [{"config": c, "effort": c if same[effort[c]] > 1 else effort[c]} for c in cs]})
+    return out
+
+
+def board(con, root, suites=None, configs=None, capabilities=None, weight="category", archived=False, within=None,
+          leads_of=()) -> dict:
     """The combined board. root: the repo (the judge's version is a hash of its rules); suites: the suites to include
     (default: every suite with a graded answer or one that waits for a score); configs: the
     configs to compare (default: the widest fair comparison, see `_best_set`); capabilities: the ones to compare
     on (support.pick; default: its defaults); weight: score by category or by question (WEIGHTS); archived: list archived configs too; within: also the score reached
-    within this many seconds (curve.board). Raises
+    within this many seconds (curve.board); leads_of: configs to say who leads where among, besides the main entries. Raises
     BadSelection for a name or option the board does not have, support.UnknownCapability for such a capability."""
     if weight not in WEIGHTS:
         raise BadSelection(f"weight must be one of {', '.join(WEIGHTS)}")
@@ -193,6 +217,19 @@ def board(con, root, suites=None, configs=None, capabilities=None, weight="categ
 
     curves = {c: curve.curve((x, s * share(i) / len(i["timed"][c])) for i in common for x, s in i["timed"][c]) for c in chosen}
 
+    durations = {c: _mean(t) if (t := [i["duration"][c] for i in common if i["duration"].get(c) is not None]) else None
+                 for c in chosen}   # over tasks; over a task's reps: views.reps_duration_sql
+    variants = _variants({c: d.configs[c] for c in chosen}, durations)
+    by_variant = margin.board([(i["category"], share(i), i["timed"]) for i in common],
+                              {v["id"]: [s["config"] for s in v["settings"]] for v in variants}, curves, durations,
+                              {c for c in chosen if all(got(i, c) >= need(i) for i in common)}, within)
+    picks = by_variant.pop("picks")
+    unknown = [c for c in leads_of if c not in curves]
+    if unknown:
+        raise BadSelection(f"{', '.join(unknown)} is not compared, so it leads nowhere")
+    by_variant |= {"variants": [{**v, "main": picks[v["id"]]} for v in variants if picks], "leads_of": list(leads_of),
+                   "leads_selected": curve.leads({c: curves[c] for c in leads_of})}
+
     models = []
     for c in chosen:
         by = {}
@@ -205,8 +242,7 @@ def board(con, root, suites=None, configs=None, capabilities=None, weight="categ
             score = _mean(list(catm.values()))
         else:
             score = _mean([i["scores"][c] for i in common])
-        timed = [i["duration"][c] for i in common if i["duration"].get(c) is not None]
-        duration = _mean(timed) if timed else None   # over tasks; over a task's reps: views.reps_duration_sql
+        duration = durations[c]
         shown_groups = {}
         for g in groups:
             has = [k for k in g["categories"] if k in catm]
@@ -245,7 +281,7 @@ def board(con, root, suites=None, configs=None, capabilities=None, weight="categ
             "left_out": [{"config": c, "label": d.configs[c]["variant"], "why": left_out[c]}
                          for c in d.configs if offered(c) and c in left_out],
             "pool": len(pool), "common": len(common), "nobody": nobody, "categories": cats, "groups": groups, "models": models,
-            "over_duration": curve.board(curves, within),
+            "over_duration": curve.board(curves, within), "by_variant": by_variant,
             "configs": rows, "archived_configs": sum(1 for c in d.configs.values() if c["status"] == "archived")}
 
 

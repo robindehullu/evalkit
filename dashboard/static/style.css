@@ -266,3 +266,39 @@ dialog p{color:var(--muted);margin:0 0 14px}dialog label{display:block;margin-bo
 #qform{width:min(520px,calc(100vw - 28px));max-width:none}dialog .form label{margin:0}#qprev{margin-top:14px;min-height:20px}
 .addrun{float:right;margin-top:-5px}.card h3 .addrun .i{margin:0;color:inherit}
 .addslot{display:block;width:100%;padding:16px;background:none;border:1px dashed var(--line);border-radius:12px;color:var(--muted);white-space:normal}.addslot:hover{background:var(--hover);color:var(--text)}
+/* model variants and their efforts (modelcurves.js): the main entry strong, its other efforts lighter in the same colour */
+.mc{align-items:start}.mcurve{display:block;touch-action:pan-y;cursor:crosshair}.mcurve:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 45%,transparent);border-radius:8px}
+.vl path{fill:none;stroke-linejoin:round;stroke:var(--muted)}.vl .main{stroke-width:1.2;stroke-opacity:.45}.vl .sib{stroke:none}.vl .band{stroke:none}
+.vl.lit path{stroke:var(--c)}.vl.lit .main{stroke-width:2.6;stroke-opacity:1}.vl.lit .sib{stroke-width:1.3;stroke-opacity:.55}.vl.lit .band{stroke:none;fill:var(--c);fill-opacity:.13}
+.mcurve .cursor line{stroke:var(--text);stroke-width:1}.mcurve .cursor rect{fill:var(--text)}.mcurve .cursor text{fill:var(--bg)}
+.lad{cursor:pointer}.lad path{fill:none;stroke:var(--muted);stroke-width:1.2;stroke-opacity:.3}.lad circle{fill:var(--panel);stroke:var(--muted);stroke-width:2;stroke-opacity:.55}.lad .sib{stroke-opacity:.3}
+.lad.lit path{stroke:var(--c);stroke-width:7;stroke-opacity:.16;stroke-linecap:round;stroke-linejoin:round}.lad.lit circle{stroke:var(--c);stroke-opacity:1}.lad.lit circle.full{fill:var(--c)}
+.lad.lit .sib{stroke:color-mix(in srgb,var(--c) 55%,var(--panel))}.lad.lit .sib.full{fill:color-mix(in srgb,var(--c) 55%,var(--panel))}
+text.nm{pointer-events:none;opacity:.75;paint-order:stroke;stroke:var(--panel);stroke-width:3px;stroke-linejoin:round}text.nm.lit{fill:var(--text);font-weight:600;opacity:1}text.nm.small{font-size:10px;opacity:1}
+.rule{margin:6px 0 0;font-size:12px;color:var(--muted)}
+.mlist h4{margin:0 0 4px;font-size:12px;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums}.mlist h4.second{margin-top:16px}.mlist ol{list-style:none;margin:0;padding:0}
+.mlist li{border-radius:8px}.mlist li.sel{background:var(--fill)}.mlist li>button{all:unset;box-sizing:border-box;display:block;width:100%;padding:5px 10px;cursor:pointer;border-radius:8px}.mlist li>button:hover{background:var(--hover)}.mlist li>button:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 45%,transparent)}
+.mlist .main,.mlist .sib{display:flex;align-items:center;gap:8px;font-size:14px}.mlist .sib{font-size:13px;padding:2px 0;color:var(--muted)}
+.mdot{width:10px;height:10px;border-radius:99px;flex:none;background:var(--c)}.mdot.ring{background:none;box-shadow:inset 0 0 0 2px var(--c)}
+.sibs{margin:2px 0 3px 3px;padding-left:14px;border-left:4px solid color-mix(in srgb,var(--c) 30%,transparent)}
+.eff{font-size:12px;color:var(--muted)}.mlist .d,.mlist .n{white-space:nowrap;font-variant-numeric:tabular-nums}.mlist .d{margin-left:auto;font-size:13px;color:var(--muted)}.mlist .n{min-width:52px;text-align:right}.mlist .main .n{font-weight:600}
+.mlist em,.sib em{font-style:normal;font-size:11px;color:var(--warn)}.behind{margin:0 10px 0 28px;padding-bottom:8px;font-size:13px;color:var(--muted)}.behind b{color:var(--text);font-weight:600}
+.mc.reading li:not(.tiednow) [data-row]:not(.hot){opacity:.45}
+.tie{font-size:11px;font-weight:600;color:var(--muted);margin-left:6px}td.vmain{text-align:left!important;white-space:nowrap}
+tr.sib td{opacity:.62;font-size:12px;padding-top:4px;padding-bottom:4px}tr.sib td:first-child{opacity:1;text-align:left!important;color:var(--muted);position:relative;padding-left:44px}tr.sib .rail{position:absolute;left:26px;top:-3px;bottom:-1px;width:4px;background:color-mix(in srgb,var(--c) 30%,transparent)}
+/* shade is effort: --t is set per effort by modelcurves.js (tint) */
+.vl.lit .sib{stroke:color-mix(in srgb,var(--c) calc(35% + .65*var(--t)),var(--panel));stroke-opacity:1;stroke-width:1.5}.vl.lit .band{fill:color-mix(in srgb,var(--c) var(--t),transparent);fill-opacity:.34;shape-rendering:crispEdges}
+.lad.lit .sib{stroke:color-mix(in srgb,var(--c) var(--t),var(--panel))}.lad.lit .sib.full{fill:color-mix(in srgb,var(--c) var(--t),var(--panel))}
+.echip{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:-1px;background:color-mix(in srgb,var(--c) var(--t),var(--panel))}
+.sibs{border-left:0;padding-left:21px}tr.sib .rail{background:color-mix(in srgb,var(--c) var(--t),var(--panel))}
+.vn:not(.lit){display:none}
+.seg{display:inline-flex;gap:4px;align-items:center}.seg .btn[aria-pressed=true]{background:var(--accent);color:#fff}.neff{font-size:12px;color:var(--muted);margin-left:6px}.pickable{cursor:pointer}
+/* one setting pointed at, in the list or in the chart */
+.mlist [data-row]{border-radius:6px;box-shadow:0 0 0 3px transparent}.mlist [data-row].hot{background:color-mix(in srgb,var(--c) 16%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 16%,transparent);color:var(--text)}.mlist [data-row].hot .n{font-weight:600}
+.hashot .vl,.hashot .vn,.hashot .lad:not(:has(.hot)),.hashot .mmap text.nm{opacity:.3}.hashot .lad:has(.hot) circle:not(.hot){opacity:.45}.hashot .vl:has(.band){opacity:.5}
+.hotone{pointer-events:none}.hotone path{fill:none;stroke:color-mix(in srgb,var(--c) calc(35% + .65*var(--t)),var(--text) 8%);stroke-width:3.4;stroke-linejoin:round}.hotone text{fill:var(--text);font-weight:700;font-size:12px;paint-order:stroke;stroke:var(--panel);stroke-width:4px;stroke-linejoin:round}
+.lad circle.hot{r:8px}
+/* several variants selected */
+.mcurve .lead rect{fill:color-mix(in srgb,var(--c) var(--t),var(--panel))}.mcurve .lead.pale text{fill:var(--text)}
+.picked{margin:0 0 8px;font-size:13px;color:var(--muted)}.linkish{all:unset;cursor:pointer;color:var(--accent)}.linkish:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 45%,transparent);border-radius:4px}
+.mlist li.sel+li.sel{margin-top:4px}

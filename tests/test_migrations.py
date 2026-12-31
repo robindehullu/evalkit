@@ -579,3 +579,28 @@ def test_step_20_adds_the_languages_of_a_config_as_unknown(schema_17, monkeypatc
     con.commit()
     assert dict(migrations.migrate(con, **QUIET))[20] == {}
     con.close()
+
+
+# ---------- step 23: the effort of a config ----------
+
+def test_step_23_adds_the_effort_off_where_nothing_thinks_and_changes_nothing_the_second_time(schema_17, monkeypatch):
+    migrate_to(schema_17, 22, monkeypatch)
+    con = db.open_raw(schema_17)
+    migrations._drop_views(con)
+    for c in {"effort", "effort_of"} & migrations._columns(con, "config"):   # the fixture is made at today's schema
+        con.execute(f"ALTER TABLE config DROP COLUMN {c}")
+    con.execute("INSERT INTO config (name, created_at, thinking) VALUES ('step-23', 1, 0)")
+    con.commit()
+    con.close()
+    before = table_rows(schema_17, "config")["config"]
+    con = migrations.migrated(schema_17)
+    con.close()
+    assert table_rows(schema_17, "config")["config"] == [
+        {**r, "effort": None if r["thinking"] else "off", "effort_of": None} for r in before]
+    after = shape(schema_17)
+    con = db.open_raw(schema_17)
+    migrations.stamp(con, 22)
+    con.commit()
+    assert dict(migrations.migrate(con, **QUIET))[23] == {}
+    con.close()
+    assert shape(schema_17) == after

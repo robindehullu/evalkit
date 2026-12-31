@@ -21,6 +21,9 @@ configs/<name>.yaml
   sampling: {temperature: 1.0, top_p: 0.95, top_k: 20, min_p: 0.0}
   structured_output: false              # optional opt-out: answer lines are enforced by grammar by default on
                                         # engines that take one (see evalkit/structured.py)
+  effort: high                          # optional: how hard the model thinks when it is not asked, or "off". It only
+                                        # describes, and is no part of the identity
+  efforts: ["off", low, xhigh]          # optional: also run with these; each makes a config <name>-<effort>
   # or any OpenAI-compatible server evalkit starts with a command
   engine: command
   command: [python, server.py, --model, ...]           # evalkit adds --host and --port
@@ -86,15 +89,17 @@ def display_name(cfg: dict, models: dict | None = None) -> str:
     Dory-2.0-4B BF16 · 2 loops). How it is run (the engine, where a table lives, a cache) is left out,
     and so are what the setup cannot take and whether it thinks: the pages show those as icons after the name, so two
     model variants can have the same name (variant). A study tunes one of these names (explore.variants). `info.mode` is for real variations of
-    the model's behaviour, never an engine and never thinking on or off. `info.label` overrides the name."""
+    the model's behaviour, never an engine and never thinking on or off. `info.label` overrides the name. A config made for a further effort (with_efforts) has
+    that effort at the end, except "off", which the icon says."""
     info = cfg.get("info") or {}
+    effort = f" · {cfg['effort']}" if cfg.get("effort_of") and cfg["effort"] != "off" else ""
     if info.get("label"):
-        return str(info["label"])
+        return str(info["label"]) + effort
     if not info.get("model"):
         return cfg["name"]
     quant = str(info.get("quant") or "").removeprefix("UD-")
     name = " ".join(x for x in (model_display(info["model"], models), quant) if x)
-    return name + (f" · {info['mode']}" if info.get("mode") else "")
+    return name + (f" · {info['mode']}" if info.get("mode") else "") + effort
 
 
 def variant(cfg: dict, models: dict) -> tuple[str, bool, bool]:
@@ -103,6 +108,30 @@ def variant(cfg: dict, models: dict) -> tuple[str, bool, bool]:
     its own, since it cannot be asked the image questions, and so is one that answers without thinking, since it answers
     differently. Sync stores all three on the config row (label, vision, thinking), where the views read them."""
     return display_name(cfg, models), support.config_support(cfg, models)["vision"], support.thinks(cfg, models)
+
+
+def with_efforts(cfg: dict) -> list[dict]:
+    """A config file's own config and one for each of its `efforts`: <name>-<effort>, the same setup that asks for that effort
+    in every request, with `effort_of` naming the file's config. So a model is tuned in one file, needs one server for all
+    its efforts, and each has answers of its own.
+    Off is asked with `enable_thinking: false` alone: every chat template here that has a switch takes it, and one that also
+    gets an effort can refuse the two (Qwen4's does)."""
+    out = [cfg]
+    for e in cfg.get("efforts") or []:
+        extra = cfg.get("request_extra") or {}
+        kwargs = {k: v for k, v in (extra.get("chat_template_kwargs") or {}).items() if k != "reasoning_effort"}
+        kwargs.update({"enable_thinking": False} if e == "off" else {"reasoning_effort": e})
+        made = {k: v for k, v in cfg.items() if k not in ("efforts", "imported")}   # imported answers are the file's own
+        out.append({**made, "name": f"{cfg['name']}-{e}", "effort": e, "effort_of": cfg["name"],
+                    "request_extra": {**extra, "chat_template_kwargs": kwargs}})
+    return out
+
+
+def _files(base: Path, archived: bool):
+    """(file, whether it is archived) of every config file."""
+    for d, arch in ((base / "configs", False), (base / "configs" / "archive", True)):
+        if archived or not arch:
+            yield from ((f, arch) for f in sorted(d.glob("*.yaml")))
 
 
 def load_all(root: Path, archived: bool = True) -> dict:
@@ -115,27 +144,52 @@ def load_all(root: Path, archived: bool = True) -> dict:
     - active: everything else (models that have only one setup, or have not been compared yet).
     A model variant (variant) has one config that heads it: its only config that is not archived or test, or
     else the preferred one among setups still being compared (lint checks it).
+    A file with `efforts` gives a config for each (with_efforts), of the file's status.
     Every file is checked against its schema (evalkit/specs.py); specs.SpecError lists all the problems."""
-    out, errs, base = {}, [], site_config.files_root(root)
-    for d, arch in ((base / "configs", False), (base / "configs" / "archive", True)):
-        if arch and not archived:
+    out, made, errs, base = {}, [], [], site_config.files_root(root)
+    for f, arch in _files(base, archived):
+        c = yaml.safe_load(f.read_text())
+        bad = specs.check_config(c, f"{f.relative_to(base)}", stem=f.stem)
+        errs += bad
+        if bad:
             continue
-        for f in sorted(d.glob("*.yaml")):
-            c = yaml.safe_load(f.read_text())
-            bad = specs.check_config(c, f"{f.relative_to(base)}", stem=f.stem)
-            errs += bad
-            if bad:
-                continue
-            c.setdefault("name", f.stem)
-            c["status"] = ("archived" if arch else "test" if c.get("test") else
-                           "preferred" if c.get("preferred") else "active")
-            out[c["name"]] = c
+        c.setdefault("name", f.stem)
+        c["status"] = ("archived" if arch else "test" if c.get("test") else
+                       "preferred" if c.get("preferred") else "active")
+        out[c["name"]], *more = with_efforts(c)
+        made += more
+    for c in made:
+        if c["name"] in out:
+            errs.append(f"config {c['name']}: a file has this name, and `efforts` of {c['effort_of']} makes a config of the"
+                        " same name: rename the file or leave the effort out")
+        out.setdefault(c["name"], c)
     specs.raise_if(errs)   # every file is checked first, so one run lists all the problems
     return out
 
 
+_names = {}   # (path, size, mtime) of a config file: the names of its configs
+
+
+def names(root: Path) -> list[str]:
+    """The names of the configs that are not archived, sorted, for a list that is read often: a file is read again only when it changed.
+    A file that is not right gives its own name alone; load_all says what is wrong with it."""
+    out = []
+    for f, _ in _files(site_config.files_root(root), archived=False):
+        st = f.stat()
+        key = (str(f), st.st_size, st.st_mtime_ns)
+        if key not in _names:
+            try:
+                c = yaml.safe_load(f.read_text())
+            except yaml.YAMLError:
+                c = None
+            good = not specs.check_config(c, f.name, stem=f.stem)
+            _names[key] = [x["name"] for x in with_efforts({**c, "name": f.stem})] if good else [f.stem]
+        out += _names[key]
+    return sorted(set(out))
+
+
 class CannotRun(ValueError):
-    """This config may not be run: it is archived, or the name is unknown."""
+    """This config may not be run: it is archived, the name is unknown, or the suite sets the effort it differs in."""
 
 
 def may_run(cfg: dict) -> bool:
@@ -153,6 +207,15 @@ def runnable(root: Path, name: str) -> dict:
         raise CannotRun(f"config {name!r} is archived (configs/archive/): kept for reference only;"
                         " move it back to configs/ to run it again")
     return cfgs[name]
+
+
+def check_suite_effort(cfg: dict, parts: list[dict]):
+    """CannotRun when a config made for a further effort would run a suite that sets its own (params.reasoning_effort): the
+    suite's wins in every request, so its answers would be those of the file's own config again. parts: suites.parts."""
+    own = [p["name"] for p in parts if p["params"].get("reasoning_effort")]
+    if cfg.get("effort_of") and own:
+        raise CannotRun(f"{', '.join(own)} sets its own effort, so {cfg['name']} would answer it as {cfg['effort_of']} does:"
+                        f" run {cfg['effort_of']}")
 
 
 # ---------- file hashes (cached; hashes known from the model lists in site.toml are trusted: verified at download) ----------

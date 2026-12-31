@@ -53,6 +53,8 @@ asks for another tool could not be graded; commands and their output are part of
 A suite has a list of tasks and generation params (`reasoning_effort`, sampling overrides, and `max_tokens`
 where a short reply is part of the question).
 `reps` is NOT part of an answer's key: rep 1 and 2 from a 2-rep suite are reused by a 3-rep suite.
+A suite's `reasoning_effort` wins over the config's, so a config made for a further effort (`efforts`) is refused there: it would
+repeat the answers of its file's own config.
 Rule of thumb: keep generation params identical across suites that ask the same questions, and vary only the
 tasks and reps; then a later suite reuses everything an earlier one already ran.
 
@@ -181,6 +183,13 @@ after a name for each kind of question the config cannot take, and that tells th
 variant of its own too, with an icon there (`support.thinks`: the model has none, or the config switches it off; sync
 stores it). Don't write thinking into `info.mode`: the name leaves it to the icon. It is no capability: such a config
 takes every question, so nothing is n/a for it. A study keeps to one of the two. Where only text fits (a select), the config's name follows a repeated name.
+
+Efforts. One file describes a model that is run at several reasoning efforts: `effort` says what it does when it is not
+asked, `efforts` which others to run, and `configs.load_all` makes a config `<name>-<effort>` of each (`configs.with_efforts`). So the
+setup is tuned once, all efforts share one server, and each has its own versions and answers. `effort` only describes:
+it is not part of the identity, so stating it keeps the answers. A made config has the file's status and is a variant of its own, with its
+effort in the name. "off" is asked with `enable_thinking: false` and no effort beside it, because a template can refuse the two together
+(Qwen4's does). A study tunes the file's own config, never a made one.
 `evalkit lint` checks that each variant with configs in use has one that heads it, that every model keeps a config in
 use, and that every archived one has a note. Configs with a `test:` note (the stub server) run but never show.
 
@@ -433,6 +442,17 @@ definitions; the reasons:
   and a slow right answer adds late, which says whether it is worth the wait. A mean also hides where a model is strong: one that
   is behind on both score and mean duration can still lead for someone who waits two minutes. x is how long you wait for any
   answer, not how long a task is.
+- A lead of a point says little, so the shared board says who is tied for best (`evalkit/margin.py`). Two configs are compared task by
+  task, because tasks differ far more in difficulty than models do on one task. The 95% margin of the difference is t(N - K) × s ×
+  √(sum of the squared weights), for N tasks in K categories, with s the spread of the differences within categories, pooled. In a simulation
+  without a true difference the pooled margin held 0 in 90% of the cases, a bootstrap over tasks in 83%, and a spread per category
+  (Welch) in 92% but twice as wide, because a category can have only 2 tasks. All are a little too narrow, so the pages say
+  "about". Tied means that no difference was shown, not that there is none. A config with answers missing gets no verdict and is not
+  the best, or a run in progress would change what is said of all others.
+- A model variant has one main entry there, picked by one rule for all: the highest score, or the fastest config within 1 point of it. Which effort
+  a maker chose as the default plays no part, and effort names are not lined up between models: duration is the shared scale. Every
+  line is one real config; a line of the best score of any effort would be of a config nobody can load. Taking the highest favours
+  variants with more efforts, by about 1 point between two equally good ones.
 - The dashboard's own questions have owners too: which config heads a model variant, which configs cannot take a
   suite, the Usage sums and a running run's progress are views (`leaderboard_variant`, `scope_cannot_take`,
   `usage_*`, `run_progress`); the combined board depends on what the person selects, so `evalkit/combined.py`

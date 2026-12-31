@@ -431,7 +431,9 @@ GROUP BY f.config""",
 SELECT d.config, MAX(d.model) AS model, MAX(d.developer) AS developer, MAX(d.quant) AS quant,
        MIN(COALESCE(d.imported, 0)) AS imported, MAX(COALESCE(d.imported, 0)) AS has_imported,
        MAX(d.config_status) AS status, MAX(c.label) AS variant, MAX(c.vision) AS vision,
-       MAX(c.thinking) AS thinking
+       MAX(c.thinking) AS thinking, MAX(c.effort) AS effort,
+       -- the variant it is an effort of: the label of the config whose file made it, else its own
+       MAX(COALESCE((SELECT o.label FROM config o WHERE o.name = c.effort_of), c.label)) AS base_variant
 FROM dim_config_version d JOIN config c ON c.name = d.config GROUP BY d.config""",
     # a scope as the pages list it: its description, reps (suites), number of questions and, for a collection, its
     # suites in order (a JSON array)

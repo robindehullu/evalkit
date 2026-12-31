@@ -20,9 +20,9 @@ export function seconds(text) {
 /** the column of the score within the limit, when one is set. value: a table row's score */
 export const withinColumn = value => state.within ? [{key: "score_within", label: `${COLUMN.score_within[0]} ${dur(state.within)}`, tip: COLUMN.score_within[1], num: true, value}] : [];
 
-/** the controls of the quality vs speed card: the limit and the chart's x axis */
-export const xsel = () => `<span class="chartopts"><label for="within" title="${esc(COLUMN.score_within[1])}">within</label><input id="within" type="text" size="8" autocomplete="off" placeholder="no limit" title="For example 90s, 5m or 1h. Empty: no limit." value="${state.within ? dur(state.within) : ""}"><label class="sr-only" for="xsel">Quality against</label><select class="xsel" id="xsel">` +
-  Object.entries(XMETRIC_OPTION).map(([k, l]) => `<option value="${k}" ${k === state.xmetric ? "selected" : ""}>${l}</option>`).join("") + "</select></span>";
+/** the controls of the quality vs speed card: the limit and the chart's x axis. settings: this board has the dot per setting */
+export const xsel = (settings = false) => `<span class="chartopts"><label for="within" title="${esc(COLUMN.score_within[1])}">within</label><input id="within" type="text" size="8" autocomplete="off" placeholder="no limit" title="For example 90s, 5m or 1h. Empty: no limit." value="${state.within ? dur(state.within) : ""}"><label class="sr-only" for="xsel">Quality against</label><select class="xsel" id="xsel">` +
+  Object.entries(XMETRIC_OPTION).filter(([k]) => settings || k !== "settings").map(([k, l]) => `<option value="${k}" ${k === state.xmetric ? "selected" : ""}>${l}</option>`).join("") + "</select></span>";
 
 /** the capabilities to compare on (evalkit/support.py, CAPABILITIES), as chips to switch: filled = its questions count and
     models without it are left out, dashed = its questions are dropped. d: a board as the server sent it */

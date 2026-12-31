@@ -5,10 +5,10 @@
    A selection that is null is the server's choice: every graded suite, the widest fair comparison of models. */
 import {ApiError, get} from "./api.js";
 import {heat, scatter} from "./charts.js";
-import {curves, restoreCurves} from "./curves.js";
+import {dropSelection, isSelected, modelCurves, restoreModelCurves, selectedConfigs, selectVariant, settingsOf, tint, variantColour, wireModelCurves} from "./modelcurves.js";
 import {$, card, clearError, keepScroll, showError} from "./dom.js";
 import {dur, esc, fmt, groupBy, pct, plural} from "./format.js";
-import {COLUMN} from "./labels.js";
+import {COLUMN, WORD} from "./labels.js";
 import {capSwitches, state, withinColumn, xsel} from "./boardstate.js";
 import {barState, cfgIcons, gapLine, groupCells, impTag, modelCell, oodTag} from "./model.js";
 import {cfgModel, modelFamily, suiteFamily, suiteName} from "./names.js";
@@ -30,13 +30,16 @@ export async function loadCombined(suiteSel, current = () => true) {
     if (state.asked) q.set("capabilities", state.asked.join(","));
     if (state.within) q.set("within", state.within);
     if (selC) q.set("configs", [...selC].join(","));
+    const leads = selectedConfigs(R);
+    if (leads.length) q.set("leads_of", leads.join(","));
     return get("/api/combined?" + q);
   };
   let r;
   try {
     r = await ask();
   } catch (e) {
-    if (!(e instanceof ApiError) || e.status !== 400 || (!selS && !selC)) throw e;
+    if (!(e instanceof ApiError) || e.status !== 400 || (!selS && !selC && !selectedConfigs(R).length)) throw e;
+    dropSelection();
     selS = selC = null;   // the ticks name something that is gone: start again from the server's choice
     r = await ask();
   }
@@ -95,20 +98,30 @@ export function drawCombined(suiteSel) {
     {key: "tps", label: COLUMN.tps[0], num: true, value: r => r.tps, tip: COLUMN.tps[1]},
     {key: "answered", label: "answered", num: true, value: r => r.done, tip: "Tasks with every rep graded / tasks that count in the ticked suites."}];
   if (!cols.some(c => c.key === sort.key)) sort = {key: "score", dir: -1};
-  const rows = sortRows(C_, cols, sort);
+  // a row per model variant, its main entry (evalkit/margin.py); its other efforts are rows under it once it is selected
+  const B = R.by_variant, row = Object.fromEntries(C_.map(r => [r.config, r])), of = Object.fromEntries(B.variants.map(v => [v.main, v]));
+  const heads = sortRows(B.variants.map(v => row[v.main]), [{...cols[0], value: r => of[r.config].name}, ...cols.slice(1)], sort);
+  const cells = r => `<td style="background:${heat(r.score)}"><b>${pct(r.score)}</b></td>${state.within ? `<td style="background:${heat(over.scores[r.config])}">${pct(over.scores[r.config])}</td>` : ""}
+      ${groupCells(groups, r.groups, {}, r.categories)}
+      <td>${dur(r.task_duration_s)}</td><td>${fmt(r.tokens)}</td><td>${fmt(r.tps, 1)}</td><td class="muted" title="${r.reps}/${r.need_all} answers graded (tasks × reps)">${r.done}/${r.of}</td>`;
+  const labels = c => `${impTag(by[c].imported)}${oodTag(by[c].out_of_date)}${B.rows[c]?.tied ? ` <span class="tie" title="${esc(WORD.tiedTip)}">${WORD.tied}</span>` : ""}`;
+  const effort = (s, many) => s.effort ? `<span class="eff">${many ? `<i class="echip" style="${tint(s)}"></i>` : ""}${esc(s.effort)}</span>` : "";
+  const variantRows = (r, i) => {
+    const v = of[r.config], ss = settingsOf(R, v), many = ss.length > 1, on = many && isSelected(v.id), main = ss.find(s => s.config === r.config);
+    const more = many ? ` <button type="button" class="linkish neff" data-pickv="${esc(v.id)}" aria-expanded="${on}">${on ? "hide the others" : `${ss.length} efforts`}</button>` : "";
+    return `<tr style="${variantColour(R, v)}"><td style="text-align:left">${modelCell(`<b>${i + 1}.</b>`, r.config, v.name, effort(main, many) + more + labels(r.config), resultsHref({config: r.config}))}</td>${cells(r)}</tr>` +
+      (on ? ss.filter(s => s !== main).map(s => `<tr class="sib" style="${variantColour(R, v)}"><td title="config ${esc(s.config)}"><span class="rail" style="${tint(s)}"></span><a class="plain" href="${esc(resultsHref({config: s.config}))}">${esc(s.effort)}</a>${labels(s.config)}</td>${cells(row[s.config])}</tr>`).join("") : "");
+  };
   let h = `<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:14px">${head}${capSwitches(R)}
-    <span class="muted" title="A task counts once every ticked model variant has answered it.">${plural(C_.length, "model variant")} · ${R.common < R.pool ? `${R.common} of ${plural(R.pool, "task")} shared` : plural(R.common, "shared task")}${R.nobody ? ` (${R.nobody} not answered by any model variant yet)` : ""}</span></div>`;
+    <span class="muted" title="A task counts once every ticked model variant has answered it.">${plural(B.variants.length, "model variant")} · ${R.common < R.pool ? `${R.common} of ${plural(R.pool, "task")} shared` : plural(R.common, "shared task")}${R.nobody ? ` (${R.nobody} not answered by any model variant yet)` : ""}</span></div>`;
   if (!R.common) h += `<p class="err" role="alert">The ticked model variants share no graded tasks. Leave out those with gaps, under “Model variants and suites to compare”.</p>`;
   const points = C_.filter(r => r.score != null).map(point);
-  h += card("Quality vs speed, on the shared tasks" + xsel(), state.xmetric === "curve" ? curves(points, over.leads, state.within) : scatter(points, state.xmetric, fmt));
+  h += card("Quality vs speed, on the shared tasks" + xsel(true), ["curve", "settings"].includes(state.xmetric) ? modelCurves(R, state.within, state.xmetric) : scatter(points, state.xmetric, fmt));
   h += card("Combined leaderboard", `<div class="hs"><table class="heat" data-table="combined"><tr>${header(cols, sort, "combined")}</tr>
-    ${rows.map((r, i) => `<tr><td style="text-align:left">${modelCell(`<b>${i + 1}.</b>`, r.config, r.name, `${impTag(by[r.config].imported)}${oodTag(by[r.config].out_of_date)}`, resultsHref({config: r.config}))}</td>
-      <td style="background:${heat(r.score)}"><b>${pct(r.score)}</b></td>${state.within ? `<td style="background:${heat(over.scores[r.config])}">${pct(over.scores[r.config])}</td>` : ""}
-      ${groupCells(groups, r.groups, {}, r.categories)}
-      <td>${dur(r.task_duration_s)}</td><td>${fmt(r.tokens)}</td><td>${fmt(r.tps, 1)}</td><td class="muted" title="${r.reps}/${r.need_all} answers graded (tasks × reps)">${r.done}/${r.of}</td></tr>`).join("")}</table></div>`, "margin-top:16px");
+    ${heads.map(variantRows).join("")}</table></div>`, "margin-top:16px");
   h += card("Model variants and suites to compare", picker(cfgs, graded), "margin-top:16px");
   shownCols = cols;
-  keepScroll($("#board-body"), ".hs", () => { $("#board-body").innerHTML = h; restoreCurves($("#board-body")); });
+  keepScroll($("#board-body"), ".hs", () => { $("#board-body").innerHTML = h; restoreModelCurves($("#board-body")); });
 }
 
 /** the controls of the combined board; `redraw` draws what the server last said again (sorting, the chart's axis) */
@@ -118,6 +131,12 @@ export function wireCombined(root, redraw) {
     const t = e.target;
     if (t.dataset.s != null) { selS = ticked(R.suites, "name"); t.checked ? selS.add(t.dataset.s) : selS.delete(t.dataset.s); reload(); }
     else if (t.dataset.c != null) { selC = ticked(R.configs, "config"); t.checked ? selC.add(t.dataset.c) : selC.delete(t.dataset.c); reload(); }
+  });
+  // the efforts open at once; who leads among them is the server's to say
+  wireModelCurves(root, () => { redraw(); reload(); });
+  root.addEventListener("click", e => {
+    const v = e.target.closest("[data-pickv]")?.dataset.pickv;
+    if (v) selectVariant(v);
   });
   onSort(root, "combined", key => { sort = nextSort(sort, key, shownCols); redraw(); });
 }

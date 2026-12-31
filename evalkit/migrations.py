@@ -668,6 +668,18 @@ def _no_reply_caps(con) -> dict:
     return {"answers whose key lost its cap": moved, "answers to ask again": marked}
 
 
+@step(23, "how hard a config makes the model think")
+def _effort(con) -> dict:
+    """Schema 23: config.effort and config.effort_of. A config that answers without thinking is "off", also a
+    retired one, which no sync writes again; the others are NULL until the next sync reads their yamls."""
+    new = [c for c in ("effort", "effort_of") if c not in _columns(con, "config")]
+    for c in new:
+        con.execute(f"ALTER TABLE config ADD COLUMN {c} TEXT")
+    if "effort" in new:
+        con.execute("UPDATE config SET effort = 'off' WHERE thinking = 0")
+    return {"columns added": len(new)} if new else {}
+
+
 def _broken_references(con) -> list:
     """The rows whose foreign key points at nothing."""
     return sorted(tuple(map(str, r)) for r in con.execute("PRAGMA foreign_key_check"))
