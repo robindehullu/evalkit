@@ -453,6 +453,17 @@ definitions; the reasons:
   a maker chose as the default plays no part, and effort names are not lined up between models: duration is the shared scale. Every
   line is one real config; a line of the best score of any effort would be of a config nobody can load. Taking the highest favours
   variants with more efforts, by about 1 point between two equally good ones.
+- Which effort suits which tasks cannot be read from the curves: at one x, each config has answered other tasks. So tasks are put in
+  three equal groups, short, medium and long (`evalkit/task_length.py`), the same for every config. A task's length is its duration
+  divided by the config's own median duration, then the median over the configs, so a slow model weighs no more than a fast one. All tasks
+  and one config per model variant among those in use decide: ticking models or suites moves no task, and neither does a further effort. A new config can move a
+  few at the borders between groups. The groups are not made from the share of models that solve a task, because that would use the
+  scores being compared. They are not called easy and hard: length and the share of the score missed have a rank correlation of only 0.6, and
+  the long group is mostly agent work and coding. Within a group each task weighs the same; by category, one task could weigh
+  as much as seven others.
+- In the table of those groups the mark is the fastest config that is tied with the highest score and at most 5 points below it
+  (`margin.fastest`). Tied alone is not enough: with 15 to 18 tasks the margin is so wide that it marked configs 9 points
+  behind. One task is worth about 6 points there, so the mark never costs a whole task.
 - The dashboard's own questions have owners too: which config heads a model variant, which configs cannot take a
   suite, the Usage sums and a running run's progress are views (`leaderboard_variant`, `scope_cannot_take`,
   `usage_*`, `run_progress`); the combined board depends on what the person selects, so `evalkit/combined.py`

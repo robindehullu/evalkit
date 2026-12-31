@@ -59,7 +59,8 @@ rule in the report, the dashboard, the runner or the estimate.
 | A grader's version, what waits for a grade or the judge | `evalkit/graders/version.py`; `graders.pending`, `graders.judge_waiting` |
 | The capabilities a question can need (vision, long context, another language), which ones a leaderboard counts, which models it leaves out for them | `evalkit/support.py` (`CAPABILITIES`, `pick`, `left_out`); in SQL: `views.dropped_sql` |
 | Score over duration: which answers count within x, who leads where and when a lead counts | `evalkit/curve.py` (`curve`, `at`, `leads`) |
-| How sure a difference between two scores is, who is tied for best (also within a duration), which config is a model variant's main entry | `evalkit/margin.py` (`compare`, `groups`, `pick`, `board`) |
+| How sure a difference between two scores is, who is tied for best (also within a duration), which config is a model variant's main entry, which is the fastest that is good enough | `evalkit/margin.py` (`compare`, `groups`, `pick`, `fastest`, `board`) |
+| Which tasks are short, medium or long, and which configs decide that | `evalkit/task_length.py` (`split`, `deciding`) |
 | Which tasks count on the combined board for a set of model variants | `evalkit/combined.py` |
 | Why an answer failed | `runner.AnswerError` and its kinds (`db.ERROR_KINDS`), set where the request fails; an error known only as text (old rows, harness records without a watched request): `db.legacy_error_kind` |
 | Reading a chat reply as it is written, when a reply is cut (the loop rule, the time limit), how an answer ended (`sample.ended_by`, `db.ENDED_BY`) | `evalkit/stream.py` (`ask`, `loops`, `LoopWatch`, `ended_by`); what a harness record's own words mean: `harness.ENDS` |
@@ -166,6 +167,7 @@ Use these words in code, the UI and the docs. Database names stay as they are.
 | effort | how hard a model is asked to think; "off" is without thinking | reasoning level, mode |
 | main entry | the config that stands for a model variant on the shared board (`margin.pick`) | best config, default |
 | tied / behind | within the margin of the highest score / further below it | equal, significant |
+| short / medium / long task | how long a task takes models, in three equal groups (`task_length.split`) | easy, hard, difficulty |
 | suite / collection | a list of tasks / a list of suites | block, family, set |
 | run / queue item / study | one suite on one config / an entry in the queue / one exploration (`explore/<name>.yaml`) | exploration run, explore run |
 | task duration | how long doing a task once takes, from sending it to the finished answer: the geometric mean over a task's reps, the mean over tasks (`views.reps_duration_sql`) | time per answer, answer duration, s/answer, wall time |

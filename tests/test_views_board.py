@@ -324,3 +324,77 @@ def test_a_suite_board_groups_by_answer(client):
     assert min(d["heat"]["alpha"][c] for c in ("knowledge", "writing")) <= alpha["Facts & writing"] <= max(
         d["heat"]["alpha"][c] for c in ("knowledge", "writing"))
     assert d["na_groups"]["alpha"] == {"Images": "no vision", "Long documents": "prompt does not fit in its 4k context"}
+
+
+# ---------- short, medium and long tasks (evalkit/task_length.py) ----------
+
+@pytest.fixture
+def timed(dash):
+    """Every task of alpha, beta and gamma answered in its own time: the order of the ids, so the groups are known."""
+    with contextlib.closing(sqlite3.connect(dash.DB)) as con, con:
+        ids = [t for t, in con.execute("SELECT DISTINCT task_id FROM task_version ORDER BY task_id")]
+        for n, t in enumerate(ids):
+            con.execute("UPDATE sample SET duration_s = ? WHERE task_version_id IN (SELECT id FROM task_version WHERE task_id = ?)",
+                        (2.0 ** n, t))
+    return dash
+
+
+def lengths_of(dash):
+    with contextlib.closing(db.connect(dash.DB, readonly=True)) as con:
+        d = combined.Data(con)
+        return d, combined.task_lengths(d)[0]
+
+
+def test_a_group_shows_only_its_tasks_and_weighs_them_the_same(client, timed):
+    d, group = lengths_of(timed)
+    every = board(client)
+    assert every["tasks"] is None and [g["name"] for g in every["lengths"]] == ["short", "medium", "long"]
+    assert sum(g["n"] for g in every["lengths"]) == every["common"] > 0
+    chosen = [m["config"] for m in every["models"]]
+    for g in every["lengths"]:
+        shown = board(client, tasks=g["name"])
+        assert (shown["tasks"], shown["common"], shown["lengths"]) == (g["name"], every["common"], every["lengths"])
+        mine = [i for k, i in d.items.items() if group[k] == g["name"] and "vision" not in i["needs"]
+                and "long_context" not in i["needs"] and all(i["scores"].get(c) is not None for c in chosen)]
+        assert g["n"] == len(mine) and [m["config"] for m in shown["models"]] == chosen
+        for m in shown["models"]:
+            assert m["n"] == len(mine)
+            if mine:
+                want = sum(i["scores"][m["config"]] for i in mine) / len(mine)
+                assert m["score"] == pytest.approx(want)
+                assert shown["by_variant"]["rows"][m["config"]]["score"] == pytest.approx(want)
+                assert shown["over_duration"]["curves"][m["config"]][-1][1] == pytest.approx(want)
+
+
+def test_what_is_selected_moves_no_task(client, timed):
+    """The groups come from every task and every config in use: another selection only leaves tasks out."""
+    d, group = lengths_of(timed)
+    for q in ({"configs": "beta"}, {"configs": "alpha,beta"}, {"configs": "beta", "capabilities": "vision,long_context"}):
+        b = board(client, **q)
+        cs, off = [m["config"] for m in b["models"]], {"vision", "long_context"} - set(q.get("capabilities", "").split(","))
+        want = [sum(group[k] == g for k, i in d.items.items() if not off & set(i["needs"])
+                    and all(i["scores"].get(c) is not None for c in cs)) for g in ("short", "medium", "long")]
+        assert [g["n"] for g in b["lengths"]] == want
+
+
+def test_an_unknown_group_of_tasks_is_a_bad_request(client):
+    status, d = client.get("/api/combined?tasks=hard")
+    assert status == 400 and "short, medium, long" in str(d)
+
+
+def test_the_table_has_the_main_entries_or_the_rows_that_are_open(client, timed):
+    """What a group's rows say is what the board of that group says of them, whatever group the board shows."""
+    every = board(client)
+    mains = {v["id"] for v in every["by_variant"]["variants"]}
+    for g in every["lengths"]:
+        shown = board(client, tasks=g["name"], within=1)
+        assert shown["lengths"] == every["lengths"]   # neither the group shown nor a limit changes the table
+        if not g["n"]:
+            assert (g["rows"], g["picks"], g["mark"], g["highest"]) == ({}, {}, None, None)
+            continue
+        own = {m["config"]: m for m in shown["models"]}
+        assert set(g["picks"]) == mains and set(g["rows"]) == set(g["picks"].values())
+        for c, r in g["rows"].items():
+            assert r["score"] == pytest.approx(own[c]["score"]) and r["duration"] == pytest.approx(own[c]["task_duration_s"])
+    one = board(client, leads_of="beta")
+    assert all(set(g["rows"]) <= {"beta"} for g in one["lengths"]) and any(g["rows"] for g in one["lengths"])

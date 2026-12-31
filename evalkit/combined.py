@@ -13,7 +13,7 @@ The dashboard calls `board` and draws what it returns."""
 import json
 from collections import Counter
 
-from . import catalog, curve, graders, margin, specs, support, views
+from . import catalog, curve, graders, margin, specs, support, task_length, views
 
 
 WEIGHTS = ("category", "task")
@@ -111,6 +111,13 @@ class Data:
         return graded, askable
 
 
+def task_lengths(d) -> tuple[dict, list]:
+    """({benchmark item: short, medium, long or None}, the configs that decide it). From every task and every config in use,
+    so that nothing a person selects moves a task to another group."""
+    configs = task_length.deciding(d.configs)
+    return dict(zip(d.items, task_length.split(list(d.items.values()), configs))), configs
+
+
 def _variants(infos, duration) -> list[dict]:
     """The configs by model variant and what tells those of one variant apart: [{id, name, model, settings: [{config,
     effort}]}], a setting per config, lowest effort first (by duration when one is not stated). Here a variant is what is loaded
@@ -135,15 +142,18 @@ def _variants(infos, duration) -> list[dict]:
 
 
 def board(con, root, suites=None, configs=None, capabilities=None, weight="category", archived=False, within=None,
-          leads_of=()) -> dict:
+          leads_of=(), tasks=None) -> dict:
     """The combined board. root: the repo (the judge's version is a hash of its rules); suites: the suites to include
     (default: every suite with a graded answer or one that waits for a score); configs: the
     configs to compare (default: the widest fair comparison, see `_best_set`); capabilities: the ones to compare
     on (support.pick; default: its defaults); weight: score by category or by question (WEIGHTS); archived: list archived configs too; within: also the score reached
-    within this many seconds (curve.board); leads_of: configs to say who leads where among, besides the main entries. Raises
+    within this many seconds (curve.board); leads_of: configs to say who leads where among, besides the main entries;
+    tasks: show only the short, medium or long ones (task_length.NAMES), each of the same weight whatever `weight` says. Raises
     BadSelection for a name or option the board does not have, support.UnknownCapability for such a capability."""
     if weight not in WEIGHTS:
         raise BadSelection(f"weight must be one of {', '.join(WEIGHTS)}")
+    if tasks is not None and tasks not in task_length.NAMES:
+        raise BadSelection(f"tasks must be one of {', '.join(task_length.NAMES)}")
     d = Data(con)
     leaf = listed_suites(con, leaves_only=True)
     waiting = unscored(con, root, [s["name"] for s in leaf])
@@ -197,7 +207,13 @@ def board(con, root, suites=None, configs=None, capabilities=None, weight="categ
 
     shown = [c for c in d.configs if visible(c)]   # by config name
     chosen = [c for c in d.configs if c in sel_c and c in shown]
-    common = [i for i in pool if shared_by(i, chosen)]
+    common = shared = [i for i in pool if shared_by(i, chosen)]
+    group_of, deciding = task_lengths(d)
+    ids = {id(i) for i in shared}
+    of_length = {g: [i for k, i in d.items.items() if group_of[k] == g and id(i) in ids] for g in task_length.NAMES}
+    if tasks:
+        common = of_length[tasks]
+        weight = "task"   # a category can have one task in a group: by category it would weigh as much as seven of another
     nobody = sum(1 for i in pool if not i["scores"])
     cats = sorted({i["category"] for i in common})
     groups = catalog.category_groups(cats)
@@ -217,18 +233,35 @@ def board(con, root, suites=None, configs=None, capabilities=None, weight="categ
 
     curves = {c: curve.curve((x, s * share(i) / len(i["timed"][c])) for i in common for x, s in i["timed"][c]) for c in chosen}
 
-    durations = {c: _mean(t) if (t := [i["duration"][c] for i in common if i["duration"].get(c) is not None]) else None
-                 for c in chosen}   # over tasks; over a task's reps: views.reps_duration_sql
+    def durations_on(ts):
+        """Each config's task duration on these tasks: the mean over tasks; over a task's reps: views.reps_duration_sql."""
+        return {c: _mean(t) if (t := [i["duration"][c] for i in ts if i["duration"].get(c) is not None]) else None for c in chosen}
+
+    def whole_on(ts):
+        """The configs with every answer to these tasks."""
+        return {c for c in chosen if all(got(i, c) >= need(i) for i in ts)}
+
+    durations = durations_on(common)
     variants = _variants({c: d.configs[c] for c in chosen}, durations)
     by_variant = margin.board([(i["category"], share(i), i["timed"]) for i in common],
                               {v["id"]: [s["config"] for s in v["settings"]] for v in variants}, curves, durations,
-                              {c for c in chosen if all(got(i, c) >= need(i) for i in common)}, within)
+                              whole_on(common), within)
     picks = by_variant.pop("picks")
     unknown = [c for c in leads_of if c not in curves]
     if unknown:
         raise BadSelection(f"{', '.join(unknown)} is not compared, so it leads nowhere")
     by_variant |= {"variants": [{**v, "main": picks[v["id"]]} for v in variants if picks], "leads_of": list(leads_of),
                    "leads_selected": curve.leads({c: curves[c] for c in leads_of})}
+
+    def length(name):
+        """A group of tasks for the table: what it holds, each variant's main entry on it (picks), and the rows with their
+        mark (margin.fastest): of `leads_of`, else of the main entries. Every task weighs the same."""
+        ts = of_length[name]
+        secs = durations_on(ts)
+        score = {c: _mean([i["scores"][c] for i in ts]) for c in chosen} if ts else {}
+        entries = {v["id"]: margin.pick([s["config"] for s in v["settings"]], score, secs) for v in variants} if ts else {}
+        return {"name": name, **task_length.describe(ts, deciding), "picks": entries, **margin.fastest(
+            [(i["category"], 1 / len(ts), i["timed"]) for i in ts], list(leads_of or entries.values()), secs, whole_on(ts))}
 
     models = []
     for c in chosen:
@@ -280,7 +313,10 @@ def board(con, root, suites=None, configs=None, capabilities=None, weight="categ
             "suites": [{"name": s, "selected": s in sel_s, "counts": s in counted} for s in graded_names],
             "left_out": [{"config": c, "label": d.configs[c]["variant"], "why": left_out[c]}
                          for c in d.configs if offered(c) and c in left_out],
-            "pool": len(pool), "common": len(common), "nobody": nobody, "categories": cats, "groups": groups, "models": models,
+            "pool": len(pool), "common": len(shared), "nobody": nobody,
+            # tasks: the group shown (None: all shared tasks); lengths: each group's shared tasks and what the table says of them
+            "tasks": tasks, "lengths": [length(g) for g in task_length.NAMES],
+            "categories": cats, "groups": groups, "models": models,
             "over_duration": curve.board(curves, within), "by_variant": by_variant,
             "configs": rows, "archived_configs": sum(1 for c in d.configs.values() if c["status"] == "archived")}
 

@@ -4,7 +4,7 @@ import {dur} from "./format.js";
 import {COLUMN, WORD, XMETRIC_OPTION} from "./labels.js";
 
 export const ALL = "__all";
-export const state = {suite: ALL, xmetric: "curve", within: null, showArchived: false, asked: null};   // asked: the capabilities switched on (null: the server's defaults); within: the limit in seconds (null: none)
+export const state = {suite: ALL, xmetric: "curve", within: null, showArchived: false, asked: null, tasks: null};   // asked: the capabilities switched on (null: the server's defaults); within: the limit in seconds (null: none); tasks: only the short, medium or long ones (null: all)
 
 /** seconds of a duration as people write it (format.js, dur): 90s, 5m, 1m 30s, 1.5h; a bare number is minutes. null: no
     limit (empty); undefined: not a duration */

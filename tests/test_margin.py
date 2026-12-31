@@ -157,10 +157,36 @@ def test_the_lead_among_chosen_settings(client, measured):  # noqa: F811
 
 def test_a_config_with_answers_missing_gets_no_verdict(client, measured, monkeypatch):  # noqa: F811
     """Every config has all its answers in `extra` (one rep); in core each misses some."""
-    monkeypatch.setattr(margin, "FEWEST", 0)
+    monkeypatch.setattr(margin, "FEWEST", 1)
     status, d = client.get("/api/combined?suites=extra")
     v = d["by_variant"]
     assert status == 200 and v["highest"] and len(v["rows"]) == 3 and all(r["tied"] is not None for r in v["rows"].values())
     v = shared(client)["by_variant"]
     assert v["highest"] is None and v["sections"] == v["leads"] == []
     assert all(r["score"] is not None and r["tied"] is None for r in v["rows"].values())
+
+
+# ---------- the mark: the fastest that is good enough ----------
+
+def marked(n, a, b, seconds, whole="ab"):
+    return margin.fastest(even(n, a, b), ["a", "b"], seconds, set(whole))
+
+
+def test_the_mark_is_the_fastest_tied_one_at_most_5_points_below():
+    g = marked(20, 19, 18, {"a": 100, "b": 10})   # 5 points below
+    assert (g["highest"], g["mark"]) == ("a", "b")
+    assert g["rows"]["b"] == {"score": pytest.approx(.9), "behind": pytest.approx(.05), "margin": pytest.approx(.105, abs=.001), "tied": True, "duration": 10}
+    assert marked(20, 19, 18, {"a": 10, "b": 100})["mark"] == "a"
+
+
+def test_tied_but_further_below_is_not_marked():
+    g = marked(17, 17, 16, {"a": 100, "b": 10})   # one task of 17: 5.9 points
+    assert g["rows"]["b"]["tied"] and g["mark"] == "a"
+
+
+def test_no_mark_without_a_margin_and_none_for_what_is_not_complete_or_timed():
+    assert marked(10, 10, 10, {"a": 100, "b": 10})["mark"] is None          # too few tasks
+    assert marked(20, 19, 19, {"a": 100, "b": 10}, whole="a")["mark"] == "a"
+    assert marked(20, 19, 19, {"a": 100, "b": None})["mark"] == "a"
+    assert marked(20, 19, 19, {"a": 100, "b": 10}, whole="")["mark"] is None
+    assert margin.fastest([], ["a"], {"a": None}, set()) == {"highest": None, "mark": None, "rows": {}}

@@ -164,6 +164,11 @@ A model variant there is what is loaded (model, size, images), and has one line 
 faster effort within 1 point of that. Answering without thinking is an effort of the same variant ("off"). Click a variant to
 see its other efforts, in a stronger shade the higher the effort, and how far it is behind; click more variants to compare them: the
 strip then says which of all their efforts is highest where. "Clear" ends it. "task duration" in the card's menu shows the same as dots.
+"Tasks: all, short, medium, long" above that chart puts the whole board on the tasks that take models about that long; the line beside
+it says how many there are, how long they take and of which categories. Within a group every task weighs the same. The table "Which model and effort for
+which tasks" has a column per group. It has a row per model variant, each cell its main entry on those tasks, or a row
+per effort of the variants you selected. Coloured is the one to use: the fastest that is tied with the highest score of
+its column and at most 5 points below it, among the rows shown. "Within" does not change this table. Long is not the same as hard.
 A pale bar in the list means the score is not final: some of its answers are out of date, or answers are missing
 or not scored yet. The icons after
 the name say which of these apply, and what the model cannot take. Two model variants can have the same name: a crossed-out eye marks the setup that takes no images.

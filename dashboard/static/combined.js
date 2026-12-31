@@ -6,6 +6,7 @@
 import {ApiError, get} from "./api.js";
 import {heat, scatter} from "./charts.js";
 import {dropSelection, isSelected, modelCurves, restoreModelCurves, selectedConfigs, selectVariant, settingsOf, tint, variantColour, wireModelCurves} from "./modelcurves.js";
+import {lengthSwitch, lengthTable} from "./lengths.js";
 import {$, card, clearError, keepScroll, showError} from "./dom.js";
 import {dur, esc, fmt, groupBy, pct, plural} from "./format.js";
 import {COLUMN, WORD} from "./labels.js";
@@ -29,6 +30,7 @@ export async function loadCombined(suiteSel, current = () => true) {
     if (selS) q.set("suites", [...selS].join(","));
     if (state.asked) q.set("capabilities", state.asked.join(","));
     if (state.within) q.set("within", state.within);
+    if (state.tasks) q.set("tasks", state.tasks);
     if (selC) q.set("configs", [...selC].join(","));
     const leads = selectedConfigs(R);
     if (leads.length) q.set("leads_of", leads.join(","));
@@ -116,8 +118,10 @@ export function drawCombined(suiteSel) {
     <span class="muted" title="A task counts once every ticked model variant has answered it.">${plural(B.variants.length, "model variant")} · ${R.common < R.pool ? `${R.common} of ${plural(R.pool, "task")} shared` : plural(R.common, "shared task")}${R.nobody ? ` (${R.nobody} not answered by any model variant yet)` : ""}</span></div>`;
   if (!R.common) h += `<p class="err" role="alert">The ticked model variants share no graded tasks. Leave out those with gaps, under “Model variants and suites to compare”.</p>`;
   const points = C_.filter(r => r.score != null).map(point);
-  h += card("Quality vs speed, on the shared tasks" + xsel(true), ["curve", "settings"].includes(state.xmetric) ? modelCurves(R, state.within, state.xmetric) : scatter(points, state.xmetric, fmt));
-  h += card("Combined leaderboard", `<div class="hs"><table class="heat" data-table="combined"><tr>${header(cols, sort, "combined")}</tr>
+  h += card("Quality vs speed, on the shared tasks" + xsel(true), lengthSwitch(R) + (["curve", "settings"].includes(state.xmetric) ? modelCurves(R, state.within, state.xmetric) : scatter(points, state.xmetric, fmt)));
+  const byLength = lengthTable(R, state.within);
+  if (byLength) h += card("Which model and effort for which tasks", byLength, "margin-top:16px");
+  h += card("Combined leaderboard" + (R.tasks ? `, ${R.tasks} tasks` : ""), `<div class="hs"><table class="heat" data-table="combined"><tr>${header(cols, sort, "combined")}</tr>
     ${heads.map(variantRows).join("")}</table></div>`, "margin-top:16px");
   h += card("Model variants and suites to compare", picker(cfgs, graded), "margin-top:16px");
   shownCols = cols;
@@ -135,7 +139,8 @@ export function wireCombined(root, redraw) {
   // the efforts open at once; who leads among them is the server's to say
   wireModelCurves(root, () => { redraw(); reload(); });
   root.addEventListener("click", e => {
-    const v = e.target.closest("[data-pickv]")?.dataset.pickv;
+    const v = e.target.closest("[data-pickv]")?.dataset.pickv, tasks = e.target.closest("[data-tasks]")?.dataset.tasks;
+    if (tasks != null) { state.tasks = tasks || null; reload(); }
     if (v) selectVariant(v);
   });
   onSort(root, "combined", key => { sort = nextSort(sort, key, shownCols); redraw(); });

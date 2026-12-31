@@ -302,3 +302,8 @@ tr.sib td{opacity:.62;font-size:12px;padding-top:4px;padding-bottom:4px}tr.sib t
 .mcurve .lead rect{fill:color-mix(in srgb,var(--c) var(--t),var(--panel))}.mcurve .lead.pale text{fill:var(--text)}
 .picked{margin:0 0 8px;font-size:13px;color:var(--muted)}.linkish{all:unset;cursor:pointer;color:var(--accent)}.linkish:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 45%,transparent);border-radius:4px}
 .mlist li.sel+li.sel{margin-top:4px}
+/* short, medium and long tasks (lengths.js) */
+.lengths{clear:both;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:0 0 10px;font-size:13px}.lengths .says{flex:1 1 300px}.seg button:disabled{opacity:.4;cursor:default}
+.bylength th,.bylength td{text-align:left;vertical-align:top}.bylength small{display:block;font-weight:400;font-size:11px;color:var(--muted);white-space:normal}.bylength th small{max-width:220px}.bylength td{font-variant-numeric:tabular-nums}
+.bylength td:first-child b{display:inline-block;margin-right:4px}.bylength td.away{opacity:.5}.bylength td.use{background:color-mix(in srgb,var(--c) 24%,transparent)}.bylength td.use small{color:var(--text)}
+@media(max-width:600px){.lengths{padding-top:34px}.bylength td:first-child{white-space:normal;min-width:120px}}

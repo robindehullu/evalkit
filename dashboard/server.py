@@ -418,7 +418,8 @@ def combined_board(q):
         with reading() as c:
             return combined.board(c, ROOT, suites=names("suites"), configs=names("configs"),
                                   capabilities=capabilities(q), weight=q.get("weight", ["category"])[0],
-                                  archived=archived == "1", within=within(q), leads_of=names("leads_of") or ())
+                                  archived=archived == "1", within=within(q), leads_of=names("leads_of") or (),
+                                  tasks=q.get("tasks", [None])[0])
     except (combined.BadSelection, support.UnknownCapability) as e:
         raise BadRequest(str(e)) from None
 

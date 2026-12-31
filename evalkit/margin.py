@@ -8,6 +8,7 @@ import math
 from . import curve
 
 FEWEST = 10   # degrees of freedom (tasks minus categories) below which there is no margin
+CLOSE = .05   # the most a config may be behind the highest score to be the mark (`fastest`)
 UNKNOWN = {"behind": None, "margin": None, "tied": None}
 
 
@@ -53,6 +54,19 @@ def groups(tasks, configs, among, x=None, whole=None):
             d, e = compare(now, top, k)
             rows[k].update(behind=d, margin=e, tied=None if e is None else d <= e + 1e-12)
     return {"highest": top, "rows": rows}
+
+
+def fastest(tasks, configs, duration, whole):
+    """Which of `configs` to use for these tasks: {highest, mark, rows: {config: {score, behind, margin, tied, duration}}}. mark: the
+    fastest that is tied with the highest score and at most CLOSE behind it, or None when no margin can be given. Tied alone is
+    not enough: with few tasks the margin is wide, and CLOSE is less than one task of 19. tasks, whole: as `groups`;
+    duration: {config: seconds or None}."""
+    if not tasks:
+        return {"highest": None, "mark": None, "rows": {}}
+    g = groups(tasks, configs, [k for k in configs if k in whole], whole=whole)
+    good = [k for k, r in g["rows"].items() if r["tied"] and r["behind"] <= CLOSE + 1e-12 and duration[k] is not None]
+    return {"highest": g["highest"], "mark": min(good, key=lambda k: (duration[k], k), default=None),
+            "rows": {k: {**r, "duration": duration[k]} for k, r in g["rows"].items()}}
 
 
 def pick(configs, score, duration):
