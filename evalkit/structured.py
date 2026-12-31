@@ -31,7 +31,8 @@ import re
 from . import engines
 
 LINE = re.compile(r"^(ANSWER\d*):\s*<value>\s*$")
-THINK_ENDS = ("</think>", "<channel|>")   # as the models on llama.cpp write them; "<" only as the first character
+THINK_ENDS = ("</think>", "<channel|>", "[/THINK]")   # as the models on llama.cpp write them
+OPENERS = sorted({end[0] for end in THINK_ENDS})   # none of them appears further on in an end
 VALUE = {"int": ("-?[0-9]+", '"-"? [0-9]+'), "line": ("[^\n]+", "[^\\n]+")}   # kind -> (python regex, GBNF)
 
 
@@ -72,11 +73,16 @@ def shape(prompt: str | None, expected: dict) -> list[tuple[str, str]]:
 
 def _states(labels: list[str]) -> dict[str, str]:
     """{what the line holds so far: rule name}, for as long as that can still become something else than text: an answer
-    label at the start of the line, bold or not, or one of THINK_ENDS anywhere in it (these start with "<")."""
+    label at the start of the line, bold or not, or one of THINK_ENDS anywhere in it (these start with one of OPENERS)."""
     words = [f"{bold}{lab}:" for lab in labels for bold in ("", "**")]
     starts = {w[:n] for w in [*words, *THINK_ENDS] for n in range(len(w))}
     # letters only, as in the names of the other rules
     return {start: "s" + chr(97 + i // 26) + chr(97 + i % 26) for i, start in enumerate(sorted(starts))}
+
+
+def _class(chars: str) -> str:
+    """chars as the inside of a character class, its own brackets escaped."""
+    return chars.replace("[", "\\[").replace("]", "\\]")
 
 
 def grammar(lines: list[tuple[str, str]]) -> str:
@@ -86,6 +92,8 @@ def grammar(lines: list[tuple[str, str]]) -> str:
     labels = [lab for lab, _ in lines]
     states = _states(labels)
     begin = states[""]
+    opens = [f'"{c}" {states[c]}' for c in OPENERS]   # an end of the thinking may start anywhere in a line
+    opened = "".join(OPENERS)
     # a bold value that is free text needs no closing `**` of its own: `line` takes it
     value = {f"{bold}{lab}:": f'" " {kind}' + (' "**"' if bold and kind == "int" else "")
              for lab, kind in lines for bold in ("", "**")}
@@ -102,14 +110,15 @@ def grammar(lines: list[tuple[str, str]]) -> str:
 
     rules = [f"root ::= {begin}"]
     for held, name in states.items():
-        nexts = sorted({w[len(held)] for w in [*value, *THINK_ENDS] if w.startswith(held) and len(w) > len(held)} - {"<"})
-        ways = [f'"\\n" {begin}', f'"<" {states["<"]}', f'[^{"".join(nexts)}<\\n] text']
+        longer = [w for w in [*value, *THINK_ENDS] if w.startswith(held) and len(w) > len(held)]
+        nexts = sorted({w[len(held)] for w in longer} - set(OPENERS))
+        ways = [f'"\\n" {begin}', *opens, f'[^{_class("".join(nexts) + opened)}\\n] text']
         ways += [f'"{c}" {goes_to(held + c)}' for c in nexts]
         rules.append(f"{name} ::= {' | '.join(ways)}")
     ends = " | ".join(f'"{end}"' for end in ("\\n", *THINK_ENDS))
     return "\n".join([
         *rules,
-        f'text ::= [^<\\n]* ("\\n" {begin} | "<" {states["<"]})',
+        f'text ::= [^{_class(opened)}\\n]* ({" | ".join([f'"\\n" {begin}', *opens])})',
         f"last ::={rest}",
         f"next ::= ({ends}) {begin}",
         'gap ::= "\\n" "\\n"*',
