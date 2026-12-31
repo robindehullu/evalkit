@@ -92,3 +92,18 @@ def test_two_configs_of_a_model_variant_are_one_in_a_tasks_mean(dash, running, t
     set_config(dash, "beta", label=label, vision=vision)
     m = dash.live()["active"][0]["task_means"]["math.mul"]
     assert (m["variants"], m["answers"]) == (1, 3)
+
+
+def test_the_rep_being_asked_again_shows_as_running_not_as_its_old_answer(dash, running):
+    """An answer held back by a reply limit still counts, and its rep is still to run."""
+    con = sqlite3.connect(dash.DB)
+    con.execute("UPDATE sample SET outdated_limit = 1 WHERE run_id = 3")
+    con.commit()
+    con.close()
+    run = dash.live()["active"][0]
+    todo = dash.rows("SELECT * FROM run_todo WHERE run_id = ? ORDER BY rep, task_id", (run["run_id"],))
+    now, later = todo[0], next(t for t in todo[1:] if t["answered"])
+    assert now["answered"]   # the case under test: the rep being worked on has an old answer
+    rows_of = lambda t: [x for x in run["reps"] if (x["task_id"], x["rep"]) == (t["task_id"], t["rep"])]
+    assert [x["status"] for x in rows_of(now)] == ["running"]
+    assert [(x["status"], x["out_of_date"]) for x in rows_of(later)] == [("ok", 1)]

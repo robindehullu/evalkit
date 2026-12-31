@@ -262,12 +262,19 @@ def live():
         tasks = {}
         for a in allx:
             tasks.setdefault(a["task_id"], []).append(a)
-        nxt = next(((t["rep"], t["task_id"]) for t in todo if not t["failed"]), None)
+        # a run never asks again what it answered itself, even when a later config edit leaves that still to run
+        own = {(a["rep"], a["task_id"]) for a in allx if a["run_id"] == rid and a["status"] == "ok"}
+        nxt = next(((t["rep"], t["task_id"]) for t in todo
+                    if not t["failed"] and (t["rep"], t["task_id"]) not in own), None)
         started = r["progress"].pop("rep_started_at")
         for t in todo:   # reps still to run get an empty row, so every task shows all its reps
-            if not t["failed"] and not t["answered"]:
-                now = (t["rep"], t["task_id"]) == nxt
-                tasks.setdefault(t["task_id"], []).append(
+            now = (t["rep"], t["task_id"]) == nxt
+            # a rep asked again (answered) shows its old answer while it waits, and only that it runs once it does
+            if not t["failed"] and (now or not t["answered"]):
+                mine = tasks.setdefault(t["task_id"], [])
+                if now:
+                    mine[:] = [a for a in mine if a["rep"] != t["rep"]]
+                mine.append(
                     {"task_id": t["task_id"], "rep": t["rep"], "run_id": rid, "status": "running" if now else "pending",
                      "started_at": started if now else None})
         for n in rows("SELECT DISTINCT n.task_id, n.na FROM run r JOIN suite_version_slot sl ON sl.suite_version_id ="
