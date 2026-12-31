@@ -631,10 +631,12 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
     spec = configs.resolve(con, cfgs[config_name], store=not dry_run)
     reps = reps or suite["reps"]
     tv_ids = [current[t] for t in suite["task_ids"]]
+    no_answers = False   # a dry run of a setup that has not run yet, and for which no answers are kept either
     if dry_run:
-        row = con.execute("SELECT id, version FROM config_version WHERE id=?",
-                          (db.version_for(con, db.config_hash(config_name, spec)),)).fetchone()
+        setup = db.config_hash(config_name, spec)
+        row = con.execute("SELECT id, version FROM config_version WHERE id=?", (db.version_for(con, setup),)).fetchone()
         config_version_id, version = (row["id"], row["version"]) if row else (None, None)
+        no_answers = not row and not con.execute("SELECT 1 FROM version_kept WHERE for_hash = ?", (setup,)).fetchone()
         suite_version_id = catalog.suite_version_preview(con, {**suite, "reps": reps}, tv_ids)
     else:
         models = configs.load_models(root)
@@ -661,7 +663,7 @@ def run(con, root: Path, suite_name: str, config_name: str, reps=None, dry_run=F
         (config_name, *suite["task_ids"])).fetchall())
     asked = [t for t in suite["task_ids"] if t not in skipped]
     # all tasks of rep 1 first, so a partial run still covers every task once
-    if config_version_id is None:   # a dry run of a version not stored yet: none of its answers exist
+    if no_answers:   # to_run would count those of the setup the last sync found
         todo = con.execute("SELECT rep, task_id, task_version_id, 0 AS outdated_format FROM suite_version_slot"
                            f" WHERE suite_version_id = ? AND task_id IN ({','.join('?' * len(asked))})"
                            " ORDER BY rep, task_id", (suite_version_id, *asked)).fetchall()

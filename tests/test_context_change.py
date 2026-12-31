@@ -6,7 +6,7 @@ import json
 import pytest
 import yaml
 
-from evalkit import cli, db, migrations, structured
+from evalkit import cli, configs, db, migrations, runner, structured
 from test_fixture import synced
 
 OLD, NEW = 32768, 65536
@@ -157,6 +157,28 @@ def test_a_run_shows_the_kept_answers_as_reused(beta):
     total, done, reused = con.execute("SELECT total, done, reused FROM run_progress WHERE run_id = ?", (run,)).fetchone()
     assert done == reused > 0 and total - done == len(beta.before)
     assert {r[0] for r in con.execute("SELECT sample_id FROM run_answer WHERE for_run = ? AND kept", (run,))} == ALL - {SPEED}
+
+
+def test_a_dry_run_counts_the_kept_answers_of_a_setup_that_has_not_run_yet(tmp_path, capsys):
+    root, path = synced(tmp_path)
+    con = db.connect(path)
+    now = db.config_hash("beta", configs.resolve(con, configs.load_all(root)["beta"], store=False))
+    History(con)   # the stored version has another context than the yaml, so the yaml's setup has no version
+    db.set_current(con, "beta", now)
+    con.commit()
+    assert runner.run(con, root, "core", "beta", dry_run=True) is None
+    assert " 0 reused" in capsys.readouterr().out
+    con.execute("INSERT INTO version_kept(config_version_id, for_hash, reason, kept_at)"
+                " SELECT cv.id, ?, ?, 0 FROM config_version cv JOIN config c ON c.id = cv.config_id WHERE c.name = 'beta'",
+                (now, WHY))
+    db.set_current(con, "beta", now)
+    con.commit()
+    waiting = con.execute("SELECT COUNT(*) FROM to_run t JOIN dim_scope_member m ON m.suite_version_id = t.suite_version_id"
+                          " AND m.scope = t.suite WHERE t.config = 'beta' AND t.suite = 'core'").fetchone()[0]
+    runner.run(con, root, "core", "beta", dry_run=True)
+    out = capsys.readouterr().out
+    assert " 0 reused" not in out and f"{waiting} to run" in out and "a new version" in out
+    con.close()
 
 
 def test_the_command_keeps_the_answers_of_the_config_as_its_yaml_is_now(tmp_path, monkeypatch, capsys):
