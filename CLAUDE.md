@@ -59,7 +59,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | A grader's version, what waits for a grade or the judge | `evalkit/graders/version.py`; `graders.pending`, `graders.judge_waiting` |
 | The capabilities a question can need (vision, long context, another language), which ones a leaderboard counts, which models it leaves out for them | `evalkit/support.py` (`CAPABILITIES`, `pick`, `left_out`); in SQL: `views.dropped_sql` |
 | Score over duration: which answers count within x, who leads where and when a lead counts | `evalkit/curve.py` (`curve`, `at`, `leads`) |
-| How sure a difference between two scores is, who is tied for best (also within a duration), which config is a model variant's main entry, which is the fastest that is good enough | `evalkit/margin.py` (`compare`, `groups`, `pick`, `fastest`, `board`) |
+| How sure a difference between two scores is, who is tied for best (also within a duration), which config is a model variant's main entry, which is the fastest that is good enough | `evalkit/margin.py` (`compare`, `groups`, `pick`, `order`, `fastest`, `board`) |
 | Which tasks are short, medium or long, and which configs decide that | `evalkit/task_length.py` (`split`, `deciding`) |
 | Which tasks count on the combined board for a set of model variants | `evalkit/combined.py` |
 | Why an answer failed | `runner.AnswerError` and its kinds (`db.ERROR_KINDS`), set where the request fails; an error known only as text (old rows, harness records without a watched request): `db.legacy_error_kind` |
@@ -163,9 +163,9 @@ Use these words in code, the UI and the docs. Database names stay as they are.
 | reference | prose the judge is shown beside the rubric (task.yaml `reference`) | golden |
 | config | one `configs/<name>.yaml`: a named way to run a model | setup |
 | config version | one exact resolved setup of a config | config (when you mean the version) |
-| model variant | a config's `label` (the name the pages show), whether it takes images and whether it thinks (`configs.variant`) | top config, label (in the UI) |
+| model variant | a config's name without its effort, and whether it takes images (`configs.variant`) | top config, label (in the UI) |
 | effort | how hard a model is asked to think; "off" is without thinking | reasoning level, mode |
-| main entry | the config that stands for a model variant on the shared board (`margin.pick`) | best config, default |
+| main entry | the config that stands for a model variant on a board (`margin.pick`) | best config, default |
 | tied / behind | within the margin of the highest score / further below it | equal, significant |
 | short / medium / long task | how long a task takes models, in three equal groups (`task_length.split`) | easy, hard, difficulty |
 | suite / collection | a list of tasks / a list of suites | block, family, set |

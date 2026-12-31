@@ -59,8 +59,6 @@ export const WORD = {
   leadTip: "Another takes the lead when it is more than 1 point ahead, and not just for a moment.",
   pinTip: "Click to keep this model in colour.",
   naTip: why => `n/a (${why}): this model cannot take this task, so it is not part of its score.`,
-  noThinking: "no thinking",
-  noThinkingTip: "No thinking: it answers at once, because its thinking is switched off or the model has none.",
   archived: "archived",
   archivedTip: "An archived config of this model variant, kept for reference.",
   retired: "retired",

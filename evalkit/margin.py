@@ -78,6 +78,25 @@ def pick(configs, score, duration):
                key=lambda k: (math.inf if duration[k] is None else duration[k], k))
 
 
+def order(rows):
+    """{config: (its place in its model variant, the config that heads it)} for the rows of one suite's leaderboard:
+    [{config, variant, status, score, duration, whole}]. The head (place 1) is the main entry (`pick`), of the configs in
+    use with every answer scored; when there is none, of those in use, else of all. The others keep the order given."""
+    groups = {}
+    for r in rows:
+        groups.setdefault(r["variant"], []).append(r)
+    out = {}
+    for rs in groups.values():
+        scored = [r for r in rs if r["score"] is not None]
+        used = [r for r in scored if r["status"] != "archived"]
+        among = [r for r in used if r["whole"]] or used or scored or rs
+        head = pick([r["config"] for r in among], {r["config"]: r["score"] for r in among},
+                    {r["config"]: r["duration"] for r in among})
+        for i, k in enumerate(sorted((r["config"] for r in rs), key=lambda k: k != head), 1):
+            out[k] = (i, head)
+    return out
+
+
 def board(tasks, variants, curves, duration, whole, within=None):
     """What the page says of model variants. variants: {variant: [config]}; curves: curve.curve of each config; duration:
     {config: seconds or None}; whole: the configs with every answer. Returns picks: {variant: its main entry}; rows and

@@ -97,8 +97,8 @@ def test_a_setup_that_takes_no_images_is_a_variant_of_its_own_with_the_same_name
     cfgs, models = configs.load_all(root), configs.load_models(root)
     assert configs.display_name(cfgs["m-8b-q4-llama"], models) == "M-8B Q4"
     assert configs.display_name(cfgs["m-8b-q4-strata"], models) == "M-8B Q4"
-    assert configs.variant(cfgs["m-8b-q4-llama"], models) == ("M-8B Q4", True, True)
-    assert configs.variant(cfgs["m-8b-q4-strata"], models) == ("M-8B Q4", False, True)
+    assert configs.variant(cfgs["m-8b-q4-llama"], models) == ("M-8B Q4", True)
+    assert configs.variant(cfgs["m-8b-q4-strata"], models) == ("M-8B Q4", False)
 
 
 def test_a_text_model_has_one_variant(tmp_path):

@@ -141,6 +141,17 @@ def _variants(infos, duration) -> list[dict]:
     return out
 
 
+def efforts(con) -> dict[str, str]:
+    """{config: the effort to name it by beside the others of its model variant}, "" when there is nothing to tell
+    apart: what _variants calls each of the configs in use, and an archived config's own effort."""
+    infos = {r["config"]: dict(r) for r in con.execute(
+        "SELECT config, base_variant, vision, model, effort, status FROM config_summary WHERE COALESCE(status, '') <> 'test'")}
+    used = {c: i for c, i in infos.items() if i["status"] != "archived"}
+    out = {c: i["effort"] or "" for c, i in infos.items()}
+    out |= {s["config"]: s["effort"] for v in _variants(used, dict.fromkeys(used)) for s in v["settings"]}
+    return out
+
+
 def board(con, root, suites=None, configs=None, capabilities=None, weight="category", archived=False, within=None,
           leads_of=(), tasks=None) -> dict:
     """The combined board. root: the repo (the judge's version is a hash of its rules); suites: the suites to include
@@ -190,13 +201,6 @@ def board(con, root, suites=None, configs=None, capabilities=None, weight="categ
         """Whether every one of these configs has a score on it."""
         return bool(cs) and all(i["scores"].get(c) is not None for c in cs)
 
-    def name_of(c):
-        """The name of a config; with the config's name too when another shown config is of the same model variant
-        (configs.variant). Two variants can share a name: the icons after it tell them apart."""
-        variant = lambda x: tuple(d.configs[x][k] for k in ("variant", "vision", "thinking"))
-        same = [x for x in d.configs if visible(x) and variant(x) == variant(c)]
-        return f"{d.configs[c]['variant']} · {c}" if len(same) > 1 else d.configs[c]["variant"]
-
     if configs is None:
         sel_c = _best_set([c for c in d.configs if visible(c) and d.configs[c]["status"] != "archived"], pool)
     else:
@@ -207,6 +211,14 @@ def board(con, root, suites=None, configs=None, capabilities=None, weight="categ
 
     shown = [c for c in d.configs if visible(c)]   # by config name
     chosen = [c for c in d.configs if c in sel_c and c in shown]
+    told = {s["config"]: (s["effort"], len(v["settings"]) > 1)
+            for v in _variants({c: d.configs[c] for c in shown}, dict.fromkeys(shown)) for s in v["settings"]}
+
+    def name_of(c):
+        """The name of a config: its model variant's, with what tells it apart (_variants) when the variant has others."""
+        effort, several = told[c]
+        return f"{d.configs[c]['base_variant']} · {effort}" if several else d.configs[c]["variant"]
+
     common = shared = [i for i in pool if shared_by(i, chosen)]
     group_of, deciding = task_lengths(d)
     ids = {id(i) for i in shared}
@@ -303,7 +315,8 @@ def board(con, root, suites=None, configs=None, capabilities=None, weight="categ
         return [{"suite": s, "graded": coverage[c][s][0], "askable": coverage[c][s][1], "unscored": wait.get(s)}
                 for s in graded_names if not covered(c, s) or s in wait]
 
-    rows = [{"config": c, "name": name_of(c), "label": d.configs[c]["variant"], "status": d.configs[c]["status"],
+    rows = [{"config": c, "name": name_of(c), "label": d.configs[c]["variant"], "variant": d.configs[c]["base_variant"],
+             "vision": d.configs[c]["vision"], "status": d.configs[c]["status"],
              "imported": d.configs[c]["imported"], "selected": c in sel_c,
              "out_of_date": sum(k for s, k in old.get(c, {}).items() if s in sel_s),
              "complete": all(covered(c, s) for s in sel_s), "gaps": gaps(c), "unscored": waiting.get(c, {})} for c in shown]

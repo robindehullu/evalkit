@@ -1,18 +1,17 @@
 /* A model variant in a leaderboard table: lead (rank, fold button or tick box) and name on one line, its labels (text
    with an icon) on their own line under the name. What a config cannot take (evalkit/support.py) is shown as an icon
-   after its name, on every page, and as n/a in the cells, never as a score. A config that answers without thinking has
-   an icon there too; it takes every task, so no cell changes. */
+   after its name, on every page, and as n/a in the cells, never as a score. Where configs of one model variant are listed, each
+   is followed by its effort ("off": without thinking). */
 import {heat} from "./charts.js";
 import {esc, groupBy, pct} from "./format.js";
 import {WORD} from "./labels.js";
-import {cfgLabel, cfgMissing, cfgStatus, cfgThinks, suiteName} from "./names.js";
+import {cfgEffort, cfgLabel, cfgMissing, cfgStatus, suiteName} from "./names.js";
 
 const IC = {
   archived: '<rect x="2" y="3" width="12" height="3" rx="1"/><path d="M3 6v7h10V6M6.5 9h3"/>',
   imported: '<path d="M8 2v8M5 7l3 3 3-3M2.5 11v2.5h11V11"/>',
   vision: '<path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/><path d="M2.5 13.5l11-11"/>',
   long_context: '<path d="M2 4h12M2 7h12M2 10h7"/><path d="M2.5 14.5l11-11"/>',
-  no_thinking: '<path d="M4.3 10.5a2.8 2.8 0 0 1-.3-5.5 4 4 0 0 1 7.8-.4 3 3 0 0 1-.1 5.9z"/><path d="M12 13h.01M14.4 14.8h.01M2.5 13.5l11-11"/>',
   language: '<path d="M2 3h12v8H7.5L4.5 13.5V11H2z"/><path d="M2.5 14.5l11-13"/>',
   outdated: '<circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/>',
   incomplete: '<circle cx="8" cy="8" r="6"/><path d="M8 5v3.5M8 11h.01"/>',
@@ -27,11 +26,12 @@ IC.other = '<circle cx="8" cy="8" r="6"/><path d="M3.8 12.2l8.4-8.4"/>';
 const NOSUP = {vision: "no vision", long_context: "no long context"};
 /** what cannot be taken ({kind: why}), as icons alone: the tooltip has the words */
 const supIcons = missing => Object.entries(missing || {}).map(([k, why]) => " " + mark(IC[k] ? k : "other", NOSUP[k] ?? why, WORD.naTip(why))).join("");
-const thinkIcon = thinks => thinks ? "" : " " + mark("no_thinking", WORD.noThinking, WORD.noThinkingTip);
 /** the icons after a config's name; they tell apart two model variants with the same name */
-export const cfgIcons = c => supIcons(cfgMissing(c)) + thinkIcon(cfgThinks(c));
+export const cfgIcons = c => supIcons(cfgMissing(c));
+/** a config's effort, after its name where the others of its variant are listed too; "" when there is nothing to tell */
+export const effTag = (c, name = "") => cfgEffort(c) && !name.endsWith(` · ${cfgEffort(c)}`) ? ` <span class="eff">${esc(cfgEffort(c))}</span>` : "";
 /** the icons after the name of a model variant, where a row is a variant and not a config */
-export const variantIcons = v => (v.vision ? "" : supIcons({vision: NOSUP.vision})) + thinkIcon(v.thinking);
+export const variantIcons = v => v.vision ? "" : supIcons({vision: NOSUP.vision});
 /** a config's name as the pages show it, with its icons */
 export const cfgHtml = c => `<span title="config ${esc(c)}">${esc(cfgLabel(c))}</span>${cfgIcons(c)}` +
   (cfgStatus(c) === "archived" ? ` <span class="tag" title="${esc(WORD.archivedTip)}">${WORD.archived}</span>` : "");

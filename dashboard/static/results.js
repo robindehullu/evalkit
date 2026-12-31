@@ -9,7 +9,7 @@ import {heat} from "./charts.js";
 import {$, card, keepScroll} from "./dom.js";
 import {dt, dur, esc, fmt, pct, plural} from "./format.js";
 import {ANSWER, COLUMN, RESULT, SHOWS, UNIT, WORD} from "./labels.js";
-import {archTag, cfgIcons, impTag, modelCell, naCell, oodTag} from "./model.js";
+import {archTag, cfgIcons, effTag, impTag, modelCell, naCell, oodTag} from "./model.js";
 import {suiteName} from "./names.js";
 
 const KEPT = "evalkit-results-config", LONG = 2500;
@@ -107,7 +107,7 @@ function modelTable(board) {
   const rows = board.rows.filter(r => r.status !== "archived" || r.config === tree.config);
   const none = board.cannot_take.map(c => `<tr><td>${modelCell("", c.config, c.label, "")}</td>${naCell(c.why)}<td colspan="4"></td></tr>`).join("");
   return card("Every model variant here", `<div class="hs"><table class="rmodels"><tr>${["model", "score", "pass", "answers", "task_duration_s", "tps"].map((k, i) => `<th class="${i ? "n" : ""}" title="${esc(COLUMN[k][1])}">${COLUMN[k][0]}</th>`).join("")}</tr>
-    ${rows.map(r => `<tr class="${r.config === tree.config ? "on" : ""}"><td><a href="${esc(hrefTo({config: r.config}))}" title="config ${esc(r.config)}">${esc(r.label)}</a>${cfgIcons(r.config)}${r.status === "archived" ? archTag() : ""}${impTag(r.imported, r.imported_answers)}${oodTag(r.out_of_date)}</td>
+    ${rows.map(r => `<tr class="${r.config === tree.config ? "on" : ""}"><td><a href="${esc(hrefTo({config: r.config}))}" title="config ${esc(r.config)}">${esc(r.label)}</a>${cfgIcons(r.config)}${effTag(r.config)}${r.status === "archived" ? archTag() : ""}${impTag(r.imported, r.imported_answers)}${oodTag(r.out_of_date)}</td>
       <td class="n"><span class="rs" style="background:${heat(r.score)}">${pct(r.score)}</span></td><td class="n">${pct(r.pass)}</td><td class="n">${r.answers}/${r.expected}</td><td class="n">${dur(r.task_duration_s)}</td><td class="n">${fmt(r.tps, 1)}</td></tr>`).join("")}${none}</table></div>`, "margin-top:16px");
 }
 
@@ -198,7 +198,7 @@ function taskPage() {
   const d = page, ts = at.suite.tasks, i = ts.indexOf(at.task);
   const step = (t, text) => t ? `<a class="btn" href="${esc(hrefTo({task: t.task_id}))}" title="${esc(t.task_id)}">${text}</a>` : `<span class="btn" aria-disabled="true">${text}</span>`;
   const chip = m => { const on = m.config === tree.config;
-    return `<a class="mchip${on ? " on" : ""}" href="${esc(hrefTo({config: m.config}))}" title="config ${esc(m.config)}"${on ? ` aria-current="true"` : ""}>${esc(m.label)}${cfgIcons(m.config)} ${badge(m, d.graded_suite)}</a>`; };
+    return `<a class="mchip${on ? " on" : ""}" href="${esc(hrefTo({config: m.config}))}" title="config ${esc(m.config)}"${on ? ` aria-current="true"` : ""}>${esc(m.label)}${cfgIcons(m.config)}${effTag(m.config, m.label)} ${badge(m, d.graded_suite)}</a>`; };
   const shown = d.models.filter(m => m.status !== "archived" || m.config === tree.config), archived = d.models.filter(m => !shown.includes(m));
   return `<div class="rhead">${crumbs()}<span class="qacts">${step(ts[i - 1], "‹ Previous")}${step(ts[i + 1], "Next ›")}</span></div>
     ${card(esc(d.title), questionHtml(d.question, "question"))}

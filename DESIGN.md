@@ -29,7 +29,7 @@ names.
 | Collection | `suites/<name>.yaml` that lists suites | name; it has no version of its own, only its member suites |
 | Config | `configs/<name>.yaml` | name |
 | Config version | one exact resolved setup of a config | **hash of the name + the resolved spec** (incl. file hashes, not the engine build: `db.config_hash`) |
-| Model variant | a config's `label`, `vision` and `thinking` (`configs.variant`) | model, quant and mode, whether the setup takes images and whether it thinks; what the leaderboards show: the name, then an icon for what it cannot take and for no thinking |
+| Model variant | a config's name without its effort, and `vision` (`configs.variant`) | model, quant and mode, and whether the setup takes images; what the leaderboards show: the name, then an icon for what it cannot take |
 | Environment | captured at run time | hash of the hardware/software snapshot |
 | Run | one suite on one config (`evalkit run`) | id |
 | Queue item | an entry in the queue: a suite or collection on a config, or a study | id |
@@ -168,8 +168,8 @@ Restoring the file brings it back as it was.
 Answers imported from elsewhere carry one label, their config version's `provenance` (`imported:<source>`). It is
 not part of the identity, and imported versions are never out of date: they cannot be rerun.
 
-Config roles. Each model variant (model + quant, from `info`; the engine is a setup, not a variant, except that a setup taking no images or not thinking is a variant of its own, below) has one
-preferred config: the setup to use, marked `preferred: "<why, and the evidence>"` in its yaml (usually the pick of
+Config roles. Each model variant (model + quant, from `info`; the engine is a setup, not a variant, except that a setup taking no images is a variant of its own, below) has one
+preferred config, one with thinking and one without where both are in use: the setup to use, marked `preferred: "<why, and the evidence>"` in its yaml (usually the pick of
 a study). Setups it beat move to `configs/archive/` with an `archived: "<why, what replaced it>"` note:
 they keep their name, versions and answers and still link to their model, for reference and traceability, but the
 queue refuses them and the dashboard hides them unless asked. Configs that are neither are `active` (a model with
@@ -179,18 +179,18 @@ variant (`configs.display_name`: model, quant and `info.mode` for real variation
 model reads them (Strata): it is a variant of its own with its own head, so a faster text-only setup does not take the
 place of the one that answers the image questions (`configs.variant`; `support.config_support` decides, from the model's
 modalities and the engine; no yaml key). Both show the same name, which is what a study tunes (one study may hold both); the pages put an icon
-after a name for each kind of question the config cannot take, and that tells them apart. A config that answers without thinking is a
-variant of its own too, with an icon there (`support.thinks`: the model has none, or the config switches it off; sync
-stores it). Don't write thinking into `info.mode`: the name leaves it to the icon. It is no capability: such a config
-takes every question, so nothing is n/a for it. A study keeps to one of the two. Where only text fits (a select), the config's name follows a repeated name.
+after a name for each kind of question the config cannot take, and that tells them apart. Answering without thinking is an
+effort ("off") of the same variant (`support.thinks`: the model has none, or the config switches it off; sync stores it).
+Don't write thinking into `info.mode`: the name leaves it to the effort. It is no capability: such a config takes every
+question, so nothing is n/a for it. A study keeps to one of the two. Where only text fits (a select), the config's name follows a repeated name.
 
 Efforts. One file describes a model that is run at several reasoning efforts: `effort` says what it does when it is not
 asked, `efforts` which others to run, and `configs.load_all` makes a config `<name>-<effort>` of each (`configs.with_efforts`). So the
 setup is tuned once, all efforts share one server, and each has its own versions and answers. `effort` only describes:
-it is not part of the identity, so stating it keeps the answers. A made config has the file's status and is a variant of its own, with its
-effort in the name. "off" is asked with `enable_thinking: false` and no effort beside it, because a template can refuse the two together
+it is not part of the identity, so stating it keeps the answers. A made config has the file's status and belongs to the file's variant, with its
+effort in its own name. "off" is asked with `enable_thinking: false` and no effort beside it, because a template can refuse the two together
 (Qwen4's does). A study tunes the file's own config, never a made one.
-`evalkit lint` checks that each variant with configs in use has one that heads it, that every model keeps a config in
+`evalkit lint` checks that of the setups of a variant that ask for the same effort one is preferred, that every model keeps a config in
 use, and that every archived one has a note. Configs with a `test:` note (the stub server) run but never show.
 
 Which configs of a model stay. The leaderboards compare models at their best on this machine, so each model keeps its
@@ -449,7 +449,7 @@ definitions; the reasons:
   (Welch) in 92% but twice as wide, because a category can have only 2 tasks. All are a little too narrow, so the pages say
   "about". Tied means that no difference was shown, not that there is none. A config with answers missing gets no verdict and is not
   the best, or a run in progress would change what is said of all others.
-- A model variant has one main entry there, picked by one rule for all: the highest score, or the fastest config within 1 point of it. Which effort
+- A model variant has one main entry, on the shared board and on each suite's, picked by one rule for all (`preferred` plays no part): the highest score, or the fastest config within 1 point of it. Which effort
   a maker chose as the default plays no part, and effort names are not lined up between models: duration is the shared scale. Every
   line is one real config; a line of the best score of any effort would be of a config nobody can load. Taking the highest favours
   variants with more efforts, by about 1 point between two equally good ones.
@@ -464,7 +464,7 @@ definitions; the reasons:
 - In the table of those groups the mark is the fastest config that is tied with the highest score and at most 5 points below it
   (`margin.fastest`). Tied alone is not enough: with 15 to 18 tasks the margin is so wide that it marked configs 9 points
   behind. One task is worth about 6 points there, so the mark never costs a whole task.
-- The dashboard's own questions have owners too: which config heads a model variant, which configs cannot take a
+- The dashboard's own questions have owners too: which configs belong to a model variant, which configs cannot take a
   suite, the Usage sums and a running run's progress are views (`leaderboard_variant`, `scope_cannot_take`,
   `usage_*`, `run_progress`); the combined board depends on what the person selects, so `evalkit/combined.py`
   computes it from the `benchmark_*` views. The page sends the selection and draws the answer, so a rule never has a

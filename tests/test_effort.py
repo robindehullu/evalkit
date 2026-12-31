@@ -43,11 +43,11 @@ def test_each_further_effort_is_a_config_that_asks_for_it(tmp_path):
     assert len({json.dumps(engines.of(x).server_key(x), sort_keys=True) for x in c.values()}) == 1   # one server for all
 
 
-def test_the_name_says_the_effort_of_a_made_config_and_the_icon_says_off(tmp_path):
+def test_the_name_says_the_effort_of_a_made_config_but_not_off(tmp_path):
     write(tmp_path, effort="high", efforts=["off", "low"])
     c = configs.load_all(tmp_path)
     assert {n: configs.display_name(x) for n, x in c.items()} == {"m": "M-8B Q4", "m-low": "M-8B Q4 · low", "m-off": "M-8B Q4"}
-    assert len({configs.variant(x, {}) for x in c.values()}) == 3   # so each heads a variant of its own
+    assert len({configs.variant(x, {}) for x in c.values()}) == 1   # all efforts of one variant
 
 
 def test_archiving_the_file_archives_its_efforts(tmp_path):

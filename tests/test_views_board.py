@@ -43,26 +43,32 @@ def lb(client, suite="core", query="questions=all"):
 
 # ---------- the model variant's headline config ----------
 
-def test_the_preferred_config_heads_its_variant(client, dash):
-    set_config(dash, "alpha", label="X", vision=1, status="archived")
-    set_config(dash, "beta", label="X", vision=1, status="preferred")
-    rank = {r["config"]: r["variant_rank"] for r in lb(client)["rows"]}
-    assert rank["beta"] == 1 and rank["alpha"] == 2 and rank["gamma"] == 1
-    assert {r["config"]: r["head"] for r in lb(client)["rows"]} == {"alpha": "beta", "beta": "beta", "gamma": "gamma"}
+def scores(client):
+    return {r["config"]: r["score"] for r in lb(client)["rows"]}
+
+
+def heads(client):
+    return {r["config"]: (r["variant_rank"], r["head"]) for r in lb(client)["rows"]}
+
+
+def test_the_main_entry_heads_its_variant_whatever_is_preferred(client, dash):
+    """margin.pick, as on the shared board: the highest score (or a faster one within a point of it)."""
+    by = scores(client)
+    best, worst = max(("alpha", "beta"), key=by.get), min(("alpha", "beta"), key=by.get)
+    assert by[best] - by[worst] > 0.01
+    set_config(dash, best, label="X", vision=1, status="active")
+    set_config(dash, worst, label="X", vision=1, status="preferred")
+    got = heads(client)
+    assert got[best] == (1, best) and got[worst] == (2, best)
 
 
 def test_a_config_that_is_not_archived_beats_an_archived_one(client, dash):
-    set_config(dash, "alpha", label="X", vision=1, status="archived")
-    set_config(dash, "beta", label="X", vision=1, status="active")
-    rank = {r["config"]: r["variant_rank"] for r in lb(client)["rows"]}
-    assert rank["beta"] == 1 and rank["alpha"] == 2
-
-
-def test_equals_come_in_config_name_order(client, dash):
-    set_config(dash, "alpha", label="X", vision=1, status="active")
-    set_config(dash, "beta", label="X", vision=1, status="active")
-    rank = {r["config"]: r["variant_rank"] for r in lb(client)["rows"]}
-    assert rank["alpha"] == 1 and rank["beta"] == 2
+    by = scores(client)
+    best, worst = max(("alpha", "beta"), key=by.get), min(("alpha", "beta"), key=by.get)
+    set_config(dash, best, label="X", vision=1, status="archived")
+    set_config(dash, worst, label="X", vision=1, status="active")
+    got = heads(client)
+    assert got[worst] == (1, worst) and got[best] == (2, worst)
 
 
 def test_a_setup_that_takes_no_images_heads_its_own_variant_of_the_same_name(client, dash):
@@ -76,20 +82,25 @@ def test_a_setup_that_takes_no_images_heads_its_own_variant_of_the_same_name(cli
     assert "vision" in missing["alpha"] and "vision" not in missing["beta"]
 
 
-def test_a_setup_that_does_not_think_heads_its_own_variant_of_the_same_name(client, dash):
-    """All three show as `X`: thinking tells alpha from beta, and gamma, which thinks too, shares beta's variant."""
-    set_config(dash, "alpha", label="X", vision=1, thinking=0, status="active")
-    set_config(dash, "beta", label="X", vision=1, thinking=1, status="preferred")
-    set_config(dash, "gamma", label="X", vision=1, thinking=1, status="active")
-    assert {r["config"]: (r["variant_rank"], r["head"]) for r in lb(client)["rows"]} == {
-        "alpha": (1, "alpha"), "beta": (1, "beta"), "gamma": (2, "beta")}
-    assert {c["config"]: c["name"] for c in board(client)["configs"]} == {
-        "alpha": "X", "beta": "X · beta", "gamma": "X · gamma"}
+def test_thinking_off_and_the_further_efforts_are_one_variant_with_the_one_that_thinks(client, dash):
+    set_config(dash, "alpha", label="X", vision=1, thinking=0, effort="off")
+    set_config(dash, "beta", label="X", vision=1, thinking=1, effort=None)
+    set_config(dash, "gamma", label="X · low", vision=1, thinking=1, effort="low", effort_of="beta")
+    rows = lb(client)["rows"]
+    assert len({r["head"] for r in rows}) == 1 and {r["label"] for r in rows} == {"X"}
+    assert sorted(r["variant_rank"] for r in rows) == [1, 2, 3]
     labels = client.get("/api/labels")[1]
-    assert {c: v["thinking"] for c, v in labels.items()} == {"alpha": False, "beta": True, "gamma": True}
-    assert "thinking" not in labels["alpha"]["missing"]   # it takes every question
-    usage = client.get("/api/usage")[1]["variants"]
-    assert [(v["variant"], v["thinking"]) for v in usage] == [("X", 1), ("X", 0)]
+    assert {c: v["effort"] for c, v in labels.items()} == {"alpha": "off", "beta": "default", "gamma": "low"}
+    assert not any("thinking" in v for v in labels.values())
+    assert [v["variant"] for v in client.get("/api/usage")[1]["variants"]] == ["X"]
+
+
+def test_the_shared_board_names_the_configs_of_a_variant_by_effort_and_says_which_variant(client, dash):
+    set_config(dash, "alpha", label="X", vision=1, thinking=0, effort="off")
+    set_config(dash, "beta", label="X", vision=1, thinking=1)
+    rows = {c["config"]: (c["name"], c["variant"]) for c in board(client)["configs"]}
+    assert rows["alpha"] == ("X · off", "X") and rows["beta"] == ("X · default", "X")
+    assert rows["gamma"] == ("Textm Q2", "Textm Q2")
 
 
 def test_a_config_without_a_label_is_its_own_variant(client, dash):

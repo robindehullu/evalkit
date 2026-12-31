@@ -11,7 +11,7 @@ import {$, card, clearError, keepScroll, showError} from "./dom.js";
 import {dur, esc, fmt, groupBy, pct, plural} from "./format.js";
 import {COLUMN, WORD} from "./labels.js";
 import {capSwitches, state, withinColumn, xsel} from "./boardstate.js";
-import {barState, cfgIcons, gapLine, groupCells, impTag, modelCell, oodTag} from "./model.js";
+import {barState, cfgIcons, effTag, gapLine, groupCells, impTag, modelCell, oodTag} from "./model.js";
 import {cfgModel, modelFamily, suiteFamily, suiteName} from "./names.js";
 import {resultsHref} from "./results.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
@@ -62,24 +62,30 @@ export const leaveCombined = () => { gen++; };
 
 const reload = () => loadCombined(head).then(() => clearError("board"), e => showError("board", e));
 
+/** the model variant of a config on this board: its name and whether it takes images */
+const variantKey = c => `${c.variant}|${c.vision}`;
+
 /** what is compared, as chips to switch on and off: filled is compared, dashed is left out. A name that suites or models
     share is the label of their row, so a chip says only what differs. Complete is the normal case and says nothing:
     only gaps are written out, in orange when they affect the comparison shown (model and suite both ticked) */
 function picker(cfgs, suites) {
-  const on = new Set(suites.filter(s => s.selected).map(s => s.name)), nOn = cfgs.filter(c => c.selected).length;
+  const on = new Set(suites.filter(s => s.selected).map(s => s.name));
+  const variants = groupBy(cfgs, variantKey), nOn = variants.filter(([, cs]) => cs.some(c => c.selected)).length;
   const count = (n, all, word) => n === all ? `all ${plural(all, word)}` : `${n} of ${plural(all, word)}`;
   const chip = (attr, checked, text, tip, warn) => `<label class="chip${warn ? " warn" : ""}" title="${esc(tip)}"><input class="sr-only" type="checkbox" ${attr} ${checked ? "checked" : ""}>${text}</label>`;
   const row = (label, chips, notes = "") => `<div class="pickrow"><div class="fam">${esc(label)}</div><div><div class="chips">${chips}</div>${notes}</div></div>`;
   const matters = (c, g) => c.selected && on.has(g.suite);
   const suiteRows = groupBy(suites, s => suiteFamily(s.name)).map(([fam, ss]) => row(fam || "other", ss.map(s =>
     chip(`data-s="${esc(s.name)}" aria-label="suite ${esc(s.name)}"`, s.selected, esc(fam ? s.name.slice(fam.length + 1) : s.name), `${s.name}: ${suiteName(s.name)}`)).join("")));
-  const modelRows = groupBy(cfgs, c => modelFamily(c.config, c.name)).map(([fam, cs]) => {
-    const rest = c => c.name.slice(fam.length).trim() || c.name;
-    return row(fam, cs.map(c => chip(`data-c="${esc(c.config)}" aria-label="${esc(c.name)}"`, c.selected, esc(rest(c)) + cfgIcons(c.config),
-      `config ${c.config}`, c.gaps.some(g => matters(c, g)))).join(""),
-    cs.filter(c => c.gaps.length).map(c => gapLine(cs.length > 1 ? esc(rest(c)) + cfgIcons(c.config) : "", c.gaps, g => matters(c, g))).join(""));
+  const modelRows = groupBy(variants, ([, cs]) => modelFamily(cs[0].config, cs[0].variant)).map(([fam, vs]) => {
+    const rest = c => c.variant.slice(fam.length).trim() || c.variant;
+    // a gap is a config's: it says whose when the row or the variant holds more than that one
+    const who = (c, cs) => [vs.length > 1 ? esc(rest(c)) + cfgIcons(c.config) : "", cs.length > 1 ? effTag(c.config) : ""].join("");
+    return row(fam, vs.map(([key, cs]) => chip(`data-mv="${esc(key)}" aria-label="${esc(cs[0].variant)}"`, cs.some(c => c.selected), esc(rest(cs[0])) + cfgIcons(cs[0].config),
+      cs.map(c => `config ${c.config}${c.selected ? "" : " (left out)"}`).join(", "), cs.some(c => c.gaps.some(g => matters(c, g))))).join(""),
+    vs.flatMap(([, cs]) => cs.filter(c => c.gaps.length).map(c => gapLine(who(c, cs), c.gaps, g => matters(c, g)))).join(""));
   });
-  return `<p class="picksum">Comparing <b>${count(nOn, cfgs.length, "model variant")}</b> on <b>${count(on.size, suites.length, "suite")}</b>. <span class="muted">Click to add or leave out; <span class="chip key">dashed</span> is left out.</span></p>
+  return `<p class="picksum">Comparing <b>${count(nOn, variants.length, "model variant")}</b> on <b>${count(on.size, suites.length, "suite")}</b>. <span class="muted">Click to add or leave out; <span class="chip key">dashed</span> is left out.</span></p>
     <div class="picker"><div><h4>Model variants</h4>${modelRows.join("")}</div><div><h4>Suites</h4>${suiteRows.join("")}</div></div>`;
 }
 
@@ -134,7 +140,14 @@ export function wireCombined(root, redraw) {
   root.addEventListener("change", e => {
     const t = e.target;
     if (t.dataset.s != null) { selS = ticked(R.suites, "name"); t.checked ? selS.add(t.dataset.s) : selS.delete(t.dataset.s); reload(); }
-    else if (t.dataset.c != null) { selC = ticked(R.configs, "config"); t.checked ? selC.add(t.dataset.c) : selC.delete(t.dataset.c); reload(); }
+    else if (t.dataset.mv != null) {
+      // ticking a variant compares its configs that have every answer, or all of them when none has
+      const all = R.configs.filter(c => variantKey(c) === t.dataset.mv), whole = all.filter(c => c.complete);
+      selC = ticked(R.configs, "config");
+      for (const c of all) selC.delete(c.config);
+      if (t.checked) for (const c of whole.length ? whole : all) selC.add(c.config);
+      reload();
+    }
   });
   // the efforts open at once; who leads among them is the server's to say
   wireModelCurves(root, () => { redraw(); reload(); });

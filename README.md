@@ -160,8 +160,8 @@ within its margin (about 95%), so these tasks do not show which of them is bette
 while a lower one is tied, because the margin depends on how evenly the difference is spread over the tasks. "Not final" are the models with
 answers missing: nothing is said of them, and they are never the best. With too few tasks (fewer than 10 more than there are
 categories) there are no groups. Point at the chart to see who is tied within that duration.
-A model variant there is what is loaded (model, size, images), and has one line and one table row: its main entry, its highest score or a
-faster effort within 1 point of that. Answering without thinking is an effort of the same variant ("off"). Click a variant to
+A model variant is what is loaded (model, size, images), on every board: it has one line and one table row, its main entry, its highest score or a
+faster effort within 1 point of that. Answering without thinking is an effort of the same variant ("off"). On the shared board, click a variant to
 see its other efforts, in a stronger shade the higher the effort, and how far it is behind; click more variants to compare them: the
 strip then says which of all their efforts is highest where. "Clear" ends it. "task duration" in the card's menu shows the same as dots.
 "Tasks: all, short, medium, long" above that chart puts the whole board on the tasks that take models about that long; the line beside
@@ -172,8 +172,8 @@ its column and at most 5 points below it, among the rows shown. "Within" does no
 A pale bar in the list means the score is not final: some of its answers are out of date, or answers are missing
 or not scored yet. The icons after
 the name say which of these apply, and what the model cannot take. Two model variants can have the same name: a crossed-out eye marks the setup that takes no images.
-A crossed-out thought bubble marks one that answers without thinking; a name never says it, but it does say a further effort ("· low"). Under the combined
-board, click a chip to add a suite or model variant to the comparison or leave it out: filled is compared, dashed is left
+Where configs of one variant are listed, each is followed by its effort ("off" without thinking; its config name when two have the same effort). Under the combined
+board, click a chip to add a suite or model variant to the comparison or leave it out (a variant brings its configs that have every answer): filled is compared, dashed is left
 out. Variants of one model share a row, and so do suites of one collection. Only gaps are written out, under the model:
 "9 of 10 graded" when answers are missing or not graded, "8 to grade" for answers that wait for a score. A gap is orange
 when it affects the comparison shown, grey when its model or suite is left out. No line means the model has every answer

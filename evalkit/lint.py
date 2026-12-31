@@ -3,7 +3,7 @@ NAMING.md, and that every question exists once and is used by a suite."""
 import re
 from pathlib import Path
 
-from . import catalog, configs, explore, parallel, specs, suites, tasks
+from . import catalog, configs, explore, parallel, specs, suites, support, tasks
 
 CATEGORIES = catalog.CATEGORIES
 LABEL = re.compile(r"^[a-z]+(?:_[a-z]+)*$")   # a topic word; suites list their tasks, labels never name a suite
@@ -96,11 +96,14 @@ def _config_and_study_errors(root: Path) -> list[str]:
         if c["status"] == "archived" and not isinstance(c.get("archived"), str):
             errs.append(f"config {name}: archived, needs an `archived:` note (why, and which config replaced it)")
         if c["status"] in ("preferred", "active"):
-            shown.setdefault(configs.variant(c, models), []).append(name)
+            # the setups compared with each other: those of a model variant that ask for the same effort
+            thinks = support.thinks(c, models)
+            made = c.get("effort") if thinks and c.get("effort_of") else None
+            shown.setdefault((*configs.variant(c, models), thinks, made), []).append(name)
         if not NAME.match(name) or HISTORY.search(name):
             errs.append(f"config {name}: lowercase words joined by '-', naming model, size, quant, variant")
-    # one config heads each model variant on the leaderboards: the only one in use, or the one preferred among the
-    # setups of those weights still being compared (other engines, other options)
+    # of the setups of those weights still being compared (other engines, other options), with thinking and without,
+    # one is preferred
     for (v, *_), names in shown.items():
         top = [n for n in names if cfgs[n]["status"] == "preferred"]
         if len(names) > 1 and len(top) != 1:

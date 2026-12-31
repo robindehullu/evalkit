@@ -196,36 +196,36 @@
  "static": {
   "/api/labels": {
    "alpha": {
+    "effort": "",
     "label": "Textm Q4",
     "missing": {
      "long_context": "prompt does not fit in its 4k context",
      "vision": "no vision"
     },
     "model": "textm",
-    "status": "active",
-    "thinking": true
+    "status": "active"
    },
    "beta": {
+    "effort": "",
     "label": "Visionm Q8",
     "missing": {},
     "model": "visionm",
-    "status": "active",
-    "thinking": true
+    "status": "active"
    },
    "gamma": {
+    "effort": "",
     "label": "Textm Q2",
     "missing": {
      "vision": "no vision"
     },
     "model": "textm",
-    "status": "active",
-    "thinking": true
+    "status": "active"
    }
   },
   "/api/leaderboard?suite=core&questions=all": {
    "asked": [],
-   "capabilities": [],
    "cannot_take": [],
+   "capabilities": [],
    "categories": [
     "knowledge",
     "long_context",
@@ -314,6 +314,27 @@
     "gamma": {
      "Images": "no vision"
     }
+   },
+   "over_duration": {
+    "curves": {
+     "alpha": [
+      [
+       1.0,
+       0.614285714
+      ]
+     ],
+     "beta": [
+      [
+       1.0,
+       0.772727273
+      ]
+     ],
+     "gamma": null
+    },
+    "leads": [],
+    "leads_archived": [],
+    "scores": {},
+    "within": null
    },
    "reps": 2,
    "rows": [
@@ -479,33 +500,12 @@
      "mean": 1.0,
      "task_id": "long_context.doc"
     }
-   ],
-   "over_duration": {
-    "curves": {
-     "alpha": [
-      [
-       1.0,
-       0.614285714
-      ]
-     ],
-     "beta": [
-      [
-       1.0,
-       0.772727273
-      ]
-     ],
-     "gamma": null
-    },
-    "leads": [],
-    "leads_archived": [],
-    "scores": {},
-    "within": null
-   }
+   ]
   },
   "/api/leaderboard?suite=everything&questions=all": {
    "asked": [],
-   "capabilities": [],
    "cannot_take": [],
+   "capabilities": [],
    "categories": [
     "knowledge",
     "long_context",
@@ -595,6 +595,27 @@
     "gamma": {
      "Images": "no vision"
     }
+   },
+   "over_duration": {
+    "curves": {
+     "alpha": [
+      [
+       1.0,
+       0.614285714
+      ]
+     ],
+     "beta": [
+      [
+       1.0,
+       0.772727273
+      ]
+     ],
+     "gamma": null
+    },
+    "leads": [],
+    "leads_archived": [],
+    "scores": {},
+    "within": null
    },
    "reps": null,
    "rows": [
@@ -760,33 +781,12 @@
      "mean": 1.0,
      "task_id": "long_context.doc"
     }
-   ],
-   "over_duration": {
-    "curves": {
-     "alpha": [
-      [
-       1.0,
-       0.614285714
-      ]
-     ],
-     "beta": [
-      [
-       1.0,
-       0.772727273
-      ]
-     ],
-     "gamma": null
-    },
-    "leads": [],
-    "leads_archived": [],
-    "scores": {},
-    "within": null
-   }
+   ]
   },
   "/api/leaderboard?suite=speed&questions=all": {
    "asked": [],
-   "capabilities": [],
    "cannot_take": [],
+   "capabilities": [],
    "categories": [
     "speed"
    ],
@@ -796,6 +796,13 @@
    "n_tasks": 1,
    "na": {},
    "na_groups": {},
+   "over_duration": {
+    "curves": {},
+    "leads": [],
+    "leads_archived": [],
+    "scores": {},
+    "within": null
+   },
    "reps": 1,
    "rows": [
     {
@@ -869,14 +876,7 @@
    ],
    "suite": "speed",
    "suite_version": 1,
-   "tasks": [],
-   "over_duration": {
-    "curves": {},
-    "leads": [],
-    "leads_archived": [],
-    "scores": {},
-    "within": null
-   }
+   "tasks": []
   },
   "/api/suites": [
    {
@@ -991,8 +991,7 @@
      "speed_replies": 3,
      "tps": 20.0,
      "variant": "Textm Q2",
-     "vision": 0,
-     "thinking": 1
+     "vision": 0
     },
     {
      "active_hours": 0.005,
@@ -1002,8 +1001,7 @@
      "speed_replies": 15,
      "tps": 41.538461538,
      "variant": "Textm Q4",
-     "vision": 0,
-     "thinking": 1
+     "vision": 0
     },
     {
      "active_hours": 0.004444444,
@@ -1013,8 +1011,7 @@
      "speed_replies": 12,
      "tps": 20.416666667,
      "variant": "Visionm Q8",
-     "vision": 1,
-     "thinking": 1
+     "vision": 1
     }
    ]
   }

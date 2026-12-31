@@ -34,7 +34,7 @@ STATIC = paths.CHECKOUT / "dashboard" / "static"
 from . import machine as host  # this machine: GPU, CPU, memory, disks
 from . import queue_api  # run management
 from .errors import BadRequest, HttpError, NotFound, is_busy
-from evalkit import catalog, combined, support  # noqa: E402  (the category groups; the combined board, the list of suites)
+from evalkit import catalog, combined, margin, support  # noqa: E402  (the category groups; the combined board and its main entries, the list of suites)
 from evalkit import configs  # noqa: E402  (how a model is named)
 from evalkit import curve  # noqa: E402  (score over duration)
 from evalkit import estimate as est  # noqa: E402  (time estimates)
@@ -150,8 +150,7 @@ def leaderboard(suite, pick=support.EVERYTHING, limit=None):
                   " ORDER BY config, task_id", tids):
         na.setdefault(r["config"], {})[r["task_id"]] = r["na"]
     desc = {r["config"]: r for r in rows("SELECT * FROM dim_config")}
-    ranks = {r["config"]: r for r in rows("SELECT config, label, variant_rank, head FROM leaderboard_variant"
-                                          " WHERE scope = ?", (suite,))}   # test configs have none
+    ranks = {r["config"]: r for r in rows("SELECT config, label, vision FROM leaderboard_variant WHERE scope = ?", (suite,))}   # test configs have none
     if pick is support.EVERYTHING:
         cannot = rows("SELECT config, label, why FROM scope_cannot_take WHERE scope = ? ORDER BY config", (suite,))
     else:
@@ -168,7 +167,7 @@ def leaderboard(suite, pick=support.EVERYTHING, limit=None):
             continue
         ci = desc.get(r["config"], {})
         out.append({"config": r["config"], "label": ranks[r["config"]]["label"],
-                    "variant_rank": ranks[r["config"]]["variant_rank"], "head": ranks[r["config"]]["head"], "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"),
+                    "status": ci.get("config_status"), "model": ci.get("model"), "developer": ci.get("developer"),
                     "quant": ci.get("quant"), "engine": ci.get("engine"), "imported": r["imported"], "retired": r["retired"],
                     "imported_answers": r["imported_answers"], "answers": r["answers"], "expected": r["expected"],
                     "out_of_date": r["out_of_date"], "builds": r["builds"], "graded": r["graded"], "score": r["score"],
@@ -179,11 +178,18 @@ def leaderboard(suite, pick=support.EVERYTHING, limit=None):
                     "unscored": waiting.get(r["config"], {}).get(suite, {"judge": 0, "rejudge": 0, "grader": 0})})
     out.sort(key=lambda r: (r["score"] is None, -(r["score"] or 0)))
 
+    # one with answers missing or not graded yet has its score over other questions than the rest: it cannot lead
+    complete = {r["config"] for r in out if r["answers"] >= r["expected"]
+                and not r["unscored"]["judge"] + r["unscored"]["grader"]}
+    places = margin.order([{"config": r["config"], "variant": (r["label"], ranks[r["config"]]["vision"]),
+                            "status": r["status"], "score": r["score"], "duration": r["task_duration_s"],
+                            "whole": r["config"] in complete} for r in out])
+    for r in out:
+        r["variant_rank"], r["head"] = places[r["config"]]
+
     heads = {r["config"]: curves.get(r["config"]) for r in out if r["variant_rank"] == 1 and r["score"] is not None}
     in_use = {r["config"] for r in out if r["status"] != "archived"}
-    # one with answers missing or not graded yet has its score over other questions than the rest: it cannot lead
-    whole = {r["config"]: heads[r["config"]] for r in out if r["config"] in heads and r["answers"] >= r["expected"]
-             and not r["unscored"]["judge"] + r["unscored"]["grader"]}
+    whole = {k: v for k, v in heads.items() if k in complete}
     over_duration = {**curve.board({r["config"]: curves.get(r["config"]) for r in out}, limit), "curves": heads,
                      "leads": curve.leads({k: c for k, c in whole.items() if k in in_use}),
                      "leads_archived": curve.leads(whole)}
@@ -402,7 +408,7 @@ def usage():
               for m in rows("SELECT * FROM usage_model ORDER BY model")]
     return {"days": rows("SELECT * FROM usage_day ORDER BY day"), "judge_waiting": waiting,
             "total": total, "graders": rows("SELECT * FROM usage_grader ORDER BY n DESC, grader"),
-            "models": models, "variants": rows("SELECT * FROM usage_variant ORDER BY variant, vision DESC, thinking DESC")}
+            "models": models, "variants": rows("SELECT * FROM usage_variant ORDER BY variant, vision DESC")}
 
 
 def combined_board(q):
@@ -438,11 +444,13 @@ def results_task(q):
 
 def labels():
     """config name -> how it is shown (configs.display_name) and the kinds of question it cannot take, with why, and
-    whether it thinks (the icons after its name), its status and its model, for every page."""
+    the effort to name it by (combined.efforts), its status and its model, for every page."""
     missing = missing_kinds()
+    with reading() as c:
+        efforts = combined.efforts(c)
     return {r["config"]: {"label": r["variant"], "missing": missing.get(r["config"], {}),
-                          "thinking": bool(r["thinking"]), "status": r["status"], "model": r["model"]}
-            for r in rows("SELECT config, config_label AS variant, config_status AS status, model, thinking FROM dim_config")}
+                          "effort": efforts.get(r["config"], ""), "status": r["status"], "model": r["model"]}
+            for r in rows("SELECT config, config_label AS variant, config_status AS status, model FROM dim_config")}
 
 
 # ---------- requests ----------
