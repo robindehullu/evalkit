@@ -92,6 +92,7 @@ Views that the report, the dashboard, the runner and the estimate read (each rul
 | `suite`, `suite_version`, `suite_version_task` | a suite (`kind` suite or collection; `retired` 1 when its file is gone: a suite keeps its current version, a collection loses its members), each exact set of question versions + params it has had, and the link to those questions |
 | `suite_member` | the member suites of each collection, in order |
 | `config` | one config: its name (the yaml file), its role (`status`, `status_note`), the name it is shown with (`label`; with `vision` and `thinking` it is the model variant), `retired` (1 when its yaml is gone; the last role and label stay), and what it can take (`vision`, `context` in tokens, `languages`: a JSON list of codes, NULL when the maker's list is not known), `thinking` (0 when it answers without thinking), `effort` (off, low, medium, high, xhigh or max; NULL when the yaml does not state it) and `effort_of` (the config whose file made this one with `efforts`; NULL for a file's own). Sync writes a row per yaml and per further effort, so a config exists before its first run. Readers use the last sync and say when one is due |
+| `version_kept` | the older config versions whose answers are kept after a change of context alone (`evalkit keep-answers`): `config_version_id`, the hash of the setup they are kept for (`for_hash`), the evidence (`reason`) and when (`kept_at`) |
 | `config_version`, `config_version_info` | one exact setup of a config: version number, resolved spec (engine, build, settings, arguments, variables, file hashes by role, sampling; `launch`: the command, paths and port it was first started with, and the files it was started with (`write`, Engine.launch_files: Strata's run config), not part of the hash), hash = `db.config_hash(config name, spec)` (which leaves out the build; the spec keeps the build the version was first stored with, a run has its own), is_current, `provenance` (`native`, or `imported:<source>` for answers imported from elsewhere; not part of the hash); and what it is (model, quant, variant, engine) |
 | `model`, `developer` | from `models.yaml` |
 | `environment` | hardware/OS/driver snapshot per run |
@@ -169,7 +170,8 @@ Schema 15 adds the tables of the parallel tests, `queue_item.parallel` and `leas
 (kind `pause`, `queue_control.paused`) and a paused item is postponed (state, `stop_asked`, `postponed_at`,
 `requeued_at`). It drops `held_at` and the outcome `held`, which nothing writes any more. Schema 19 adds
 `config.thinking`, schema 20 `config.languages`, schema 21 `sample.ended_by` with its table (filled once for the older answers). Schema 22 adds `sample.outdated_limit` and takes the reply caps of graded suites out of `params_hash` (`sample`, `run`, `suite_version`; `params` keeps what was sent).
-Schema 23 adds `config.effort` ("off" at once for configs that do not think) and `config.effort_of`.
+Schema 23 adds `config.effort` ("off" at once for configs that do not think) and `config.effort_of`. Schema 24 adds
+`version_kept` and `config_version.kept`.
 
 ## Measurement notes
 
@@ -188,7 +190,8 @@ Schema 23 adds `config.effort` ("off" at once for configs that do not think) and
   resolved setup (`db.config_hash`), so two yamls that resolve to the same setup are two configs with versions of
   their own. Changing the yaml (args, files; not a new engine build) makes the next version on its first run; answers and runs
   point at the version that made them (`config_version_id`). Every sync and run start sets
-  `config_version.is_current` = 1 on the version the yaml resolves to now.
+  `config_version.is_current` = 1 on the version the yaml resolves to now, and `kept` = 1 on the older versions whose
+  answers are kept for that setup (a row in `version_kept`).
 - Retired configs and suites: a sync that finds a config's yaml (in `configs/` or `configs/archive/`) gone sets
   `config.retired` = 1. It means the config cannot run again, not that its results are wrong: its last current
   version stays current, so every answer keeps its state, and its vision and context stay, so its n/a and
@@ -211,7 +214,8 @@ Defined once, in the views (`evalkit/views.py`); DESIGN.md says why.
 - `is_newest`: the newest valid answer per config, question version, params and rep (a config holds answers of
   several versions: imported rows, older setups).
 - Out of date: `outdated_task` (an older version of the question), `outdated_config` (an older, non-imported
-  version of the config; a retired config keeps its last current version), `outdated_format` (always 0: answer-format
+  version of the config, unless the answer is kept: `config_version.kept`, and the old context touched no rep of the
+  question (`views.kept_sql`); a retired config keeps its last current version), `outdated_format` (always 0: answer-format
   states were deleted), `outdated_limit` (it, or another rep of its task, was held back by a reply limit evalkit no longer
   sets; stored once by schema 22, 0 for every later answer).
 - `na`: the config cannot take the question (`config_task_na`).
@@ -219,7 +223,7 @@ Defined once, in the views (`evalkit/views.py`); DESIGN.md says why.
   answer out of date by its config or a limit keeps counting until a rerun replaces it. `counts_all_versions`
   drops the `outdated_task` condition (`report --all-versions`).
 - `done` (the runner reuses it): valid, current question version, not `outdated_limit`, made by the config's
-  current, non-imported version. `to_run` = a suite version's slots × config, minus n/a, minus `done`.
+  current, non-imported version or kept for it. `to_run` = a suite version's slots × config, minus n/a, minus `done`.
 - `grading`: graded, awaiting_judge, awaiting_grader (no grade yet), not_graded (its suite does not grade or its
   task has no grader); NULL when it is not valid (an error, replaced or set aside). An answer judged only by an
   older judge version is `graded` here: what waits for the judge, out-of-date judgements included, is

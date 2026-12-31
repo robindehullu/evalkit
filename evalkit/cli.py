@@ -159,6 +159,11 @@ def main(argv=None):
                        " config and its build distorted; repeat it for more runs")
     sa.add_argument("--reason", required=True, help="the evidence that the results are not accurate or representative")
     sa.add_argument("--dry-run", action="store_true", help="count the answers; changes nothing")
+    ka = sp.add_parser("keep-answers", help="after a config's context changed and nothing else: keep the answers the old"
+                       " context did not touch, because the speed is the same; the others run again")
+    ka.add_argument("-c", "--config", required=True)
+    ka.add_argument("--reason", required=True, help="the evidence that the config is as fast with its new context")
+    ka.add_argument("--dry-run", action="store_true", help="count the answers; changes nothing")
     rp = sp.add_parser("report"); rp.add_argument("-s", "--suite", required=True)
     rp.add_argument("-c", "--config", action="append"); rp.add_argument("--by", choices=["label", "task", "category", "suite"])
     rp.add_argument("--all-versions", action="store_true")
@@ -234,7 +239,7 @@ def main(argv=None):
         command(a)
     except (db.SchemaMismatch, sync.SyncDue, migrations.UnfinishedRuns, migrations.OldSchema,
             runqueue.LeaseLost, runqueue.StopAsked, catalog.Retired,
-            specs.SpecError, graders.OverrideError, db.SetAsideError, runqueue.GpuBusy, configs.CannotRun,
+            specs.SpecError, graders.OverrideError, db.SetAsideError, db.KeepError, runqueue.GpuBusy, configs.CannotRun,
             poweroff.NotAuthorized, backup.BackupError) as e:
         sys.exit(f"evalkit {a.cmd}: {e}")
 
@@ -438,6 +443,12 @@ def command(a):
             ids = db.set_aside(con, a.config, a.build, a.reason, a.dry_run)
             which = f"with build {a.build}"
         print(f"{len(ids)} answers of {a.config} {which} {'would be ' if a.dry_run else ''}set aside")
+    elif a.cmd == "keep-answers":
+        con = con_(write=not a.dry_run)
+        sync.require(con, R)
+        spec = configs.resolve(con, configs.runnable(R, a.config), store=not a.dry_run)
+        kept, again = db.keep_answers(con, a.config, spec, a.reason, a.dry_run)
+        print(f"{a.config}: {len(kept)} answers {'would be ' if a.dry_run else ''}kept, {len(again)} run again")
     elif a.cmd == "corrections":
         con = con_()
         for r in con.execute("SELECT o.*, g.sample_id, g.grader, g.grader_version FROM grade_override o"

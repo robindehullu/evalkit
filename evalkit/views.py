@@ -24,6 +24,25 @@ LIVE = runqueue.live_sql("l")   # the lease `l` has not expired (the worker dele
 NA_WHY, NA_KIND = support.na_sql("cs", "tv")
 VALID = "(s.status = 'ok' AND s.superseded_by IS NULL AND s.invalid_code IS NULL)"
 NEEDS = support.needs_json_sql("tv")
+# The context of version cv may have made a difference to its answer o, now that config c has another: the reply filled
+# it, an agent's history was shortened for it, or the answer is longer than the context c has now (an agent task's turns
+# count together, so this can say yes too often). Also when nobody knows how the answer ended, and in a suite that does
+# not grade, which measures the setup itself, its memory too.
+CONTEXT_TOUCHED = """(o.ended_by IS NULL OR o.ended_by = 'context' OR COALESCE(json_extract(o.params, '$.grade'), 1) = 0
+  OR COALESCE(json_extract(o.extra, '$.harness_record.compactions'), 0) > 0
+  OR (c.context < json_extract(cv.spec, '$.settings.context')
+      AND COALESCE(o.prompt_tokens, 0) + COALESCE(o.gen_tokens, 0) > c.context))"""
+
+
+def kept_sql(kept: str = "cv.kept") -> str:
+    """SQL: answer s of version cv, which is not its config's current one, counts as made by it. `kept`: that version's
+    answers are kept (db.keep_answers) and its context touched no rep of the question. Replaced reps are looked at
+    too, so that the others stay out of date once the first has run again."""
+    return (f"({kept} AND NOT EXISTS (SELECT 1 FROM sample o WHERE o.config_version_id = s.config_version_id"
+            " AND o.task_version_id = s.task_version_id AND o.params_hash = s.params_hash AND o.status = 'ok'"
+            f" AND {CONTEXT_TOUCHED}))")
+
+
 # the graders of a task version, one row per grader in spec order (j.key) and its type
 SPEC_GRADERS = ("json_each(CASE json_type({tv}.spec, '$.grader') WHEN 'array' THEN json_extract({tv}.spec, '$.grader')"
                 " ELSE json_array(json_extract({tv}.spec, '$.grader')) END)")
@@ -238,15 +257,16 @@ WHERE n = 1""",
     # The state of every answer (SCHEMA.md "What counts"):
     #   valid            the model answered, and the answer was neither replaced by a rerun nor set aside
     #   outdated_task    made for an older version of the question
-    #   outdated_config  made by an older version of its config (imported versions are never out of date); a retired
+    #   outdated_config  made by an older version of its config (imported versions are never out of date), unless that
+    #                    version differs in its context alone and the answer is kept (kept_sql); a retired
     #                    config keeps its last current version, so retiring changes no answer's state
     #   outdated_limit   held back by a reply limit evalkit no longer sets, or another rep of its task was (step 22 of
     #                    migrations.py): every rep is asked again, since a second chance for the failures alone would
     #                    raise the score
     #   imported         made elsewhere (config_version.provenance imported:<source>), provenance beside it
     #   na               why its config cannot take the question (evalkit/support.py), NULL when it can
-    #   done             valid, by the config's current version and the current question, not outdated_limit: nothing
-    #                    to rerun
+    #   done             valid, by the config's current version (or kept for it) and the current question, not
+    #                    outdated_limit: nothing to rerun
     "answer_state": f"""
 SELECT s.id AS sample_id, s.run_id, cv.config_id, c.name AS config, s.config_version_id, cv.version AS config_version,
        s.task_version_id, tv.task_id, s.params_hash, s.rep, s.started_at, s.status, s.error_kind, s.superseded_by,
@@ -255,12 +275,12 @@ SELECT s.id AS sample_id, s.run_id, cv.config_id, c.name AS config, s.config_ver
             WHEN s.invalid_code IS NOT NULL THEN 'invalid' ELSE 'ok' END AS state,
        {VALID} AS valid,
        (tv.is_current = 0) AS outdated_task,
-       (cv.is_current = 0 AND cv.provenance = 'native') AS outdated_config,
+       (cv.is_current = 0 AND cv.provenance = 'native' AND NOT {kept_sql()}) AS outdated_config,
        0 AS outdated_format, s.outdated_limit,
        {NA_WHY} AS na, {NA_KIND} AS na_kind,
        ({VALID} AND tv.is_current = 1
-        AND cv.is_current = 1
-        AND cv.provenance = 'native' AND NOT s.outdated_limit) AS done
+        AND cv.provenance = 'native' AND NOT s.outdated_limit
+        AND (cv.is_current = 1 OR {kept_sql()})) AS done
 FROM sample s
 JOIN config_version cv ON cv.id = s.config_version_id
 JOIN config c ON c.id = cv.config_id
@@ -529,8 +549,8 @@ FROM (SELECT f.task_version_id, f.params_hash, f.task_id, COUNT(*) AS answers, A
       GROUP BY f.task_version_id, f.params_hash, v.variant, v.vision)
 GROUP BY task_version_id, params_hash""",
     # A running run shows its answers as one continuous run: run_answer lists, per run, the answers of this exact
-    # config version that count in the run's suite version (kept: made by earlier runs too; an out-of-date answer
-    # format still counts until this run replaces it) and the run's own answers, failed ones too. for_run: the run
+    # config version, and those kept for it (kept_sql), that count in the run's suite version (kept: made by earlier runs
+    # too; an out-of-date answer format still counts until this run replaces it) and the run's own answers, failed ones too. for_run: the run
     # that shows the answer; run_id: the run that made it
     "run_answer": f"""
 SELECT r.id AS for_run, f.sample_id, f.run_id, f.task_id, f.rep, f.state AS status, f.gen_tokens,
@@ -543,7 +563,10 @@ FROM run r JOIN fact_answer f ON f.run_id = r.id
 UNION ALL
 SELECT r.id, f.sample_id, f.run_id, f.task_id, f.rep, f.state, f.gen_tokens, f.gen_tps, f.duration_s, f.score, f.passed,
        f.started_at, f.finished_at, f.gpu_power_avg_w, ({OUT_OF_DATE}), 1
-FROM run r JOIN fact_answer f ON f.config_version_id = r.config_version_id AND f.counts AND f.run_id <> r.id
+FROM run r JOIN config_version own ON own.id = r.config_version_id
+JOIN config_version v ON v.id = own.id OR (v.config_id = own.config_id AND v.kept AND own.is_current)
+JOIN fact_answer f ON f.config_version_id = v.id AND f.counts AND f.run_id <> r.id
+  AND (v.id = own.id OR NOT f.outdated_config)
 JOIN suite_version_slot sl ON sl.suite_version_id = r.suite_version_id AND sl.task_version_id = f.task_version_id
   AND sl.params_hash = f.params_hash AND sl.rep = f.rep""",
     # what is still to run in a run, in the runner's order (rep, then task): the to_run view for its suite version

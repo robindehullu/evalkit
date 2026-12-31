@@ -370,6 +370,10 @@ def connect(path: Path, readonly: bool = False) -> sqlite3.Connection:
 NOT_SETUP = ("name", "description", "launch")
 
 
+class KeepError(ValueError):
+    """keep_answers was asked to keep answers without evidence, or of setups that differ in more than their context."""
+
+
 def setup_hash(spec: dict) -> str:
     """The hash of a setup alone, whatever config holds it: the resolved spec without NOT_SETUP.
     explore matches its candidates by it (a renamed candidate keeps its measurements)."""
@@ -501,6 +505,41 @@ def upsert_config_version(con, name: str, spec: dict, provenance: str = NATIVE, 
     return cur.lastrowid
 
 
+def keep_answers(con, config: str, spec: dict, reason: str, dry_run: bool = False) -> tuple[list[int], list[int]]:
+    """Keep the answers of `config`'s older versions that differ from `spec`, its setup now, in nothing but
+    settings.context, because the model answers the same and as fast (`reason`: the evidence). They stay valid for
+    this one setup, except those the old context may have touched (views.kept_sql), which stay out of date. Returns
+    the ids of the answers to current questions that are kept, and of those to ask again; dry_run writes nothing."""
+    from . import views
+    if not reason.strip():
+        raise KeepError("give the evidence that the config is as fast with its new context as a reason")
+    context = (spec.get("settings") or {}).get("context")
+    if context is None:
+        raise KeepError(f"config {config} states no context in its settings")
+    now, versions = config_hash(config, spec), []
+    for r in con.execute("SELECT cv.id, cv.hash, cv.spec FROM config_version cv JOIN config c ON c.id = cv.config_id"
+                         " WHERE c.name = ? AND cv.provenance = ?", (config, NATIVE)):
+        old = json.loads(r["spec"])
+        if r["hash"] != now and "context" in (old.get("settings") or {}):
+            if config_hash(config, {**old, "settings": {**old["settings"], "context": context}}) == now:
+                versions.append(r["id"])
+    if not versions:
+        raise KeepError(f"no older version of config {config} differs from its setup now in the context alone")
+    kept, again = [], []
+    for sid, keep in con.execute(
+            f"SELECT s.id, {views.kept_sql('1')} AND NOT s.outdated_limit FROM sample s"
+            " JOIN config_version cv ON cv.id = s.config_version_id JOIN config c ON c.id = cv.config_id"
+            f" JOIN task_version tv ON tv.id = s.task_version_id WHERE {views.VALID} AND tv.is_current = 1"
+            " AND cv.id IN (SELECT value FROM json_each(?)) ORDER BY s.id", (json.dumps(versions),)):
+        (kept if keep else again).append(sid)
+    if not dry_run:
+        con.executemany("INSERT INTO version_kept(config_version_id, for_hash, reason, kept_at) VALUES (?,?,?,?)"
+                        " ON CONFLICT DO NOTHING", [(v, now, reason, time.time()) for v in versions])
+        set_current(con, config, now)
+        con.commit()
+    return kept, again
+
+
 def version_for(con, version_hash: str) -> int | None:
     """The config_version id a setup's hash (config_hash) stands for: the version stored with that hash, or None."""
     row = con.execute("SELECT id FROM config_version WHERE hash = ?", (version_hash,)).fetchone()
@@ -510,13 +549,15 @@ def version_for(con, version_hash: str) -> int | None:
 def set_current(con, config_name: str, version_hash: str) -> bool:
     """Which version of a config is current: the one the yaml resolves to now (version_for the config_hash of its
     name and setup), and no other. A version that has not run yet has no row, so then none is current. Answers of the
-    versions that are not current are out of date (fact_answer.outdated_config). Returns whether another version was
-    current."""
+    versions that are not current are out of date (fact_answer.outdated_config), except those kept for this setup
+    (keep_answers), which it marks too (config_version.kept). Returns whether another version was current."""
     vid = version_for(con, version_hash)
     other = con.execute("SELECT 1 FROM config_version cv JOIN config c ON c.id = cv.config_id WHERE c.name = ?"
                         " AND cv.is_current = 1 AND cv.id IS NOT ?", (config_name, vid)).fetchone()
     con.execute("UPDATE config_version SET is_current = (id IS ?) WHERE config_id = (SELECT id FROM config"
                 " WHERE name = ?)", (vid or -1, config_name))
+    con.execute("UPDATE config_version SET kept = id IN (SELECT config_version_id FROM version_kept WHERE for_hash = ?)"
+                " WHERE config_id = (SELECT id FROM config WHERE name = ?)", (version_hash, config_name))
     return bool(other)
 
 

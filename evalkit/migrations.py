@@ -12,7 +12,7 @@ reader uses, on a database that reached schema 11 with the code before this squa
 rehashes config versions without the engine build. Step 15 adds the parallel tests' tables and rebuilds `queue_item`
 and `lease` for them; step 17 rebuilds `queue_item` for its holds, and step 18 rebuilds it and `queue_control`
 for the words pause (the queue) and postpone (an item). Step 19 adds `config.thinking`, step 20 `config.languages`, step 21
-`sample.ended_by`, step 22 `sample.outdated_limit`, and takes the reply caps out of the answer key. A database older than schema 11 is refused: migrate it with an evalkit checkout that
+`sample.ended_by`, step 22 `sample.outdated_limit`, and takes the reply caps out of the answer key, step 24 `version_kept`. A database older than schema 11 is refused: migrate it with an evalkit checkout that
 still has those steps (commit b8ad32e), then migrate with this code.
 
 Adding a migration (take the next free number, one above the highest step below):
@@ -678,6 +678,20 @@ def _effort(con) -> dict:
     if "effort" in new:
         con.execute("UPDATE config SET effort = 'off' WHERE thinking = 0")
     return {"columns added": len(new)} if new else {}
+
+
+@step(24, "answers a new context does not touch can be kept")
+def _version_kept(con) -> dict:
+    """Schema 24: table version_kept and config_version.kept (db.keep_answers), and an index to find the reps of an
+    answer (views.kept_sql). Nothing is kept until someone gives the evidence."""
+    con.execute("CREATE TABLE IF NOT EXISTS version_kept (config_version_id INTEGER NOT NULL REFERENCES config_version(id),"
+                " for_hash TEXT NOT NULL, reason TEXT NOT NULL, kept_at REAL NOT NULL,"
+                " PRIMARY KEY (config_version_id, for_hash))")
+    con.execute("CREATE INDEX IF NOT EXISTS ix_sample_version ON sample(config_version_id, task_version_id, params_hash)")
+    if "kept" in _columns(con, "config_version"):
+        return {}
+    con.execute("ALTER TABLE config_version ADD COLUMN kept INTEGER NOT NULL DEFAULT 0")
+    return {"columns added": 1}
 
 
 def _broken_references(con) -> list:

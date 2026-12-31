@@ -151,6 +151,15 @@ engine update costs more than it tells, so a new build keeps the version and its
 answers of several builds; every run records its own (`run.engine_build`). Answers go out of date for a build only on
 evidence that it is wrong or unrepresentative: `evalkit set-aside` marks them with that evidence, and they run again.
 Runs whose speed something else distorted are set aside by run, with a code of their own, so the build is not blamed.
+
+A new context is a new config version, but most answers never came near the old one. When a study shows that the config
+is as fast with its new context, `evalkit keep-answers` keeps the older version's answers for the new setup, with that
+evidence (`db.keep_answers`). What the old context may have touched runs again (`views.kept_sql`): a reply that filled
+it, an agent's history shortened for it, an answer longer than the new context, one that nobody knows the end of. Every rep
+of such a question does, since a second chance for the cut ones alone would raise the score. So do the suites that do not
+grade: they measure the setup itself, its memory too. A context that changes the speed changes every answer's duration, so
+then nothing is kept. Answers are kept for one setup: after the next change someone has to look again.
+
 A study still compares two builds (`build` in a change), since a setup's hash (`db.setup_hash`) covers the build.
 
 The config's name is part of each version's identity (one rule for everything that affects a result: identity =

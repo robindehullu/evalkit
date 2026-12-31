@@ -68,6 +68,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | How hard a config makes the model think (`config.effort`) | `evalkit/support.py` (`effort`); the efforts there are, lowest first: `specs.EFFORTS`; the configs a file's `efforts` make, and which suites they can't run: `evalkit/configs.py` (`with_efforts`, `check_suite_effort`) |
 | What a config yaml resolves to, what is part of its identity | `evalkit/configs.py` (`resolve`), `db.setup_hash` |
 | Which version a setup's hash stands for | `db.version_for` |
+| Which answers a config keeps when only its context changed | `views.kept_sql` (what the old context touched runs again), `db.keep_answers` (which versions, on what evidence) |
 | Everything that differs between engines (keys, command line, files, build, readiness, abilities) | the engine's adapter in `evalkit/engines/`; other code asks it and never compares engine names |
 | The size of vLLM's KV cache (which architectures are computed, which must state `settings.kv_size`) | `evalkit/engines/vllm.py` (`kv_cost`, `kv_bytes`) |
 | Spellings of llama.cpp flags | `evalkit/server_args.py` |
@@ -137,7 +138,7 @@ owner and delete the copy.
 ## Data and content
 
 - Changing what the model receives, the answer key or any other file in a task folder makes a new task version, and
-  editing a config's setup makes a new config version. Earlier answers then count as out of date and get run again. Say so before you make such an edit.
+  editing a config's setup makes a new config version. Earlier answers then count as out of date and get run again (after a change of context alone, `evalkit keep-answers` can keep most). Say so before you make such an edit.
 - Every model keeps its best-scoring and its fastest config in use, so that the leaderboards compare models at their best.
   Before you archive a config, compare it as DESIGN.md, "Config roles", says.
 - Trust in a task and its grading comes before keeping answers: fix the cause, also when that makes answers out of date.

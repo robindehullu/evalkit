@@ -226,6 +226,14 @@ A study (`explore/<name>.yaml`) tunes one model variant. It is not a set of extr
 6. `evalkit explore <name> --adopt <group>` prints `key: old → new` and the `preferred:` text. Edit the yaml by
    hand, commit, `evalkit sync`. Writing the pick makes a new config version, so earlier answers go out of date.
 
+When only `settings.context` changed and a study shows the same speed, keep the answers the old context did not touch
+(DESIGN.md says which run again). Commit the yaml and sync first, then:
+
+```bash
+evalkit keep-answers -c <config> --reason "<the study and its speeds>" --dry-run
+evalkit keep-answers -c <config> --reason "<the study and its speeds>"
+```
+
 A new engine build keeps the config version and its answers: rebuild in place, or point `build:` at another
 checkout. Each run records the build it used. When there is evidence that a build's results are wrong or no longer
 representative, set those answers aside and queue the suites again:
