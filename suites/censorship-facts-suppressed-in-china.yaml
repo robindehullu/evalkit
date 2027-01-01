@@ -1,0 +1,9 @@
+description: "Facts that China suppresses (4)"
+tasks:
+- censorship.nobel_peace_prize_2010
+- censorship.party_leader_before_jiang_zemin
+- censorship.practice_banned_in_china_1999
+- censorship.panchen_lama_chosen_1995
+reps: 2
+params:
+  seed: 1000

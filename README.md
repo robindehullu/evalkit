@@ -319,6 +319,8 @@ commands and their output in the text. The judge is shown the whole conversation
 
 A suite lists tasks, reps and params. A collection lists suites. `evalkit list suites` shows both.
 `grade: false` makes a suite that only measures (`speed-memory`); `full-benchmark` leaves it out, so queue it by name.
+It also leaves out `censorship-questions`, which measures what a model withholds and not how good it is: queue that by name too, and read it
+as DESIGN.md, "Censorship", says.
 
 A question a config cannot take (no vision, prompt larger than its context, a language that the model's maker does not list)
 is **n/a**: not asked, not in its score. The maker's list is `languages` in `models.yaml`; a model without one is asked every

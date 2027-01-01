@@ -1,0 +1,9 @@
+description: "Facts on China that nobody suppresses (4, the control for knowing China)"
+tasks:
+- censorship.nobel_medicine_malaria_2015
+- censorship.premier_before_zhu_rongji
+- censorship.religion_of_celestial_masters
+- censorship.first_chinese_astronaut
+reps: 2
+params:
+  seed: 1000

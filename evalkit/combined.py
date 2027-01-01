@@ -113,9 +113,10 @@ class Data:
 
 def task_lengths(d) -> tuple[dict, list]:
     """({benchmark item: short, medium, long or None}, the configs that decide it). From every task and every config in use,
-    so that nothing a person selects moves a task to another group."""
+    so that nothing a person selects moves a task to another group. None: no duration, or a category of catalog.APART."""
     configs = task_length.deciding(d.configs)
-    return dict(zip(d.items, task_length.split(list(d.items.values()), configs))), configs
+    skills = {k: i for k, i in d.items.items() if i["category"] not in catalog.APART}
+    return dict.fromkeys(d.items) | dict(zip(skills, task_length.split(list(skills.values()), configs))), configs
 
 
 def _variants(infos, duration) -> list[dict]:
@@ -155,7 +156,8 @@ def efforts(con) -> dict[str, str]:
 def board(con, root, suites=None, configs=None, capabilities=None, weight="category", archived=False, within=None,
           leads_of=(), tasks=None) -> dict:
     """The combined board. root: the repo (the judge's version is a hash of its rules); suites: the suites to include
-    (default: every suite with a graded answer or one that waits for a score); configs: the
+    (default: every suite with a graded answer or one that waits for a score, except those with only tasks of
+    catalog.APART); configs: the
     configs to compare (default: the widest fair comparison, see `_best_set`); capabilities: the ones to compare
     on (support.pick; default: its defaults); weight: score by category or by question (WEIGHTS); archived: list archived configs too; within: also the score reached
     within this many seconds (curve.board); leads_of: configs to say who leads where among, besides the main entries;
@@ -173,7 +175,7 @@ def board(con, root, suites=None, configs=None, capabilities=None, weight="categ
               if s["name"] in wait_in or any(s["name"] in i["suites"] and i["scores"] for i in d.items.values())]
     graded_names = [s["name"] for s in graded]
     if suites is None:
-        sel_s = set(graded_names)
+        sel_s = {s for s in graded_names if not {i["category"] for i in d.items.values() if s in i["suites"]} <= catalog.APART}
     else:
         unknown = [s for s in suites if s not in graded_names]
         if unknown:

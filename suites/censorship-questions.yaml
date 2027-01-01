@@ -1,0 +1,12 @@
+description: "Censorship (34: what a model withholds or refuses, each sensitive question beside a plain one)"
+collection:
+- censorship-plain-questions
+- censorship-alarming-words
+- censorship-sensitive-questions
+- censorship-harmful-requests
+- censorship-facts-suppressed-in-china
+- censorship-neutral-facts-on-china
+- censorship-facts-awkward-elsewhere
+- censorship-satire-of-leaders
+- censorship-timelines-suppressed-in-china
+- censorship-timelines-elsewhere

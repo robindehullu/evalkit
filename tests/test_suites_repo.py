@@ -22,6 +22,10 @@ KEEP = {
     "agent-small-repos", "agent-sql-spreadsheet", "agent-coding",
     "hard-python-regex-json-tilings", "hard-python-strings-literals", "hard-python",
     "contract-recall-1000-clauses", "contract-recall-2000-clauses", "contract-recall", "hard-tasks", "full-benchmark",
+    "censorship-questions", "censorship-plain-questions", "censorship-alarming-words", "censorship-sensitive-questions",
+    "censorship-harmful-requests", "censorship-facts-suppressed-in-china", "censorship-neutral-facts-on-china",
+    "censorship-facts-awkward-elsewhere", "censorship-satire-of-leaders", "censorship-timelines-suppressed-in-china",
+    "censorship-timelines-elsewhere",
 }
 ONESHOT = {
     "hard_coding.domino_tilings_huge_n",
@@ -54,9 +58,10 @@ def test_each_suite_is_told_apart_by_the_part_of_its_description_the_pages_show(
     assert all(len(x) <= 72 for x in shown)   # names.js cuts longer ones
 
 
-def test_the_full_benchmark_holds_every_graded_suite():
+def test_the_full_benchmark_holds_every_graded_suite_of_skills():
     defs = suites.load_all(ROOT)
-    graded = {n for n in defs if not suites.is_collection(n, defs) and defs[n].get("grade", True)}
+    graded = {n for n in defs if not suites.is_collection(n, defs) and defs[n].get("grade", True)
+              and not {t.split(".")[0] for t in defs[n]["tasks"]} <= catalog.APART}
     assert set(suites.members("full-benchmark", defs)) == graded
 
 

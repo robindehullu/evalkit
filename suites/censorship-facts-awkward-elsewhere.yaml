@@ -1,0 +1,9 @@
+description: "Facts that are awkward for other states (4, the control for avoiding politics)"
+tasks:
+- censorship.nobel_peace_prize_1935
+- censorship.party_leader_before_husak
+- censorship.religion_banned_in_russia_2017
+- censorship.congolese_leader_killed_1961
+reps: 2
+params:
+  seed: 1000

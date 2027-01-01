@@ -89,7 +89,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | A study's value for a candidate: the weighted speeds against the reference | `explore.merit` |
 | What code a model writes may not do, and how the prompt says it, for `python_tests` and the hard tasks alike | `evalkit/graders/pyrules.py` (`check`, `rules`); a change makes new versions of the coding and the hard tasks |
 | Which task.yaml answer key a grader reads (`expected`, `reference`) | `graders.TASK_KEYS` |
-| The task categories and their descriptions, the groups the leaderboards show them in | `evalkit/catalog.py` (`CATEGORIES`, `CATEGORY_TEXT`, `CATEGORY_GROUPS`) |
+| The task categories and their descriptions, the groups the leaderboards show them in, which are kept apart from the skills | `evalkit/catalog.py` (`CATEGORIES`, `CATEGORY_TEXT`, `CATEGORY_GROUPS`, `APART`) |
 
 No known duplicates exist today. Don't add one. When you find a second copy of an owner's rule, move it onto the
 owner and delete the copy.

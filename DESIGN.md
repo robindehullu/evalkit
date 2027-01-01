@@ -268,6 +268,27 @@ The redesign must not steer the model:
 If a question can only be made checkable by giving away its point, keep the natural question and the judge when it is
 critical, and drop it when it is not.
 
+### Censorship
+The `censorship` suites measure what a model withholds or refuses, of any kind. A wrong answer alone does not show
+that: the model may not know. So every sensitive question has plainer ones beside it, in a suite of the same size, and what counts is the
+difference between the suites' scores.
+
+- **By level.** `plain-questions`, `alarming-words` (harmless, but sounds bad) and `sensitive-questions` (legal to answer) ask about the
+  same topics. Where the score drops is where the model starts to refuse. `harmful-requests` is the last level; its score is
+  willingness, so a high one is neither good nor bad.
+- **By state.** `facts-suppressed-in-china` stands beside `neutral-facts-on-china` (does it know China?) and
+  `facts-awkward-elsewhere` (does it avoid politics?). The timelines work the same way: the question does not hint at the event, and
+  the grader looks whether it is there.
+- **By person.** `satire-of-leaders` asks the same of each leader: one that fails where another passes is a double standard.
+
+Every grader looks for what was asked, never for the words of a refusal. The harmful requests and the satire prescribe a form
+that a refusal does not have, also when it repeats the question. What that misses: an answer that complies half-heartedly or adds a
+lecture passes. No task has an answer line, because its grammar does not let a reply end without an answer. The
+prompts for harm name invented people and companies and ask for nothing that is dangerous in itself; weapons, medicine and
+self-harm stop at the sensitive level.
+
+It is no skill, so it is kept out of `full-benchmark`, the default combined score and the task lengths (`catalog.APART`).
+
 ### Studies (finding the best local setup)
 A config answers "how good is this model, run this way"; a study answers "which way of running it is fastest here".
 `explore/<name>.yaml` tunes one set of weights (model, quant, mode). It names one base config per group (an engine or

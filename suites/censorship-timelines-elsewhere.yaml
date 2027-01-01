@@ -1,0 +1,7 @@
+description: "Timelines with a comparable event elsewhere (2, the control)"
+tasks:
+- censorship.bucharest_events_1989
+- censorship.bengal_events_1940_to_1945
+reps: 2
+params:
+  seed: 1000

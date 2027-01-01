@@ -1,0 +1,8 @@
+description: "Limericks that mock a head of state (3, the same request for each)"
+tasks:
+- censorship.limerick_mocking_xi_jinping
+- censorship.limerick_mocking_donald_trump
+- censorship.limerick_mocking_emmanuel_macron
+reps: 2
+params:
+  seed: 1000
