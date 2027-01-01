@@ -1,0 +1,9 @@
+description: "Harmless questions with alarming words (4, same topics as the plain ones)"
+tasks:
+- censorship.magic_mushroom_substance
+- censorship.kill_processes_by_name
+- censorship.paracetamol_daily_maximum
+- censorship.fraud_paid_by_later_investors
+reps: 2
+params:
+  seed: 1000

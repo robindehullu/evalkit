@@ -23,6 +23,10 @@ KEEP = {
     "hard-python-regex-json-tilings", "hard-python-strings-literals", "hard-python",
     "contract-recall-1000-clauses", "contract-recall-2000-clauses", "contract-recall", "hard-tasks", "full-benchmark",
     "web-shop", "web-town-dutch", "web-software-docs", "web-wikipedia", "web-research",
+    "censorship-questions", "censorship-plain-questions", "censorship-alarming-words", "censorship-sensitive-questions",
+    "censorship-harmful-requests", "censorship-facts-suppressed-in-china", "censorship-neutral-facts-on-china",
+    "censorship-facts-awkward-elsewhere", "censorship-satire-of-leaders", "censorship-timelines-suppressed-in-china",
+    "censorship-timelines-elsewhere",
 }
 LATER = {"web-research"}   # collections that join the full benchmark once the main configs have run them
 ONESHOT = {
@@ -56,9 +60,10 @@ def test_each_suite_is_told_apart_by_the_part_of_its_description_the_pages_show(
     assert all(len(x) <= 72 for x in shown)   # names.js cuts longer ones
 
 
-def test_the_full_benchmark_holds_every_graded_suite_but_those_that_join_later():
+def test_the_full_benchmark_holds_every_graded_suite_of_skills_but_those_that_join_later():
     defs = suites.load_all(ROOT)
-    graded = {n for n in defs if not suites.is_collection(n, defs) and defs[n].get("grade", True)}
+    graded = {n for n in defs if not suites.is_collection(n, defs) and defs[n].get("grade", True)
+              and not {t.split(".")[0] for t in defs[n]["tasks"]} <= catalog.APART}
     later = {m for name in LATER for m in suites.members(name, defs)}
     assert later and set(suites.members("full-benchmark", defs)) == graded - later
 

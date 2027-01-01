@@ -388,6 +388,17 @@ def test_what_is_selected_moves_no_task(client, timed):
         assert [g["n"] for g in b["lengths"]] == want
 
 
+def test_a_category_kept_apart_counts_only_when_its_suite_is_ticked_and_moves_no_task(client, timed, monkeypatch):
+    """catalog.APART: a suite of only such tasks is offered unticked, and its tasks decide no one's length."""
+    everything = {s["name"] for s in board(client)["suites"] if s["selected"]}
+    monkeypatch.setattr(catalog, "APART", frozenset({"math"}))
+    b = board(client)
+    assert everything == {"core", "extra"} and {s["name"]: s["selected"] for s in b["suites"]} == {"core": True, "extra": False}
+    assert board(client, suites="extra")["pool"] == 2
+    d, group = lengths_of(timed)
+    assert {i["category"] for k, i in d.items.items() if group[k] is None and i["scores"]} == {"math"}
+
+
 def test_an_unknown_group_of_tasks_is_a_bad_request(client):
     status, d = client.get("/api/combined?tasks=hard")
     assert status == 400 and "short, medium, long" in str(d)

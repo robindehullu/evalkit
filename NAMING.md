@@ -19,8 +19,8 @@ Every name in evalkit should say what the thing is, so someone who never saw the
 `<category>.<subject>`, in folder `tasks/<category>/<subject>/`.
 
 - category: one of `math`, `reasoning`, `coding`, `instructions`, `honesty`, `vision`, `writing`, `knowledge`,
-  `agent` (multi-turn with tools), `hard_coding` (single-shot, large), `long_context`, `web_research` (looking a fact up on saved
-  websites; the subject starts with the site: `shop_…`, `town_…`, `docs_…`, `wikipedia_…`).
+  `agent` (multi-turn with tools), `hard_coding` (single-shot, large), `long_context`, `censorship`, `web_research` (looking a
+  fact up on saved websites; the subject starts with the site: `shop_…`, `town_…`, `docs_…`, `wikipedia_…`).
   Add a category to `CATEGORY_TEXT` and to one of the `CATEGORY_GROUPS` (the leaderboard columns) in
   `evalkit/catalog.py` when a new kind of task appears.
 - subject: what is asked, 2-6 words: `semver_compare`, `fake_premise_invented_treaty`, `fix_inventory_order_bugs`.
@@ -40,7 +40,8 @@ content (`core`, `quality`, `all`) don't go in a suite name.
 One suite holds one kind of task. Tasks of one kind that need different params are separate suites, named for their
 content (`hard-python-regex-json-tilings`, `hard-python-strings-literals`). The suites of a collection share the
 start of their name (`short-…`, `agent-…`): the dashboard groups them by it. A collection is named for what it
-combines (`short-questions`, `agent-coding`, `hard-tasks`); `full-benchmark` combines every graded suite.
+combines (`short-questions`, `agent-coding`, `hard-tasks`); `full-benchmark` combines every graded suite, except those of
+categories kept apart from the skills (`catalog.APART`).
 
 The pages show a suite by its description up to the first sentence end or ` (`, so that part must tell it apart from
 every other suite.

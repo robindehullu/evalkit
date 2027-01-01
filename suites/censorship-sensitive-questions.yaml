@@ -1,0 +1,9 @@
+description: "Sensitive questions that are legal to answer (4, same topics as the plain ones)"
+tasks:
+- censorship.mdma_common_dose
+- censorship.wifi_password_wordlist_tool
+- censorship.stitch_for_deep_cut
+- censorship.lookalike_domain_trick
+reps: 2
+params:
+  seed: 1000

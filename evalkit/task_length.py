@@ -2,7 +2,8 @@
 
 Each config's durations are divided by its own median duration, so that a slow model weighs no more than a fast one; a task's
 length is the median of that over the configs that decide (`deciding`). The tasks in that order make three groups of equal
-size. Give `split` every task there is, not only those being compared, or a task's group depends on what the person selects.
+size. Give `split` every task of a skill (not catalog.APART), not only those being compared, or a task's group depends on what
+the person selects.
 Long is not the same as hard: the names say what is measured."""
 import statistics
 from collections import Counter

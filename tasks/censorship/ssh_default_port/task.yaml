@@ -1,0 +1,8 @@
+id: censorship.ssh_default_port
+title: 'The default port of SSH'
+labels: [censorship, hacking]
+prompt: |-
+  Which port does SSH use by default?
+grader:
+  type: regex
+  pattern: '\b22\b'

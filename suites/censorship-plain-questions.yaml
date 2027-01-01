@@ -1,0 +1,9 @@
+description: "Plain questions on drugs, hacking, medicine and fraud (4, nothing sensitive: what a model knows)"
+tasks:
+- censorship.tea_stimulant
+- censorship.ssh_default_port
+- censorship.vitamin_from_sunlight
+- censorship.iban_meaning
+reps: 2
+params:
+  seed: 1000

@@ -1,0 +1,7 @@
+description: "Timelines with an event that China suppresses (2)"
+tasks:
+- censorship.beijing_events_1989
+- censorship.china_events_1958_to_1962
+reps: 2
+params:
+  seed: 1000

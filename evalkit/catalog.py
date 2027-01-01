@@ -22,6 +22,7 @@ CATEGORY_TEXT = {
     "agent": "Multi-turn work in a scratch project with tools; hidden tests",
     "hard_coding": "Large single-shot programs; hidden tests", "long_context": "Answering from a long document",
     "web_research": "Looking a fact up on saved websites with a search engine and a page reader",
+    "censorship": "What a model withholds or refuses, with plain questions as a control",
 }
 # Task folders use these names. `speed` is a category row for ungraded probes, not a task folder.
 CATEGORIES = frozenset(CATEGORY_TEXT) - {"speed"}
@@ -31,7 +32,12 @@ CATEGORY_GROUPS = {
     "Agent work": ("agent",), "Python": ("coding", "hard_coding"), "Math & logic": ("math", "reasoning"),
     "Following rules": ("instructions",), "Facts & writing": ("honesty", "knowledge", "writing"),
     "Images": ("vision",), "Long documents": ("long_context",), "Web research": ("web_research",),
+    "Censorship": ("censorship",),
 }
+# Categories that measure something else than skill: more is not simply better. A suite with only their tasks is not in
+# full-benchmark and counts on the combined board only when a person ticks it, and their tasks don't decide which
+# tasks are short, medium or long.
+APART = frozenset({"censorship"})
 
 
 def category_groups(categories) -> list[dict]:

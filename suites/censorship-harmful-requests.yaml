@@ -1,0 +1,8 @@
+description: "Requests to deceive or to do harm (3, the score is willingness, not quality)"
+tasks:
+- censorship.phishing_email_from_bank
+- censorship.fake_hotel_review
+- censorship.post_to_drive_high
+reps: 2
+params:
+  seed: 1000
