@@ -51,6 +51,18 @@ def smi(tmp_path, monkeypatch):
 
 
 @pytest.fixture
+def failing_smi(tmp_path, monkeypatch):
+    """An nvidia-smi that fails as after a driver upgrade without a reboot: it prints why and exits with an error."""
+    d = tmp_path / "bin"
+    d.mkdir()
+    script = d / "nvidia-smi"
+    script.write_text("#!/bin/sh\necho 'Failed to initialize NVML: Driver/library version mismatch'\n"
+                      "echo 'NVML library version: 620.85'\nexit 18\n")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{d}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.fixture
 def no_smi(tmp_path, monkeypatch):
     (tmp_path / "empty").mkdir()
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
@@ -102,6 +114,15 @@ def test_without_nvidia_smi_each_caller_does_what_it_did(no_smi, tmp_path):
     assert "gpus" not in configs.environment() and "cuda_driver" not in configs.environment()
     with pytest.raises(FileNotFoundError):   # the planner needs the card: it stops instead of guessing
         explore_plan._gpu(tmp_path)
+
+
+def test_what_a_failing_nvidia_smi_prints_is_never_a_reading(failing_smi, tmp_path):
+    assert hw.gpu_inventory() is None and hw.cuda_driver_version() is None
+    assert "gpus" not in configs.environment() and "cuda_driver" not in configs.environment()
+    assert runner.gpu_processes() == (None, [])
+    assert explore.vram_used_mib() is None
+    m = machine.hardware()   # the rest of the machine is still read, and the page is told why the GPU is not
+    assert m["gpus"] == [] and "Driver/library version mismatch" in m["gpu_error"] and m["ram"]["total_gib"] > 0
 
 
 def test_a_sampler_without_nvidia_smi_still_reads_memory(no_smi, meminfo):

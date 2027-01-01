@@ -41,11 +41,12 @@ const temperature = (label, v, part, key, options = {}) => metric(label, v, TEMP
 
 function cards(m) {
   const g = m.gpus[0] || {}, T = m.temps, free = x => x.total_gib - x.used_gib;
-  return card(icon("microchip") + `GPU <span class="tag">${esc(g.name || "")} · ${fmt(g.clock)} ${UNIT.mhz} · fan ${fmt(g.fan)}%</span>`,
+  return (m.gpu_error ? card(icon("microchip") + "GPU", `<p class="err" role="alert">${esc(m.gpu_error)}</p>`) :
+    card(icon("microchip") + `GPU <span class="tag">${esc(g.name || "")} · ${fmt(g.clock)} ${UNIT.mhz} · fan ${fmt(g.fan)}%</span>`,
       metric("GPU utilization", g.util, 100, "%", "util", {warn: 2, bad: 2, big: true}) +
       metric("Power", g.power, g.power_limit || 350, UNIT.watt, "power", {warn: .8, bad: .95}) +
       temperature("Temperature", g.temp, "gpu", "temp") +
-      metric("Memory (VRAM)", g.mem_used_gib, g.mem_total_gib || 1, UNIT.gib, "mem_gib", {dec: 1, warn: .85, bad: .95})) +
+      metric("Memory (VRAM)", g.mem_used_gib, g.mem_total_gib || 1, UNIT.gib, "mem_gib", {dec: 1, warn: .85, bad: .95}))) +
     card(icon("cpu") + `CPU <span class="tag">${m.cores ?? "?"} threads · load ${m.load.map(x => fmt(x, 1)).join(" / ")}</span>`,
       metric("CPU utilization", m.cpu, 100, "%", "cpu", {big: true}) + temperature("Temperature", T.cpu, "cpu", "cpu_t", {note: "package"})) +
     card(icon("memory-stick") + "Memory",
@@ -68,8 +69,9 @@ function line(m) {
   };
   const size = x => `<span>${fmt(x.used_gib, 1)} / ${fmt(x.total_gib)} ${UNIT.gib}</span>`;
   const part = (ic, name, ...values) => `<span class="hw-part">${icon(ic)}${name}${values.join("")}</span>`;
-  return part("microchip", "GPU", share(g.util), temp(g.temp, "gpu")) +
-    part("layers", "VRAM", size({used_gib: g.mem_used_gib, total_gib: g.mem_total_gib})) +
+  return (m.gpu_error ? part("microchip", "GPU", '<span style="color:var(--bad)">no readings</span>') :
+    part("microchip", "GPU", share(g.util), temp(g.temp, "gpu")) +
+    part("layers", "VRAM", size({used_gib: g.mem_used_gib, total_gib: g.mem_total_gib}))) +
     part("cpu", "CPU", share(m.cpu), temp(T.cpu, "cpu")) +
     part("memory-stick", "RAM", size(m.ram)) +
     (T.ssd == null ? "" : part("hard-drive", "SSD", temp(T.ssd, "ssd")));

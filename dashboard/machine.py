@@ -57,9 +57,14 @@ def meminfo():
 
 
 def hardware():
-    """What the hardware bar shows: GPU, CPU, temperatures and memory now, and the disks."""
+    """What the hardware bar shows: GPU, CPU, temperatures and memory now, and the disks. When nvidia-smi fails there
+    are no GPUs and gpu_error says what it printed."""
     mem = meminfo()
-    return {"time": time.time(), "gpus": gpus(), "cpu": cpu_pct(), "temps": temps(), "load": list(os.getloadavg()),
+    try:
+        cards, gpu_error = gpus(), None
+    except hw.SmiError as e:
+        cards, gpu_error = [], str(e)
+    return {"time": time.time(), "gpus": cards, "gpu_error": gpu_error, "cpu": cpu_pct(), "temps": temps(), "load": list(os.getloadavg()),
             "cores": os.cpu_count(),
             "ram": {"used_gib": (mem["MemTotal"] - mem["MemAvailable"]) / MIB, "total_gib": mem["MemTotal"] / MIB},
             "swap": {"used_gib": (mem["SwapTotal"] - mem["SwapFree"]) / MIB, "total_gib": mem["SwapTotal"] / MIB},

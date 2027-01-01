@@ -2,8 +2,8 @@
 
 Each function keeps the failure behaviour its callers rely on, so a caller still decides what a missing nvidia-smi or
 an unreadable file means for it: nvidia-smi missing raises OSError (FileNotFoundError), one that hangs raises
-subprocess.TimeoutExpired, output that cannot be read raises ValueError or IndexError. The functions that return None
-say so."""
+subprocess.TimeoutExpired, one that fails raises SmiError (a ValueError), output that cannot be read raises ValueError
+or IndexError. The functions that return None say so."""
 import re
 import subprocess
 from pathlib import Path
@@ -16,8 +16,16 @@ MEMINFO = Path("/proc/meminfo")
 
 # ---------- the GPU (nvidia-smi) ----------
 
+class SmiError(ValueError):
+    """nvidia-smi ran and exited with an error, such as after a driver upgrade without a reboot. The message is what it
+    printed."""
+
+
 def _smi(*args, timeout) -> str:
-    return subprocess.run(["nvidia-smi", *args], capture_output=True, text=True, timeout=timeout).stdout
+    r = subprocess.run(["nvidia-smi", *args], capture_output=True, text=True, timeout=timeout)
+    if r.returncode:
+        raise SmiError(r.stdout.strip() or r.stderr.strip() or f"nvidia-smi exited with {r.returncode}")
+    return r.stdout
 
 
 def _query(fields: str, timeout, units=True) -> str:
@@ -61,11 +69,11 @@ def gpu_status(timeout=5) -> list[dict]:
 
 def gpu_inventory(timeout=20) -> list[dict] | None:
     """Per GPU what identifies the card, with units as nvidia-smi prints them (name, driver, vram, power_limit,
-    pcie_gen_max, pcie_width, vbios); None when nvidia-smi is not installed or prints nothing."""
+    pcie_gen_max, pcie_width, vbios); None when nvidia-smi is not installed, fails or prints nothing."""
     try:
         out = _query("name,driver_version,memory.total,power.limit,pcie.link.gen.max,pcie.link.width.current,"
                      "vbios_version", timeout, units=False).strip()
-    except OSError:
+    except (OSError, SmiError):
         return None
     if not out:
         return None
@@ -74,10 +82,10 @@ def gpu_inventory(timeout=20) -> list[dict] | None:
 
 
 def cuda_driver_version(timeout=20) -> str | None:
-    """The CUDA version in nvidia-smi's banner; None when it is not installed or the banner has none."""
+    """The CUDA version in nvidia-smi's banner; None when it is not installed, fails or the banner has none."""
     try:
         banner = _smi(timeout=timeout).strip()
-    except OSError:
+    except (OSError, SmiError):
         return None
     m = re.search(r"CUDA Version:\s*([\d.]+)", banner)
     return m.group(1) if m else None
