@@ -1,4 +1,4 @@
-# Dory 2.0: loops or written thinking? (draft; only smoke tests have run)
+# Dory 2.0: loops or written thinking? (draft; not decided yet)
 
 **Question.** On this machine, does Dory 2.0 4B do better by looping more or by writing out its thinking, what does each
 cost in time, and is any setting worth using next to Qwen4-35B-A3B?
@@ -42,26 +42,31 @@ below, or is no better and slower, stop here.
 
 ## Step 2: loops against thinking
 
-The baseline and the budget test claim 4. Only if Dory looks worth keeping, run the other four settings, which claims 1, 2, 3 and 5 need: 1 and 4 loops
-with thinking on, 1 and 2 loops with it off. They have llama.cpp configs only, so they first need vLLM ones.
+The baseline and the budget test claim 4. Claims 1, 2, 3 and 5 need the other four settings, which run on
+`full-benchmark` (it holds `short-questions`):
+
+| Config | Loops | Thinking |
+|---|---|---|
+| `dory-2.0-4b-loops1-bf16-vllm` | 1 | on |
+| `dory-2.0-4b-loops1-bf16-vllm-nothink` | 1 | off |
+| `dory-2.0-4b-loops2-bf16-vllm-nothink` | 2 | off |
+| `dory-2.0-4b-loops4-bf16-vllm` | 4 | on |
 
 **Reading it.** Compare the same tasks in pairs. With 72 answers per config, treat a gap of a few points as a tie. Report score,
 task duration, tokens per answer and unfinished answers together: a fast setting that fails is not a win. Look at format rules on their
 own, since that skill carries NVIDIA's headline.
 
-## Step 3: harder work, for the configs that earned it
+## Step 3: harder work
 
-1. `agent-small-repos` on `loops1` and `loops4`, thinking on: the video's coding tickets went from 1 of 5 to 5 of 5.
-2. `full-benchmark` on the best config of step 2, plus the runner-up if they tie.
-3. Compare with the Qwen4-35B-A3B configs on the leaderboard, Vision off: Dory only reads text.
+1. `agent-small-repos` (part of `full-benchmark`), `loops1` against `loops4`, thinking on: the video's coding tickets went
+   from 1 of 5 to 5 of 5.
+2. Compare with the Qwen4-35B-A3B configs on the leaderboard, Vision off: Dory only reads text.
 
 **Decision.** Keep the config with the best score. On a tie, keep the one with the shortest task duration. If Qwen4-35B-A3B
 scores higher and is no slower, Dory has no place on this machine, whatever its loops do.
 
-## Before anything runs
+## Still to check
 
-- `kv_size` at 4 loops is calculated, not measured. Start `dory-2.0-4b-loops4-bf16-vllm-nothink` once when the GPU is free: the
-  server refuses a size that is too small and logs the one it needs (docs/dory.md).
-- Commit the Dory files, then `evalkit sync`: a run records only the commit.
-- On the first answers, check that `enable_thinking: false` leaves no thinking, and that the budget stops it at 512 tokens and
-  still gives an answer in the form asked for. Both were read in the fork's source and the chat template, not tried.
+- `kv_size` at 1 loop is calculated, not measured. The server refuses a size that is too small and logs the one it needs
+  (docs/dory.md).
+- The budget stops thinking at 512 tokens and the answer still has the form asked for.
