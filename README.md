@@ -90,7 +90,7 @@ Output is in `data/logs/queue-item-<id>.log`. The worker starts itself and stops
 .venv/bin/evalkit queue add --pause [--after ID] [--poweroff]   # the queue pauses when it gets there
 .venv/bin/evalkit queue poweroff ID   # let a pause that waits also power the machine off
 .venv/bin/evalkit queue list [--json]
-.venv/bin/evalkit queue postpone ID | requeue ID | cancel ID | retry ID | move ID -1|+1
+.venv/bin/evalkit queue postpone ID | requeue ID | cancel ID | retry ID | move ID PLACE   # place 1 is next
 .venv/bin/evalkit queue pause     # nothing new starts; the running item finishes
 .venv/bin/evalkit queue stop      # pause, and stop the running item now; it goes back in line
 .venv/bin/evalkit queue resume    # the queue goes on

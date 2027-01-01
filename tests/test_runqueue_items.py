@@ -177,33 +177,41 @@ def test_ids_may_be_given_as_text(rq):
 
 # ---------- move ----------
 
-def test_a_waiting_item_moves_down_and_up_among_the_waiting_ones(rq):
-    a, b, c = (rq.add("s1", "a") for _ in range(3))
-    rq.move(a["id"], +1)
-    assert waiting(rq) == [b["id"], a["id"], c["id"]]
-    rq.move(c["id"], -1)
-    assert waiting(rq) == [b["id"], c["id"], a["id"]]
+def test_a_waiting_item_moves_to_the_place_it_is_given_and_the_others_close_up(rq):
+    a, b, c, d = (rq.add("s1", "a")["id"] for _ in range(4))
+    rq.move(a, 3)
+    assert waiting(rq) == [b, c, a, d]
+    rq.move(d, 1)
+    assert waiting(rq) == [d, b, c, a]
+    rq.move(b, 2)
+    assert waiting(rq) == [d, b, c, a]
 
 
-def test_moving_past_either_end_changes_nothing(rq):
-    a, b = rq.add("s1", "a"), rq.add("s1", "a")
-    rq.move(a["id"], -1)
-    rq.move(b["id"], +1)
-    assert waiting(rq) == [a["id"], b["id"]]
+def test_a_place_past_the_end_is_the_last_one_and_a_place_below_1_is_refused(rq):
+    a, b = rq.add("s1", "a")["id"], rq.add("s1", "a")["id"]
+    rq.move(a, 99)
+    assert waiting(rq) == [b, a]
+    for place in (0, -1):
+        with pytest.raises(ValueError, match="1 or higher"):
+            rq.move(a, place)
+    assert waiting(rq) == [b, a]
 
 
-def test_a_move_skips_over_items_that_are_not_waiting(rq):
-    a, later, b = rq.add("s1", "a"), rq.add("s1", "a"), rq.add("s1", "a")
-    rq.postpone(later["id"])
-    rq.move(a["id"], +1)
-    assert [x["id"] for x in rq.read()["items"]] == [b["id"], later["id"], a["id"]]
+def test_a_move_counts_only_waiting_items_and_leaves_the_others_where_they_are(rq):
+    run, a, later, b, c = (rq.add("s1", "a")["id"] for _ in range(5))
+    set_state(rq, run, state="running")
+    rq.postpone(later)
+    rq.move(c, 1)
+    assert [x["id"] for x in rq.read()["items"]] == [run, c, later, a, b]
+    rq.move(c, 2)
+    assert [x["id"] for x in rq.read()["items"]] == [run, a, later, c, b]
 
 
 def test_only_waiting_items_can_be_moved(rq):
     a = rq.add("s1", "a")
     rq.postpone(a["id"])
     with pytest.raises(ValueError, match="only waiting items can be moved"):
-        rq.move(a["id"], +1)
+        rq.move(a["id"], 1)
 
 
 # ---------- postpone, requeue, cancel ----------
@@ -386,9 +394,13 @@ def test_the_command_line_cancels_retries_and_moves(rq, capsys):
     queue("add", "-s", "s1", "-c", "o")
     queue("cancel", 1)
     queue("retry", 1)
-    queue("move", 3, -1)
+    queue("move", 3, 1)
     assert waiting(rq) == [3, 2]
-    queue("move", 3, "+1")
+    queue("move", 3, 2)
+    assert waiting(rq) == [2, 3]
+    for step in ("+1", "-1"):   # a step up or down is not a place
+        with pytest.raises(SystemExit):
+            queue("move", 3, step)
     queue("cancel", 2)
     assert [(x["id"], x["state"]) for x in rq.read()["items"]] == [(1, "cancelled"), (2, "cancelled"), (3, "waiting")]
 

@@ -161,6 +161,13 @@ input:focus-visible{outline:3px solid color-mix(in srgb,var(--accent) 45%,transp
 .form select,.form input{width:100%}
 .qrow{display:grid;grid-template-columns:28px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-bottom:.5px solid var(--line)}
 .qrow:last-child{border-bottom:0}.qrow .t{font-weight:600}.qrow .s{color:var(--muted);font-size:12px;margin-top:2px}
+.qrow.line{grid-template-columns:18px 40px 1fr auto;gap:8px;background:var(--panel)}.qrow.line>div:nth-of-type(1){padding-left:4px;min-width:0}
+.qgrip{display:grid;place-items:center;align-self:stretch;color:var(--muted);cursor:grab;touch-action:none}.qgrip:hover{color:var(--text)}
+input[type=text].qplace{width:100%;padding:5px 2px;text-align:center;font-variant-numeric:tabular-nums}
+/* while a row is dragged (reorder.js) the others slide out of its way */
+.reorder{user-select:none;cursor:grabbing}.reorder .qgrip{cursor:grabbing}.reorder .qrow.line{transition:transform .15s ease}
+.reorder .qrow.line.drag{transition:none;position:relative;z-index:1;border-radius:10px;border-bottom-color:transparent;box-shadow:0 6px 24px rgba(0,0,0,.3)}
+@media (prefers-reduced-motion:reduce){.reorder .qrow.line{transition:none}}
 .qnum{color:var(--muted);display:grid;place-items:center end;font-variant-numeric:tabular-nums;font-size:13px;text-align:right}
 /* a run card: its facts at the right of the title, the bar with its count, the suite being run of a collection */
 h3:has(>.runfacts),.part{display:flex;align-items:center;flex-wrap:wrap;row-gap:6px}.runfacts{margin-left:auto;padding-left:14px;display:inline-flex;gap:14px}.fact{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:400;color:var(--muted);letter-spacing:0;font-variant-numeric:tabular-nums;cursor:help}

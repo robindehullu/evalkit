@@ -72,7 +72,7 @@ def test_a_pause_with_nothing_before_it_is_refused(rq):
 def test_a_pause_moves_and_is_postponed_requeued_cancelled_and_retried_like_any_item(rq):
     a, b = rq.add("s1", "a")["id"], rq.add("s1", "o")["id"]
     h = rq.add_pause()["id"]
-    rq.move(h, -1)
+    rq.move(h, 2)
     assert line(rq) == [a, h, b]
     rq.postpone(h)
     assert item(rq, h)["state"] == "postponed"

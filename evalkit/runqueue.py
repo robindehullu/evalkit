@@ -761,20 +761,23 @@ def _find(q, iid):
     raise ValueError(f"no queue item {iid}")
 
 
-def move(iid, step):
-    """Move a waiting item up (-1) or down (+1) among the waiting items."""
+def move(iid, place):
+    """Move a waiting item to a place among the waiting items, counted from 1; a place past the end is the last one.
+    Items that are not waiting keep their positions."""
+    place = int(place)
+    if place < 1:
+        raise ValueError("a place in the queue is 1 or higher")
     with _tx() as con:
         x = _row(con, iid)
-        items = _line(con)
-        w = [i for i, y in enumerate(items) if y["state"] == "waiting"]
-        pos = next(i for i, y in enumerate(items) if y["id"] == x["id"])
-        if pos not in w:
+        if x["state"] != "waiting":
             raise ValueError("only waiting items can be moved")
-        k = w.index(pos) + int(step)
-        if 0 <= k < len(w):
-            j = w[k]
-            items[pos], items[j] = items[j], items[pos]
-            _place(con, items)
+        items = _line(con)
+        slots = [i for i, y in enumerate(items) if y["state"] == "waiting"]
+        wait = [items[i] for i in slots if items[i]["id"] != x["id"]]
+        wait.insert(place - 1, x)
+        for i, y in zip(slots, wait):
+            items[i] = y
+        _place(con, items)
 
 
 def _interrupt(iid, ask):

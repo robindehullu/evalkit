@@ -7,6 +7,7 @@ POST /api/queue/{add,add_pause,poweroff,move,cancel,retry,postpone,requeue,start
      add_pause {"after": N, "notes"} puts a pause right after an item; poweroff {"id": N, "password"} lets that pause
      power the machine off. The sudo password goes from the body to sudo (evalkit/poweroff.py) and nowhere else: no
      log, error or answer holds it
+     move {"id": N, "place": P} puts a waiting item at place P among the waiting items (1 is next)
      postpone / requeue {"id": N} set one item aside or put it back in line. The queue-wide actions take no id
      (runqueue.py's docstring): pause (nothing new starts; the running item finishes), resume (the queue goes on) and
      stop (pause, and stop the running item now; the result is the item's id, or null when none was running)
@@ -128,7 +129,7 @@ BODIES = {"add": {"suite": (STR, True), "config": (STR, True), "reps": (INT, Fal
                   "front": (BOOL, False)},
           "add_pause": {"after": (INT, True), "notes": (STR, False)},
           "poweroff": {"id": (INT, True), "password": (STR, True)},
-          "move": {"id": (INT, True), "step": (INT, True)},
+          "move": {"id": (INT, True), "place": (INT, True)},
           "cancel": {"id": (INT, True)}, "retry": {"id": (INT, True)},
           "postpone": {"id": (INT, True)}, "requeue": {"id": (INT, True)}, "start": {}, "pause": {}, "resume": {},
           "stop": {}}
@@ -203,5 +204,5 @@ def act(con, action, body):
     if fn:
         return fn(body["id"])
     if action == "move":
-        return rq.move(body["id"], body["step"])
+        return rq.move(body["id"], body["place"])
     raise NotFound(f"unknown action {action}")

@@ -12,6 +12,7 @@ import {cfgHtml} from "./model.js";
 import {cfgLabel, cfgStatus, shared, suiteHtml, suiteName} from "./names.js";
 import {elapsed, etaBasis, fact, noAnswer, repDuration, repRows, runAnswers, runBar, runCfg, runFacts, runStats, scoreColor} from "./runs.js";
 import {studyProgress} from "./studies.js";
+import {dragging, initReorder} from "./reorder.js";
 import {header, nextSort, onSort, sortRows} from "./table.js";
 
 let formReady = false, previewRun = () => {}, previewKey = "", histMode = "local", histN = 30, histSort = {key: "started", dir: -1}, lastRuns = [];
@@ -205,11 +206,10 @@ const detail = x => {
 
 function upNext(wait) {
   const tot = wait.reduce((s, x) => s + ((x.estimate || {}).eta_s || 0), 0), unk = wait.filter(x => x.kind !== "pause" && !(x.estimate || {}).eta_s && (x.estimate || {}).to_run !== 0).length;
-  const body = wait.length ? wait.map((x, i) => `<div class="qrow"><span class="qnum">${i + 1}</span><div><div class="t">${what(x)}</div>
+  const body = wait.length ? wait.map((x, i) => `<div class="qrow line" data-id="${x.id}"><span class="qgrip" title="Drag to move">${icon("grip-vertical")}</span>
+      <input type="text" inputmode="numeric" class="qplace" value="${i + 1}" data-id="${x.id}" autocomplete="off" title="Place in the queue: type another number to move it there" aria-label="Place in the queue"><div><div class="t">${what(x)}</div>
       <div class="s">queue #${x.id} · ${x.kind === "pause" ? pauseDetail(x) : detail(x)}added ${ago(x.added)}${x.reps ? ` · ${x.reps} reps` : ""}${x.notes ? ` · ${esc(x.notes)}` : ""}</div></div>
       <div class="qacts">${x.kind === "pause" ? offButton(x) : pauseAfter(x)}<button class="btn icon" data-act="postpone" data-id="${x.id}" title="Postpone: set it aside for later, until you requeue it" aria-label="Postpone">${icon("calendar-clock")}</button>
-      <button class="btn icon" data-act="move" data-id="${x.id}" data-step="-1" title="Move up" aria-label="Move up" ${i === 0 ? "disabled" : ""}>${icon("arrow-up")}</button>
-      <button class="btn icon" data-act="move" data-id="${x.id}" data-step="1" title="Move down" aria-label="Move down" ${i === wait.length - 1 ? "disabled" : ""}>${icon("arrow-down")}</button>
       <button class="btn icon danger" data-act="cancel" data-id="${x.id}" title="Cancel: take it out of the queue (what it has made stays in the database)" aria-label="Cancel">${icon("x")}</button></div></div>`).join("")
     : emptySlot("The queue is empty.");
   return card(`${icon("list-ordered")}Up next <span class="muted" style="font-weight:400">${wait.length || ""}${tot ? ` · ~${dur(tot)} in all${unk ? ` (+${unk} without an estimate)` : ""}` : ""}</span><button class="btn icon addrun" data-act="new" title="Add a run at the end of the queue" aria-label="Add a run">${icon("plus")}</button>`, body, "margin-top:16px");
@@ -260,7 +260,7 @@ export async function loadRuns() {
   const items = q.items, run = items.find(x => x.state === "running"), wait = items.filter(x => x.state === "waiting");
   $("#qstatus").innerHTML = status(q, run, wait);
   $("#qnow").innerHTML = nowRunning(q, run, wait, lv);
-  $("#qnext").innerHTML = upNext(wait);
+  if (!dragging() && !document.activeElement.matches(".qplace")) $("#qnext").innerHTML = upNext(wait);   // a redraw would end the drag or take the typed number
   $("#qpostponed").innerHTML = postponed(items.filter(x => x.state === "postponed"));
   $("#qdone").innerHTML = problems(items.filter(x => ["failed", "interrupted"].includes(x.state)).reverse());
   lastRuns = runs;
@@ -281,7 +281,6 @@ export function initRuns() {
       if (confirm(`Stop ${x} for good?\n\nIt leaves the queue. ${kept(b.dataset).all}; to continue later, use Postpone instead.`)) act("cancel", {id}, "Stopping the run…");
     }
     else if (a === "again") act("add", {suite: b.dataset.suite, config: b.dataset.config}, `Queued ${suiteName(b.dataset.suite)} · ${cfgLabel(b.dataset.config)}`);
-    else if (a === "move") act("move", {id, step: +b.dataset.step});
     else if (a === "poweroff") powerOff(id);
     else if (a === "add_pause") act("add_pause", {after: id}, "Pause added");
     else if (a === "pause") act("pause", {}, "Queue paused");
@@ -298,5 +297,6 @@ export function initRuns() {
     else if (a === "start") act("start", {}, "Worker started");
     else act(a, b.dataset.id ? {id} : {});
   });
+  initReorder($("#qnext"), (id, place) => act("move", {id, place}));
   onSort(root, "history", key => { histSort = nextSort(histSort, key, HIST); history(); });
 }

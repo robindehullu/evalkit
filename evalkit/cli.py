@@ -107,7 +107,7 @@ def queue_command(a):
         iid = rq.stop()
         print("queue paused; " + (f"item #{iid} is stopping and goes back in line" if iid else "nothing was running"))
     elif act == "move":
-        rq.move(a.id, a.step)
+        rq.move(a.id, a.place)
     elif act == "requeue":
         rq.requeue(a.id)
     elif act == "retry":
@@ -117,6 +117,13 @@ def queue_command(a):
         print(f"the machine powers off when the queue reaches pause #{a.id}; a reboot before that ends it")
     else:
         {"postpone": rq.postpone, "cancel": rq.cancel}[act](a.id)
+
+
+def place(text):
+    """A place in the queue, for argparse. A signed number is refused: it reads as a step up or down."""
+    if not text.isdecimal():
+        raise argparse.ArgumentTypeError(f"{text} is not a place: give a number from 1, without a sign")
+    return int(text)
 
 
 def main(argv=None):
@@ -228,8 +235,8 @@ def main(argv=None):
                  ("retry", "queue an item again"),
                  ("poweroff", "power the machine off when the queue reaches this pause; asks for your sudo password now")):
         qs.add_parser(c, help=h).add_argument("id", type=int)
-    mv = qs.add_parser("move", help="move a waiting item up (-1) or down (+1) among the waiting items")
-    mv.add_argument("id", type=int); mv.add_argument("step", type=int, choices=[-1, 1])
+    mv = qs.add_parser("move", help="move a waiting item to a place among the waiting items (1 is next)")
+    mv.add_argument("id", type=int); mv.add_argument("place", type=place, metavar="PLACE")
     ui = sp.add_parser("ui", help="browse the database with Datasette (read-only) on 127.0.0.1")
     ui.add_argument("--port", type=int, default=8001)
     dash = sp.add_parser("dashboard", help="the evalkit dashboard on 127.0.0.1 (site.toml dashboard port)")

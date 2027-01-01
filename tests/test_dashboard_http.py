@@ -172,6 +172,14 @@ def test_a_post_with_the_token_works(client):
     assert status == 200 and [(x["suite"], x["config"], x["state"]) for x in q["items"]] == [("core", "alpha", "waiting")]
 
 
+def test_an_item_moves_to_a_place(client):
+    for _ in range(3):
+        client.post("/api/queue/add", {"suite": "core", "config": "alpha"})
+    assert client.post("/api/queue/move", {"id": 3, "place": 1})[0] == 200
+    assert [x["id"] for x in client.get("/api/queue")[1]["items"]] == [3, 1, 2]
+    assert client.post("/api/queue/move", {"id": 3, "place": 0})[0] == 400
+
+
 def test_a_post_from_another_site_is_refused(client):
     status, _ = client.post("/api/queue/pause", {}, headers={"Origin": "http://evil.example"})
     assert status == 403
@@ -189,7 +197,7 @@ def test_a_domain_error_is_a_4xx_with_a_message(client):
 def test_a_malformed_post_is_400(client):
     assert client.post("/api/queue/add", b"{not json")[0] == 400
     assert client.post("/api/queue/add", {"suite": "core"})[0] == 400          # config missing
-    assert client.post("/api/queue/move", {"id": "x", "step": 1})[0] == 400     # id is not a number
+    assert client.post("/api/queue/move", {"id": "x", "place": 1})[0] == 400    # id is not a number
     assert client.post("/api/queue/add", b"[1, 2]")[0] == 400                   # not an object
 
 
