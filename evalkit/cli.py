@@ -232,7 +232,7 @@ def main(argv=None):
     for c, h in (("postpone", "set one item aside until it is requeued (a running one is stopped and keeps its answers)"),
                  ("requeue", "put a postponed or interrupted item back in line"),
                  ("cancel", "stop an item for good, or take a finished one off the list"),
-                 ("retry", "queue an item again"),
+                 ("retry", "queue an item again; takes a failed or interrupted one off the list"),
                  ("poweroff", "power the machine off when the queue reaches this pause; asks for your sudo password now")):
         qs.add_parser(c, help=h).add_argument("id", type=int)
     mv = qs.add_parser("move", help="move a waiting item to a place among the waiting items (1 is next)")

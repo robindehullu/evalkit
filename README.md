@@ -127,7 +127,8 @@ The octagon button on an item puts a pause right after it. The power button on a
 machine evalkit runs on and lets the queue power that machine off there; it is `evalkit queue poweroff ID` without a
 terminal.
 The trash button on an entry under "Queue problems" takes it off that list, as `evalkit queue cancel ID` does for a
-finished item; its log and answers are kept.
+finished item; its log and answers are kept. "Run again" there (`evalkit queue retry ID`) takes a failed item off the
+list too.
 The Results tab is for reading answers. Select a model, then browse from a collection to its suites and their tasks: each
 shows that model variant's score. A task shows the question, what was expected, every model variant's score (click one to switch), and for
 each rep the answer and why it got its score: the tests or cases, the value read from the answer, or the judge's note on

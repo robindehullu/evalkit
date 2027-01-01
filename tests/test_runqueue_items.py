@@ -300,19 +300,22 @@ def test_postponing_a_running_item_whose_process_is_gone_only_flags_it(rq):
 
 # ---------- retry ----------
 
-def test_a_retried_item_is_a_new_waiting_item_and_the_old_one_stays(rq):
+@pytest.mark.parametrize("state, stays", [("failed", False), ("interrupted", False), ("done", True), ("cancelled", True)])
+def test_a_retry_takes_a_problem_off_the_list_and_keeps_other_items(rq, state, stays):
     a = rq.add("s1", "a", reps=2, notes="n")
-    set_state(rq, a["id"], state="failed")
+    set_state(rq, a["id"], state=state)
     again = rq.retry(a["id"])
     assert again["id"] != a["id"] and again["state"] == "waiting"
-    assert states(rq) == {a["id"]: "failed", again["id"]: "waiting"}
+    assert states(rq) == ({a["id"]: state} if stays else {}) | {again["id"]: "waiting"}
 
 
 def test_retry_refuses_what_is_no_longer_there(rq, tmp_path):
     a = rq.add("s1", "a")
     (tmp_path / "configs" / "a.yaml").unlink()
+    set_state(rq, a["id"], state="failed")
     with pytest.raises(ValueError, match="unknown config 'a'"):
         rq.retry(a["id"])
+    assert states(rq) == {a["id"]: "failed"}   # a retry that adds nothing takes nothing off
 
 
 def test_cancelling_a_finished_item_takes_it_off_the_list(rq):

@@ -839,18 +839,25 @@ def cancel(iid):
 
 
 def retry(iid):
+    """Queue an item again, as a new item. A failed or interrupted one is taken off the list, since the new item replaces
+    it; when the new one is refused, it stays."""
     con = connect()
     try:
         x = _row(con, iid)
     finally:
         con.close()
     if x["kind"] == "study":
-        return add_explore(x["study"], x["notes"])
-    if x["kind"] == "parallel":
-        return add_parallel(x["parallel"], x["notes"])
-    if x["kind"] == "pause":
-        return add_pause(x["notes"])
-    return add(x["suite"], x["config"], x["reps"], x["notes"])
+        new = add_explore(x["study"], x["notes"])
+    elif x["kind"] == "parallel":
+        new = add_parallel(x["parallel"], x["notes"])
+    elif x["kind"] == "pause":
+        new = add_pause(x["notes"])
+    else:
+        new = add(x["suite"], x["config"], x["reps"], x["notes"])
+    with _tx() as con:
+        con.execute("UPDATE queue_item SET removed_at = ? WHERE id = ? AND state IN ('failed', 'interrupted')",
+                    (time.time(), x["id"]))
+    return new
 
 
 def pause():
