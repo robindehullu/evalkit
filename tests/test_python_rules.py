@@ -10,8 +10,7 @@ from evalkit import harness, tasks
 from evalkit.graders import pycode, pyrules
 
 ROOT = Path(__file__).resolve().parent.parent
-H2 = harness._module(ROOT, "h2h2")
-H3 = harness._module(ROOT, "h2h3")
+AGENT = harness.module(ROOT, "project_agent")
 TASKS = {t["task_id"]: t for t in tasks.discover(ROOT)}
 CODING = [k for k, t in TASKS.items() if t["spec"].get("answer_format") == "python_block"]
 
@@ -107,7 +106,15 @@ def test_the_csv_module_is_refused_where_the_question_forbids_it():
     assert got[0] == 0 and "csv" in got[2]["error"]
 
 
-@pytest.mark.parametrize("text", [H2.AGENT_SYS, H3.AGENT_SYS, H2.CODE_SUF], ids=["h2h2 agent", "h2h3 agent", "single"])
+HARD = [k for k, t in TASKS.items() if (t["spec"].get("harness") or {}).get("name") == "single_program"]
+
+
+@pytest.mark.parametrize("task_id", HARD)
+def test_a_hard_program_is_told_the_rules(task_id):
+    assert TASKS[task_id]["prompt"].rstrip().endswith(f"{pyrules.rules()} {pyrules.ONE_BLOCK}")
+
+
+@pytest.mark.parametrize("text", [AGENT.SYSTEM, AGENT.COMPACT_SYSTEM, pyrules.rules()], ids=["agent", "compact agent", "program"])
 def test_the_hard_tasks_say_the_same(text):
     assert pyrules.LIMITS in text and "underscore" not in text and "getattr" not in text
 
@@ -115,11 +122,11 @@ def test_the_hard_tasks_say_the_same(text):
 @pytest.mark.parametrize("code", [*HARMLESS.values(), *REFUSED.values()], ids=[*HARMLESS, *REFUSED])
 def test_the_hard_tasks_accept_the_same_code(tmp_path, code):
     (tmp_path / "solution.py").write_text(code)
-    assert (H2.guard_all(str(tmp_path)) is None) == (pyrules.check(code) is None)
+    assert (AGENT.python_cases.refused(tmp_path) is None) == (pyrules.check(code) is None)
 
 
 def test_the_hard_tasks_versions_hold_the_rules():
     """The harness refuses code while it runs, so its rules are part of what the task is."""
     for t in TASKS.values():
-        if t["spec"].get("harness"):
+        if t["spec"].get("harness", {}).get("name") in ("project_agent", "single_program"):
             assert "harness:evalkit/graders/pyrules.py" in t["files"], t["task_id"]

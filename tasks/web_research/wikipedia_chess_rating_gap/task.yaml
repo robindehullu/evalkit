@@ -1,0 +1,18 @@
+id: web_research.wikipedia_chess_rating_gap
+title: 'Wikipedia: rating gap between two chess players'
+labels:
+- web_research
+- chess
+- arithmetic
+description: 2782 and 2710; the players' own articles give later ratings.
+prompt: At the start of the World Chess Championship match of 2026, how many points higher was the challenger's
+  FIDE rating than the defending champion's? Give the number only.
+harness:
+  name: web_research
+  settings:
+    sites:
+    - wikipedia
+expected: 72
+grader:
+  type: value
+  kind: number

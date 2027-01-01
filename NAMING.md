@@ -19,7 +19,8 @@ Every name in evalkit should say what the thing is, so someone who never saw the
 `<category>.<subject>`, in folder `tasks/<category>/<subject>/`.
 
 - category: one of `math`, `reasoning`, `coding`, `instructions`, `honesty`, `vision`, `writing`, `knowledge`,
-  `agent` (multi-turn with tools), `hard_coding` (single-shot, large), `long_context`.
+  `agent` (multi-turn with tools), `hard_coding` (single-shot, large), `long_context`, `web_research` (looking a fact up on saved
+  websites; the subject starts with the site: `shop_…`, `town_…`, `docs_…`, `wikipedia_…`).
   Add a category to `CATEGORY_TEXT` and to one of the `CATEGORY_GROUPS` (the leaderboard columns) in
   `evalkit/catalog.py` when a new kind of task appears.
 - subject: what is asked, 2-6 words: `semver_compare`, `fake_premise_invented_treaty`, `fix_inventory_order_bugs`.
@@ -67,9 +68,14 @@ for what the configs differ in: `qwen4-35b-a3b-engines`, `qwen3.8-27b-q4km-draft
 studies. Say "parallel test" (never "load test": load means loading a model), "level" for the number of requests at
 once and "workload" for the kind of request. A workload is named for what is sent, in one word: `chat`, `long`.
 
+## Harnesses
+
+`harnesses/<name>/`: what the model works on or does, in two words: `project_agent`, `single_program`, `document_recall`,
+`web_research`. Never a date, a round or a version: git keeps those. A saved website is named for what it is: `shop`, `town`.
+
 ## Graders
 
-Grader type names say where the grade comes from: `exact`, `python_tests`, `judge`,
+Grader type names say where the grade comes from: `exact`, `value`, `python_tests`, `judge`,
 `original_grade` (copied from the harness that first produced the answer), `harness_cases`.
 Each type's options (`field`, `all`, `pattern`, `rubric`, ...) are listed in `GRADERS` in `evalkit/specs.py` and checked
 by `evalkit lint`.

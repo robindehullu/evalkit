@@ -1,0 +1,8 @@
+description: One reply to questions about a long document, in ANSWERn lines that are compared with the right values.
+files:
+  - harnesses/shared/counts.py
+  - harnesses/shared/single_reply.py
+settings:
+  fit_reply: false       # count the prompt and ask for what the context has left
+  cache_prompt: false
+  reply_tokens: null     # a cap on the reply; null is the config's context

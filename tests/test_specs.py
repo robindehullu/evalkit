@@ -75,7 +75,7 @@ def test_a_task_spec_passes_and_checks_its_graders():
 
 @pytest.mark.parametrize("spec", [task(promt="x"), task(prompt_file="p.md"), {"id": "math.a", "grader": {"type": "exact"}},
                                   task(answer_format="boxed"),
-                                  task(harness={"module": "m"}), task(system="Be brief.")])
+                                  task(harness={"settings": {}}), task(system="Be brief.")])
 def test_a_bad_task_spec_fails(spec):
     assert specs.check_task(spec)
 

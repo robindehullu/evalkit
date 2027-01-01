@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import serve
+from conftest import AGENT, AGENT_COMPACT, PROGRAM, PROGRAM_FITTED, harness_task, serve
 from evalkit import db, engines, harness, migrations, runner, stream, sync
 from test_fixture import synced
 from test_views import history, point_alpha_at  # noqa: F401 (a fixture)
@@ -33,7 +33,7 @@ class Stub:
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                if not self.path.endswith("/chat/completions"):   # h2h3's token routes: it falls back to an estimate
+                if not self.path.endswith("/chat/completions"):   # the token routes of a harness: it falls back to an estimate
                     return self.send_error(404)
                 stub.bodies.append(body)
                 self.send_response(status)
@@ -256,12 +256,10 @@ def test_a_cut_answer_is_stored_and_graded(history, server):
 
 # ---------- the harness tasks ----------
 
-def harness_run(stub, module, cat, **params):
-    mod = harness._module(ROOT, module)
-    task = next(t["id"] for t in mod.all_tasks() if t.get("cat") == cat)
+def harness_run(stub, task_id, **params):
     srv = types.SimpleNamespace(base=stub.base, url=stub.url)
     spec = {"name": "s", "engine": "external", "url": stub.base + "/v1", "served_model": "m", "settings": {"context": 65536}}
-    _, rec, failure = harness.run(ROOT, srv, spec, {"harness": {"module": module, "task": task}}, {"seed": 1, **params}, 1)
+    _, rec, failure = harness.run(ROOT, srv, spec, harness_task(task_id), {"seed": 1, **params}, 1)
     return runner.harness_row(rec, failure)
 
 
@@ -272,23 +270,23 @@ def call(send, name, **args):
     send(usage={"prompt_tokens": 9, "completion_tokens": 5}, timings={"prompt_n": 9, "predicted_n": 5, "predicted_ms": 50})
 
 
-@pytest.mark.parametrize("module", ["h2h2", "h2h3"])
-def test_a_looping_reply_of_a_harness_task_is_cut_and_its_reasoning_kept(server, module):
+@pytest.mark.parametrize("task_id", [PROGRAM, PROGRAM_FITTED])
+def test_a_looping_reply_of_a_harness_task_is_cut_and_its_reasoning_kept(server, task_id):
     def script(send, n):
         forever(lambda d, **top: send({"reasoning_content": d["content"]}, **top), n)
-    row = harness_run(server(script), module, "single")
+    row = harness_run(server(script), task_id)
     assert (row["status"], row["ended_by"]) == ("ok", "loop") and row["reasoning"].startswith(LOOP * 90)
     record = json.loads(row["extra"])["harness_record"]
     assert "reasoning" not in record and record["results"] and row["gen_tokens"] > 100
 
 
-@pytest.mark.parametrize("module", ["h2h2", "h2h3"])
-def test_an_agent_task_ends_by_itself_or_at_a_limit(server, module):
+@pytest.mark.parametrize("task_id", [AGENT, AGENT_COMPACT])
+def test_an_agent_task_ends_by_itself_or_at_a_limit(server, task_id):
     s = server(lambda send, n: call(send, "list_files" if n % 3 else "finish"))
-    row = harness_run(s, module, "agent")
+    row = harness_run(s, task_id)
     assert (row["status"], row["ended_by"], row["finish_reason"]) == ("ok", "model", "finish")
     assert "--- reply 1 ---\nI list_files" in row["reasoning"] and "--- reply 3 ---\nI finish" in row["reasoning"]
-    row = harness_run(server(lambda send, n: call(send, "list_files")), module, "agent", harness_overrides={"AGENT_TURNS": 2})
+    row = harness_run(server(lambda send, n: call(send, "list_files")), task_id, harness_overrides={"max_turns": 2})
     assert (row["ended_by"], row["finish_reason"]) == ("agent_limit", "turn limit")
 
 
@@ -299,15 +297,15 @@ def test_an_agent_task_has_one_time_limit_for_all_its_replies(server, monkeypatc
         if n == 3:
             time.sleep(1)   # still reading its prompt when the time is up
         call(send, "list_files")
-    row = harness_run(server(script), "h2h2", "agent", harness_overrides={"AGENT_WALL": 100})
+    row = harness_run(server(script), AGENT)
     assert (row["status"], row["ended_by"], row["gen_tokens"]) == ("ok", "time_limit", 10)
 
 
-@pytest.mark.parametrize("module", ["h2h2", "h2h3"])
-def test_a_refused_single_reply_is_an_answer_error(server, module):
+@pytest.mark.parametrize("task_id", [PROGRAM, PROGRAM_FITTED])
+def test_a_refused_single_reply_is_an_answer_error(server, task_id):
     """The harness does not catch it: it reaches the runner, which stores the answer as failed and goes on."""
     with pytest.raises(runner.AnswerError) as e:
-        harness_run(server(None, status=503), module, "single")
+        harness_run(server(None, status=503), task_id)
     assert e.value.kind == "server_down"
 
 

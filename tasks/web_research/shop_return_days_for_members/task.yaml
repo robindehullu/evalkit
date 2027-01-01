@@ -1,0 +1,18 @@
+id: web_research.shop_return_days_for_members
+title: 'Shop: current return term, beside an outdated article'
+labels:
+- web_research
+- shopping
+- outdated_source
+description: An article of 2025 names the old term; the help page names the one in force.
+prompt: 'At the web shop Fjelltorp Outdoor (www.fjelltorp-outdoor.example): I am a member of their club and received
+  an unused backpack today, which I ordered last week. How many days do I have to return it? Give the number only.'
+harness:
+  name: web_research
+  settings:
+    sites:
+    - shop
+expected: 45
+grader:
+  type: value
+  kind: number

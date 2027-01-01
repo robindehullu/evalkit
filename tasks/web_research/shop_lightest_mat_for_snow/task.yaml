@@ -1,0 +1,24 @@
+id: web_research.shop_lightest_mat_for_snow
+title: 'Shop: lightest mat that is warm enough for snow'
+labels:
+- web_research
+- shopping
+- comparison
+- multi_hop
+description: The advice is in an article, the R-values on the product pages.
+prompt: 'At the web shop Fjelltorp Outdoor (www.fjelltorp-outdoor.example): which is the lightest of their sleeping
+  mats, in the regular size, that is warm enough for sleeping on snow according to the shop''s own advice? Give
+  the name of the mat only.'
+harness:
+  name: web_research
+  settings:
+    sites:
+    - shop
+expected: Brennholt Bekk Mat
+grader:
+  type: value
+  kind: text
+  not:
+  - Brennholt Nupen Mat
+  - Cairnwick Tverra Mat
+  - Dovrelund Lysa Mat

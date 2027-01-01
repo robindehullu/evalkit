@@ -93,7 +93,7 @@ so a new engine is one adapter file, a full config of it in `setups` of `tests/t
 engine passes), and, for studies, an options catalogue. `settings` (context, vision, drafter, kv) mean the same for
 every engine; `args` and `env` hold what only that engine knows. An argument that repeats a setting is an error in
 lint: one fact, one place. A harness that needs something an engine lacks gets it from the adapter in
-`evalkit/harness.py`, not from the harness, which knows no engines: the 64k harness counts tokens
+`evalkit/harness.py`, not from the harness, which knows no engines: a harness counts tokens
 with llama.cpp's `/apply-template` and `/tokenize`, and on QEngine and Strata those two calls are answered through
 their `/v1/messages/count_tokens`, on vLLM through its own `/tokenize`. The same place keeps a model's malformed tool
 call (a path that is no text) from ending the run: the harness answers it with its own error.
@@ -239,7 +239,9 @@ The graders:
 - `python_tests`: extracts the last ```python block, runs the task's `tests.py` against it under resource limits and
   an import allow-list; score = fraction of tests passed.
 - `check`: the task folder's own `check(text)` (a Python file of the task version), which returns pass or a score.
-- `harness_cases`: the share of cases passed, from the per-case results an external harness stored with the answer.
+- `value`: a number, a date or a name, compared by what it says and not by how it is written. For answers that no ANSWER line
+  or grammar shapes, such as what an agent found. An answer that names a wrong candidate too (`not`) is wrong.
+- `harness_cases`: the share of cases passed, from the per-case results a harness stored with the answer.
 - `judge_cc` (for `type: judge`): Claude with the task's rubric and its `reference` (when it has one). Blind: the
   judge never sees the model or config name. It runs in a Claude Code session by the rules in `judging/RULES.md`
   (`evalkit judge export`/`import`): the judge decides per rubric item, and evalkit computes the score.
@@ -267,6 +269,41 @@ The redesign must not steer the model:
 
 If a question can only be made checkable by giving away its point, keep the natural question and the judge when it is
 critical, and drop it when it is not.
+
+### Harnesses
+A harness holds what tasks of one kind share: the tools, the system prompt, the limits, the record. What one task is about
+(its project, hidden tests, answers) is in the task's folder. So an edit of one task makes a new version of that task
+alone, while an edit of a harness rightly touches every task it runs. A task version holds the harness's files and the
+shared ones it names; a test follows the imports, so that none is missing.
+
+The first harnesses were copies of scripts from November 2026 that held the contents of nine tasks beside the agent loop, so
+any edit put all 13 hard tasks out of date. When they were split, every request of a scripted model and every grade of the
+672 stored answers came out the same, which is why those versions are kept (`tasks/kept_versions.yaml`). That file is the
+only way to keep a version: it is tracked, names exact contents, and says on what evidence. The next edit is not covered.
+
+What the harnesses settled before the split, and why:
+- Only the code that the hidden tests load is guarded and graded. A model's own test file that imports `time` cost a
+  right solution everything.
+- Each hidden test has its own time, and its result is written down as it comes: one that hangs costs itself alone.
+- The record keeps whole replies and files, so that they can be graded again.
+- An agent is not told its turn limit, as real agents are not.
+
+### Searching the web
+`web_research` tests whether a model finds a fact it cannot know, and uses what the page says rather than what it
+remembers.
+
+- **Saved pages, never the live web.** A shop changes its prices and a search engine its ranking; a score must mean the same
+  next year and for every model. The search is SQLite's full-text search with BM25, and ties go by URL, so the same query always
+  gives the same results. Pages that were not saved "are not available", and the model is told that this happens.
+- **Invented sites where we can.** No training data has them, now or later, and they may be published. Every answer is
+  worked out from the facts in `tools/web_sites/` by a test, which also checks that no second answer is right. Wikipedia's
+  articles are real, about late 2026. A newer model may know those facts one day; then those questions measure less.
+- **The difficulty is in the looking up**, not in the sum: a list page without the specification that decides, a rule on
+  another page, a newer notice that overrules a page, an old article that is still found, a question whose answer is "none".
+- **Only the answer is graded.** The searches and pages opened are in the record, but a good answer after many searches is a
+  good answer; the duration already shows the cost.
+- **The suites join `full-benchmark` later**, once the main configs have run them. Before that, each question should be asked
+  without the tools too: one that a model answers from memory is replaced.
 
 ### Studies (finding the best local setup)
 A config answers "how good is this model, run this way"; a study answers "which way of running it is fastest here".

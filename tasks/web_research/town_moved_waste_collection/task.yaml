@@ -1,0 +1,20 @@
+id: web_research.town_moved_waste_collection
+title: 'Town (Dutch): collection day moved by a holiday'
+labels:
+- web_research
+- dutch
+- multi_hop
+- dates
+language: nl
+description: The usual day is 1 January; the news gives the day it moved to.
+prompt: 'Op de website van de gemeente Wilderbeke (www.wilderbeke.example): op welke dag wordt in de Molenstraat
+  de blauwe zak (pmd) voor het eerst in 2027 opgehaald? Geef alleen de datum, in de vorm jjjj-mm-dd.'
+harness:
+  name: web_research
+  settings:
+    sites:
+    - town
+expected: '2027-01-04'
+grader:
+  type: value
+  kind: date

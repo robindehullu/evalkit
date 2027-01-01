@@ -1,0 +1,19 @@
+id: web_research.wikipedia_grey_cup_second_half
+title: 'Wikipedia: points in the second half of a cup match'
+labels:
+- web_research
+- sport
+- arithmetic
+- table
+description: The third and fourth quarter of the score by quarters.
+prompt: How many points did the losing team score in the second half of the Grey Cup of November 2026? Give the
+  number only.
+harness:
+  name: web_research
+  settings:
+    sites:
+    - wikipedia
+expected: 13
+grader:
+  type: value
+  kind: number

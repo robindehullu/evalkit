@@ -14,13 +14,13 @@ import json
 import time
 
 from .. import db
-from . import deterministic, pycode, checkfn, cases, cc_judge
+from . import deterministic, pycode, checkfn, cases, cc_judge, value
 from .version import code
 
 REGISTRY = {
     "exact": deterministic.exact, "regex": deterministic.regex,
     "python_tests": pycode.python_tests, "check": checkfn.check,
-    "harness_cases": cases.harness_cases,
+    "harness_cases": cases.harness_cases, "value": value.value,
 }
 # The grader names a spec type's grades are stored under. Within a spec type the newest grade counts. A spec type
 # not listed is stored under its own name. `judge` is graded by a Claude Code session (judge_cc); grades from
@@ -38,7 +38,7 @@ PASS_SQL = {"full_score": "{score} >= 1", "verdict": "{passed}"}
 # The task.yaml key a grader type is given (by that name) and whether a task it grades must have it: `expected`, what
 # an automatic grader compares an answer against, and `reference`, the prose the judge is shown when the task has one.
 # The other types read neither. specs.check_task holds every task.yaml to this; task_version stores both as JSON.
-TASK_KEYS = {"exact": ("expected", True), "judge": ("reference", False)}
+TASK_KEYS = {"exact": ("expected", True), "value": ("expected", True), "judge": ("reference", False)}
 
 
 def task_inputs(tv, spec_type: str) -> dict:

@@ -22,7 +22,9 @@ KEEP = {
     "agent-small-repos", "agent-sql-spreadsheet", "agent-coding",
     "hard-python-regex-json-tilings", "hard-python-strings-literals", "hard-python",
     "contract-recall-1000-clauses", "contract-recall-2000-clauses", "contract-recall", "hard-tasks", "full-benchmark",
+    "web-shop", "web-town-dutch", "web-software-docs", "web-wikipedia", "web-research",
 }
+LATER = {"web-research"}   # collections that join the full benchmark once the main configs have run them
 ONESHOT = {
     "hard_coding.domino_tilings_huge_n",
     "hard_coding.regex_engine_without_re",
@@ -54,10 +56,11 @@ def test_each_suite_is_told_apart_by_the_part_of_its_description_the_pages_show(
     assert all(len(x) <= 72 for x in shown)   # names.js cuts longer ones
 
 
-def test_the_full_benchmark_holds_every_graded_suite():
+def test_the_full_benchmark_holds_every_graded_suite_but_those_that_join_later():
     defs = suites.load_all(ROOT)
     graded = {n for n in defs if not suites.is_collection(n, defs) and defs[n].get("grade", True)}
-    assert set(suites.members("full-benchmark", defs)) == graded
+    later = {m for name in LATER for m in suites.members(name, defs)}
+    assert later and set(suites.members("full-benchmark", defs)) == graded - later
 
 
 def test_queue_tests_have_their_own_suite():

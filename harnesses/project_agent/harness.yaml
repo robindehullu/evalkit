@@ -1,0 +1,11 @@
+description: An agent works on a small Python project with tools; hidden tests grade the files it leaves.
+files:   # besides this folder, the code that is part of its tasks' versions
+  - harnesses/shared/agent_loop.py
+  - harnesses/shared/counts.py
+  - harnesses/shared/python_cases.py
+  - evalkit/graders/pyrules.py
+settings:
+  max_turns: 40
+  max_tokens: 120000     # generated, over all replies
+  compact: false         # shorten the history when the context fills up
+  reply_tokens: null     # a cap on one reply; null is the config's context

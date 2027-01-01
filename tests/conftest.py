@@ -316,13 +316,25 @@ def listening(port):
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
-def answer_harness(monkeypatch, mod, post):
-    """Let `post` stand in for the model server of a harness task (harness.run): it gets the chat requests, which
-    evalkit sends itself (stream.ask), and h2h3's token routes, as (body) for h2h2 and (path, body) for h2h3."""
-    from evalkit import stream
+# One harness task of every kind, by what differs in how it is asked: an agent with its whole history and one with a
+# shortened history, a program and a document asked with the whole context and with what the prompt leaves of it
+AGENT, AGENT_COMPACT = "agent.fix_inventory_order_bugs", "agent.fix_spreadsheet_engine"
+PROGRAM, PROGRAM_FITTED = "hard_coding.domino_tilings_huge_n", "hard_coding.count_strings_avoiding_substrings"
+DOCUMENT, DOCUMENT_FITTED = "long_context.contract_recall_1000_clauses", "long_context.contract_recall_harder"
 
-    def ask(url, body, deadline, worked=False):
-        path = url.removeprefix("http://127.0.0.1:9")
-        return stream.Read(post(body) if mod.__name__ == "h2h2" else post(path, body))
-    monkeypatch.setattr(mod, "post", post)
-    monkeypatch.setattr(stream, "ask", ask)
+
+def harness_task(task_id):
+    """The task.yaml of a harness task of the repo, as harness.run takes it."""
+    from evalkit import harness, tasks
+    return tasks.read_spec(harness.task_folder(ROOT, {"id": task_id}), ROOT)
+
+
+def answer_harness(monkeypatch, post):
+    """Let post(path, body) stand in for the model server (http://127.0.0.1:9) of a harness task (harness.run): it gets
+    the chat requests and the token routes."""
+    from evalkit import runner, stream
+
+    def path(url):
+        return url.removeprefix("http://127.0.0.1:9")
+    monkeypatch.setattr(stream, "ask", lambda url, body, deadline, worked=False: stream.Read(post(path(url), body)))
+    monkeypatch.setattr(runner, "_post", lambda url, body, timeout: post(path(url), body))

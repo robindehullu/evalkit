@@ -1,0 +1,19 @@
+id: web_research.town_second_parking_permit
+title: 'Town (Dutch): parking permit by street and car'
+labels:
+- web_research
+- dutch
+- multi_hop
+language: nl
+description: The zone of the street, then the rate of the zone.
+prompt: 'Op de website van de gemeente Wilderbeke (www.wilderbeke.example): ik woon in de Kouterdreef en wil een
+  bewonerskaart voor mijn tweede wagen, een benzinewagen. Hoeveel euro kost die per jaar? Geef alleen het bedrag.'
+harness:
+  name: web_research
+  settings:
+    sites:
+    - town
+expected: 95
+grader:
+  type: value
+  kind: number

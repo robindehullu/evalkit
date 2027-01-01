@@ -1,4 +1,4 @@
-"""The rules for Python code a model writes, for the python_tests grader and the hard tasks' harness (harnesses/h2h): what is
+"""The rules for Python code a model writes, for the python_tests grader and the harnesses of the hard tasks (harnesses/shared/python_cases.py): what is
 refused before the code runs (check) and the sentence that tells the model so (rules).
 
 The sentence is short on purpose. A list of every module and name costs the model thinking, so nothing may be refused that

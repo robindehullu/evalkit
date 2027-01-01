@@ -15,8 +15,8 @@ The rules for when a check is needed and how to run them are in CLAUDE.md, "Comm
 1. Look for a test that already runs the same code path. Add an assertion or a parameter there rather than a second setup.
 2. Test at the lowest level that can show the bug: a function, then a temporary database, then a stub server in
    this process, then a child process, and only then a real `evalkit run` (marked `slow`).
-3. Before you parametrize over modules or engines, check that they run different code. `h2h3.hidden` *is*
-   `h2h2.hidden`: one assertion of that replaced three 1 s tests.
+3. Before you parametrize over modules or engines, check that they run different code. Two
+   harnesses that share their hidden-test code need one set of tests of it, and that replaced three 1 s tests.
 
 ## What to use
 

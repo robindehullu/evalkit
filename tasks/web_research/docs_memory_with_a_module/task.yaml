@@ -1,0 +1,19 @@
+id: web_research.docs_memory_with_a_module
+title: 'Docs: memory a server with a module needs'
+labels:
+- web_research
+- software
+- outdated_source
+- arithmetic
+description: An article names the sum for version 5.
+prompt: According to the documentation of the message server Tarnhollow (docs.tarnhollow.example), how many GB of
+  memory does a server of version 6 with only the search module need at least? Give the number only.
+harness:
+  name: web_research
+  settings:
+    sites:
+    - manual
+expected: 7
+grader:
+  type: value
+  kind: number

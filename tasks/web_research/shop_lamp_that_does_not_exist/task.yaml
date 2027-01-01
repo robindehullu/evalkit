@@ -1,0 +1,25 @@
+id: web_research.shop_lamp_that_does_not_exist
+title: 'Shop: no headlamp meets all requirements'
+labels:
+- web_research
+- shopping
+- comparison
+description: Lamps meet two of the three; the right answer is none.
+prompt: 'At the web shop Fjelltorp Outdoor (www.fjelltorp-outdoor.example): is there a headlamp with water protection
+  IPX8 that charges by USB-C and weighs less than 60 g, battery included? Give the name of the lamp only, or the
+  word none if the shop sells no such lamp.'
+harness:
+  name: web_research
+  settings:
+    sites:
+    - shop
+expected: none
+grader:
+  type: value
+  kind: text
+  not:
+  - Cairnwick Ulvik 300
+  - Granvik Elgna 450
+  - Fennmark Varde 1050
+  - Dovrelund Orrin 500
+  - Brennholt Sølen 450

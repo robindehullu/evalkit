@@ -2,13 +2,9 @@ id: long_context.contract_recall_1000_clauses
 title: Answer 4 questions from a 1000-clause contract, with amendments
 labels:
 - long_context
-description: Runs in harnesses/h2h/h2h2.py (see PATCHES.md); the prompt file is for reading and judging
-  only, the harness builds the real conversation.
+description: One reply to a long document, checked against answers.yaml.
 prompt_file: prompt.md
 harness:
-  module: h2h2
-  task: l_contract
-  files:
-  - harnesses/h2h/h2h2.py
+  name: document_recall
 grader:
   type: harness_cases

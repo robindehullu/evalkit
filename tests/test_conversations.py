@@ -56,7 +56,7 @@ def test_turns_alternate_from_the_user_to_the_assistant():
 
 
 def test_a_harness_task_takes_no_conversation():
-    assert any("harness" in e for e in problems(conversation=TURNS, harness={"module": "h2h2", "task": "a"},
+    assert any("harness" in e for e in problems(conversation=TURNS, harness={"name": "project_agent"},
                                                 grader={"type": "harness_cases"}))
 
 

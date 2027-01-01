@@ -336,18 +336,15 @@ def test_qengine_tells_its_served_context_and_counts_tokens(qengine_stub):
         {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "done"}]}]})
 
 
-def test_the_64k_harness_counts_its_prompt_through_qengine(qengine_stub, monkeypatch):
-    """h2h3 counts with llama.cpp's /apply-template and /tokenize, which QEngine lacks; its own estimate would be
+def test_a_harness_counts_its_prompt_through_qengine(qengine_stub):
+    """A harness counts with llama.cpp's /apply-template and /tokenize, which QEngine lacks; the estimate would be
     something else (len of the JSON / 2.5)."""
-    from pathlib import Path
+    import types
 
     from evalkit import harness
     base, seen = qengine_stub
-    mod = harness._module(Path(__file__).resolve().parent.parent, "h2h3")
-    monkeypatch.setattr(mod, "TOKEN_PREFIX", "")
-    monkeypatch.setattr(mod, "post", harness._counted(mod.post, engines.get("qengine"), base))
-    msgs = [{"role": "user", "content": "x" * 1000}]
-    assert mod.count_tokens("m", msgs) == 10
+    chat = harness.Chat(types.SimpleNamespace(base=base), {"name": "m", "engine": "qengine"}, 1, None)
+    assert chat.count_tokens([{"role": "user", "content": "x" * 1000}]) == 10
     assert [p for p, _ in seen] == ["/v1/messages/count_tokens"]
 
 

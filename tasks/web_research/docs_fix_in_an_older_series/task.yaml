@@ -1,0 +1,21 @@
+id: web_research.docs_fix_in_an_older_series
+title: 'Docs: first release of a series with a security fix'
+labels:
+- web_research
+- software
+description: The same fix is in a release of version 6.
+prompt: According to the documentation of the message server Tarnhollow (docs.tarnhollow.example), what is the first
+  release of version 5 with the security fix TH-2291? Give the version number only, in the form x.y.z.
+harness:
+  name: web_research
+  settings:
+    sites:
+    - manual
+expected:
+- 5.8.7
+- v5.8.7
+grader:
+  type: value
+  kind: text
+  not:
+  - 6.1.3

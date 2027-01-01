@@ -1,0 +1,18 @@
+id: web_research.shop_successor_of_discontinued_lamp
+title: 'Shop: a fact about the successor of a lamp'
+labels:
+- web_research
+- shopping
+- multi_hop
+description: Discontinued articles, then the product page of the successor.
+prompt: 'At the web shop Fjelltorp Outdoor (www.fjelltorp-outdoor.example): they no longer sell the headlamp Granvik
+  Lykta 350. For how many hours does the lamp that replaced it burn at 30 lumens? Give the number only.'
+harness:
+  name: web_research
+  settings:
+    sites:
+    - shop
+expected: 90
+grader:
+  type: value
+  kind: number

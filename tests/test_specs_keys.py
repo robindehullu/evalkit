@@ -25,7 +25,7 @@ def test_the_key_its_graders_read_passes(spec):
 
 @pytest.mark.parametrize("spec, says", [
     (task({"type": "exact"}), "the exact grader needs `expected`"),
-    (task({"type": "regex", "pattern": "4"}, expected=4), "`expected` is read only by the exact grader"),
+    (task({"type": "regex", "pattern": "4"}, expected=4), "`expected` is read only by the exact and value graders"),
     (task({"type": "exact"}, expected=4, reference="Four."), "`reference` is read only by the judge grader"),
     (task(JUDGE, expected=4), "`expected` is read only by"),
     (task(JUDGE, reference=42), "reference: must be text"),

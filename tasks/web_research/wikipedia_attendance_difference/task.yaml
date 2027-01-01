@@ -1,0 +1,19 @@
+id: web_research.wikipedia_attendance_difference
+title: 'Wikipedia: spectators at two cup matches'
+labels:
+- web_research
+- sport
+- multi_hop
+- arithmetic
+description: 54,620 and 21,556, each in its own article.
+prompt: How many more spectators were at the MLS Cup of 2026 than at the MLS Cup of 2025, by the official attendance?
+  Give the number only.
+harness:
+  name: web_research
+  settings:
+    sites:
+    - wikipedia
+expected: 33064
+grader:
+  type: value
+  kind: number

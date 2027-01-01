@@ -83,7 +83,7 @@ def _original(d, gspec, record):
 
 
 READ = {"judge": _judge, "judge_cc": _judge, "python_tests": _tests, "harness_cases": _cases, "exact": _exact,
-        "regex": _regex, "check": _check, "original_grade": _original}
+        "value": _exact, "regex": _regex, "check": _check, "original_grade": _original}
 
 
 def explain(grader: str, details: dict | None, gspec: dict | None = None, record: dict | None = None) -> dict:

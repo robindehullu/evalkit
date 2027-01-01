@@ -1,0 +1,23 @@
+id: web_research.shop_cheapest_light_tent
+title: 'Shop: cheapest tent that meets three requirements'
+labels:
+- web_research
+- shopping
+- comparison
+description: The cheapest tent for 2 is too heavy; weight and water column are on the product pages only.
+prompt: 'At the web shop Fjelltorp Outdoor (www.fjelltorp-outdoor.example): which tent for 2 persons is the cheapest
+  of those that weigh less than 1.7 kg and have a groundsheet with a water column of at least 5,000 mm? Give the
+  name of the tent only.'
+harness:
+  name: web_research
+  settings:
+    sites:
+    - shop
+expected: Aldra Tind 2
+grader:
+  type: value
+  kind: text
+  not:
+  - Eskerby Mosa 2
+  - Dovrelund Ravn 2
+  - Cairnwick Kvist 2

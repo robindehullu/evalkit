@@ -1,0 +1,19 @@
+id: web_research.wikipedia_swimming_time_difference
+title: 'Wikipedia: a winning time against the edition before'
+labels:
+- web_research
+- sport
+- multi_hop
+- arithmetic
+description: Two editions, one table each.
+prompt: At the World Aquatics Swimming Championships in the 25 m pool, how many hundredths of a second faster was
+  the winning time of the men's 100 m backstroke in 2026 than in 2024? Give the whole number only.
+harness:
+  name: web_research
+  settings:
+    sites:
+    - wikipedia
+expected: 87
+grader:
+  type: value
+  kind: number

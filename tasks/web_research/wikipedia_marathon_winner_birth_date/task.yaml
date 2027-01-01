@@ -1,0 +1,19 @@
+id: web_research.wikipedia_marathon_winner_birth_date
+title: 'Wikipedia: when a marathon winner was born'
+labels:
+- web_research
+- sport
+- multi_hop
+- dates
+description: The race names the winner, the winner's article the date.
+prompt: On which date was the winner of the men's race of the New York City Marathon of November 2026 born? Give
+  the date only, in the form yyyy-mm-dd.
+harness:
+  name: web_research
+  settings:
+    sites:
+    - wikipedia
+expected: '1995-06-12'
+grader:
+  type: value
+  kind: date

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from conftest import answer_harness, new_db, serve
+from conftest import (AGENT, AGENT_COMPACT, PROGRAM, PROGRAM_FITTED, answer_harness, harness_task, new_db, serve)
 from evalkit import engines, explore, harness, runner, server_args, specs, structured, sync
 from evalkit.engines.external import External
 from test_engines import NAMES, files, resolve, run_config, setup, setups   # noqa: F401 (files: a fixture)
@@ -85,26 +85,23 @@ def test_a_study_probe_of_another_shape_has_its_speeds_and_reasoning(tmp_path, f
     con.close()
 
 
-@pytest.mark.parametrize("module, cat", [("h2h2", "single"), ("h2h2", "agent"), ("h2h3", "single"), ("h2h3", "agent")])
-def test_a_harness_record_of_another_shape_has_its_speeds(foreign, monkeypatch, module, cat):
-    """h2h2 posts a body, h2h3 a path and a body; only chat replies are translated, never h2h3's token counts."""
-    mod = harness._module(ROOT, module)
-    task = next(t["id"] for t in mod.all_tasks() if t.get("cat") == cat)
+@pytest.mark.parametrize("task_id", [PROGRAM, AGENT, PROGRAM_FITTED, AGENT_COMPACT])
+def test_a_harness_record_of_another_shape_has_its_speeds(foreign, monkeypatch, task_id):
+    """Only chat replies are translated, never token counts."""
     translated, posts = [], []
     real = foreign.common_reply
     monkeypatch.setattr(foreign, "common_reply", lambda r: translated.append(real(r)) or translated[-1], raising=False)
 
-    def post(*args, **kw):
-        path = args[0] if isinstance(args[0], str) else "/v1/chat/completions"
+    def post(path, body):
         posts.append(path)
         if path.endswith("/apply-template"):
             return {"prompt": "p"}
         return {"tokens": [1, 2, 3]} if path.endswith("/tokenize") else copy.deepcopy(RAW)
 
-    answer_harness(monkeypatch, mod, post)
+    answer_harness(monkeypatch, post)
     spec = {"name": "f", "engine": "foreign", "url": "http://127.0.0.1:9/v1", "served_model": "m"}
     srv = types.SimpleNamespace(base="http://127.0.0.1:9", url="http://127.0.0.1:9/v1/chat/completions")
-    _, rec, failure = harness.run(ROOT, srv, spec, {"harness": {"module": module, "task": task}}, {"seed": 1}, 1)
+    _, rec, failure = harness.run(ROOT, srv, spec, harness_task(task_id), {"seed": 1}, 1)
     row = runner.harness_row(rec, failure)
     assert failure is None
     assert (row["prompt_tokens"], row["prompt_tps"], row["gen_tokens"], row["gen_tps"]) == (100, 200.0, 60, 30.0)

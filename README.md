@@ -295,8 +295,12 @@ conversation:                # optional; the turns before the prompt, user first
 - {role: user, text: ...}
 - {role: assistant, text: ...}
 expected: 42                 # what exact compares with; or reference: for the judge
-grader: {type: exact}        # exact | regex | python_tests | check | harness_cases | judge
+grader: {type: exact}        # exact | value | regex | python_tests | check | harness_cases | judge
+harness: {name: web_research, settings: {sites: [shop]}}   # only when a harness runs the task, see "Harnesses"
 ```
+
+`value` (`kind: number | date | text`) compares what an answer says, not how it is written: `€ 1.299,00` is 1299. Use it where the
+model answers in its own words, without an ANSWER line.
 
 `answer_line` ends the prompt with the ANSWER line. `python_block` ends it with the rules for code: one
 sentence that covers what the grader refuses (`evalkit/graders/pyrules.py`). In the grader, `allow_names: [open]` and
@@ -315,6 +319,44 @@ version; earlier answers count as out of date.
 With a `conversation` the model writes the next reply: `prompt` is the user's last message. Turns are plain text, so put
 commands and their output in the text. The judge is shown the whole conversation.
 
+## Harnesses
+
+A harness is how a task is run when one request is not enough: what the model can do, for how long, and what is kept.
+Each is a folder `harnesses/<name>/`:
+
+| Harness | What the model does | Files in the task folder | Grader |
+|---|---|---|---|
+| `project_agent` | changes a small Python project with tools: list, read, write, run the visible tests | `project/`, `reference/`, `cases.py` | `harness_cases` |
+| `single_program` | writes one program in one reply; hidden tests grade it | `cases.py`, `reference.py` | `harness_cases` |
+| `document_recall` | answers questions about one long document | `answers.yaml` | `harness_cases` |
+| `web_research` | looks a fact up with a search engine and a page reader, on saved websites | none | `value` |
+
+`harness.yaml` says what it is, lists its settings with their defaults and names the shared code it uses
+(`harnesses/shared/`). `harness.py` has `run(chat, folder, prompt, settings)`; the top of `evalkit/harness.py` says what
+it returns. A task changes settings under `harness: {name: …, settings: {…}}`. `evalkit lint` refuses a harness or a
+setting that does not exist.
+
+Changing a harness makes new versions of the tasks that use it, and of no others. When a change alters neither what the
+model receives nor how an answer is graded, and you can show it, list the old and new version hashes with that evidence
+in `tasks/kept_versions.yaml`: the answers then stay.
+
+### Saved websites
+
+`web_research` never opens a connection: it searches and shows the pages in `harnesses/web_research/sites/<name>/`, which
+the setting `sites` names.
+
+| Site | What it is |
+|---|---|
+| `shop` | an invented web shop for camping gear, 200 products |
+| `town` | the website of an invented Flemish town, in Dutch |
+| `manual` | the documentation of an invented message server, with 87 releases |
+| `wikipedia` | saved articles about events of late 2026 and articles around them (CC BY-SA 4.0) |
+
+`tools/web_sites/` holds the facts of the invented sites and the list of articles. After an edit there,
+`.venv/bin/python tools/web_sites/build.py <site>` writes the pages; that makes new versions of the tasks of that site.
+
+`web-research` holds the four suites on them. It is not in `full-benchmark` yet, so queue it by name.
+
 ## Suites, n/a, answer lines
 
 A suite lists tasks, reps and params. A collection lists suites. `evalkit list suites` shows both.
@@ -328,8 +370,8 @@ Tasks whose prompt ends with `ANSWER: <value>` get a llama.cpp grammar on engine
 `vllm`, `external`). Format and coding tasks are never constrained. Details: `evalkit/structured.py`.
 
 A reply may fill the config's context. A suite sets `max_tokens` only when a short reply is part of the question
-(`speed-memory`). The suites of `hard-tasks` run `harnesses/h2h/`, where the same holds; its agent tasks keep their limits on
-turns and total tokens (`harnesses/h2h/PATCHES.md`).
+(`speed-memory`). The same holds for a task that a harness runs; an agent also has limits on turns and total tokens
+(`max_turns` and `max_tokens` in its `harness.yaml`).
 
 An answer may take an hour, an agent task an hour in all. evalkit ends it then, and earlier when a reply keeps repeating
 itself, and grades what is there; the Results tab says how each answer ended.

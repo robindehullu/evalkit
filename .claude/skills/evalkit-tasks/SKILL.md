@@ -90,6 +90,16 @@ the hidden tests. A solution that passes everything must not score 0 because the
 - Keep the whole reply and every file in the record. From a cut-off tail nobody can grade again.
 - Record why a run stopped, and keep a harness failure apart from a wrong answer.
 
+## Questions to look up (`web_research`)
+
+- **Work the answer out from the facts, in a test**, and check there that no other product, page or reading is right too
+  (`tests/test_web_sites.py`). A shop made at random has a second match more often than you expect.
+- **Name the near misses** in the grader's `not`, so that an answer that hedges between two is wrong.
+- **Say which member, size, country and date the question is about.** The pages have a rule for each.
+- **Ask for a fact newer than the training data, or invented**, and don't name the page it is on. A question whose answer
+  was the same last year is answered from memory.
+- **Put the trap in the pages, not in the question**: don't say that an article may be out of date.
+
 ## Before the first run
 
 `check.py`, `tests.py` and the prompt are part of the task version: once answers exist, fixing them means running every
@@ -145,7 +155,8 @@ Say what goes out of date before you edit (CLAUDE.md, "Data and content").
 | code of an automatic grader in `evalkit/graders/` | regrade only (`evalkit grade`) |
 | rubric or grader settings in `task.yaml` | regrade only; judged answers wait for the judge again |
 | one wrong grade | `evalkit override <answer> --score S --reason "..."` |
-| a file in `harnesses/` | new version of **every** task that lists it under `harness.files`: `h2h2.py` is in nearly all hard tasks, which take hours per model |
+| a file in `harnesses/<name>/`, or a shared one it names | new version of **every** task that harness runs, which can take hours per model. `tasks/kept_versions.yaml` keeps the answers only when requests and grades are shown to be the same |
+| a saved website (`tools/web_sites/`) | new version of every task that searches it |
 | `evalkit/harness.py`, `evalkit/structured.py` (how a harness or the answer grammar is run) | no new version: stored answers stay as they are, so correct or rerun the affected ones on purpose |
 
 Fix the cause, whatever it costs in reruns: answers can be asked again, and a score nobody trusts is worth nothing. Don't

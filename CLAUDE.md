@@ -64,6 +64,10 @@ rule in the report, the dashboard, the runner or the estimate.
 | Which tasks count on the combined board for a set of model variants | `evalkit/combined.py` |
 | Why an answer failed | `runner.AnswerError` and its kinds (`db.ERROR_KINDS`), set where the request fails; an error known only as text (old rows, harness records without a watched request): `db.legacy_error_kind` |
 | Reading a chat reply as it is written, when a reply is cut (the loop rule, the time limit), how an answer ended (`sample.ended_by`, `db.ENDED_BY`) | `evalkit/stream.py` (`ask`, `loops`, `LoopWatch`, `ended_by`); what a harness record's own words mean: `harness.ENDS` |
+| What a harness is: its settings and their defaults, which files a task's version holds of it, how it is loaded | `evalkit/harness.py` (`load`, `settings`, `files`) and `harnesses/<name>/harness.yaml` |
+| Which changes of a task's files keep its version and answers | `tasks/kept_versions.yaml`, read by `tasks.kept_versions`; only with evidence that requests and grades are the same |
+| Comparing a number, a date or a name however it is written | `evalkit/graders/value.py` |
+| The saved websites: their facts (invented ones), their list of articles (Wikipedia), writing the pages | `tools/web_sites/` (`build.py`); never edit `harnesses/web_research/sites/` by hand |
 | Suite and collection resolution, the generation params' part of the answer key | `evalkit/suites.py` (`members`, `resolve`, `params_key`) |
 | How hard a config makes the model think (`config.effort`) | `evalkit/support.py` (`effort`); the efforts there are, lowest first: `specs.EFFORTS`; the configs a file's `efforts` make, and which suites they can't run: `evalkit/configs.py` (`with_efforts`, `check_suite_effort`) |
 | What a config yaml resolves to, what is part of its identity | `evalkit/configs.py` (`resolve`), `db.setup_hash` |

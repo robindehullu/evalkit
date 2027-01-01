@@ -1,0 +1,25 @@
+id: web_research.wikipedia_booker_winner_earlier_novel
+title: 'Wikipedia: an earlier novel of a Booker Prize winner'
+labels:
+- web_research
+- literature
+- multi_hop
+description: The winner, then the winner's article.
+prompt: The author who won the Booker Prize of 2026 had won another British literary prize in 2020. With which novel?
+  Give the title only.
+harness:
+  name: web_research
+  settings:
+    sites:
+    - wikipedia
+expected:
+- The Sunken Land Begins to Rise Again
+- Sunken Land Begins to Rise Again
+grader:
+  type: value
+  kind: text
+  not:
+  - The End of Everything
+  - Light
+  - Nova Swing
+  - Climbers

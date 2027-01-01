@@ -13,7 +13,7 @@ import yaml
 
 import fake_model
 import fake_vllm
-from conftest import free_port, serve
+from conftest import AGENT_COMPACT, PROGRAM, PROGRAM_FITTED, free_port, harness_task, serve
 from evalkit import engines, harness, parallel, runner, scoring, server_args, specs, structured, sync
 from evalkit.engines import vllm
 from fake_vllm import saved
@@ -375,16 +375,14 @@ def test_a_suite_that_allows_more_than_the_context_is_answered(history, server, 
     assert {b["max_tokens"] for p, b in server.seen if p.endswith("/chat/completions")} == {5}
 
 
-@pytest.mark.parametrize("module", ["h2h2", "h2h3"])
-def test_a_harness_that_allows_more_than_the_context_is_answered(server, running, monkeypatch, module):
-    mod = harness._module(ROOT, module)
-    task = next(t["id"] for t in mod.all_tasks() if t.get("cat") == "single")
+@pytest.mark.parametrize("task_id", [PROGRAM, PROGRAM_FITTED])
+def test_a_harness_that_allows_more_than_the_context_is_answered(server, running, monkeypatch, task_id):
     server.context = engines.get("running-vllm").context = 1000
     monkeypatch.setattr(engines.get("running-vllm"), "own_token_count", True, raising=False)
     monkeypatch.setattr(engines.get("running-vllm"), "count_tokens", E.count_tokens, raising=False)
     spec = {"name": "v", "engine": "running-vllm", "url": server.base + "/v1", "served_model": "evalkit"}
     srv = types.SimpleNamespace(base=server.base, url=server.base + "/v1/chat/completions")
-    _, _, failure = harness.run(ROOT, srv, spec, {"harness": {"module": module, "task": task}}, {"seed": 1}, 1)
+    _, _, failure = harness.run(ROOT, srv, spec, harness_task(task_id), {"seed": 1}, 1)
     assert failure is None
     assert {b["max_tokens"] for p, b in server.seen if p.endswith("/chat/completions")} == {1000}
 
@@ -417,10 +415,8 @@ def test_the_parallel_client_reads_a_vllm_stream(name):
         assert got["first"] is not None
 
 
-def test_the_64k_harness_ends_on_a_tool_call_with_broken_json(server, running, monkeypatch):
+def test_an_agent_task_ends_on_a_tool_call_with_broken_json(server, running, monkeypatch):
     """vLLM leaves the call in `content` without tool_calls, finish_reason stop: the model's own end, graded as it is."""
-    mod = harness._module(ROOT, "h2h3")
-    task = next(t["id"] for t in mod.all_tasks() if t.get("cat") == "agent")
     server.chat = "tools_think_result_reasoning_sent"
     raw = saved(server.chat)["body"]["choices"][0]
     assert "<tool_call>" in raw["message"]["content"] and not raw["message"].get("tool_calls")
@@ -428,7 +424,7 @@ def test_the_64k_harness_ends_on_a_tool_call_with_broken_json(server, running, m
     monkeypatch.setattr(engines.get("running-vllm"), "count_tokens", E.count_tokens, raising=False)
     spec = {"name": "v", "engine": "running-vllm", "url": server.base + "/v1", "served_model": "evalkit"}
     srv = types.SimpleNamespace(base=server.base, url=server.base + "/v1/chat/completions")
-    _, rec, failure = harness.run(ROOT, srv, spec, {"harness": {"module": "h2h3", "task": task}}, {"seed": 1}, 1)
+    _, rec, failure = harness.run(ROOT, srv, spec, harness_task(AGENT_COMPACT), {"seed": 1}, 1)
     assert failure is None and rec["stop"] == "stopped without finish"
     row = runner.harness_row(rec, failure)
     assert row["status"] == "ok" and row["gen_tokens"] == 22 and row["prompt_tokens"] == 56

@@ -1,0 +1,18 @@
+description: "Looking products and rules up in an invented web shop (12, saved pages)"
+tasks:
+- web_research.shop_cheapest_light_tent
+- web_research.shop_club_price_or_voucher
+- web_research.shop_colour_in_stock
+- web_research.shop_lamp_that_does_not_exist
+- web_research.shop_lightest_mat_for_snow
+- web_research.shop_long_version_weight
+- web_research.shop_order_with_bulky_delivery
+- web_research.shop_power_bank_for_a_flight
+- web_research.shop_return_days_for_members
+- web_research.shop_spare_poles_by_year
+- web_research.shop_successor_of_discontinued_lamp
+- web_research.shop_warranty_on_a_zip
+reps: 2
+params:
+  seed: 4000
+  seed_step: 100

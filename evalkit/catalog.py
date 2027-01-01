@@ -21,6 +21,7 @@ CATEGORY_TEXT = {
     "knowledge": "Facts and physics, checked or judged against a rubric", "speed": "Speed and memory probes (not graded)",
     "agent": "Multi-turn work in a scratch project with tools; hidden tests",
     "hard_coding": "Large single-shot programs; hidden tests", "long_context": "Answering from a long document",
+    "web_research": "Looking a fact up on saved websites with a search engine and a page reader",
 }
 # Task folders use these names. `speed` is a category row for ungraded probes, not a task folder.
 CATEGORIES = frozenset(CATEGORY_TEXT) - {"speed"}
@@ -29,7 +30,7 @@ CATEGORIES = frozenset(CATEGORY_TEXT) - {"speed"}
 CATEGORY_GROUPS = {
     "Agent work": ("agent",), "Python": ("coding", "hard_coding"), "Math & logic": ("math", "reasoning"),
     "Following rules": ("instructions",), "Facts & writing": ("honesty", "knowledge", "writing"),
-    "Images": ("vision",), "Long documents": ("long_context",),
+    "Images": ("vision",), "Long documents": ("long_context",), "Web research": ("web_research",),
 }
 
 
@@ -192,7 +193,6 @@ def sync_tasks(con, root: Path, all_tasks: list[dict]):
         con.execute("INSERT INTO category(name, description) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET"
                     " description=excluded.description", (cat, text))
     for t in all_tasks:
-        tv = con.execute("SELECT id FROM task_version WHERE hash=?", (t["hash"],)).fetchone()
         cat = t["task_id"].split(".", 1)[0] if "." in t["task_id"] else None
         con.execute("INSERT INTO task(id, category, title, aka, path) VALUES (?,?,?,?,?)"
                     " ON CONFLICT(id) DO UPDATE SET category=excluded.category, title=excluded.title,"

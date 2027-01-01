@@ -1,0 +1,20 @@
+id: web_research.docs_setting_renamed_twice
+title: 'Docs: the present name of a setting renamed twice'
+labels:
+- web_research
+- software
+- multi_hop
+description: Renamed in 4.0 and again in 6.0.
+prompt: According to the documentation of the message server Tarnhollow (docs.tarnhollow.example), what is the setting
+  called in version 6 that was `cache.spill_dir` in version 3? Give the name of the setting only.
+harness:
+  name: web_research
+  settings:
+    sites:
+    - manual
+expected: storage.overflow_path
+grader:
+  type: value
+  kind: text
+  not:
+  - cache.overflow_dir

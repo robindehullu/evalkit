@@ -1,6 +1,6 @@
 """An agent task whose server goes away is stored as an error (and retried), not scored as an answer.
 
-Runs a real agent task of agent-small-repos (harnesses/h2h) against a stub server on a free port: no GPU, no database."""
+Runs a real agent task of agent-small-repos (harnesses/project_agent) against a stub server on a free port: no GPU, no database."""
 import json
 import types
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import serve
+from conftest import AGENT, harness_task, serve
 from evalkit import harness, runner
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -48,11 +48,9 @@ def record(turns, then):
         httpd.shutdown()
         httpd.server_close()
     srv = types.SimpleNamespace(base=base, url=base + "/v1/chat/completions")
-    mod = harness._module(ROOT, "h2h2")
-    task = next(t["id"] for t in mod.all_tasks() if t.get("cat") == "agent")
     try:
         return harness.run(ROOT, srv, {"name": "stub", "engine": "external", "url": srv.url, "served_model": "stub"},
-                           {"harness": {"module": "h2h2", "task": task}}, {"seed": 1}, 1)[1]
+                           harness_task(AGENT), {"seed": 1}, 1)[1]
     finally:
         if then != "down":
             httpd.shutdown()

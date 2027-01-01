@@ -1,0 +1,46 @@
+# Changes to the files of tasks that keep their versions, and so their answers (evalkit/tasks.py, kept_versions). Only for a
+# change that alters neither what the model receives nor how an answer is graded, with the evidence under `reason`.
+# was, now: the version hashes before and after. The next change to the same files is not covered.
+- reason: 'The hard tasks moved from one folder of scripts (harnesses/h2h) into named harnesses and the folders
+    of the tasks. Evidence, 2027-01-01: a scripted model got the same requests from the old and the new code (184
+    runs, 2300 requests), and the new code gave all 672 stored answers the results they had.'
+  versions:
+  - task: agent.extend_mini_sql_where_order_limit
+    was: 6a617cfbe22293f02baeb4d81d86e9b1ac9ca2e21da682e6052d141e0db9d364
+    now: 1d951d13d23c635612ae56aa6340c2b0710cc8c1443adeffdbc0d27903cc30fb
+  - task: agent.fix_inventory_order_bugs
+    was: fa0835adeafe7a7e97f41d59b935493a098784a7f371e25cfa5e95553e129094
+    now: 50913bff2d0a17c83177f3b81c59533060af6ccc0a8127fb10bc62c7b7ce0675
+  - task: agent.fix_spreadsheet_engine
+    was: 02955e13e59c1b3429957978c2dced8e586e64995c299a3a415307830e9122da
+    now: c64dbb7fe7e0165f35e585aa7980c45c59532051b290d1f959b5335d68c06d50
+  - task: agent.implement_three_way_merge
+    was: aec0644550f6316b98ddc85028f72ae427d6c68bd99889bfc1dda0bbe50c95c4
+    now: 17b06a590c103628c516bac302a75f9339edca94742a657cb370438d6548306a
+  - task: agent.improve_template_engine
+    was: ad2efa21eb873ceb56b8ef8d17a10f010d9b4e02c546b6f22f9c80280476ca8b
+    now: 6c99742bdb8ed6bf7f8ee1f5eb41307853805a5ea5676a04cb7b984f78e45218
+  - task: agent.refactor_caches_into_base_class
+    was: d2c7f81d5852ad00f74b9340f940b431dc73ba4c540bd664bc67e7ec57925b3c
+    now: c58bb7e66738fd4e80406438574f244e13b009b81cedc9cb95d2ec05945596bc
+  - task: agent.sql_engine_null_semantics
+    was: 6f13bf481ea4b57f857768e2bdf9a51f51ff6ae2ad9b1dc704ee86ce62478cda
+    now: ec40b9368a4152263aa4abc205356305b2596c742ae8c2a709d598bcecefad42
+  - task: hard_coding.count_strings_avoiding_substrings
+    was: e2a8ca3b284937d0fac6c650cd59f9a1973c0fa52bff92e789af0e4d929eaa89
+    now: bb691abc081a52d4977ee102dcdf1c9458ea1088d8a674cf5142bfc6e40bd098
+  - task: hard_coding.domino_tilings_huge_n
+    was: 682ffec864568faa441b7c800ca6a1071148c1ad2453c50d1eb588c77bd7e21e
+    now: 7398cb9dc7a45d5cfe9102452d908f0aff55ed2dcc8019e09afd0b8e0f15a66f
+  - task: hard_coding.regex_engine_without_re
+    was: 198dc36f0c429b5d79e56835504028de544a1c94e9ae01e245540428badf6519
+    now: 02d91fcb01deb0328b254fa7c3f02606b94a0f5f3af6fcd02d581f628c7bcde7
+  - task: hard_coding.strict_json_parser_without_json
+    was: 2d75e1ad8728189e31da66bd58c705d37dbe8a8f4289277bc11e4d0875bf9913
+    now: 4eb3e4bed996cc25cf611e5d372f293c57669d13a35cf23684a8af4f8f97a436
+  - task: long_context.contract_recall_1000_clauses
+    was: f44c53db61adfb645084c8f79900c7461f657dad044dab00abdf2452bd6ffe85
+    now: aca5fdad39f5ed31d2edb801b66003773ce1761d900e19d9ef0f61ffb9a85579
+  - task: long_context.contract_recall_harder
+    was: de35a6eff47ef24164b39ae77ce14cbb388601f942649fdf5839c1f43c1aff43
+    now: 2556c7554ac59f55a9da36e2dfa0314843fd72272be009948c8d5c8bac5a4025

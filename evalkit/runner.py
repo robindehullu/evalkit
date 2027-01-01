@@ -838,7 +838,7 @@ def harness_row(rec: dict, failure: AnswerError | None = None) -> dict:
     end = harness.stop_end(stop)
     kind = failure.kind if failure else (db.legacy_error_kind(stop, "harness" if end == "error" else "request")
                                          if end is not None else None)
-    worked = bool(rec.get("results") and rec.get("tokens"))
+    worked = bool(rec.get("tokens") and ("results" not in rec or rec["results"]))
     failed = end == "error" or (kind is not None and (kind in ERRORS_AFTER_WORK or not worked))
     content = rec.get("content")
     if content is None and rec.get("files"):

@@ -1,176 +1,242 @@
-"""Tasks run by an external harness: the multi-turn agentic and large single-shot tasks of the November head-to-head
-(harnesses/h2h/: h2h2.py and h2h3.py, the suites of the collection hard-tasks), with the changes noted in
-harnesses/h2h/PATCHES.md.
+"""Tasks that a harness runs: what the model does, with which tools, and how the result is graded per case.
 
-task.yaml:
-  harness: {module: h2h3, task: a_sql, files: [harnesses/h2h/*.py]}
+A harness is a folder harnesses/<name>/ with
+  harness.yaml   description, settings (every option with its default) and files (the shared code it uses)
+  harness.py     run(chat, folder, prompt, settings) -> record; answer_key(folder) when its tasks have ANSWERn lines
+and a task names it, with the settings it changes:
+  harness: {name: project_agent, settings: {max_turns: 80}}
   grader: {type: harness_cases}
+What the task is about (its files, hidden tests, right answers) is in the task's own folder; each harness.py says which
+files it reads. `files` gives what a task version holds besides that folder, so changing a harness makes new versions of
+the tasks that use it and of no others. harnesses/shared/ holds code that several harnesses use.
 
-The harness talks to the model itself (tool loop, workspace, hidden tests) and returns a record with per-case
-results; the runner stores the record in sample.extra and the harness_cases grader scores it. The harness catches
-the errors of its own requests and words them in the record's `stop`; run() also watches its requests, so the runner
-learns which error ended the task (runner.answer_error) without reading that text.
-Suite params: seed (rep 1), seed_step (added per rep; the harness used 100), harness_overrides (module settings).
-Reply limits: a reply may fill the config's context, whatever caps the harness files name (REPLY_CAPS), and h2h3 shortens an
-agent's history for that context (CTX). An agent task keeps its limits on turns and total tokens. A suite that overrides
-a cap means it as part of the question. Suite max_tokens is not passed into the harness.
-Structured output (evalkit/structured.py): the long-document recall tasks get the answer-line grammar added to the
-harness's tool-free requests, for every config that enforces it.
-Requests and replies: the engine's adapter makes a chat request one its server takes (Engine.chat_request) and gives
-the reply in llama.cpp's form, which the harness reads (Engine.common_reply). Chat replies are read as they are written
-(evalkit/stream.py) instead of by the harness's own post: one that loops is cut, and the whole task ends at
-stream.TIME_LIMIT_S, whatever time limits the harness files name. The harness reads a cut reply as one that hit its token
-limit; the record's `ended_by` says what it was, and `reasoning` has the reasoning of every reply, which the harness drops.
-Tool calls: a `path` that is no text gets the harness's own error for a bad path (_text_path), in its record too.
-"""
+A record is what the harness knows of the work: results ([name, passed, message] per case) for the harness_cases grader,
+or content for a grader that reads the answer; stop (how it ended, ENDS), tokens, gen_s, prompt_tokens, prompt_s, turns.
+The runner stores it in sample.extra. It catches the errors of its own requests and words them in `stop`; Chat.failure
+tells the runner which error ended the task (runner.answer_error) without reading that text.
+
+Suite params: seed (rep 1), seed_step (added per rep), harness_overrides (settings that win from the task's).
+Reply limits: a reply may fill the config's context unless the setting reply_tokens says less. Suite max_tokens is not
+passed into the harness. An agent task keeps its limits on turns and total tokens.
+Requests and replies go through Chat, so a harness knows no engines: the engine's adapter makes a request one its server
+takes (Engine.chat_request) and gives the reply in llama.cpp's form (Engine.common_reply). Replies are read as they are
+written (evalkit/stream.py): one that loops is cut, and the whole task ends at stream.TIME_LIMIT_S. The harness reads a
+cut reply as one that hit its token limit; the record's `ended_by` says what it was, and `reasoning` has the reasoning
+of every reply.
+Structured output (evalkit/structured.py): a harness with an answer key gets the answer-line grammar added to its
+tool-free requests, for every config that enforces it."""
+import hashlib
 import importlib
+import json
 import sys
 import time
+import types
 from pathlib import Path
 
-from . import engines, stream
+import yaml
+
+from . import engines, specs, stream
+from .paths import PACKAGE
 
 # The words a harness record's `stop` can have for an end that says it all -> how the answer ended (db.ENDED_BY). The
 # others ("length", "reply hit token limit") are a reply's end, and that reply tells which limit it was.
 ENDS = {"stop": stream.MODEL, "finish": stream.MODEL, "stopped without finish": stream.MODEL,
         "turn limit": stream.AGENT_LIMIT, "token limit": stream.AGENT_LIMIT, "time limit": stream.TIME_LIMIT,
         "context full": stream.CONTEXT}
-
-REPLY_CAPS = {"h2h2": ("MAX_TOKENS",), "h2h3": ("SINGLE_TOKENS", "AGENT_REPLY")}   # each module's caps on one reply
-
-_MODS = {}
+CONTEXT = 65536   # the context a harness works with when the config's is not known
+SHARED = "shared"   # the folder of harnesses/ that is no harness
 
 
-def _module(root: Path, name: str):
-    d = str(root / "harnesses" / "h2h")
-    if d not in sys.path:
-        sys.path.insert(0, d)
-    if name not in _MODS:
-        _MODS[name] = importlib.import_module(name)
-    return _MODS[name]
+# ---------- the harnesses there are ----------
+
+def names(root: Path) -> list[str]:
+    return sorted(p.parent.name for p in (root / "harnesses").glob("*/harness.yaml"))
+
+
+def load(root: Path, name: str) -> dict:
+    """A harness's harness.yaml, checked: description, files, settings. specs.SpecError says what is wrong with it."""
+    path = root / "harnesses" / name / "harness.yaml"
+    if not path.is_file():
+        specs.raise_if([f"harness {name!r}: no harnesses/{name}/harness.yaml; there are: {', '.join(names(root))}"])
+    spec = yaml.safe_load(path.read_text())
+    specs.raise_if(specs.check_harness(spec, f"harness {name}"))
+    return {"files": [], "data": {}, **spec}
+
+
+def settings(root: Path, hspec: dict, overrides: dict | None = None) -> dict:
+    """Every setting of a task's harness (task.yaml `harness`): its defaults, the task's own, then `overrides`."""
+    known = load(root, hspec["name"])["settings"]
+    given = {**hspec.get("settings", {}), **(overrides or {})}
+    unknown = sorted(set(given) - set(known))
+    if unknown:
+        specs.raise_if([f"harness {hspec['name']}: no setting {', '.join(unknown)}; it has {', '.join(known)}"])
+    return {**known, **given}
+
+
+def files(root: Path, hspec: dict) -> dict:
+    """{"harness:<path>": text} of what a task's version holds of its harness: the files of its folder and the shared
+    ones it names. evalkit's own files are those of the code that runs, which need not be the root's. Of a data folder
+    (harness.yaml `data`: {setting: folder}, for the names the setting lists) it holds the hash, not the text."""
+    spec, folder = load(root, hspec["name"]), root / "harnesses" / hspec["name"]
+    data = {root / d for d in spec["data"].values()}
+    own = [p for p in sorted(folder.rglob("*")) if p.is_file() and "__pycache__" not in p.parts
+           and not any(d in p.parents for d in data)]
+    out = {"harness:" + str(p.relative_to(root)): p.read_text() for p in own}
+    for name in spec["files"]:
+        at = PACKAGE.parent if name.startswith("evalkit/") else root
+        out["harness:" + name] = (at / name).read_text()
+    chosen = settings(root, hspec)
+    for key, where in spec["data"].items():
+        for name in chosen[key]:
+            out[f"harness:{where}/{name}"] = "sha256:" + folder_hash(root / where / name)
+    return out
+
+
+def folder_hash(folder: Path) -> str:
+    """A hash of every file in a folder, by name and content."""
+    found = [p for p in sorted(folder.rglob("*")) if p.is_file()]
+    if not found:
+        specs.raise_if([f"no files in {folder}"])
+    h = hashlib.sha256()
+    for p in found:
+        h.update(f"{p.relative_to(folder)}\0{hashlib.sha256(p.read_bytes()).hexdigest()}\n".encode())
+    return h.hexdigest()
+
+
+def module(root: Path, name: str):
+    """harnesses/<name>/harness.py of this root. Its relative imports (..shared) stay within the same root."""
+    folder = (root / "harnesses").resolve()
+    package = "evalkit_harnesses_" + hashlib.sha256(str(folder).encode()).hexdigest()[:8]
+    if package not in sys.modules:
+        sys.modules[package] = types.ModuleType(package)
+        sys.modules[package].__path__ = [str(folder)]
+    return importlib.import_module(f"{package}.{name}.harness")
+
+
+def task_folder(root: Path, tspec: dict) -> Path:
+    return root / "tasks" / Path(*tspec["id"].split(".", 1))
+
+
+def answer_key(root: Path, tspec: dict) -> dict:
+    """{ANSWERn: expected value} of a harness task ({} for tasks without answer lines)."""
+    mod = module(root, tspec["harness"]["name"])
+    return mod.answer_key(task_folder(root, tspec)) if hasattr(mod, "answer_key") else {}
+
+
+# ---------- a task ----------
+
+class Chat:
+    """The model, as a harness sees it: one config's server, for one answer.
+    context: how many tokens a request and its reply may have together."""
+
+    def __init__(self, srv, spec: dict, seed: int, context: int | None, cap: int | None = None, extra: dict | None = None):
+        """cap: the reply_tokens the task or suite set. extra: request fields for the tool-free requests."""
+        self.srv, self.spec, self.seed, self.cap, self.extra = srv, spec, seed, cap, extra or {}
+        self.engine, self.known_context = engines.of(spec), context
+        self.context = context or CONTEXT
+        self.model = spec.get("served_model") or spec["name"]
+        self.deadline = time.monotonic() + stream.TIME_LIMIT_S
+        self.replies = []      # (message, how it ended) of each
+        self.failure = None    # the runner.AnswerError of the last request, None once a request succeeds
+
+    def last_text(self) -> str:
+        """The text of the last reply, without its reasoning."""
+        from .runner import split_think
+        if not self.replies:
+            return ""
+        message = self.replies[-1][0]
+        return split_think(message.get("content"), message.get("reasoning_content"))[0] or ""
+
+    def expired(self) -> bool:
+        return time.monotonic() > self.deadline
+
+    def ask(self, messages: list, max_tokens: int, seed_step=0, cache_prompt=True, tools: list | None = None) -> dict:
+        """The reply to these messages, in llama.cpp's form. Raises what the request raised (runner.REQUEST_ERRORS)."""
+        from .runner import REQUEST_ERRORS, answer_error
+        body = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "seed": self.seed + seed_step,
+                "cache_prompt": cache_prompt, **({"tools": tools} if tools else {})}
+        body = self.engine.chat_request(self.spec, body)
+        if not tools:
+            body = {**body, **self.extra}
+        try:
+            reply = self._read(body)
+        except REQUEST_ERRORS as e:
+            err = answer_error(e)
+            if err is not None:
+                self.failure = err
+            raise
+        self.failure = None
+        return reply
+
+    def _read(self, body: dict) -> dict:
+        got = stream.ask(self.srv.url, {**body, **self.engine.stream_fields}, self.deadline, worked=bool(self.replies))
+        reply = stream.timed(self.engine, self.srv.base, self.engine.common_reply(got.reply), got)
+        choice, usage, times = reply["choices"][0], reply.get("usage") or {}, reply.get("timings") or {}
+        end = got.cut or stream.ended_by(
+            choice.get("finish_reason"), times.get("predicted_n", usage.get("completion_tokens")), body.get("max_tokens"),
+            usage.get("prompt_tokens", times.get("prompt_n")), self.known_context)
+        # a reply that fills the room the harness counted for it filled the context, not a cap
+        if end == stream.TOKEN_CAP and self.known_context and body["max_tokens"] != self.cap:
+            end = stream.CONTEXT
+        self.replies.append((choice["message"], end))
+        if got.cut:   # to the harness, a limit: it stops there
+            return {**reply, "choices": [{**choice, "finish_reason": "length"}]}
+        return reply
+
+    def count_tokens(self, messages: list) -> int:
+        """The size of these messages as the server's own template and tokenizer see them; a cautious estimate when it
+        can't say."""
+        from .runner import REQUEST_ERRORS, _post
+        try:
+            if self.engine.own_token_count:
+                return self.engine.count_tokens(self.srv.base, messages)
+            at = self.srv.base + ("" if self.engine.managed else f"/upstream/{self.model}")   # llama-swap's path
+            prompt = _post(f"{at}/apply-template", {"messages": messages}, 600)["prompt"]
+            return len(_post(f"{at}/tokenize", {"content": prompt}, 600)["tokens"])
+        except (*REQUEST_ERRORS, KeyError, TypeError, ValueError):
+            return int(sum(len(json.dumps(m)) for m in messages) / 2.5)
 
 
 def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int,
         context: int | None = None) -> tuple[dict, dict, object]:
     """(request, harness record, failure): failure is the runner.AnswerError of the harness's last request when that
     request failed (the task ended on it), else None. context: the config's (support.context), else the setup's own;
-    when neither is known the harness files' limits stand."""
-    from .runner import REQUEST_ERRORS, answer_error
-    deadline = time.monotonic() + stream.TIME_LIMIT_S
-    h = tspec["harness"]
-    mod = _module(root, h["module"])
-    managed = engines.of(spec).managed
-    model = spec.get("served_model") or spec["name"]
-    seed = params.get("seed", 0) + (rep - 1) * params.get("seed_step", 1)
+    when neither is known, CONTEXT."""
+    from . import structured, tasks
+    from .runner import REQUEST_ERRORS
+    hspec, folder = tspec["harness"], task_folder(root, tspec)
+    chosen = settings(root, hspec, params.get("harness_overrides"))
     context = context or (spec.get("settings") or {}).get("context")
-    room = {}
-    if context:
-        room = dict.fromkeys((*REPLY_CAPS[h["module"]], *(("CTX",) if h["module"] == "h2h3" else ())), context)
-    settings = {"AGENT_WALL": stream.TIME_LIMIT_S, **room, **params.get("harness_overrides", {})}
-    if h["module"] == "h2h2":
-        settings["URL"] = srv.url
-    else:
-        settings["BASE"] = srv.base
-        settings["TOKEN_PREFIX"] = "" if managed else f"/upstream/{model}"
-        mod.R2.URL = srv.url
-    old = {k: getattr(mod, k) for k in [*settings, "post"]}
-    tools = mod if h["module"] == "h2h2" else mod.R2   # h2h3's agent calls h2h2's tools
-    tool = tools.tool
-    extra = {}
+    seed = params.get("seed", 0) + (rep - 1) * params.get("seed_step", 1)
+    prompt = tasks.render_prompt(tspec, lambda name: (folder / name).read_text()).removesuffix("\n")
+    key = answer_key(root, tspec)
+    extra = structured.fields(spec, structured.shape(prompt, key)) if key else {}
+    chat = Chat(srv, spec, seed, context, chosen.get("reply_tokens"), extra)
     try:
-        for k, v in settings.items():
-            setattr(mod, k, v)
-        task = {t["id"]: t for t in mod.all_tasks()}[h["task"]]
-        extra = _structured(mod, spec, task)
-        eng = engines.of(spec)
-        replies = []
-        post = _streamed(old["post"], eng, spec, srv, extra, deadline, replies, context,
-                         {getattr(mod, k) for k in REPLY_CAPS[h["module"]]})
-        if h["module"] != "h2h2" and eng.own_token_count:
-            post = _counted(post, eng, srv.base)
-        last = []   # the error of the last request, [] once a request succeeds
-
-        def watched(*args, **kw):
-            try:
-                reply = post(*args, **kw)
-            except REQUEST_ERRORS as e:
-                err = answer_error(e)
-                if err is None:
-                    raise
-                last[:] = [err]
-                raise
-            last.clear()
-            return reply
-        mod.post = watched
-        tools.tool = _text_path(tool)
-        try:
-            rec = mod.do_task(model, task, seed)
-        except REQUEST_ERRORS as e:   # a single-reply task does not catch the error of its request
-            if last and last[0] is not e:
-                raise last[0] from e
-            raise
-        rec["ended_by"] = _ended(rec, replies, last, mod, task["cat"] == "agent")
-        rec["reasoning"] = _reasoning(replies)
-    finally:
-        tools.tool = tool
-        for k, v in old.items():
-            setattr(mod, k, v)
-    request = {"harness": h["module"], "task": h["task"], "model": model, "seed": seed,
-               "settings": {k: v for k, v in settings.items() if k not in ("URL", "BASE")}}
+        rec = module(root, hspec["name"]).run(chat, folder, prompt, chosen)
+    except REQUEST_ERRORS as e:   # a harness with a single reply does not catch the error of its request
+        if chat.failure and chat.failure is not e:
+            raise chat.failure from e
+        raise
+    rec["ended_by"] = _ended(rec, chat, chosen)
+    rec["reasoning"] = _reasoning(chat.replies)
+    request = {"harness": hspec["name"], "task": tspec["id"], "model": chat.model, "seed": seed,
+               "settings": {**chosen, "context": chat.context}}
     if extra:
         request["request_extra"] = extra
-    return request, rec, (last[0] if last else None)
+    return request, rec, chat.failure
 
 
-def _text_path(tool):
-    """The harness's tool function for arguments of any JSON type: it matches `path` as text, so a model's true or null
-    would raise. Such a path is passed on as "", which the harness refuses like any other bad path."""
-    def checked(d, name, args, st):
-        if not isinstance(args.get("path", ""), str):
-            args = {**args, "path": ""}
-        return tool(d, name, args, st)
-    return checked
-
-
-def _streamed(post, eng, spec, srv, extra, deadline, replies, context, caps):
-    """The harness's post, with its chat requests sent as the engine takes them and their replies read as they are
-    written, up to the task's deadline, in the form the harness reads. h2h2 posts (body), always a chat; h2h3 posts
-    (path, body), also to llama.cpp's token routes. extra: fields for the tool-free requests (the answer grammar).
-    replies: gets (message, how it ended) of each. caps: the module's caps on one reply; a request that asks for less
-    than the context and for none of them has the room the harness counted, so a reply that fills it filled the context."""
-    def streamed(*args, **kw):
-        *path, body = args
-        if path and not path[0].endswith("/chat/completions"):
-            return post(*args, **kw)
-        body = eng.chat_request(spec, body)
-        if not body.get("tools"):
-            body = {**body, **extra}
-        got = stream.ask(srv.base + path[0] if path else srv.url, {**body, **eng.stream_fields}, deadline,
-                         worked=bool(replies))
-        reply = stream.timed(eng, srv.base, eng.common_reply(got.reply), got)
-        choice, usage, times = reply["choices"][0], reply.get("usage") or {}, reply.get("timings") or {}
-        end = got.cut or stream.ended_by(
-            choice.get("finish_reason"), times.get("predicted_n", usage.get("completion_tokens")), body.get("max_tokens"),
-            usage.get("prompt_tokens", times.get("prompt_n")), context)
-        if end == stream.TOKEN_CAP and context and body["max_tokens"] not in caps - {context}:
-            end = stream.CONTEXT
-        replies.append((choice["message"], end))
-        if got.cut:   # to the harness, a limit: it stops there
-            reply = {**reply, "choices": [{**choice, "finish_reason": "length"}]}
-        return reply
-    return streamed
-
-
-def _ended(rec, replies, last, mod, agent) -> str | None:
-    """How a task of the harness ended (db.ENDED_BY); None when it is not known (a refused request, say)."""
+def _ended(rec: dict, chat: Chat, chosen: dict) -> str | None:
+    """How a harness task ended (db.ENDED_BY); None when it is not known (a refused request, say)."""
     from .runner import ContextFull
-    end = replies[-1][1] if replies else None
-    if last:
-        return stream.CONTEXT if isinstance(last[0], ContextFull) else None
+    end = chat.replies[-1][1] if chat.replies else None
+    if chat.failure:
+        return stream.CONTEXT if isinstance(chat.failure, ContextFull) else None
     if end in (stream.LOOP, stream.TIME_LIMIT):
         return end
-    if agent and rec["tokens"] >= mod.AGENT_TOKENS and ENDS.get(rec.get("stop")) != stream.MODEL:
-        # h2h3 gives the last reply only what is left of them
+    if "max_tokens" in chosen and rec["tokens"] >= chosen["max_tokens"] and ENDS.get(rec.get("stop")) != stream.MODEL:
+        # an agent's last reply is given only what is left of them
         return stream.AGENT_LIMIT
     return ENDS.get(rec.get("stop"), end)
 
@@ -184,18 +250,6 @@ def _reasoning(replies) -> str | None:
     return "\n\n".join(f"--- reply {n} ---\n{t}" for n, t in enumerate(texts, 1) if t) or None
 
 
-def _counted(post, eng, base):
-    """h2h3's post, with its token counts (an /apply-template, then a /tokenize of the result) answered by the engine
-    itself: an engine without those llama.cpp routes. The harness files stay as they are."""
-    def counted(path, body, *a, **kw):
-        if path.endswith("/apply-template"):
-            return {"prompt": body["messages"]}   # the conversation, counted at /tokenize
-        if path.endswith("/tokenize") and isinstance(body.get("content"), list):
-            return {"tokens": [0] * eng.count_tokens(base, body["content"])}
-        return post(path, body, *a, **kw)
-    return counted
-
-
 def stop_end(stop) -> int | str | None:
     """How a harness record says its task ended, for records without a watched request (the November imports):
     the HTTP status of a refused request ("http 400: ..."), "error" for a request error ("error: ..."), else None
@@ -207,30 +261,3 @@ def stop_end(stop) -> int | str | None:
     if sep and head == "error":
         return "error"
     return None
-
-
-def _recall_source(mod):
-    """The module holding a harness's long-document recall task: h2h2 itself, or h2h3's tasks3_misc."""
-    src = mod if hasattr(mod, "LONG_KEY") else getattr(mod, "MI", None)
-    return src if src is not None and hasattr(src, "LONG_KEY") else None
-
-
-def answer_key(root: Path, tspec: dict) -> dict:
-    """{ANSWERn: expected value} of a harness task ({} for tasks without answer lines)."""
-    h = tspec["harness"]
-    mod = _module(root, h["module"])
-    task = {t["id"]: t for t in mod.all_tasks()}[h["task"]]
-    src = _recall_source(mod)
-    if task.get("cat") != "long" or src is None:
-        return {}
-    return {f"ANSWER{k}": v for k, v in src.LONG_KEY.items()}
-
-
-def _structured(mod, spec: dict, task: dict) -> dict:
-    """Answer-line grammar for the long-document recall tasks (the only harness tasks with ANSWERn lines)."""
-    src = _recall_source(mod)
-    if task.get("cat") != "long" or src is None:
-        return {}
-    from . import structured
-    key = {f"ANSWER{k}": v for k, v in src.LONG_KEY.items()}
-    return structured.fields(spec, structured.shape(src.long_doc(), key))

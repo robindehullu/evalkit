@@ -8,11 +8,9 @@ import pytest
 import yaml
 
 from evalkit import db, estimate, harness, migrations, runner, structured, suites, sync
+from conftest import AGENT, AGENT_COMPACT, PROGRAM, PROGRAM_FITTED, harness_task
 from test_fixture import synced
 from test_stream import ROOT, server  # noqa: F401  (server is a fixture)
-
-CAPS = {"MAX_TOKENS", "SINGLE_TOKENS", "AGENT_REPLY", "CTX"}
-
 
 # ---------- what is asked for ----------
 
@@ -20,7 +18,7 @@ def test_only_an_ungraded_suite_limits_its_replies():
     defs = suites.load_all(ROOT)
     params = {n: d.get("params") or {} for n, d in defs.items() if not suites.is_collection(n, defs)}
     assert [n for n, p in params.items() if "max_tokens" in p] == ["speed-memory"]
-    assert not [n for n, p in params.items() if CAPS & set(p.get("harness_overrides") or {})]
+    assert not [n for n, p in params.items() if "reply_tokens" in (p.get("harness_overrides") or {})]
     assert "max_tokens" not in suites.DEFAULT_PARAMS
 
 
@@ -47,15 +45,10 @@ def ending(finish, prompt, tokens):
     return script
 
 
-def harness_run(stub, module, cat, context=None, **params):
-    mod = harness._module(ROOT, module)
-    task = next(t["id"] for t in mod.all_tasks() if t.get("cat") == cat)
+def harness_run(stub, task_id, context=None, **params):
     srv = types.SimpleNamespace(base=stub.base, url=stub.url)
     spec = {"name": "s", "engine": "external", "url": stub.base + "/v1", "served_model": "m", "settings": {}}
-    before = {k: getattr(mod, k) for k in CAPS if hasattr(mod, k)}
-    request, rec, failure = harness.run(ROOT, srv, spec, {"harness": {"module": module, "task": task}},
-                                        {"seed": 1, **params}, 1, context=context)
-    assert {k: getattr(mod, k) for k in before} == before   # put back
+    request, rec, failure = harness.run(ROOT, srv, spec, harness_task(task_id), {"seed": 1, **params}, 1, context=context)
     return request, runner.harness_row(rec, failure)
 
 
@@ -63,37 +56,37 @@ def chats(stub):
     return [b for b in stub.bodies if "messages" in b and "max_tokens" in b]
 
 
-@pytest.mark.parametrize("module, cat", [("h2h2", "single"), ("h2h2", "agent"), ("h2h3", "single"), ("h2h3", "agent")])
-def test_a_harness_reply_may_fill_the_context_of_the_config(server, module, cat):  # noqa: F811
+@pytest.mark.parametrize("task_id", [PROGRAM, AGENT, PROGRAM_FITTED, AGENT_COMPACT])
+def test_a_harness_reply_may_fill_the_context_of_the_config(server, task_id):  # noqa: F811
     s = server(ending("stop", 9, 5))
-    request, row = harness_run(s, module, cat, context=100_000)
+    request, row = harness_run(s, task_id, context=100_000)
     assert row["ended_by"] == "model"
     asked = chats(s)[0]["max_tokens"]
-    assert asked == 100_000 if module == "h2h2" else 80_000 < asked < 100_000   # h2h3 takes the prompt off itself
-    assert {v for k, v in request["settings"].items() if k in CAPS} == {100_000}
+    assert asked == 100_000 if task_id in (PROGRAM, AGENT) else 80_000 < asked < 100_000   # the prompt is taken off
+    assert request["settings"]["context"] == 100_000
 
 
 def test_a_harness_reply_that_fills_its_room_ended_at_the_context(server):  # noqa: F811
-    """h2h3 asks for the room its own count leaves, so the reply ends a little before the context: not at a cap."""
-    for cat in ("single", "agent"):
-        _, row = harness_run(server(ending("length", 100, 99_000)), "h2h3", cat, context=100_000)
-        assert row["ended_by"] == "context", cat
+    """A harness that counts asks for the room its count leaves, so the reply ends a little before the context: not at a cap."""
+    for task_id in (PROGRAM_FITTED, AGENT_COMPACT):
+        _, row = harness_run(server(ending("length", 100, 99_000)), task_id, context=100_000)
+        assert row["ended_by"] == "context", task_id
         made = []   # its count of the prompt was far too high: the reply has all it was given, not all there is
         made.append(server(lambda send, n: ending("length", 100, chats(made[0])[-1]["max_tokens"])(send, n)))
-        _, row = harness_run(made[0], "h2h3", cat, context=20_000)
-        assert row["ended_by"] == "context", cat
+        _, row = harness_run(made[0], task_id, context=20_000)
+        assert row["ended_by"] == "context", task_id
 
 
 def test_a_cap_a_suite_sets_is_a_cap(server):  # noqa: F811
-    _, row = harness_run(server(ending("length", 100, 2000)), "h2h2", "single", context=100_000,
-                         harness_overrides={"MAX_TOKENS": 2000})
+    _, row = harness_run(server(ending("length", 100, 2000)), PROGRAM, context=100_000,
+                         harness_overrides={"reply_tokens": 2000})
     assert row["ended_by"] == "token_cap"
 
 
 def test_a_first_reply_can_use_up_an_agent_tasks_tokens(server):  # noqa: F811
-    _, row = harness_run(server(ending("length", 100, 250_000)), "h2h3", "agent", context=1_000_000)
+    _, row = harness_run(server(ending("length", 100, 250_000)), AGENT_COMPACT, context=1_000_000)
     assert row["ended_by"] == "agent_limit"
-    _, row = harness_run(server(ending("length", 100, 999_500)), "h2h3", "single", context=1_000_000)
+    _, row = harness_run(server(ending("length", 100, 999_500)), PROGRAM_FITTED, context=1_000_000)
     assert row["ended_by"] == "context"   # a single reply has no such limit
 
 
@@ -163,7 +156,7 @@ def test_every_rep_of_a_task_with_a_limited_answer_is_asked_again(tmp_path):
         tmp_path, "UPDATE sample SET ended_by = 'token_cap' WHERE id IN (20, 32, 40, 14)",   # 32: speed, 40: imported
         "UPDATE sample SET ended_by = 'time_limit', duration_s = 1800 WHERE id = 27",
         "UPDATE sample SET ended_by = 'time_limit', duration_s = 3600.4 WHERE id = 26",      # today's limit
-        # beta has a context of 32768: one history was shortened for less, the other for h2h3's 65536
+        # beta has a context of 32768: one history was shortened for less, the other for the 65536 of then
         f"UPDATE sample SET extra = {record}, request = json_object('settings', json_object('CTX', 16384)) WHERE id = 22",
         f"UPDATE sample SET extra = {record} WHERE id = 24")
     assert outdated(con) == [20, 21, 22, 23, 27, 28]

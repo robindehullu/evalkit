@@ -245,6 +245,7 @@ GRADERS = {
                          "per_test_s": Num(min=0, min_open=True), "mem_mb": Int(min=1)}),
     "check": Obj({"type": Any(), "file": Str(), "field": FIELD}),
     "harness_cases": Obj({"type": Any()}),
+    "value": Obj({"type": Any(), "kind": Enum("number", "date", "text"), "not": _TEXTS}, required=("type", "kind")),
     "judge": Obj({"type": Any(), "rubric": Str(), "show_reasoning": Bool()}),
     "original_grade": Obj({"type": Any()}),
 }
@@ -297,9 +298,28 @@ TASK = Obj({
     "language": Enum(*LANGUAGES), "prompt": Str(), "prompt_file": Str(), "answer_format": Enum("answer_line", "python_block"), "conversation": List(TURN, min=2),
     "expected": Any(), "reference": Str(),
     "image": Str(),
-    "harness": Obj({"module": Str(), "task": Str(), "files": List(Str())}, required=("module", "task")),
+    "harness": Obj({"name": Str(), "settings": Map(Any())}, required=("name",)),
     "grader": Any(),
 }, required=("id", "grader"), extra_check=_all(_one_of("prompt", "prompt_file"), _conversation))
+# harnesses/<name>/harness.yaml (evalkit/harness.py says what each key is for)
+HARNESS = Obj({"description": Str(), "files": List(Str()), "data": Map(Str()), "settings": Map(Any())},
+              required=("description", "settings"))
+
+
+def check_harness(spec, where="harness") -> list[str]:
+    return run(HARNESS, spec, where)
+
+
+_HASH = Str(pattern="[0-9a-f]{16,64}")
+KEPT_VERSIONS = List(Obj({"reason": Str(), "versions": List(Obj({"task": Str(), "was": _HASH, "now": _HASH},
+                                                                required=("task", "was", "now")), min=1)},
+                         required=("reason", "versions")))
+
+
+def check_kept_versions(spec, where="kept_versions") -> list[str]:
+    return run(KEPT_VERSIONS, spec, where)
+
+
 GOLDEN = ("golden", "golden_script")   # the one answer key of task.yaml before `expected` and `reference`
 
 

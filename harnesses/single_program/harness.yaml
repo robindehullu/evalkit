@@ -1,0 +1,11 @@
+description: One reply with a whole program in a code block; hidden tests grade it.
+files:
+  - harnesses/shared/counts.py
+  - harnesses/shared/python_cases.py
+  - harnesses/shared/single_reply.py
+  - evalkit/graders/pyrules.py
+settings:
+  forbid_imports: []     # modules the question itself rules out
+  fit_reply: false       # count the prompt and ask for what the context has left
+  cache_prompt: false
+  reply_tokens: null     # a cap on the reply; null is the config's context

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from conftest import free_port, serve
+from conftest import AGENT, free_port, harness_task, serve
 from evalkit import db, harness, runner
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,11 +110,9 @@ def agent_record(turns, then):
                      then if then == "drop" or isinstance(then, tuple) else (then, {"error": {"message": "stub"}}))
         base = f"http://127.0.0.1:{httpd.server_port}"
     srv = types.SimpleNamespace(base=base, url=base + "/v1/chat/completions")
-    mod = harness._module(ROOT, "h2h2")
-    task = next(t["id"] for t in mod.all_tasks() if t.get("cat") == "agent")
     try:
         _, rec, failure = harness.run(ROOT, srv, {"name": "stub", "engine": "external", "url": srv.url, "served_model": "stub"},
-                                      {"harness": {"module": "h2h2", "task": task}}, {"seed": 1}, 1)
+                                      harness_task(AGENT), {"seed": 1}, 1)
     finally:
         if httpd:
             httpd.shutdown()

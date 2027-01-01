@@ -1,0 +1,10 @@
+description: "Looking facts up in the documentation of an invented program (4, saved pages)"
+tasks:
+- web_research.docs_fix_in_an_older_series
+- web_research.docs_memory_with_a_module
+- web_research.docs_release_that_changed_a_default
+- web_research.docs_setting_renamed_twice
+reps: 2
+params:
+  seed: 4000
+  seed_step: 100

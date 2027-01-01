@@ -31,6 +31,7 @@ from .paths import PACKAGE
 ANSWER_SUFFIX = ("\n\nThink it through, then end your reply with a final line in exactly this form:\n"
                  "ANSWER: <value>")
 SKIP = {"__pycache__", ".pytest_cache"}
+KEPT = "kept_versions.yaml"   # in tasks/: the changes that kept a task's answers
 META = ("id", "title", "labels", "difficulty", "description", "language")
 # Only the grader's type is part of the task version: how answers are graded does not change them. Editing a grader's
 # settings (a rubric, a pass bar) keeps the task version and its answers; the grader's own version changes, so the
@@ -144,15 +145,9 @@ def load_folder(folder: Path, root: Path, check=True) -> dict:
     except TaskError as e:
         raise TaskError(f"{folder}/{e}") from None
     files = _files(folder)
-    if spec.get("harness"):   # code shared by several tasks (harnesses/...): part of each task's version
-        for pat in spec["harness"].get("files", []):
-            hits = sorted(root.glob(pat))
-            if not hits:
-                raise TaskError(f"{folder}/task.yaml: harness file pattern {pat} matches nothing")
-            for p in hits:
-                files["harness:" + str(p.relative_to(root))] = p.read_text()
-        # the rules the harness refuses code by: the file that runs, which need not be the root's
-        files["harness:evalkit/graders/pyrules.py"] = (PACKAGE / "graders" / "pyrules.py").read_text()
+    if spec.get("harness"):   # the harness's code is part of each of its tasks' versions
+        from . import harness   # it reads tasks through this module
+        files |= harness.files(root, spec["harness"])
     return {**_meta(spec, folder, root), "prompt": prompt, "system": spec.get("system"), "files": files,
             "hash": content_hash(files), "folder": folder}
 
@@ -187,8 +182,34 @@ def index(root: Path, check=True) -> list[dict]:
 
 
 def discover(root: Path, check=True) -> list[dict]:
-    """Every task in full: metadata, rendered prompt, files and version hash (for sync and lint)."""
-    return _each(root, lambda folder: load_folder(folder, root, check), check)
+    """Every task in full: metadata, rendered prompt, files and version hash (for sync and lint), and `kept`: the
+    hashes of older versions this content stands for (kept_versions)."""
+    out, kept = _each(root, lambda folder: load_folder(folder, root, check), check), kept_versions(root)
+    for t in out:
+        t["kept"] = [k["was"] for k in kept if (k["task"], k["now"]) == (t["task_id"], t["hash"])]
+    return out
+
+
+def kept_versions(root: Path) -> list[dict]:
+    """tasks/kept_versions.yaml: changes to a task's files that change neither what the model receives nor how an answer
+    is graded, with the evidence. {task, was, now: version hashes}: content `now` keeps the version of content `was`,
+    with its answers. The row keeps the files it was made with."""
+    path = root / "tasks" / KEPT
+    if not path.is_file():
+        return []
+    spec = yaml.safe_load(path.read_text())
+    specs.raise_if(specs.check_kept_versions(spec, f"tasks/{KEPT}"))
+    return [{**k, "reason": change["reason"]} for change in spec for k in change["versions"]]
+
+
+def version_row(con, t: dict):
+    """The task_version row (id, task_id) a task of discover() is: the one with its content, else the newest it keeps."""
+    for hashes in ([t["hash"]], t.get("kept") or []):
+        row = con.execute("SELECT id, task_id FROM task_version WHERE hash IN (SELECT value FROM json_each(?))"
+                          " ORDER BY id DESC LIMIT 1", (jdump(hashes),)).fetchone()
+        if row:
+            return row
+    return None
 
 
 def sync(con, root: Path, all_tasks: list[dict] | None = None) -> dict:
@@ -196,7 +217,7 @@ def sync(con, root: Path, all_tasks: list[dict] | None = None) -> dict:
     {task_id: task_version_id} of the current versions."""
     current, new, renamed = {}, [], []
     for t in all_tasks if all_tasks is not None else discover(root):
-        row = con.execute("SELECT id, task_id FROM task_version WHERE hash=?", (t["hash"],)).fetchone()
+        row = version_row(con, t)
         if row:
             tv_id = row["id"]
             if row["task_id"] != t["task_id"]:   # same content under a new id: a rename, history moves along

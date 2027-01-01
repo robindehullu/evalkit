@@ -1,0 +1,18 @@
+id: web_research.wikipedia_song_contest_jury_points
+title: 'Wikipedia: jury points of the host country'
+labels:
+- web_research
+- music
+- table
+description: A table has the total (170), the juries' and the online points.
+prompt: How many points did the host country get from the juries, without the online vote, in the first Eurovision
+  Song Contest Asia? Give the number only.
+harness:
+  name: web_research
+  settings:
+    sites:
+    - wikipedia
+expected: 62
+grader:
+  type: value
+  kind: number

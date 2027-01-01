@@ -211,7 +211,7 @@ LEFT JOIN config_version_info ci ON ci.config_version_id = cv.id LEFT JOIN dim_m
 SELECT tv.id AS task_version_id, tv.task_id, tv.version AS task_version, tv.is_current, tv.difficulty, tv.labels,
        t.category, t.title, tv.prompt, tv.golden, tv.expected, tv.reference,
        json_extract(tv.spec, '$.grader') AS grader_spec,
-       json_extract(tv.spec, '$.harness.module') AS harness, tv.created_at AS task_version_created_at,
+       COALESCE(json_extract(tv.spec, '$.harness.name'), json_extract(tv.spec, '$.harness.module')) AS harness, tv.created_at AS task_version_created_at,
        {NEEDS} AS needs, {support.needs_context_sql('tv')} AS needs_context,
        EXISTS (SELECT 1 FROM {SPEC_GRADERS.format(tv='tv')} j
                WHERE {kind_sql("json_extract(j.value, '$.type')")} IS NOT NULL) AS gradable

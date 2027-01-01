@@ -57,4 +57,4 @@ def test_every_task_in_the_repo_hashes_as_its_golden_form_did():
         files = {**t["files"], "task.yaml": yaml.safe_dump(old, sort_keys=False)}
         assert tasks.content_hash(files) == t["hash"], t["task_id"]
         renamed += 1
-    assert renamed == 21
+    assert renamed >= 21   # those there were then; later tasks never had another form

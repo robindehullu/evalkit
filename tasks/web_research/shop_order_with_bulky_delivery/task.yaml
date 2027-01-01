@@ -1,0 +1,19 @@
+id: web_research.shop_order_with_bulky_delivery
+title: 'Shop: total of an order with a delivery surcharge'
+labels:
+- web_research
+- shopping
+- arithmetic
+description: Standard delivery is free at this value, the surcharge for a bulky article is not.
+prompt: 'At the web shop Fjelltorp Outdoor (www.fjelltorp-outdoor.example): I order one Dovrelund Storm 4 and two
+  Brennholt Nupen Spirit stoves, delivered to Belgium. I am not a member and have no voucher. What do I pay in all,
+  in euros, delivery included? Give the amount only, with two decimals.'
+harness:
+  name: web_research
+  settings:
+    sites:
+    - shop
+expected: 571.35
+grader:
+  type: value
+  kind: number

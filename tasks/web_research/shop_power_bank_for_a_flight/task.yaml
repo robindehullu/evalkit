@@ -1,0 +1,20 @@
+id: web_research.shop_power_bank_for_a_flight
+title: 'Shop: cheapest power bank allowed on a plane'
+labels:
+- web_research
+- shopping
+- comparison
+- multi_hop
+description: The cheapest with these figures holds more than the 100 Wh of the shop's help page.
+prompt: 'At the web shop Fjelltorp Outdoor (www.fjelltorp-outdoor.example): I want a power bank of at least 20,000
+  mAh that gives at least 45 W and that I may take on a plane without asking the airline. What does the cheapest
+  one cost, in euros? Give the amount only.'
+harness:
+  name: web_research
+  settings:
+    sites:
+    - shop
+expected: 129.95
+grader:
+  type: value
+  kind: number

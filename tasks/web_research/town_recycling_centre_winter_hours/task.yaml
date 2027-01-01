@@ -1,0 +1,30 @@
+id: web_research.town_recycling_centre_winter_hours
+title: 'Town (Dutch): opening hours changed by a news item'
+labels:
+- web_research
+- dutch
+- outdated_source
+language: nl
+description: The regular page says 16, a news item 14 for this month.
+prompt: 'Op de website van de gemeente Wilderbeke (www.wilderbeke.example): tot hoe laat is het recyclagepark open
+  op zaterdag 16 januari 2027? Geef alleen het uur, in de vorm uu:mm.'
+harness:
+  name: web_research
+  settings:
+    sites:
+    - town
+expected:
+- '14:00'
+- 14 uur
+- 14u
+- 14 u
+- 14u00
+- 14h
+grader:
+  type: value
+  kind: text
+  not:
+  - '15:00'
+  - 15 uur
+  - '16:00'
+  - 16 uur

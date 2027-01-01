@@ -2,15 +2,12 @@ id: hard_coding.count_strings_avoiding_substrings
 title: Count strings avoiding forbidden substrings, huge n
 labels:
 - hard_coding
-description: Runs in harnesses/h2h/h2h3.py (see PATCHES.md); the prompt file is for reading and judging
-  only, the harness builds the real conversation.
+description: One reply with a whole program, run against the hidden tests of cases.py.
 prompt_file: prompt.md
 harness:
-  module: h2h3
-  task: s_forbidden
-  files:
-  - harnesses/h2h/h2h2.py
-  - harnesses/h2h/h2h3.py
-  - harnesses/h2h/tasks3_*.py
+  name: single_program
+  settings:
+    fit_reply: true
+    cache_prompt: true
 grader:
   type: harness_cases
