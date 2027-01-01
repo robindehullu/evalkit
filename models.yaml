@@ -9,6 +9,7 @@ developers:
   OpenEuroLLM: {country: EU, url: "https://openeurollm.eu"}
   Black Forest Labs: {country: DE, url: "https://huggingface.co/black-forest-labs"}
   Shanghai AI Laboratory: {country: CN, url: "https://huggingface.co/InternScience"}
+  PewDiePie: {url: "https://huggingface.co/pewdsiepie"}
   evalkit: {notes: test stub}
 
 models:
@@ -58,6 +59,11 @@ models:
     {family: Prelude, developer: OpenEuroLLM, architecture: dense (Qwen3 architecture), params_b: 9,
      source: "HF revision 5daebfa0c217444383ddb6403cfd80612e3f4ab8, converted locally to GGUF Q8_0; the BF16 checkpoint itself on vLLM",
      notes: experimental SFT checkpoint}
+  ajax-9b:
+    {family: Ajax, developer: PewDiePie, architecture: dense, params_b: 9, context_max: 262144,
+     modalities: [text, image], license: apache-2.0,
+     source: "pewdsiepie/Ajax-9B-GGUF Q8_0 and Q4_K_M + adapter F32 + mmproj F16, HF revision 9b5d7f1e836ebf8c3d1061264aedfb482ced73ed (base Qwen/Qwen3.5-9B)",
+     notes: "refusals removed by weight editing; the LoRA adapter was trained for the tools of the Odysseus app"}
   flung-8b:
     {family: FLUNG, developer: Black Forest Labs, architecture: flow / block-diffusion, params_b: 8, context_max: 16384,
      languages: [en], thinking: false,
