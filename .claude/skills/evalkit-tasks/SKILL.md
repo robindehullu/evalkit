@@ -82,7 +82,7 @@ the label (`evalkit/structured.py`). Three consequences:
 
 ## The grader
 
-**Compare the value, not how it is written.** Before comparing, remove units, markdown, trailing spaces, invisible
+**Compare the value, not how it is written.** Before comparing, remove units, markdown, emoji, trailing spaces, invisible
 characters, accents and thousands separators, unless the form is what the task tests. List real alternatives in
 `expected` (`/music/live` and `/music/live/`).
 

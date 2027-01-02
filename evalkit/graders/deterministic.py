@@ -44,8 +44,15 @@ def answer_format(sample) -> str:
     return "answer_line" if ANS.findall(content) else ("boxed" if last_boxed(content) is not None else "none")
 
 
+# What may stand around a value: spaces, markdown, and emoji (symbols and dingbats, arrows and stars, emoji with their skin
+# tones, and the characters that join and style them). A strip, not a pattern: a model that loops writes thousands of them.
+AROUND = " \t\n\r*`\ufe0f\u200d" + "".join(chr(c) for span in ((0x2600, 0x27C0), (0x2B00, 0x2C00), (0x1F000, 0x1FB00)) for c in range(*span))
+
+
 def norm(x) -> str:
+    """A value without capitals, markdown, a full stop and the emoji beside it; a value of emoji alone keeps them."""
     s = str(x).strip()
+    s = s.rstrip(".").strip(AROUND) or s
     s = re.sub(r"[*`$]|\\boxed\{|\\text\{|[{}]", "", s).strip()
     return s.rstrip(".").strip().casefold()
 

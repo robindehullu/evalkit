@@ -1,6 +1,7 @@
 """Graders get the answer key by name: exact gets `expected`, the judge shows `reference`, the others get neither.
 What the judge shows is what it showed when the key was one `golden`."""
 import json
+import time
 
 import pytest
 
@@ -26,8 +27,21 @@ def test_exact_compares_the_whole_normalised_value_as_a_number():
     assert deterministic.exact({"content": "ANSWER: 42.0"}, tv, g, expected=42)[:2] == (1.0, True)
     assert deterministic.exact({"content": "ANSWER: 42 or 43"}, tv, g, expected=42)[:2] == (0.0, False)
     assert deterministic.exact({"content": "ANSWER: not 42, it is 17"}, tv, g, expected=42)[:2] == (0.0, False)
-    hedged = "ANSWER: 1035** " + "✅ " * 20
-    assert deterministic.exact({"content": hedged}, tv, g, expected=1035)[:2] == (0.0, False)
+
+
+@pytest.mark.parametrize("said, expected, right", [
+    ("4001** ✅", 4001, True), ("✔️ 4001", 4001, True), ("1035** " + "✅ " * 20, 1035, True), ("Paris 🎉.", "Paris", True), ("👍🏽 yes", "yes", True),
+    (".5 ✅", 0.5, True), ("✅ **42** ✅", 42, True), ("42 ✅ 43 ❌", 42, False), ("42 ✅ or 43", 42, False), ("4 ✅ 2", 42, False), ("✅", 42, False), ("20 °C", 20, False),
+    ("✅", "✅", True), ("❌", "✅", False), ("♔", "♚", False)])
+def test_exact_ignores_emoji_beside_a_value(said, expected, right):
+    tv = {"spec": json.dumps({"answer_format": "answer_line"})}
+    assert deterministic.exact({"content": f"ANSWER: {said}"}, tv, {"type": "exact"}, expected=expected)[1] is right
+
+
+def test_a_reply_that_loops_on_emoji_is_read_at_once():
+    t0 = time.process_time()
+    assert deterministic.norm("12 " + "✅ " * 30000 + "x").endswith("x") and deterministic.norm("12 " + "✅ " * 30000) == "12"
+    assert time.process_time() - t0 < 1
 
 
 @pytest.mark.parametrize("spec_type", ["regex", "check", "python_tests", "harness_cases"])

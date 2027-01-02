@@ -101,7 +101,7 @@ def test_a_comment_elsewhere_in_deterministic_leaves_the_versions_alone():
     """The real graders: none hashes its module's text, only the functions and constants it reaches."""
     names = {n: {k.rsplit(".", 1)[1] for k, _ in version.code(fn)} for n, fn in graders.REGISTRY.items()}
     reads_answer = {"ANS", "answer_of", "last_boxed"}
-    assert names["exact"] == reads_answer | {"exact", "_missing", "norm", "to_num", "answer_format"}
+    assert names["exact"] == reads_answer | {"exact", "_missing", "norm", "AROUND", "to_num", "answer_format"}
     assert names["regex"] == reads_answer | {"regex"}
     assert names["check"] == reads_answer | {"check"}   # follows answer_of into deterministic.py
     assert names["harness_cases"] == {"harness_cases"}
