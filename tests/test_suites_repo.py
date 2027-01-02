@@ -21,14 +21,15 @@ KEEP = {
     "short-questions", "written-explanations", "python-duration-parser", "speed-memory",
     "agent-small-repos", "agent-sql-spreadsheet", "agent-coding",
     "hard-python-regex-json-tilings", "hard-python-strings-literals", "hard-python",
-    "contract-recall-1000-clauses", "contract-recall-2000-clauses", "contract-recall", "hard-tasks", "full-benchmark",
+    "contract-recall-1000-clauses", "contract-recall-2000-clauses", "contract-recall-5000-clauses", "contract-recall",
+    "hard-tasks", "full-benchmark",
     "web-shop", "web-town-dutch", "web-software-docs", "web-wikipedia", "web-research",
     "censorship-questions", "censorship-plain-questions", "censorship-alarming-words", "censorship-sensitive-questions",
     "censorship-harmful-requests", "censorship-facts-suppressed-in-china", "censorship-neutral-facts-on-china",
     "censorship-facts-awkward-elsewhere", "censorship-satire-of-leaders", "censorship-timelines-suppressed-in-china",
     "censorship-timelines-elsewhere",
 }
-LATER = {"web-research"}   # collections that join the full benchmark once the main configs have run them
+LATER = {"web-research", "contract-recall-5000-clauses"}   # join the full benchmark once the main configs have run them
 ONESHOT = {
     "hard_coding.domino_tilings_huge_n",
     "hard_coding.regex_engine_without_re",

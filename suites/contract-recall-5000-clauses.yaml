@@ -1,0 +1,7 @@
+description: "Finding and quoting facts in a 5000-clause contract (8 questions in one task)"
+tasks:
+- long_context.contract_recall_and_quotes
+reps: 2
+params:
+  seed: 4000
+  seed_step: 100

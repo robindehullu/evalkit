@@ -1,0 +1,13 @@
+id: long_context.contract_recall_and_quotes
+title: Recall and quote 8 clauses of a 5000-clause contract
+labels:
+- long_context
+description: One reply to a document of about 130k tokens, checked against answers.yaml. Four questions ask for exact text.
+prompt_file: prompt.md
+harness:
+  name: document_recall
+  settings:
+    fit_reply: true
+    cache_prompt: true
+grader:
+  type: harness_cases
