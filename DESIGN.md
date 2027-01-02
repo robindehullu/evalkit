@@ -397,9 +397,11 @@ What it can and cannot see. It catches serious loss (a Q4 file requantised to Q3
 cannot rank close setups: the margin is about 0.02 to 0.03 at the lengths used. It does not see damage to
 positions (scaled rope, a 4-bit KV cache over long distances) even at 16k tokens, because ordinary text can often
 be predicted from the words nearby. So a candidate that changes the KV type, the context or the position setup also
-runs the 64k recall task (`contract-recall-2000-clauses`) as pass or fail against the reference's result. A recall score
-was tried (a model's recall of planted facts) and did not work: the model recalls them almost perfectly, so damaged
-setups were not flagged; the existing task is the check that does flag them.
+runs the 64k recall task (`contract-recall-2000-clauses`), and may not answer fewer of its questions than the
+reference did. Pass or fail would not do: many references miss one of the six questions, and then a candidate that
+misses all of them looks no worse. A recall score from -log p was tried (a model's recall of planted facts) and did
+not work: the model recalls them almost perfectly, so damaged setups were not flagged; the existing task is the check
+that does flag them.
 
 KL divergence is not the verdict. Nearly every real change, Strata's more precise fp16 KV included, is above any
 threshold that still catches a broken setup, so a high KL says that predictions changed, not that they got worse. A
@@ -414,9 +416,9 @@ Each candidate's quality is one of four states (`explore.SAME`, `HOLDS`, `DIFFER
 - `differs`: worse beyond the margin (also a tiny but clear loss: with many candidates about one harmless one in 40
   is rejected by chance), or a free check failed where the reference's did not (an answer is empty, reaches its
   `max_tokens`, or repeats itself in a loop: no extra run, they read the speed answers), or it changes KV, context
-  or positions and fails the recall task the reference passes. Not trusted.
+  or positions and scores lower than the reference on the recall task. Not trusted.
 - `not measured`: no score (shown as pending while it can still be scored), a margin too wide to say, or a position
-  change whose recall task has not run. Not trusted.
+  change whose recall task has not run, or scores 0 as its reference does, which shows nothing. Not trusted.
 
 Scoring is never timed together with the speed rounds. The reference is scored once, and a score is kept per setup
 and text, so later studies reuse it. Scoring covers a model's predictions on text, not the server's chat template,

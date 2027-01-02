@@ -121,7 +121,7 @@ def evidence(s: dict, group: str, row: dict, ref: dict | None, objective) -> lis
     if k:
         out.append(f"KL on short text: {k['kl']:.5f} against the reference's, top-1 same {k['top1_same']:.1%}")
     if row["recall_needed"]:
-        out.append("long-context recall task: " + {True: "passed", False: "FAILED", None: "not run"}[row["recall"]])
+        out.append(f"long-context recall task: {explore.recall_text(row)}")
     if ref:
         sp = f"against the reference ({ref['name']}): {explore.versus(row, ref)}"
         sp += f"; {explore.speed(row):.1f} against {explore.speed(ref):.1f} tok/s" if explore.speed(ref) else ""

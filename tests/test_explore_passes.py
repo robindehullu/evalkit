@@ -68,7 +68,7 @@ def stage(con, tmp_path, monkeypatch):
     monkeypatch.setattr(explore, "measure_dist", lambda pr, srv, root, params: pr.store(
         {"probe": "dist", "rep": 1, "status": "ok", "extra": DIST}))
     monkeypatch.setattr(explore, "measure_recall", lambda pr, srv, spec, root: pr.store(
-        {"probe": "recall", "rep": 1, "status": "ok", "extra": {"passed": True}}))
+        {"probe": "recall", "rep": 1, "status": "ok", "extra": {"score": 1.0, "passed": True}}))
     monkeypatch.setattr(runner, "Server", lambda spec, *a, **k: Srv(spec))
     monkeypatch.setattr(runner, "Sampler", Quiet)
     state = {}

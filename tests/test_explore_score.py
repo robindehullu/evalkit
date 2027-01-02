@@ -56,7 +56,7 @@ class Run:
             m(f"prefill:{depth}", prompt_tps=tps_, gen_tps=tps, prompt_tokens=depth)
         m("end", rss_mib=ram)
         if recall is not None:
-            m("recall", extra=json.dumps({"task": "t", "score": float(recall), "passed": recall, "details": {}}))
+            m("recall", extra=json.dumps({"task": "t", "score": float(recall), "passed": recall == 1, "details": {}}))
         return cid
 
     def measure(self, cid, probe, rnd=1, status="ok", **cols):
@@ -213,6 +213,34 @@ def test_failing_the_recall_task_the_reference_passes_differs(run):
     assert r["recall_needed"] and r["quality"] == "differs" and "recall" in r["quality_why"]
 
 
+@pytest.mark.parametrize("ref, kv, quality, why", [
+    (5 / 6, 0, "differs", "0%"),              # the reference fails the task too, but is far better at it
+    (5 / 6, 4 / 6, "differs", "67%"),
+    (5 / 6, 5 / 6, "holds", "no loss"),
+    (4 / 6, 5 / 6, "holds", "no loss"),
+    (0, 0, "not measured", "recall"),         # nothing can score lower than this reference: the task shows nothing
+    (0, 1, "holds", "no loss"),
+    (None, 5 / 6, "differs", "recall"),       # nothing to compare with: only a pass clears the candidate
+    (None, 1, "holds", "no loss"),
+])
+def test_a_recall_score_is_judged_against_the_references_score(run, ref, kv, quality, why):
+    run.add("ref", ref=True, recall=ref)
+    run.add("kv", 150, spec=KV8, recall=kv)
+    run.score("ref", SURE)
+    run.score("kv", SURE)
+    r = run.rows()["kv"]
+    assert (r["quality"], why in r["quality_why"]) == (quality, True), r["quality_why"]
+
+
+def test_a_low_recall_score_counts_before_an_equal_kl(run):
+    """A KL of zero on short text says nothing about the far end of the context."""
+    dist = json.dumps({"tokens": list(range(40)), "ids": [[1, 2]] * 40, "logprobs": [[-0.1, -3.0]] * 40})
+    for name, kw in (("ref", {"ref": True, "recall": 5 / 6}), ("kv", {"spec": KV8, "recall": 0})):
+        run.measure(run.add(name, **kw), "dist", extra=dist)
+    r = run.rows()["kv"]
+    assert r["kl"]["kl"] == 0 and r["quality"] == "differs"
+
+
 def test_a_kv_change_holds_only_once_it_passed_the_recall_task(run):
     run.add("ref", ref=True, recall=True)
     run.add("unknown", 150, spec=KV8)
@@ -247,7 +275,7 @@ def test_the_recall_task_runs_in_pass_2_not_in_pass_1(con, tmp_path, monkeypatch
     nothing = dict.fromkeys(("rss_mib", "rss_anon_mib", "rss_file_mib", "vram_mib", "ram_used_mib", "resident_mib"), 0)
     monkeypatch.setattr(explore, "snapshot", lambda srv, spec: order.append("snapshot") or {**nothing, "extra": {}})
     monkeypatch.setattr(explore, "measure_recall", lambda pr, srv, spec, root: order.append("recall") or pr.store(
-        {"probe": "recall", "rep": 1, "status": "ok", "extra": {"passed": True}}))
+        {"probe": "recall", "rep": 1, "status": "ok", "extra": {"score": 1.0, "passed": True}}))
     params = {**explore.PROBE, "cold": False, "reps": 1, "depths": [], "speed_prompts": []}
     for rnd in (1, 2):
         assert explore.run_candidate(con, tmp_path, {"launch": {}}, {}, 1, rnd, params, "c") == "ok"

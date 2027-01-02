@@ -227,7 +227,9 @@ takes the mean -log p of the real next token (`evalkit/scoring.py`; DESIGN.md, "
   damage to positions. Rope positions scaled 0.9, 0.5 and 0.1 were not flagged at 16k tokens, nor were they by a
   fact-recall score at 16k and 64k (the model recalls planted facts at -log p 0.001 to 0.003): ordinary text and
   lookups by content survive position damage. A KL on short text sees it (0.017 to 0.027 on 256 positions), but KL
-  cannot be the verdict. So KV and context options also run the 64k recall task as pass or fail.
+  cannot be the verdict. So KV and context options also run the 64k recall task, scored against the reference's answer.
+  A reference often misses one of its six questions, and a model that thinks may fill its whole context and answer
+  none: Sage 35B did at 192k (study run 55), with a KL of 0.0001.
 - **KL on real text:** nearly every real change is above 0.003, Strata's more precise fp16 KV (0.036) included. A KL
   near zero is good evidence that nothing changed; a larger one says only that predictions changed. llama.cpp's 4 GiB
   expert cache on Q4_K_XL gave 0.002 and one changed prediction in 1,583 sure positions. Keeping 10 top tokens per

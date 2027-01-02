@@ -3,7 +3,7 @@
    --report` prints them; it ranks, judges and sums nothing. API: /api/studies (the runs), /api/study?run=N. */
 import {get} from "./api.js";
 import {$, card, showError} from "./dom.js";
-import {ago, dt, esc, fmt} from "./format.js";
+import {ago, dt, esc, fmt, pct} from "./format.js";
 import {UNIT} from "./labels.js";
 
 let chosen = null, listKey = "";
@@ -23,7 +23,7 @@ function scoreCell(r) {
 }
 
 const recallCell = r => !r.recall_needed ? `<span class="muted">–</span>` :
-  r.recall === true ? "pass" : r.recall === false ? `<b class="err">fail</b>` : `<span class="muted">needed</span>`;
+  r.recall === true ? "pass" : r.recall === false ? pct(r.recall_score) : `<span class="muted">needed</span>`;
 
 const qualityCell = r => r.is_reference ? `<span class="muted">reference</span>`
   : `<span class="${r.quality === "differs" ? "err" : r.quality === "not measured" ? "muted" : ""}" title="${esc(r.quality_why)}">${esc(r.quality)}</span>`;

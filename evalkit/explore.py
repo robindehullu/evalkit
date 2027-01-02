@@ -62,9 +62,6 @@ PROBE_ERRORS = (runner.AnswerError,)
 # requests failed (two in a row end the round: ServerDown), or reading its process state failed.
 CANDIDATE_ERRORS = (runner.ServerStartError, runner.ServerDown, runner.AnswerError, OSError)
 
-RECALL_SUITE = "contract-recall-2000-clauses"
-RECALL_CONTEXT = 65536   # the context the task needs: a setup with less does not run it
-
 STAGE2_ESTIMATE = 2   # combinations a planned study's stage 2 is assumed to try per group (at most 8 are ever tried)
 SCORE_ESTIMATE = 2    # setups scored per group whose engine scores: the reference and the best candidate, typically
 SCORE_S = 90          # s per scored setup: a start and the text (llama.cpp ~1.5-2 min, Strata and QEngine ~1 min)
@@ -441,7 +438,8 @@ def measure_dist(pr, srv, root, params):
 #
 # A score on ordinary text cannot clear such an option: most of a text can be predicted from nearby words, so damage
 # far back in the context does not show (explore/LEARNINGS.md, "Scoring a fixed text"). The candidate, and its group's
-# reference, answer the suite's recall task in pass 2, and pass or fail it by the task's own grader.
+# reference, answer the suite's recall task in pass 2. The task's own grader scores both, and a candidate may not
+# score lower than its reference (`recall_verdict`).
 
 RECALL_SUITE = "contract-recall-2000-clauses"
 RECALL_CONTEXT = 65536   # the context the task needs: a setup with less does not run it
@@ -1276,6 +1274,29 @@ def answer_issues(checks, ref_checks) -> list[str]:
     return out
 
 
+def recall_verdict(r, ref) -> tuple[str, str]:
+    """What the long-context recall task says about a candidate against its reference, and why. HOLDS: it does not need
+    the task, passed it, or scored no lower than the reference. A reference that scores 0 shows nothing, since no
+    candidate can score lower."""
+    score, theirs = r["recall_score"], ref["recall_score"]
+    if not r["recall_needed"] or r["recall"]:
+        return HOLDS, ""
+    if score is None:
+        return NOT_MEASURED, "the long-context recall task has not run"
+    if theirs is None:
+        return DIFFERS, f"scores {score:.0%} on the long-context recall task, which the reference has not run"
+    if score < theirs:
+        return DIFFERS, f"scores {score:.0%} on the long-context recall task, the reference {theirs:.0%}"
+    if theirs == 0:
+        return NOT_MEASURED, "the long-context recall task shows nothing: the reference scores 0% too"
+    return HOLDS, ""
+
+
+def recall_text(r) -> str:
+    """A candidate's result on the recall task, in words."""
+    return "not run" if r["recall"] is None else "passed" if r["recall"] else f"scored {r['recall_score']:.0%}"
+
+
 def judge(r, ref, kl_max, loss_max) -> tuple[str, str]:
     """A candidate's quality against its group's reference, and why (see the module docstring)."""
     if r is ref:
@@ -1286,12 +1307,12 @@ def judge(r, ref, kl_max, loss_max) -> tuple[str, str]:
         return SAME, "the reference's setup"
     if r["answer_issues"]:
         return DIFFERS, "; ".join(r["answer_issues"])
-    if r["recall_needed"] and r["recall"] is False and ref["recall"] is not False:
-        return DIFFERS, "fails the long-context recall task" + (", which the reference passes" if ref["recall"] else "")
-    recall_open = r["recall_needed"] and r["recall"] is None
+    recall, recall_why = recall_verdict(r, ref)
+    if recall == DIFFERS:
+        return DIFFERS, recall_why
     if r["kl"] and r["kl"]["kl"] <= kl_max:
-        if recall_open:
-            return NOT_MEASURED, "predictions as the reference's on short text, but the long-context recall task has not run"
+        if recall == NOT_MEASURED:
+            return NOT_MEASURED, f"predictions as the reference's on short text, but {recall_why}"
         return SAME, f"KL {r['kl']['kl']:.5f}, within {kl_max}"
     c = r["score"]
     if c is None:
@@ -1301,8 +1322,8 @@ def judge(r, ref, kl_max, loss_max) -> tuple[str, str]:
     if c["difference"] + c["margin"] > loss_max:
         return NOT_MEASURED, (f"text loss {c['difference']:+.3f} ± {c['margin']:.3f}: a loss up to"
                               f" {c['difference'] + c['margin']:.3f} cannot be ruled out (loss_max {loss_max})")
-    if recall_open:
-        return NOT_MEASURED, "no loss found on the text, but the long-context recall task has not run"
+    if recall == NOT_MEASURED:
+        return NOT_MEASURED, f"no loss found on the text, but {recall_why}"
     return HOLDS, f"no loss found: text loss {c['difference']:+.3f} ± {c['margin']:.3f}, within loss_max {loss_max}"
 
 
@@ -1725,7 +1746,7 @@ def summary(con, run_id: int, max_round=None) -> dict:
                 depths.setdefault(int(m["probe"].split(":")[1]), []).append(m)
         loads = [m for m in ok if m["probe"] == "load"]
         ends = [m for m in ok if m["probe"] == "end"]
-        recalls = [json.loads(m["extra"])["passed"] for m in ok if m["probe"] == "recall"]
+        recalls = [json.loads(m["extra"]) for m in ok if m["probe"] == "recall"]
         rounds_done = len({m["round"] for m in ends})
         spec = json.loads(c["spec"]) if c["spec"] else None
         if spec and spec.get("args"):   # stored as pairs; the adapters read a config's list
@@ -1758,7 +1779,8 @@ def summary(con, run_id: int, max_round=None) -> dict:
                "vram_mib": max((m["vram_mib"] or 0 for m in loads), default=None),
                "resident_end_mib": _med([m["resident_mib"] for m in ends]),
                "buffers": (json.loads(loads[0]["extra"] or "{}").get("buffers") if loads else None),
-               "recall": all(recalls) if recalls else None,
+               "recall": all(x["passed"] for x in recalls) if recalls else None,
+               "recall_score": min((x["score"] for x in recalls), default=None),   # of its worst round
                "texts": {(m["probe"], m["rep"], m["round"]): m["text"] for m in ok if m["probe"].startswith(("decode:", "long"))},
                "checks": answer_checks(ms, params),
                "dists": [json.loads(m["extra"]) for m in ok if m["probe"] == "dist"],
@@ -2003,7 +2025,7 @@ def report(con, name: str, run_id=None, as_json=False, root: Path | None = None)
                 line += (f" [{c['n']} positions; changed predictions where the reference was sure: {c['changed']} of"
                          f" {c['sure']}; KL {c['kl']:.4f}]")
             if x["recall_needed"]:
-                line += {True: " [recall task passed]", False: " [recall task FAILED]", None: " [recall task not run]"}[x["recall"]]
+                line += f" [recall task {recall_text(x)}]"
             print(line)
         p = gs["pick"]
         print(f"pick: {p['name']} ({p['why']})" if p else "pick: none yet (no complete candidate whose quality may win)")
