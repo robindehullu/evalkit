@@ -299,7 +299,8 @@ remembers.
   worked out from the facts in `tools/web_sites/` by a test, which also checks that no second answer is right. Wikipedia's
   articles are real, about late 2026. A newer model may know those facts one day; then those questions measure less.
 - **The difficulty is in the looking up**, not in the sum: a list page without the specification that decides, a rule on
-  another page, a newer notice that overrules a page, an old article that is still found, a question whose answer is "none".
+  another page, a newer notice that overrules a page, an old article that is still found, a product that does not exist (the
+  question then asks for a value from the shop, because a model that looks nothing up says "none" too).
 - **One question per difficulty.** The first 28 questions were all answered by the first config, and many were the same easy lookup.
   15 are left, at 3 reps. The hardest four need many pages at once: a kit from four categories, a rule that was another one in
   the release asked about, a page that uses other words than the question, and 36 pairs of numbers from two articles.

@@ -118,6 +118,7 @@ the hidden tests. A solution that passes everything must not score 0 because the
   (`tests/test_web_sites.py`). A shop made at random has a second match more often than you expect.
 - **Name the near misses** in the grader's `not`, so that an answer that hedges between two is wrong.
 - **Say which member, size, country and date the question is about.** The pages have a rule for each.
+- **"None" is also what a model says that looked nothing up.** When nothing fits, ask for a value that only the search gives.
 - **Accept every fair way to calculate.** When the pages do not say how a discount is rounded, both results are right.
 - **Ask for a fact newer than the training data, or invented**, and don't name the page it is on. A question whose answer
   was the same last year is answered from memory.
@@ -162,6 +163,7 @@ ORDER BY config, rep;
 | the answer talks about the setting ("I never ran this") | a situation the prompt does not explain |
 | `context` or `time_limit` without an answer, for many models | a task that asks for more than fits: it measures the room |
 | capable models fail only on side facts | a rubric or question about the wrong thing |
+| a harness with tools, and `turns` is 1 in every answer | a server that does not pass the tools on, or cannot read the calls |
 | everyone passes, or nobody | a task that tells models apart no longer, or never did |
 
 Change a task for a pattern you can show, not because a model failed. A wrong value reached by the mistake the task was

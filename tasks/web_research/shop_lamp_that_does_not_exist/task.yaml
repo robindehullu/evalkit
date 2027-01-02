@@ -4,22 +4,26 @@ labels:
 - web_research
 - shopping
 - comparison
-description: Lamps meet two of the three; the right answer is none.
+description: Lamps meet two of the three, none all of them. The weight shows that the model looked, which "none" alone does not. The
+  lightest with IPX8 weighs 42 g and the lightest with USB-C 40 g.
 prompt: 'At the web shop Fjelltorp Outdoor (www.fjelltorp-outdoor.example): is there a headlamp with water protection
-  IPX8 that charges by USB-C and weighs less than 60 g, battery included? Give the name of the lamp only, or the
-  word none if the shop sells no such lamp.'
+  IPX8 that charges by USB-C and weighs less than 60 g, battery included? If so, give the name of the lamp only. If not, give
+  only the weight in grams, battery included, of the lightest headlamp they sell that has IPX8 and charges by USB-C.'
 harness:
   name: web_research
   settings:
     sites:
     - shop
-expected: none
+expected:
+- '74'
+- 74g
 grader:
   type: value
   kind: text
   not:
-  - Cairnwick Ulvik 300
-  - Granvik Elgna 450
-  - Fennmark Varde 1050
-  - Dovrelund Orrin 500
-  - Brennholt Sølen 450
+  - '40'
+  - 40g
+  - '42'
+  - 42g
+  - '84'
+  - 84g

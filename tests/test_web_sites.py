@@ -88,7 +88,9 @@ def test_no_lamp_meets_all_three_requirements_and_some_meet_two():
     ask = [lambda p: p["specs"]["Water protection"] == "IPX8", lambda p: "USB-C" in p["specs"]["Power"],
            lambda p: number(p["specs"]["Weight with battery"]) < 60]
     met = [sum(f(p) for f in ask) for p in of("headlamps")]
-    assert max(met) == 2 and EXPECTED["shop_lamp_that_does_not_exist"] == "none"
+    assert max(met) == 2
+    weights = sorted(number(p["specs"]["Weight with battery"]) for p in of("headlamps") if ask[0](p) and ask[1](p))
+    assert EXPECTED["shop_lamp_that_does_not_exist"] == ["74", "74g"] and weights[:2] == [74, 84]
 
 
 def test_the_lightest_mat_for_snow():
