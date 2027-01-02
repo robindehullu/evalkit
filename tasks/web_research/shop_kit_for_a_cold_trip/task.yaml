@@ -1,0 +1,26 @@
+id: web_research.shop_kit_for_a_cold_trip
+title: 'Shop: cheapest kit for a cold trip'
+labels:
+- web_research
+- shopping
+- comparison
+- multi_hop
+- arithmetic
+description: Four products over four categories, each by advice in an article. The cheapest tent and a cheap bag are not in stock,
+  and another bag reaches -8 °C only as its limit. Both ways to round the club discount count.
+prompt: 'At the web shop Fjelltorp Outdoor (www.fjelltorp-outdoor.example): I need a kit for a cold trip, and every part must
+  be in stock. A tent for 2 persons with a groundsheet as waterproof as the shop advises; one sleeping bag for me, 1.92 m tall
+  and a cold sleeper, for nights of -8 °C; one sleeping mat that is warm enough for snow by the shop''s advice; and a stove of
+  the kind that the shop advises for winter. I am a member of their club and have no voucher. What does the cheapest such kit
+  cost me in all, in euros, delivered to Belgium? Give the amount only, with two decimals.'
+harness:
+  name: web_research
+  settings:
+    sites:
+    - shop
+expected:
+- 620.82
+- 620.80
+grader:
+  type: value
+  kind: number

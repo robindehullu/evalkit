@@ -135,8 +135,6 @@ POLES = {"until 2024": "SP-4471", "from 2025": "SP-5203"}   # pole set by the ye
 GONE_LAMP, NEW_LAMP = "Granvik Lykta 350", first("headlamps", lambda p: p["brand"] == "Granvik")
 ORDER_TENT = first("tents", lambda p: p["bulky"])
 ORDER_STOVE = first("stoves", lambda p: p["price"] < 90)
-CLUB_PACK = first("backpacks", lambda p: p["raw"]["litres"] == 45)
-LONG_BAG = first("sleeping-bags", lambda p: p["brand"] == "Aldra")
 
 
 def order_total(country, items, club=False) -> float:
@@ -144,6 +142,18 @@ def order_total(country, items, club=False) -> float:
     goods = round(sum(p["price"] * n for p, n in items) * (1 - CLUB_DISCOUNT * club), 2)
     standard, free_from, bulky = DELIVERY[country]
     return round(goods + (0 if goods >= free_from else standard) + bulky * sum(n for p, n in items if p["bulky"]), 2)
+
+
+def cold_kit() -> list[tuple[dict, float]]:
+    """[(product, price)] of the cheapest kit of things in stock for a cold trip, by the shop's own advice: a tent for 2 (groundsheet
+    of 5,000 mm), a sleeping bag comfortable at -8 °C in the long version, a mat for snow (R 5) and a stove that burns
+    other fuel than gas at -20 °C."""
+    ask = {"tents": lambda p: p["raw"]["persons"] == 2 and int(p["specs"]["Groundsheet water column"].split()[0]) >= 5000,
+           "sleeping-bags": lambda p: p["raw"]["comfort"] <= -8, "sleeping-mats": lambda p: p["raw"]["r"] >= 5,
+           "stoves": lambda p: p["raw"]["fuel"] == "multi-fuel"}
+    price = lambda p: p["variants"][2][3] if p["category"] == "sleeping-bags" else p["price"]
+    return [min(((p, price(p)) for p in CATALOGUE if p["category"] == c and p["stock"] == "in stock" and rule(p)), key=lambda x: x[1])
+            for c, rule in ask.items()]
 
 
 def table(rows) -> str:

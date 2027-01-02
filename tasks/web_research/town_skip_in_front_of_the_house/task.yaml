@@ -1,0 +1,23 @@
+id: web_research.town_skip_in_front_of_the_house
+title: 'Town (Dutch): what a skip on the street costs'
+labels:
+- web_research
+- dutch
+- multi_hop
+- outdated_source
+- arithmetic
+language: nl
+description: The site calls it "inname van het openbaar domein" and never says container. The page has the rates of 2026, a news item
+  those of 2027; the zone is on a third page.
+prompt: 'Op de website van de gemeente Wilderbeke (www.wilderbeke.example): ik verbouw mijn huis in de Ververijstraat en laat een
+  container op straat voor de deur zetten, 5 meter lang en 2 meter breed. Hij komt op maandag 8 februari 2027 en gaat weg op
+  woensdag 17 februari 2027. Hoeveel betaal ik daarvoor in totaal aan de gemeente, in euro? Geef alleen het bedrag.'
+harness:
+  name: web_research
+  settings:
+    sites:
+    - town
+expected: 109
+grader:
+  type: value
+  kind: number

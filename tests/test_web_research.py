@@ -93,12 +93,12 @@ def test_a_number_may_come_as_text(browser, n):
 
 # ---------- from the model to the grade ----------
 
-FIND = "web_research.shop_long_version_weight"
+FIND = "web_research.shop_order_with_bulky_delivery"
 
 
 class Talker(Model):
     def last_text(self):
-        return "1,000 grams"
+        return "571,35 euros"
 
 
 def run(*replies, task_id=FIND):
@@ -114,30 +114,30 @@ def grade(rec, task_id=FIND):
 
 def test_what_the_model_gives_to_finish_is_the_answer(monkeypatch):
     monkeypatch.setattr(socket.socket, "connect", lambda *a: pytest.fail("opened a connection"))
-    rec, model = run(calls(("search", {"query": "Aldra Skarv Light sleeping bag"})), calls(("open_page", {"url": "/products/aldra-skarv-light"})),
-                     calls(("finish", {"answer": "1000"})))
-    assert "| Long | 200 cm | 1000 g |" in model.said[-1]
-    assert (rec["content"], rec["stop"], rec["turns"], len(rec["searches"]), len(rec["opened"])) == ("1000", "finish", 3, 1, 1)
+    rec, model = run(calls(("search", {"query": "Dovrelund Storm 4"})), calls(("open_page", {"url": "/products/dovrelund-storm-4"})),
+                     calls(("finish", {"answer": "571.35"})))
+    assert "This is a bulky article" in model.said[-1]
+    assert (rec["content"], rec["stop"], rec["turns"], len(rec["searches"]), len(rec["opened"])) == ("571.35", "finish", 3, 1, 1)
     assert grade(rec)
 
 
 def test_an_answer_that_is_a_number_in_json_counts():
-    assert grade(run(calls(("finish", {"answer": 1000})))[0])
+    assert grade(run(calls(("finish", {"answer": 571.35})))[0])
 
 
 def test_an_answer_in_the_last_message_counts():
-    rec, _ = run(text("1,000 grams"))
+    rec, _ = run(text("571,35 euros"))
     assert rec["stop"] == "stopped without finish" and grade(rec)
 
 
 def test_finish_without_an_answer_is_no_answer_of_its_own():
-    assert run(calls(("finish", {})))[0]["content"] == "1,000 grams"
+    assert run(calls(("finish", {})))[0]["content"] == "571,35 euros"
 
 
 def test_the_record_of_a_lookup_is_an_answer_and_a_lost_server_an_error():
-    rec = {**run(calls(("finish", {"answer": "1000"})))[0], "tokens": 5}
+    rec = {**run(calls(("finish", {"answer": "571.35"})))[0], "tokens": 5}
     row = runner.harness_row(rec)
-    assert (row["status"], row["content"], row["ended_by"]) == ("ok", "1000", "model")
+    assert (row["status"], row["content"], row["ended_by"]) == ("ok", "571.35", "model")
     assert runner.harness_row({**rec, "stop": "error: gone"}, runner.ServerUnavailable("gone"))["status"] == "error"
     assert runner.harness_row({**rec, "stop": "http 400: too long"}, runner.ContextFull("too long"))["status"] == "ok"   # after it had worked
 
@@ -174,8 +174,8 @@ def test_a_whole_task_goes_through_evalkits_own_requests(monkeypatch):
     import types
 
     from conftest import answer_harness
-    steps = [("search", {"query": "Aldra Skarv Light"}), ("open_page", {"url": "https://www.fjelltorp-outdoor.example/products/aldra-skarv-light"}),
-             ("finish", {"answer": "1,000 g"})]
+    steps = [("search", {"query": "Dovrelund Storm 4"}), ("open_page", {"url": "https://www.fjelltorp-outdoor.example/products/dovrelund-storm-4"}),
+             ("finish", {"answer": "€ 571.35"})]
     seen = []
 
     def post(path, body):
@@ -195,4 +195,4 @@ def test_a_whole_task_goes_through_evalkits_own_requests(monkeypatch):
     assert [t["function"]["name"] for t in seen[0]["tools"]] == ["search", "open_page", "finish"]
     assert "Today is 1 January 2027." in seen[0]["messages"][0]["content"]
     row = runner.harness_row(rec, failure)
-    assert (row["status"], row["content"], row["ended_by"]) == ("ok", "1,000 g", "model") and grade(row)
+    assert (row["status"], row["content"], row["ended_by"]) == ("ok", "€ 571.35", "model") and grade(row)

@@ -16,6 +16,7 @@ LEAK, LEAK_FIXED = "TH-2291", {"6.1": "6.1.3", "5.8": "5.8.7"}   # a fix in two 
 SPILL = ["cache.spill_dir", "cache.overflow_dir", "storage.overflow_path"]   # renamed in 4.0 and in 6.0
 MEMORY = {"5": 2, "6": 4}                             # GB, least; the search module comes on top
 SEARCH_MEMORY = {"5": 1, "6": 3}
+ENV_LAST = "6.3.0"                                    # from here on environment variables win over the files in conf.d
 ROUTINE = ["Faster start with many queues.", "The log names the client that closed a connection.", "Fixed a wrong count of waiting messages after a restart.",
            "`tarnctl status` shows the time of the last backup.", "Fixed a crash when a certificate has no common name.",
            "Less memory for idle connections.", "Fixed: a paused queue took new messages.", "The health page answers while a backup runs.",
@@ -47,11 +48,24 @@ def releases() -> list[dict]:
                "6.0.0": f"Settings for files moved to `storage`: `{SPILL[1]}` is now `{SPILL[2]}`. The old name stops working.",
                IDLE_CHANGED: "The default of `session.idle_timeout` is now 600 seconds instead of 1800.",
                IDLE_BACK: "The default of `session.idle_timeout` is now 900 seconds instead of 600.",
+               ENV_LAST: "Environment variables are now read after the files in `conf.d`, so they win. Until now they were read before them.",
                **{v: f"Security: closed a leak of message headers between tenants ({LEAK})." for v in LEAK_FIXED.values()}}
     for x in out:
         if x["version"] in special:
             x["notes"].insert(r.randrange(len(x["notes"]) + 1), special[x["version"]])
     return out
+
+
+def server_value(version: str, main, files: dict, env):
+    """The value a server uses for a setting: the last one read. files: {name in conf.d: value}."""
+    late = tuple(map(int, version.split("."))) >= tuple(map(int, ENV_LAST.split(".")))
+    from_files = [files[name] for name in sorted(files)]
+    return [x for x in [main, *([] if late else [env]), *from_files, *([env] if late else [])] if x is not None][-1]
+
+
+def tenant_value(server, own):
+    """What a tenant gets for a limit: its own value, never above the server's."""
+    return server if own is None else min(server, own)
 
 
 def reference(big: str) -> str:
@@ -81,7 +95,7 @@ Each tenant has its own queues, users and limits. Put tenants with very differen
     ]
     out = [p("", "Start", "\n".join(["Tarnhollow is a message server. These pages describe versions 4, 5 and 6.", "",
              *(f"- Version {b}: [settings]({BASE}/{b}/reference/settings), [installing]({BASE}/{b}/guide/install)" for b in "654"),
-             f"- [Upgrading to version 6]({BASE}/6/guide/upgrade)", f"- [Upgrading to version 4]({BASE}/4/guide/upgrade)", f"- [All releases]({BASE}/releases)",
+             f"- [Upgrading to version 6]({BASE}/6/guide/upgrade)", f"- [Where settings come from]({BASE}/6/guide/configuration)", f"- [Tenants]({BASE}/6/guide/tenants)", f"- [Upgrading to version 4]({BASE}/4/guide/upgrade)", f"- [All releases]({BASE}/releases)",
              f"- [Support and security]({BASE}/support)", "", "Articles:", "", *(f"- [{t}]({BASE}/{u})" for u, t, _ in articles)])),
            p("support", "Support and security", f"""Version 6 gets new features and fixes. Version 5.8 gets security fixes until 30 June 2027. Older versions get nothing.
 
@@ -103,6 +117,18 @@ The server needs at least {MEMORY[b]} GB. Modules come on top: search {SEARCH_ME
 - Settings about files have moved to the group `storage`. `tarnctl check-config` lists the names that no longer work.
 - The search index is built again, which takes about a minute per GB.
 - Clients older than version 4 cannot connect."""),
+            p("6/guide/configuration", "Where settings come from", f"""This page describes the last 6.x release. The [release notes]({BASE}/releases) say when something changed.
+
+The server reads its [settings]({BASE}/6/reference/settings) in this order:
+
+1. `/etc/tarnhollow/tarnhollow.toml`
+2. the files in `/etc/tarnhollow/conf.d`, sorted by name. Names are compared character by character, not as numbers.
+3. environment variables: `TARN_` and the name in capitals, with `_` for the dot, such as `TARN_LOG_LEVEL`
+
+When a setting is given more than once, the value that is read last counts. Changes need a restart."""),
+            p("6/guide/tenants", "Tenants", f"""A tenant has its own users and queues. Make one with `tarnctl tenant add`.
+
+A section `[tenant.<name>]` can give a tenant its own value for the settings that start with `message.`, `queue.` or `session.`. For settings that set a maximum, the value of the server is the upper bound: a higher one for a tenant is accepted, but the tenant gets the server's. Without a value of its own, a tenant has the [server's]({BASE}/6/guide/configuration)."""),
             p("releases", "All releases", "\n".join(["Newest first.", "", *(f"- [{x['version']}]({BASE}/releases/{x['version']}), {x['day']:%d %B %Y}" for x in sorted(all_releases, key=lambda x: x["day"], reverse=True))]))]
     out += [p(f"releases/{x['version']}", f"Release {x['version']}", "\n".join([f"Released on {x['day'].day} {x['day']:%B %Y}", "", *(f"- {n}" for n in x["notes"])]))
             for x in all_releases]

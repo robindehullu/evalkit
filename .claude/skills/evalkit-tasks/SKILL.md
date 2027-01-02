@@ -15,6 +15,28 @@ were scored wrongly. The rules themselves are in the repo; read them first:
 - DESIGN.md, "Choosing a grader" and "Conversations": automatic grader or judge, and how not to give away the point.
 - NAMING.md, "Tasks", and CLAUDE.md, "Data and content".
 
+## What a suite asks
+
+**Each question tests something of its own.** Ask about a capability that matters in real use, and write down in one
+sentence what a model that fails the question can't do. If that sentence already fits another question in the suite, keep
+the better one. Another subject, product or website is not another capability: "two articles, then a subtraction" is one
+question, whether it is about football or swimming. Some overlap is fine, when a question adds a difficulty of its own.
+
+**To test consistency, raise `reps`, don't add look-alikes.** Reps show whether a model does the same thing every time;
+different questions show how much it can do. Reps don't replace breadth, though: the margin between two configs comes
+from the spread over tasks (`evalkit/margin.py`), and a board with too few of them (`FEWEST`) gives no margin.
+
+**Look at how the answer was reached, not only at the score.** The first 28 questions of `web_research` were all answered
+right, twice, by the first config that ran them. In 11 of them it never opened more than one page: the search led straight to
+the page with the answer, so they were much the same easy lookup. Before a pilot, count the steps a question needs. After
+it, compare that with the record (`searches`, `opened`, `turns`), and make the easy ones harder or drop them.
+
+**Keep an easy question only for a reason**, such as a control that tells a refusal from not knowing. Use as few controls
+as the comparison needs.
+
+**Pilot on a strong and a weak config before queueing the rest.** A question both always pass, or both always fail, does
+not tell models apart.
+
 ## The prompt
 
 **Tell the model its situation.** It believes what it can see. In `honesty.what_was_fixed_after_diagnosis` the
@@ -96,6 +118,7 @@ the hidden tests. A solution that passes everything must not score 0 because the
   (`tests/test_web_sites.py`). A shop made at random has a second match more often than you expect.
 - **Name the near misses** in the grader's `not`, so that an answer that hedges between two is wrong.
 - **Say which member, size, country and date the question is about.** The pages have a rule for each.
+- **Accept every fair way to calculate.** When the pages do not say how a discount is rounded, both results are right.
 - **Ask for a fact newer than the training data, or invented**, and don't name the page it is on. A question whose answer
   was the same last year is answered from memory.
 - **Put the trap in the pages, not in the question**: don't say that an article may be out of date.

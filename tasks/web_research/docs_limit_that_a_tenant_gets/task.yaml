@@ -1,0 +1,28 @@
+id: web_research.docs_limit_that_a_tenant_gets
+title: 'Docs: the limit that applies with a given configuration'
+labels:
+- web_research
+- software
+- multi_hop
+- outdated_source
+description: The guide describes the last release; the release notes say that the order was another one in 6.1.4. 14 is the answer
+  by the present order or without the server's upper bound, 12 with the files sorted as numbers.
+prompt: |-
+  We run version 6.1.4 of the message server Tarnhollow (documentation: docs.tarnhollow.example). `message.max_size` is set in these places:
+
+  - `/etc/tarnhollow/tarnhollow.toml`: 8 MB
+  - `/etc/tarnhollow/conf.d/20-limits.toml`: 6 MB
+  - `/etc/tarnhollow/conf.d/100-site.toml`: 12 MB
+  - the environment variable `TARN_MESSAGE_MAX_SIZE`: 16 MB
+  - the section `[tenant.harbour]` in `tarnhollow.toml`: 14 MB
+
+  What is the largest message, in MB, that a queue of the tenant `harbour` takes? Give the number only.
+harness:
+  name: web_research
+  settings:
+    sites:
+    - manual
+expected: 6
+grader:
+  type: value
+  kind: number

@@ -1,10 +1,9 @@
-description: "Looking local rules up on the website of an invented town, in Dutch (4, saved pages)"
+description: "Looking local rules up on the website of an invented town, in Dutch (3, saved pages)"
 tasks:
 - web_research.town_moved_waste_collection
-- web_research.town_recycling_centre_winter_hours
-- web_research.town_rubble_cost
 - web_research.town_second_parking_permit
-reps: 2
+- web_research.town_skip_in_front_of_the_house
+reps: 3
 params:
   seed: 4000
   seed_step: 100

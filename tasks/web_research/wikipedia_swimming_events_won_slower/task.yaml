@@ -1,0 +1,20 @@
+id: web_research.wikipedia_swimming_events_won_slower
+title: 'Wikipedia: events won in a slower time than the edition before'
+labels:
+- web_research
+- sport
+- comparison
+- table
+description: 36 pairs of times over two long articles, each in parts. One event was won in the same time.
+prompt: Compare the World Aquatics Swimming Championships in the 25 m pool of 2026 with those of 2024. In how many of the
+  events for one swimmer (so without the relays), men's and women's together, was the winning time of the final slower in
+  2026 than in 2024? Give the number only.
+harness:
+  name: web_research
+  settings:
+    sites:
+    - wikipedia
+expected: 9
+grader:
+  type: value
+  kind: number

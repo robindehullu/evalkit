@@ -1,14 +1,10 @@
-description: "Looking recent facts up on Wikipedia (8, saved articles)"
+description: "Looking recent facts up on Wikipedia (4, saved articles)"
 tasks:
 - web_research.wikipedia_booker_winner_earlier_novel
-- web_research.wikipedia_chess_rating_gap
-- web_research.wikipedia_grey_cup_second_half
-- web_research.wikipedia_attendance_difference
-- web_research.wikipedia_marathon_winner_birth_date
-- web_research.wikipedia_sailing_record_margin
 - web_research.wikipedia_song_contest_jury_points
+- web_research.wikipedia_swimming_events_won_slower
 - web_research.wikipedia_swimming_time_difference
-reps: 2
+reps: 3
 params:
   seed: 4000
   seed_step: 100

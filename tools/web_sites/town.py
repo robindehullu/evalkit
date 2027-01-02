@@ -13,6 +13,9 @@ PARK_WINTER_SATURDAY = ("10", "14")     # January and February 2027, says a news
 RUBBLE_FREE, RUBBLE_RATE = 1.0, 28.50   # m³ a year per household, then EUR per m³ begun or not
 WOOD_RATE = 9.00
 PERMITS = {"A": (30, 180), "B": (15, 95), "C": (0, 40)}   # EUR a year: first and second car of a household
+GROUND_2026 = {"A": 1.50, "B": 1.00, "C": 0.60}   # EUR per m² and day for what stands on public ground, as the page still says
+GROUND = {"A": 1.80, "B": 1.20, "C": 0.75}        # from 1 January 2027, says a news item
+GROUND_FREE_DAYS, GROUND_FILE = 3, 25.00          # first days free; EUR per request
 STREETS = {"Molenstraat": ("B", "vrijdag"), "Kapelleberg": ("C", "dinsdag"), "Stationsplein": ("A", "maandag"),
            "Vlasmarkt": ("A", "maandag"), "Oude Leiweg": ("C", "donderdag"), "Begijnhof": ("A", "woensdag"),
            "Kouterdreef": ("B", "dinsdag"), "Sint-Annalaan": ("B", "vrijdag"), "Ververijstraat": ("B", "woensdag"),
@@ -35,6 +38,12 @@ def pmd_days(street: str, until=date(2027, 6, 30)) -> list[date]:
         out.append(MOVED.get(day, day))
         day += timedelta(days=14)
     return out
+
+
+def ground_cost(street: str, m2: int, first: date, last: date) -> float:
+    """What something on public ground costs in 2027, the day it comes and the day it goes included."""
+    days = (last - first).days + 1
+    return round(GROUND_FILE + max(0, days - GROUND_FREE_DAYS) * m2 * GROUND[STREETS[street][0]], 2)
 
 
 def table(rows) -> str:
@@ -62,6 +71,11 @@ In januari 2026 sluit het recyclagepark op zaterdag om 15 uur. Vanaf februari 20
         ("nieuws/nieuwe-tarieven-parkeren", "Bewonerskaart wordt goedkoper in zone C", f"""Gepubliceerd op 30 november 2026
 
 De gemeenteraad keurde de nieuwe tarieven voor 2027 goed. De eerste bewonerskaart in zone C wordt gratis. Alle tarieven staan op de pagina [parkeren voor bewoners]({BASE}/mobiliteit/bewonerskaart)."""),
+        ("nieuws/gemeenteraad-december-2026", "Wat besliste de gemeenteraad in december?", f"""Gepubliceerd op 16 december 2026
+
+- De retributie voor de inname van het openbaar domein wordt vanaf 1 januari 2027 aangepast: {euro(GROUND["A"])} per m² en per dag in zone A, {euro(GROUND["B"])} in zone B en {euro(GROUND["C"])} in zone C. De andere voorwaarden blijven dezelfde.
+- De Oude Leiweg krijgt in het najaar nieuwe riolering.
+- De subsidie voor jeugdverenigingen stijgt met 3 procent."""),
         ("nieuws/zwembad-dicht", "Zwembad De Lede dicht voor onderhoud", """Gepubliceerd op 18 december 2026
 
 Het zwembad is gesloten van maandag 4 januari tot en met zondag 17 januari 2027. Tienbeurtenkaarten die in die periode vervallen, blijven een maand langer geldig."""),
@@ -73,7 +87,7 @@ Op zaterdag 21 november verkoopt de bibliotheek afgevoerde boeken voor 1 euro pe
         p("", "Welkom", "\n".join(["Welkom op de website van Wilderbeke, een gemeente met 11.480 inwoners.", "", "## Diensten", "",
           f"- [Recyclagepark]({BASE}/afval/recyclagepark)", f"- [Tarieven recyclagepark]({BASE}/afval/tarieven)", f"- [Ophaalkalender]({BASE}/afval/ophaalkalender)",
           f"- [Parkeren voor bewoners]({BASE}/mobiliteit/bewonerskaart)", f"- [Parkeerzones per straat]({BASE}/mobiliteit/parkeerzones)",
-          f"- [Bibliotheek]({BASE}/vrije-tijd/bibliotheek)", f"- [Zwembad De Lede]({BASE}/vrije-tijd/zwembad)", "", "## Nieuws", "",
+          f"- [Inname van het openbaar domein]({BASE}/wonen/openbaar-domein)", f"- [Bibliotheek]({BASE}/vrije-tijd/bibliotheek)", f"- [Zwembad De Lede]({BASE}/vrije-tijd/zwembad)", "", "## Nieuws", "",
           *(f"- [{t}]({BASE}/{u})" for u, t, _ in news)])),
         p("afval/recyclagepark", "Recyclagepark", f"""Het recyclagepark ligt aan de Steenovenkaai 12. Breng je identiteitskaart mee.
 
@@ -96,6 +110,13 @@ Valt de dag op een feestdag, dan verschuift de ophaling: zie het [nieuws over fe
 
 Weet je niet in welke zone je woont? Kijk bij de [parkeerzones per straat]({BASE}/mobiliteit/parkeerzones). Wie een elektrische wagen heeft, betaalt voor de tweede kaart de helft."""),
         p("mobiliteit/parkeerzones", "Parkeerzones per straat", table([["Straat", "Zone"], *([s, z] for s, (z, _) in sorted(STREETS.items()))])),
+        p("wonen/openbaar-domein", "Inname van het openbaar domein", f"""Plaats je bij werken iets op de stoep of de rijweg, zoals een stelling, een kraan of een bak voor afbraakafval? Dan heb je een vergunning nodig. Vraag ze tien dagen vooraf aan.
+
+Je betaalt {euro(GROUND_FILE)} dossierkosten per aanvraag en daarbij een retributie per m² en per dag:
+
+{table([["Zone", "Per m² en per dag (2026)"], *([z, euro(x)] for z, x in GROUND_2026.items())])}
+
+De zones zijn die van het [parkeren]({BASE}/mobiliteit/parkeerzones). De eerste {GROUND_FREE_DAYS} dagen zijn vrij van retributie. De dag waarop je plaatst en de dag waarop je weghaalt tellen mee."""),
         p("vrije-tijd/bibliotheek", "Bibliotheek", """De bibliotheek is open van dinsdag tot vrijdag van 13 tot 18 uur en op zaterdag van 9.30 tot 12.30 uur. Je leent 15 stuks voor drie weken. Verlengen kan twee keer, als niemand anders het boek gevraagd heeft. Te laat kost 10 cent per stuk en per week."""),
         p("vrije-tijd/zwembad", "Zwembad De Lede", f"""{table([["Kaartje", "Inwoner", "Niet-inwoner"], ["Een beurt", euro(POOL_SWIM_TOWN), euro(POOL_SWIM)], ["Tien beurten", euro(POOL_TEN_TOWN), "€ 54,00"], ["Kind tot 5 jaar", "gratis", "gratis"]])}
 
