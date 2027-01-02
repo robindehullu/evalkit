@@ -8,8 +8,6 @@ prompt_file: prompt.md
 harness:
   name: project_agent
   settings:
-    max_turns: 80
-    max_tokens: 250000
     compact: true
 grader:
   type: harness_cases

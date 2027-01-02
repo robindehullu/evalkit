@@ -56,7 +56,7 @@ announces each condition. Typical gaps:
 - *Banned code.* `answer_format: python_block` ends the prompt with the rules for code (`evalkit/graders/pyrules.py`). A task
   about files allows more (`allow_imports`, `allow_names`). A module the question rules out goes in `forbid_imports`.
 - *Form of the value.* Say "digits only", "a whole number", "in °C", "only the name".
-- *Limits on the solution.* Time per call, size of the input. An agent's turn limit is an exception: see below.
+- *Limits on the solution.* Time per call, size of the input. An agent's time limit is an exception: see below.
 
 **Say a rule in one sentence, and refuse only what it covers.** Every model reads the text in every task, and a thinking
 model goes back to it again and again. A list of all allowed modules and refused names cost one model 9% of its reasoning,
@@ -107,7 +107,7 @@ the hidden tests. A solution that passes everything must not score 0 because the
 
 - Fit the reply budget to the room left in the context. Some servers cut an oversized request down, others refuse it with
   HTTP 400, and the run ends there. The engine's adapter makes them all act alike.
-- **Do not tell an agent that it has a turn limit.** Real agents are not told either, and how a model spends its turns is
+- **Do not tell an agent that its time is limited.** Real agents are not told either, and how a model spends its time is
   part of what is measured. Do tell it what it could not know and would trip over, such as older tool output being removed.
 - Keep the whole reply and every file in the record. From a cut-off tail nobody can grade again.
 - Record why a run stopped, and keep a harness failure apart from a wrong answer.

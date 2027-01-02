@@ -281,13 +281,42 @@ def test_a_looping_reply_of_a_harness_task_is_cut_and_its_reasoning_kept(server,
 
 
 @pytest.mark.parametrize("task_id", [AGENT, AGENT_COMPACT])
-def test_an_agent_task_ends_by_itself_or_at_a_limit(server, task_id):
+def test_an_agent_task_ends_by_itself(server, task_id):
     s = server(lambda send, n: call(send, "list_files" if n % 3 else "finish"))
     row = harness_run(s, task_id)
     assert (row["status"], row["ended_by"], row["finish_reason"]) == ("ok", "model", "finish")
     assert "--- reply 1 ---\nI list_files" in row["reasoning"] and "--- reply 3 ---\nI finish" in row["reasoning"]
-    row = harness_run(server(lambda send, n: call(send, "list_files")), task_id, harness_overrides={"max_turns": 2})
-    assert (row["ended_by"], row["finish_reason"]) == ("agent_limit", "turn limit")
+
+
+@pytest.mark.parametrize("task_id", [AGENT, AGENT_COMPACT])
+def test_an_agent_that_makes_the_same_calls_again_and_again_is_cut(server, task_id):
+    s = server(lambda send, n: call(send, "read_file", path=f"f{n % 2}.py"))   # two calls in turn, without end
+    row = harness_run(s, task_id)
+    assert (row["status"], row["ended_by"], row["finish_reason"]) == ("ok", "loop", "repeated calls")
+    record = json.loads(row["extra"])["harness_record"]
+    assert record["results"] and record["turns"] == len(s.bodies) == 2 * stream.CALL_REPS
+
+
+def test_an_agent_may_take_as_many_turns_as_it_needs(server):
+    s = server(lambda send, n: call(send, "finish") if n == 150 else call(send, "read_file", path=f"f{n}.py"))
+    row = harness_run(s, AGENT)
+    assert (row["ended_by"], row["finish_reason"]) == ("model", "finish") and len(s.bodies) >= 150
+
+
+TEST, READ, ODD = ("run_tests", "{}"), ("read_file", '{"path": "a.py"}'), ("read_file", "{not JSON")
+
+
+@pytest.mark.parametrize("rounds, stuck", [
+    ([], False), ([[TEST]] * 4, False), ([[TEST]] * 5, True), ([[ODD]] * 5, True),
+    ([[READ]] + [[TEST]] * 5, True),                         # what came before does not matter
+    ([[TEST]] * 5 + [[READ]], False),                        # it went on to something else
+    ([[TEST, READ]] * 5, True), ([[TEST], [READ]] * 5, True), ([[TEST], [READ]] * 4, False),
+    ([[("write_file", str(i))] if i % 2 else [TEST] for i in range(40)], False),   # tests after each new version
+    ([[(c, "{}")] for c in "abcd"] * 5, True), ([[(c, "{}")] for c in "abcde"] * 5, False)])
+def test_when_an_agent_repeats_its_calls(rounds, stuck):
+    messages = [{"tool_calls": [{"id": str(n), "function": {"name": name, "arguments": args}} for name, args in calls]}
+                for n, calls in enumerate(rounds)]
+    assert stream.repeats_calls(messages) is stuck
 
 
 def test_an_agent_task_has_one_time_limit_for_all_its_replies(server, monkeypatch):

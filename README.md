@@ -372,11 +372,10 @@ Tasks whose prompt ends with `ANSWER: <value>` get a llama.cpp grammar on engine
 `vllm`, `external`). Format and coding tasks are never constrained. Details: `evalkit/structured.py`.
 
 A reply may fill the config's context. A suite sets `max_tokens` only when a short reply is part of the question
-(`speed-memory`). The same holds for a task that a harness runs; an agent also has limits on turns and total tokens
-(`max_turns` and `max_tokens` in its `harness.yaml`).
+(`speed-memory`). The same holds for a task that a harness runs, and an agent may take as many turns as it needs.
 
 An answer may take an hour, an agent task an hour in all. evalkit ends it then, and earlier when a reply keeps repeating
-itself, and grades what is there; the Results tab says how each answer ended.
+itself or an agent its tool calls, and grades what is there; the Results tab says how each answer ended.
 
 ## Grading
 

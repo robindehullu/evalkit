@@ -171,7 +171,8 @@ Schema 15 adds the tables of the parallel tests, `queue_item.parallel` and `leas
 `requeued_at`). It drops `held_at` and the outcome `held`, which nothing writes any more. Schema 19 adds
 `config.thinking`, schema 20 `config.languages`, schema 21 `sample.ended_by` with its table (filled once for the older answers). Schema 22 adds `sample.outdated_limit` and takes the reply caps of graded suites out of `params_hash` (`sample`, `run`, `suite_version`; `params` keeps what was sent).
 Schema 23 adds `config.effort` ("off" at once for configs that do not think) and `config.effort_of`. Schema 24 adds
-`version_kept` and `config_version.kept`.
+`version_kept` and `config_version.kept`. Schema 25 changes no table: it marks (`outdated_limit`) the answers an
+agent's limit on turns or total tokens cut, with the other reps of their task.
 
 ## Measurement notes
 
@@ -217,7 +218,7 @@ Defined once, in the views (`evalkit/views.py`); DESIGN.md says why.
   version of the config, unless the answer is kept: `config_version.kept`, and the old context touched no rep of the
   question (`views.kept_sql`); a retired config keeps its last current version), `outdated_format` (always 0: answer-format
   states were deleted), `outdated_limit` (it, or another rep of its task, was held back by a reply limit evalkit no longer
-  sets; stored once by schema 22, 0 for every later answer).
+  sets; stored once by schema 22, and by schema 25 for agents' limits on turns and total tokens; 0 for every later answer).
 - `na`: the config cannot take the question (`config_task_na`).
 - `counts` = valid, newest, not `outdated_task`, not n/a. Leaderboards and `evalkit report` count only these; an
   answer out of date by its config or a limit keeps counting until a rerun replaces it. `counts_all_versions`

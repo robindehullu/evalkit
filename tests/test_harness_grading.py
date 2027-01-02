@@ -34,6 +34,9 @@ class Model:
     def expired(self):
         return False
 
+    def repeats_calls(self):
+        return False
+
     def count_tokens(self, messages):
         return 100
 

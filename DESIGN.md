@@ -286,7 +286,7 @@ What the harnesses settled before the split, and why:
   right solution everything.
 - Each hidden test has its own time, and its result is written down as it comes: one that hangs costs itself alone.
 - The record keeps whole replies and files, so that they can be graded again.
-- An agent is not told its turn limit, as real agents are not.
+- An agent is not told that its time is limited, as real agents are not.
 
 ### Searching the web
 `web_research` tests whether a model finds a fact it cannot know, and uses what the page says rather than what it
@@ -567,9 +567,10 @@ definitions; the reasons:
   server that has sent nothing for ten minutes when the hour is up hangs, and that is the error `timeout`, run again.
 - No suite caps a graded reply: it ends when the model stops, its context is full, it loops or the hour is up. A cap is
   the benchmark's choice, and it scored 0 what the model only needed longer for; how long that takes is what the user
-  feels, and the duration shows it. Agent tasks keep their limits on turns and total tokens, because an agent can go on
-  forever without repeating itself. Answers from when suites had caps (before schema 22) stay valid when no limit touched
-  them: a reply that ended before its cap is the same reply without it, so the cap left the answer key. Where a limit
+  feels, and the duration shows it. An agent's turns and total tokens have no limit either. Its context alone would not stop
+  it, because its reasoning is not sent back and its history can be shortened: the hour does, and so does repeating itself
+  (its last replies made the same round of tool calls five times, a round being up to four replies). Answers from when suites had caps (before schema 22) stay valid when no limit touched
+  them: a reply that ended before its cap is the same reply without it, so the cap left the answer key, and agent tasks kept their versions (`tasks/kept_versions.yaml`). Where a limit
   held one rep back, every rep of that task is asked again (`outdated_limit`), since a second chance for the failures alone
   would raise the score.
 - How an answer ended is a code (`sample.ended_by`), because the server's `finish_reason` says `length` for a full

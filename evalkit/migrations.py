@@ -12,8 +12,9 @@ reader uses, on a database that reached schema 11 with the code before this squa
 rehashes config versions without the engine build. Step 15 adds the parallel tests' tables and rebuilds `queue_item`
 and `lease` for them; step 17 rebuilds `queue_item` for its holds, and step 18 rebuilds it and `queue_control`
 for the words pause (the queue) and postpone (an item). Step 19 adds `config.thinking`, step 20 `config.languages`, step 21
-`sample.ended_by`, step 22 `sample.outdated_limit`, and takes the reply caps out of the answer key, step 24 `version_kept`. A database older than schema 11 is refused: migrate it with an evalkit checkout that
-still has those steps (commit b8ad32e), then migrate with this code.
+`sample.ended_by`, step 22 `sample.outdated_limit`, and takes the reply caps out of the answer key, step 24
+`version_kept`; step 25 marks more answers in `outdated_limit`. A database older than schema 11 is refused: migrate it with
+an evalkit checkout that still has those steps (commit b8ad32e), then migrate with this code.
 
 Adding a migration (take the next free number, one above the highest step below):
   @step(N, "what it changes, in a few words")
@@ -657,15 +658,19 @@ def _no_reply_caps(con) -> dict:
         if new != sv["params_hash"]:
             con.execute("UPDATE suite_version SET params_hash = ? WHERE id = ?", (new, sv["id"]))
             con.execute("UPDATE run SET params_hash = ? WHERE suite_version_id = ?", (new, sv["id"]))
+    return {"answers whose key lost its cap": moved, "answers to ask again": _ask_again(con, LIMITED)}
+
+
+def _ask_again(con, limited: str) -> int:
+    """Mark (outdated_limit) every rep of a config version's task of which a rep s was held back: `limited`, in SQL."""
     group = "config_version_id, task_version_id, params_hash"
     ok = "status = 'ok' AND superseded_by IS NULL AND invalid_code IS NULL"
-    marked = con.execute(
+    return con.execute(
         f"UPDATE sample SET outdated_limit = 1 WHERE {ok} AND ({group}) IN (SELECT s.config_version_id,"
         " s.task_version_id, s.params_hash FROM sample s JOIN config_version v ON v.id = s.config_version_id"
         " JOIN config c ON c.id = v.config_id JOIN task_version t ON t.id = s.task_version_id"
         " WHERE s.status = 'ok' AND s.superseded_by IS NULL AND s.invalid_code IS NULL AND t.is_current = 1"
-        f" AND v.provenance = 'native' AND COALESCE(json_extract(s.params, '$.grade'), 1) <> 0 AND {LIMITED})").rowcount
-    return {"answers whose key lost its cap": moved, "answers to ask again": marked}
+        f" AND v.provenance = 'native' AND COALESCE(json_extract(s.params, '$.grade'), 1) <> 0 AND {limited})").rowcount
 
 
 @step(23, "how hard a config makes the model think")
@@ -692,6 +697,14 @@ def _version_kept(con) -> dict:
         return {}
     con.execute("ALTER TABLE config_version ADD COLUMN kept INTEGER NOT NULL DEFAULT 0")
     return {"columns added": 1}
+
+
+@step(25, "agents have no limit on turns and total tokens")
+def _no_agent_limits(con) -> dict:
+    """Schema 25: sample.outdated_limit also marks the answers an agent's limit on turns or total tokens held back, with
+    the other reps of their task. Answers made since have no such limit."""
+    marked = _ask_again(con, "s.ended_by = 'agent_limit' AND NOT s.outdated_limit")
+    return {"answers to ask again": marked} if marked else {}
 
 
 def _broken_references(con) -> list:

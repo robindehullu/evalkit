@@ -2,7 +2,7 @@
 
 Task folder: prompt.md (the request), project/ (the files it starts with, tests_visible.py among them), cases.py (the
 hidden tests, harnesses/shared/python_cases.py) and reference/ (the files of a right solution, for evalkit's own tests).
-The model is not told that there is a turn limit, on purpose: a real agent is not told either."""
+The model is not told that its time is limited, on purpose: a real agent is not told either."""
 import os
 import re
 import sys

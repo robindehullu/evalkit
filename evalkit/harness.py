@@ -4,7 +4,7 @@ A harness is a folder harnesses/<name>/ with
   harness.yaml   description, settings (every option with its default) and files (the shared code it uses)
   harness.py     run(chat, folder, prompt, settings) -> record; answer_key(folder) when its tasks have ANSWERn lines
 and a task names it, with the settings it changes:
-  harness: {name: project_agent, settings: {max_turns: 80}}
+  harness: {name: project_agent, settings: {compact: true}}
   grader: {type: harness_cases}
 What the task is about (its files, hidden tests, right answers) is in the task's own folder; each harness.py says which
 files it reads. `files` gives what a task version holds besides that folder, so changing a harness makes new versions of
@@ -17,7 +17,8 @@ tells the runner which error ended the task (runner.answer_error) without readin
 
 Suite params: seed (rep 1), seed_step (added per rep), harness_overrides (settings that win from the task's).
 Reply limits: a reply may fill the config's context unless the setting reply_tokens says less. Suite max_tokens is not
-passed into the harness. An agent task keeps its limits on turns and total tokens.
+passed into the harness. An agent has no limit on its turns or total tokens: it is cut when it makes the same tool calls
+again and again (Chat.repeats_calls).
 Every request carries the config's sampling and request_extra, as a plain task's does (configs.request_fields).
 Requests and replies go through Chat, so a harness knows no engines: the engine's adapter makes a request one its server
 takes (Engine.chat_request) and gives the reply in llama.cpp's form (Engine.common_reply). Replies are read as they are
@@ -42,7 +43,8 @@ from .paths import PACKAGE
 # The words a harness record's `stop` can have for an end that says it all -> how the answer ended (db.ENDED_BY). The
 # others ("length", "reply hit token limit") are a reply's end, and that reply tells which limit it was.
 ENDS = {"stop": stream.MODEL, "finish": stream.MODEL, "stopped without finish": stream.MODEL,
-        "turn limit": stream.AGENT_LIMIT, "token limit": stream.AGENT_LIMIT, "time limit": stream.TIME_LIMIT,
+        "time limit": stream.TIME_LIMIT, "repeated calls": stream.LOOP,
+        "turn limit": stream.AGENT_LIMIT, "token limit": stream.AGENT_LIMIT,   # in older records only
         "context full": stream.CONTEXT}
 CONTEXT = 65536   # the context a harness works with when the config's is not known
 SHARED = "shared"   # the folder of harnesses/ that is no harness
@@ -151,6 +153,10 @@ class Chat:
     def expired(self) -> bool:
         return time.monotonic() > self.deadline
 
+    def repeats_calls(self) -> bool:
+        """The model keeps making the same tool calls."""
+        return stream.repeats_calls([message for message, _ in self.replies])
+
     def ask(self, messages: list, max_tokens: int, seed_step=0, cache_prompt=True, tools: list | None = None) -> dict:
         """The reply to these messages, in llama.cpp's form. Raises what the request raised (runner.REQUEST_ERRORS)."""
         from .runner import REQUEST_ERRORS, answer_error
@@ -220,7 +226,7 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int,
         if chat.failure and chat.failure is not e:
             raise chat.failure from e
         raise
-    rec["ended_by"] = _ended(rec, chat, chosen)
+    rec["ended_by"] = _ended(rec, chat)
     rec["reasoning"] = _reasoning(chat.replies)
     request = {"harness": hspec["name"], "task": tspec["id"], "model": chat.model, "seed": seed,
                "settings": {**chosen, "context": chat.context}}
@@ -229,7 +235,7 @@ def run(root: Path, srv, spec: dict, tspec: dict, params: dict, rep: int,
     return request, rec, chat.failure
 
 
-def _ended(rec: dict, chat: Chat, chosen: dict) -> str | None:
+def _ended(rec: dict, chat: Chat) -> str | None:
     """How a harness task ended (db.ENDED_BY); None when it is not known (a refused request, say)."""
     from .runner import ContextFull
     end = chat.replies[-1][1] if chat.replies else None
@@ -237,9 +243,6 @@ def _ended(rec: dict, chat: Chat, chosen: dict) -> str | None:
         return stream.CONTEXT if isinstance(chat.failure, ContextFull) else None
     if end in (stream.LOOP, stream.TIME_LIMIT):
         return end
-    if "max_tokens" in chosen and rec["tokens"] >= chosen["max_tokens"] and ENDS.get(rec.get("stop")) != stream.MODEL:
-        # an agent's last reply is given only what is left of them
-        return stream.AGENT_LIMIT
     return ENDS.get(rec.get("stop"), end)
 
 

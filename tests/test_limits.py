@@ -96,11 +96,10 @@ def test_a_cap_a_suite_sets_is_a_cap(server):  # noqa: F811
     assert row["ended_by"] == "token_cap"
 
 
-def test_a_first_reply_can_use_up_an_agent_tasks_tokens(server):  # noqa: F811
-    _, row = harness_run(server(ending("length", 100, 250_000)), AGENT_COMPACT, context=1_000_000)
-    assert row["ended_by"] == "agent_limit"
-    _, row = harness_run(server(ending("length", 100, 999_500)), PROGRAM_FITTED, context=1_000_000)
-    assert row["ended_by"] == "context"   # a single reply has no such limit
+def test_only_the_context_limits_an_agents_reply(server):  # noqa: F811
+    s = server(ending("length", 100, 999_500))
+    _, row = harness_run(s, AGENT_COMPACT, context=1_000_000)
+    assert row["ended_by"] == "context" and chats(s)[0]["max_tokens"] > 900_000
 
 
 # ---------- the answers from before ----------
@@ -212,3 +211,18 @@ def test_a_guessed_answer_fits_the_context_and_the_time_limit():
     T = estimate.Times([h("a", "long", 50_000, 100, 500), h("b", "other", 1000, 10, 100)])
     assert T.answer("b", "long", "p", 8000) == (800, "tokens")
     assert T.answer("b", "long", "p") == (3600, "tokens")   # 5,000 s of writing, cut at the limit
+
+
+def test_every_rep_of_a_task_an_agent_limit_cut_is_asked_again(tmp_path):
+    _, path = synced(tmp_path)
+    con = db.connect(path)
+    con.execute("UPDATE sample SET ended_by = 'agent_limit' WHERE id IN (20, 14)")   # 14: an older version of its question
+    migrations.stamp(con, 24)
+    con.commit()
+    assert dict(migrations.migrate(con, log=lambda *a: None))[25] == {"answers to ask again": 2}
+    assert outdated(con) == [20, 21]
+    con.execute("UPDATE sample SET outdated_limit = 0 WHERE id = 21")   # as an answer made since would be
+    migrations.stamp(con, 24)
+    con.commit()
+    assert dict(migrations.migrate(con, log=lambda *a: None))[25] == {}
+    assert outdated(con) == [20]

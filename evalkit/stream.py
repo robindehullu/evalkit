@@ -5,7 +5,8 @@ evalkit cut it (LOOP, TIME_LIMIT) or None. Closing the connection is what stops 
 and Strata all end a request whose client has left. A server that ignores `stream` and answers in one piece (Flung's)
 is read as it is: only the time limit can end that, and then there is no text to keep.
 
-It also owns the loop rule (`loops`, `LoopWatch`) and how an answer ended (`ended_by`, the codes of db.ENDED_BY)."""
+It also owns the loop rules (`loops`, `LoopWatch` for a text, `repeats_calls` for an agent's tool calls) and how an
+answer ended (`ended_by`, the codes of db.ENDED_BY)."""
 import http.client
 import io
 import json
@@ -22,6 +23,7 @@ STALL_S = 600         # s without a byte up to the time limit: the server hangs 
 LOOP_TAIL, LOOP_REPS = 600, 4   # a text loops when its last LOOP_TAIL characters repeat a block LOOP_REPS+ times
 LOOP_MORE = 2000      # characters a text must go on looping before it is cut
 LOOP_STEP = 200       # characters between two looks
+CALL_BLOCK, CALL_REPS = 4, 5    # an agent loops when it makes the calls of up to CALL_BLOCK replies CALL_REPS times in a row
 CONTEXT_SLACK = 1024  # tokens a reply may end before its context and still have filled it (cached or reserved ones)
 
 MODEL, CONTEXT, TOKEN_CAP, LOOP, TIME_LIMIT, AGENT_LIMIT = (
@@ -58,6 +60,15 @@ class LoopWatch:
                 return True
             self.tail = seen[-LOOP_TAIL:] + self.tail[end:]
         return False
+
+
+def repeats_calls(messages: list) -> bool:
+    """An agent's last replies repeat the tool calls of up to CALL_BLOCK replies, CALL_REPS times. The results need no
+    look: a harness's tools depend only on the calls before them, so the same round of calls gets the same answers."""
+    made = [[(c["function"].get("name"), c["function"].get("arguments")) for c in m.get("tool_calls") or []]
+            for m in messages[-CALL_BLOCK * CALL_REPS:]]
+    return any(len(made) >= p * CALL_REPS and made[-p * CALL_REPS:-p] == made[-p * (CALL_REPS - 1):]
+               for p in range(1, CALL_BLOCK + 1))
 
 
 # ---------- how an answer ended ----------

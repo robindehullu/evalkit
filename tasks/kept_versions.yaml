@@ -44,3 +44,95 @@
   - task: long_context.contract_recall_harder
     was: de35a6eff47ef24164b39ae77ce14cbb388601f942649fdf5839c1f43c1aff43
     now: 2556c7554ac59f55a9da36e2dfa0314843fd72272be009948c8d5c8bac5a4025
+- reason: 'Agents lost their limits on turns and total tokens, and are cut when they repeat their calls. Evidence,
+    2027-01-02: a scripted model got the same requests from the old and the new code but for a higher max_tokens, and the
+    same results (176 runs, 3136 requests). Answers a limit cut are asked again with the other reps of their task (schema 25).
+    Stored records do not hold the calls, so whether an old answer would now be cut for repeating them is not known.'
+  versions:
+  - task: agent.extend_mini_sql_where_order_limit
+    was: 6a617cfbe22293f02baeb4d81d86e9b1ac9ca2e21da682e6052d141e0db9d364
+    now: f8d04fa913fb0c145d48d4cf39c328452a18c79d0611ed073f4d99ea1c379286
+  - task: agent.extend_mini_sql_where_order_limit
+    was: 1d951d13d23c635612ae56aa6340c2b0710cc8c1443adeffdbc0d27903cc30fb
+    now: f8d04fa913fb0c145d48d4cf39c328452a18c79d0611ed073f4d99ea1c379286
+  - task: agent.fix_inventory_order_bugs
+    was: fa0835adeafe7a7e97f41d59b935493a098784a7f371e25cfa5e95553e129094
+    now: 76ab44079fa26ddc3611ead72d80556a6212bc8c8fd52658a5fe549adfaca791
+  - task: agent.fix_inventory_order_bugs
+    was: 50913bff2d0a17c83177f3b81c59533060af6ccc0a8127fb10bc62c7b7ce0675
+    now: 76ab44079fa26ddc3611ead72d80556a6212bc8c8fd52658a5fe549adfaca791
+  - task: agent.fix_spreadsheet_engine
+    was: 02955e13e59c1b3429957978c2dced8e586e64995c299a3a415307830e9122da
+    now: 12eff1717742d3cbfe94ed49ced612931c708fb8dc861fbe8f1f1d9fb367e21a
+  - task: agent.fix_spreadsheet_engine
+    was: c64dbb7fe7e0165f35e585aa7980c45c59532051b290d1f959b5335d68c06d50
+    now: 12eff1717742d3cbfe94ed49ced612931c708fb8dc861fbe8f1f1d9fb367e21a
+  - task: agent.implement_three_way_merge
+    was: aec0644550f6316b98ddc85028f72ae427d6c68bd99889bfc1dda0bbe50c95c4
+    now: 2be03da388cee22d0bf96a1dd32ed258bdaa7b21380c217e00844be6c3efd8d0
+  - task: agent.implement_three_way_merge
+    was: 17b06a590c103628c516bac302a75f9339edca94742a657cb370438d6548306a
+    now: 2be03da388cee22d0bf96a1dd32ed258bdaa7b21380c217e00844be6c3efd8d0
+  - task: agent.improve_template_engine
+    was: ad2efa21eb873ceb56b8ef8d17a10f010d9b4e02c546b6f22f9c80280476ca8b
+    now: 41420e4211c3673ed78843cfd3e95cb974d834a97ab18a3d45f7143c85bc5f45
+  - task: agent.improve_template_engine
+    was: 6c99742bdb8ed6bf7f8ee1f5eb41307853805a5ea5676a04cb7b984f78e45218
+    now: 41420e4211c3673ed78843cfd3e95cb974d834a97ab18a3d45f7143c85bc5f45
+  - task: agent.refactor_caches_into_base_class
+    was: d2c7f81d5852ad00f74b9340f940b431dc73ba4c540bd664bc67e7ec57925b3c
+    now: 5bfd2150246bb97d1180511ca55539eb2780e34757850346957d22b66c5c1b79
+  - task: agent.refactor_caches_into_base_class
+    was: c58bb7e66738fd4e80406438574f244e13b009b81cedc9cb95d2ec05945596bc
+    now: 5bfd2150246bb97d1180511ca55539eb2780e34757850346957d22b66c5c1b79
+  - task: agent.sql_engine_null_semantics
+    was: 6f13bf481ea4b57f857768e2bdf9a51f51ff6ae2ad9b1dc704ee86ce62478cda
+    now: b088689f9823948de2153d6a2bc190d9eae19e6c4748e553db26f8ac3c084b9a
+  - task: agent.sql_engine_null_semantics
+    was: ec40b9368a4152263aa4abc205356305b2596c742ae8c2a709d598bcecefad42
+    now: b088689f9823948de2153d6a2bc190d9eae19e6c4748e553db26f8ac3c084b9a
+  - task: web_research.docs_fix_in_an_older_series
+    was: b4376c5bf537875f0d8b3db220b3feb423b5de0bb2f3a0fb6e34603a5cb19827
+    now: 720a02f33c0f2fd931767bf279e11cce4a84a4da3c6770b022671933ee32a128
+  - task: web_research.docs_limit_that_a_tenant_gets
+    was: b524f6d8706de06fbeb89d09814977c139f9d5018c740a95ddf2b356a45d37b9
+    now: 1d6a112983ad287b5903c327ec299bfdfc48fde4dd46016fcda19e83c6082432
+  - task: web_research.docs_setting_renamed_twice
+    was: dbb2e61f3ad5eab8f46567ff38dbc93d389d1a5b3e975c953a536e5b014e8d9f
+    now: 3c1170a708f82c3a43af7828dd2416d7e6d30dd3664ba0e36867aa65020737c5
+  - task: web_research.shop_kit_for_a_cold_trip
+    was: 25209193ead35396d4f5bd905d4fc0fe068b82ec27ccbb0209a6eb6415df3df9
+    now: db6a17a6a87bd11fa334ab3141b26f33e60b42a9832a9bc546860d6af235d5b1
+  - task: web_research.shop_lamp_that_does_not_exist
+    was: b3d553fdaf4596230cd6ae561b1bed5b144b3bdb18bc072fdc21018e95b56f7b
+    now: c037355e1d33a15bd5e900681f6db97afdbedf0c22e90b12923138ac526352a4
+  - task: web_research.shop_lightest_mat_for_snow
+    was: 9e15a3d093e22db7dc7726a314f910db80d9264fdc29845e769cf978098b8d07
+    now: 08e8a6137665eb191341b3a1dba3a747f7fbbe2dd5be11a96fcd082a4764082b
+  - task: web_research.shop_order_with_bulky_delivery
+    was: 3353fcacd1dbb0025f0dc74557e0b24744636ca812f7bf7378ceec9cdf7cb969
+    now: 9ae8866e36464764026a7bae6e1756a6eb5f06607a226c63ed0d6f04574a83f0
+  - task: web_research.shop_return_days_for_members
+    was: 2a4eb2e8d070a402448ce314fc741157022f376becd0d74a90dbc1ed9a5a4d97
+    now: 16796a32376f9d652f46e9f5dcd0ae9cf74b0af5485101e3965b95a3bf38cc8b
+  - task: web_research.town_moved_waste_collection
+    was: 5d017a3dfa33712b806e6b695b4b06807be1862acbfac1443446f89849c15bb6
+    now: 050ac2be27bd9d5ba13eec1cb47fe265a05091e515289644a0314e0252fd0e31
+  - task: web_research.town_second_parking_permit
+    was: f2678c62e97fead43349f40de524c4258bffd75e442091171be018e33bf4ce18
+    now: f265728363241f6abb081e58bcfd7556f7f932c9f92d76bde28907aff9d8b8f4
+  - task: web_research.town_skip_in_front_of_the_house
+    was: 19c82af674db3c14737dddc18dd4c593ac902cb3e105109f6a27e2a8a4a2dd61
+    now: 4c1c5a2f42241025dc3e0d2285e3b98d2969c866f33976e7e64e0b573bd4f666
+  - task: web_research.wikipedia_booker_winner_earlier_novel
+    was: 42248154843107917cbedc4b26afb22d2b8014873155eccc866efdcea3eb18bc
+    now: 7370ab77c101ac0095fc40681e390b1d1a73a89db5c8599c0d9a3fc0356817c9
+  - task: web_research.wikipedia_song_contest_jury_points
+    was: 6451437541fb0e3202499de50bc9c8abe8d247e3efbd007a723d37f132491790
+    now: 2b45faa3f17224851fa459656a55185323cd3ec857f254ab804d40d762efa496
+  - task: web_research.wikipedia_swimming_events_won_slower
+    was: 5553c3237fdf6e6c6fa2286b38df14a1ffcd7a08520cbbabf7ea33cc0febda49
+    now: 205d7f8ee2d3bd689cc442d4a40a2eca9b36dd8fde32bdda2386166ab6f84323
+  - task: web_research.wikipedia_swimming_time_difference
+    was: 296e894d74811aa1f9bd936a7c45c55889b1742f458a742a81cfcb4db092e016
+    now: 5cad29dbddf80476f7e9af4155fd9c309bbe7e55c0638b47072cfc349d83b204

@@ -45,15 +45,15 @@ def test_a_harness_names_every_shared_file_it_loads(name):
 def test_an_unknown_harness_or_setting_is_refused():
     with pytest.raises(specs.SpecError, match="there are: .*project_agent"):
         harness.load(ROOT, "h2h2")
-    with pytest.raises(specs.SpecError, match="no setting turns; it has max_turns"):
+    with pytest.raises(specs.SpecError, match="no setting turns; it has compact"):
         harness.settings(ROOT, {"name": "project_agent", "settings": {"turns": 3}})
 
 
 def test_settings_come_from_the_suite_then_the_task_then_the_harness():
-    spec = {"name": "project_agent", "settings": {"max_turns": 80}}
-    assert harness.settings(ROOT, spec)["max_turns"] == 80
-    assert harness.settings(ROOT, spec, {"max_turns": 2})["max_turns"] == 2
-    assert harness.settings(ROOT, {"name": "project_agent"})["max_turns"] == 40
+    spec = {"name": "project_agent", "settings": {"reply_tokens": 80}}
+    assert harness.settings(ROOT, spec)["reply_tokens"] == 80
+    assert harness.settings(ROOT, spec, {"reply_tokens": 2})["reply_tokens"] == 2
+    assert harness.settings(ROOT, {"name": "project_agent"})["reply_tokens"] is None
 
 
 # ---------- keeping a version ----------

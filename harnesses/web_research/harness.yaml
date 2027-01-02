@@ -6,7 +6,5 @@ data:                    # of these a task's version holds a hash, for the names
   sites: harnesses/web_research/sites
 settings:
   sites: []              # the folders of harnesses/web_research/sites the model can search and open
-  max_turns: 40
-  max_tokens: 60000      # generated, over all replies
   compact: true          # shorten the history when the context fills up
   reply_tokens: null     # a cap on one reply; null is the config's context

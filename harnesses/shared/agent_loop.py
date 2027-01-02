@@ -1,5 +1,5 @@
 """The loop of every harness with tools: ask, run the tools the model calls, and ask again, until it calls finish, stops
-by itself or reaches a limit."""
+by itself, repeats its calls or reaches the end of its context or time."""
 import json
 import urllib.error
 
@@ -59,18 +59,15 @@ def start() -> dict:
 
 def run(chat, messages: list, tools: list, call, settings: dict, st: dict) -> dict | None:
     """Work on `messages` until the task ends; st["stop"] says how. call(name, args) runs a tool and returns its text.
-    Returns the arguments of the model's finish call, None when it made none. settings: max_turns, max_tokens (generated,
-    over all replies), compact (shorten the history when the context fills up), reply_tokens (a cap; null: the context)."""
+    Returns the arguments of the model's finish call, None when it made none. settings: compact (shorten
+    the history when the context fills up), reply_tokens (a cap on one reply; null: the context)."""
     cap = settings["reply_tokens"] or chat.context
     while True:
-        if st["turns"] >= settings["max_turns"]:
-            st["stop"] = "turn limit"
-            return None
-        if st["tokens"] >= settings["max_tokens"]:
-            st["stop"] = "token limit"
-            return None
         if chat.expired():
             st["stop"] = "time limit"
+            return None
+        if chat.repeats_calls():
+            st["stop"] = "repeated calls"
             return None
         room = cap
         if settings["compact"]:
@@ -82,7 +79,7 @@ def run(chat, messages: list, tools: list, call, settings: dict, st: dict) -> di
                 if left < LAST_ROOM:
                     st["stop"] = "context full"
                     return None
-            room = min(cap, left, settings["max_tokens"] - st["tokens"])
+            room = min(cap, left)
         st["max_reply"] = max(st["max_reply"], room)
         try:
             reply = chat.ask(messages, room, seed_step=st["turns"], tools=tools)
