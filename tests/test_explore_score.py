@@ -189,6 +189,7 @@ VLLM = {"engine": "vllm", "settings": {"context": 65536}}
 
 @pytest.mark.parametrize("setup, plain, moved", [
     (SPEC, ["-t", "8"], ["-t", "8", "--rope-freq-scale", "0.5"]),
+    (SPEC, ["-t", "8"], ["-t", "8", "--kv-offload-dir", "/dev/shm"]),
     (VLLM, ["--reasoning-parser", "qwen3", "--enable-x"],
      ["--reasoning-parser", "qwen3", "--enable-x", "--hf-overrides.rope_parameters.factor", "2"]),
 ])

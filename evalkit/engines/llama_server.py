@@ -17,9 +17,11 @@ DRAFTERS = {"mtp": "draft-mtp", "dflash": "draft-dflash", "dflash2": "draft-dfla
 KV = ("f32", "f16", "bf16", "f8_e4m3", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1")
 _KV = specs.Enum(*KV)
 PROBS = 1000          # tokens a scoring request lists (n_probs)
-# arguments that change how positions are encoded (Engine.position_setup)
+# arguments that change how positions are encoded or how K/V far back is read (Engine.position_setup): with
+# --kv-offload-dir the sparse attention layers gather their rows from a file, which a short text does not show
 POSITION_FLAGS = ("--rope-scaling", "--rope-scale", "--rope-freq-base", "--rope-freq-scale", "--yarn-orig-ctx",
-                  "--yarn-ext-factor", "--yarn-attn-factor", "--yarn-beta-slow", "--yarn-beta-fast")
+                  "--yarn-ext-factor", "--yarn-attn-factor", "--yarn-beta-slow", "--yarn-beta-fast",
+                  "--kv-offload-dir")
 MAX_PARALLEL = 256    # llama.cpp's LLAMA_MAX_SEQ
 SCORE_TIMEOUT = 600   # s per scoring request: the first of a long segment reads its whole prefix
 STEER = [["a", 1000]]   # logit_bias that makes the server choose a plain letter, whatever the model prefers
