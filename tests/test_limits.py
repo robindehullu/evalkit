@@ -66,6 +66,19 @@ def test_a_harness_reply_may_fill_the_context_of_the_config(server, task_id):  #
     assert request["settings"]["context"] == 100_000
 
 
+@pytest.mark.parametrize("task_id", [PROGRAM, AGENT, PROGRAM_FITTED, AGENT_COMPACT])
+def test_a_harness_request_carries_the_configs_sampling_and_request_extra(server, task_id):  # noqa: F811
+    s = server(ending("stop", 9, 5))
+    srv = types.SimpleNamespace(base=s.base, url=s.url)
+    off = {"chat_template_kwargs": {"enable_thinking": False}}
+    spec = {"name": "s", "engine": "external", "url": s.base + "/v1", "served_model": "m", "settings": {},
+            "sampling": {"temperature": 0.5, "top_p": 0.9}, "request_extra": off}
+    harness.run(ROOT, srv, spec, harness_task(task_id), {"seed": 1}, 1, context=100_000)
+    assert chats(s)
+    for body in chats(s):
+        assert (body["temperature"], body["top_p"], body.get("chat_template_kwargs")) == (0.5, 0.9, off["chat_template_kwargs"])
+
+
 def test_a_harness_reply_that_fills_its_room_ended_at_the_context(server):  # noqa: F811
     """A harness that counts asks for the room its count leaves, so the reply ends a little before the context: not at a cap."""
     for task_id in (PROGRAM_FITTED, AGENT_COMPACT):

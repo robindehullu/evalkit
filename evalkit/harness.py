@@ -18,6 +18,7 @@ tells the runner which error ended the task (runner.answer_error) without readin
 Suite params: seed (rep 1), seed_step (added per rep), harness_overrides (settings that win from the task's).
 Reply limits: a reply may fill the config's context unless the setting reply_tokens says less. Suite max_tokens is not
 passed into the harness. An agent task keeps its limits on turns and total tokens.
+Every request carries the config's sampling and request_extra, as a plain task's does (configs.request_fields).
 Requests and replies go through Chat, so a harness knows no engines: the engine's adapter makes a request one its server
 takes (Engine.chat_request) and gives the reply in llama.cpp's form (Engine.common_reply). Replies are read as they are
 written (evalkit/stream.py): one that loops is cut, and the whole task ends at stream.TIME_LIMIT_S. The harness reads a
@@ -35,7 +36,7 @@ from pathlib import Path
 
 import yaml
 
-from . import engines, specs, stream
+from . import configs, engines, specs, stream
 from .paths import PACKAGE
 
 # The words a harness record's `stop` can have for an end that says it all -> how the answer ended (db.ENDED_BY). The
@@ -153,7 +154,8 @@ class Chat:
     def ask(self, messages: list, max_tokens: int, seed_step=0, cache_prompt=True, tools: list | None = None) -> dict:
         """The reply to these messages, in llama.cpp's form. Raises what the request raised (runner.REQUEST_ERRORS)."""
         from .runner import REQUEST_ERRORS, answer_error
-        body = {"model": self.model, "messages": messages, "max_tokens": max_tokens, "seed": self.seed + seed_step,
+        body = {**configs.request_fields(self.spec),   # the harness's own fields win over the config's
+                "model": self.model, "messages": messages, "max_tokens": max_tokens, "seed": self.seed + seed_step,
                 "cache_prompt": cache_prompt, **({"tools": tools} if tools else {})}
         body = self.engine.chat_request(self.spec, body)
         if not tools:

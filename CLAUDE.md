@@ -71,6 +71,7 @@ rule in the report, the dashboard, the runner or the estimate.
 | Suite and collection resolution, the generation params' part of the answer key | `evalkit/suites.py` (`members`, `resolve`, `params_key`) |
 | How hard a config makes the model think (`config.effort`) | `evalkit/support.py` (`effort`); the efforts there are, lowest first: `specs.EFFORTS`; the configs a file's `efforts` make, and which suites they can't run: `evalkit/configs.py` (`with_efforts`, `check_suite_effort`) |
 | What a config yaml resolves to, what is part of its identity | `evalkit/configs.py` (`resolve`), `db.setup_hash` |
+| What a setup puts on every chat request of a task (its sampling and `request_extra`) | `evalkit/configs.py` (`request_fields`) |
 | Which version a setup's hash stands for | `db.version_for` |
 | Which answers a config keeps when only its context changed | `views.kept_sql` (what the old context touched runs again), `db.keep_answers` (which versions, on what evidence) |
 | Everything that differs between engines (keys, command line, files, build, readiness, abilities) | the engine's adapter in `evalkit/engines/`; other code asks it and never compares engine names |

@@ -589,8 +589,7 @@ def build_request(tv, spec, params, rep=1, root=None, context=None) -> dict:
     body = {"messages": msgs, "max_tokens": min(caps, default=context),
             # one seed per rep: seed, seed+1, ...
             "seed": None if params.get("seed") is None else params["seed"] + rep - 1,
-            **spec.get("sampling", {}), **params.get("sampling", {}),
-            **spec.get("request_extra", {})}
+            **configs.request_fields(spec, params.get("sampling"))}
     if params.get("reasoning_effort"):
         body["chat_template_kwargs"] = {**body.get("chat_template_kwargs", {}),
                                         "reasoning_effort": params["reasoning_effort"]}

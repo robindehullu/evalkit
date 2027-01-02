@@ -110,6 +110,12 @@ def variant(cfg: dict, models: dict) -> tuple[str, bool]:
     return display_name(plain, models), support.config_support(cfg, models)["vision"]
 
 
+def request_fields(spec: dict, sampling: dict | None = None) -> dict:
+    """What a setup puts on every chat request of a task: its sampling, then `sampling` (a suite's), then its
+    request_extra."""
+    return {**spec.get("sampling", {}), **(sampling or {}), **spec.get("request_extra", {})}
+
+
 def with_efforts(cfg: dict) -> list[dict]:
     """A config file's own config and one for each of its `efforts`: <name>-<effort>, the same setup that asks for that effort
     in every request, with `effort_of` naming the file's config. So a model is tuned in one file, needs one server for all

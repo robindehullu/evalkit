@@ -158,7 +158,7 @@ def estimate(con, root: Path, test: dict) -> dict:
 def request_body(spec: dict, prompt: str, max_tokens: int, n: int) -> dict:
     """Request n of a level: the prompt behind a line of its own, sampled as the config says."""
     body = {"messages": [{"role": "user", "content": f"Request {uuid.uuid4().hex}\n\n{prompt}"}],
-            "max_tokens": max_tokens, "seed": SEED + n, **spec.get("sampling", {}), **spec.get("request_extra", {}),
+            "max_tokens": max_tokens, "seed": SEED + n, **configs.request_fields(spec),
             "stream": True, "stream_options": {"include_usage": True}}
     return {**body, "model": spec["served_model"]} if "served_model" in spec else body
 
