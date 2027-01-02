@@ -120,6 +120,7 @@ the hidden tests. A solution that passes everything must not score 0 because the
 - **Say which member, size, country and date the question is about.** The pages have a rule for each.
 - **"None" is also what a model says that looked nothing up.** When nothing fits, ask for a value that only the search gives.
 - **Accept every fair way to calculate.** When the pages do not say how a discount is rounded, both results are right.
+- **An answer written in a message counts too**: the `value` grader reads its closing line when the model did not call `finish`.
 - **Ask for a fact newer than the training data, or invented**, and don't name the page it is on. A question whose answer
   was the same last year is answered from memory.
 - **Put the trap in the pages, not in the question**: don't say that an article may be out of date.

@@ -109,7 +109,8 @@ def run(*replies, task_id=FIND):
 
 def grade(rec, task_id=FIND):
     spec = harness_task(task_id)
-    return graders.REGISTRY["value"]({"content": rec["content"]}, None, spec["grader"], spec["expected"])[1]
+    sample = {"content": rec["content"], "ended_by": "model", "extra": json.dumps({"harness_record": rec})}
+    return graders.REGISTRY["value"](sample, None, spec["grader"], spec["expected"])[1]
 
 
 def test_what_the_model_gives_to_finish_is_the_answer(monkeypatch):
@@ -151,9 +152,9 @@ def test_a_task_names_its_site_and_accepts_its_own_answer(t):
     assert sites and all((SITES / s / "pages.jsonl").is_file() for s in sites)
     for right in spec["expected"] if isinstance(spec["expected"], list) else [spec["expected"]]:
         for said in (str(right), f"**{right}**", f" {right}."):
-            assert graders.REGISTRY["value"]({"content": said}, None, spec["grader"], spec["expected"])[1], said
+            assert grade({"content": said, "stop": "finish"}, t["task_id"]), said
     for wrong in ("", "—", "I could not find it", *spec["grader"].get("not", [])):
-        assert not graders.REGISTRY["value"]({"content": wrong}, None, spec["grader"], spec["expected"])[1], wrong
+        assert not grade({"content": wrong, "stop": "finish"}, t["task_id"]), wrong
 
 
 def test_a_changed_page_makes_a_new_version_of_the_tasks_of_its_site_only(tmp_path):

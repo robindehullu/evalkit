@@ -7,8 +7,12 @@ from evalkit import graders
 from evalkit.graders import explain, value
 
 
-def grade(text, expected, **gspec):
-    return value.value({"content": text}, None, {"type": "value", **gspec}, expected)[1]
+def sample(text, stop="finish", ended_by="model"):
+    return {"content": text, "ended_by": ended_by, "extra": json.dumps({"harness_record": {"stop": stop}})}
+
+
+def grade(text, expected, *ending, **gspec):
+    return value.value(sample(text, *ending), None, {"type": "value", **gspec}, expected)[1]
 
 
 @pytest.mark.parametrize("text", ["1299", "€ 1.299,00", "1,299.00", "1 299", "1.299", "EUR 1299", "**1299**", "1299 euro", "1299.00.",
@@ -62,10 +66,40 @@ def test_accents_do_not_matter():
     assert grade("Solen", "Sølen", kind="text") and grade("São Paulo", "Sao Paulo", kind="text")
 
 
+MESSAGE = "stopped without finish"
+
+
+@pytest.mark.parametrize("text, expected, kind", [
+    ("47.89 in 2026 and 48.76 in 2024.\n\n48.76 - 47.89 = 0.87 seconds.\n\nFinish: 87", 87, "number"),
+    ("1. 200 m freestyle: 1:38.61, 1:39.39\n2. 100 m butterfly: 47.71, 47.80\n\nThat's 9 events. The answer is 9.", 9, "number"),
+    ("€554.85 + €16.50\n\nfinish\n<parameter=answer>\n571.35\n</parameter>\n</function>\n</tool_call>\n", 571.35, "number"),
+    ("- Bekk Mat: 500 g\n- Lysa Mat: 540 g\n\n" + "word " * 30 + "\n\nfinish\n**Bekk Mat**\n***", "Bekk Mat", "text"),
+    ("Published on 2026-12-01, moved from 2027-01-01.\nNew date: 4 January 2027", "2027-01-04", "date")])
+def test_a_message_instead_of_finish_is_read_by_its_closing_line(text, expected, kind):
+    spec = {"kind": kind, "not": ["Lysa Mat"]}
+    assert grade(text, expected, MESSAGE, **spec)
+    assert not grade(text, expected, **spec)                            # finish takes the answer alone
+    assert not grade(text, expected, MESSAGE, "token_cap", **spec)      # a reply that was cut has no closing line
+
+
+@pytest.mark.parametrize("text", ["The answer is 87.\nOr is it 78?", "It is 87 or 78.", "87\nI could not check this in 2 articles", "The answer is 87.\n\n7 or 87", "<b></b>\n", ""])
+def test_a_closing_line_with_another_value_is_wrong(text):
+    assert not grade(text, 87, MESSAGE, kind="number")
+
+
+def test_a_message_that_is_right_as_a_whole_stays_right():
+    assert grade("87", 87, MESSAGE, kind="number") and grade("87\nThat is all I found.", 87, MESSAGE, kind="number")
+
+
+def test_the_closing_line_that_was_read_is_in_the_details():
+    d = value.value(sample("3 and 4\nSo 7", MESSAGE), None, {"kind": "number"}, 7)[2]
+    assert explain.explain("value", d)["facts"][0] == ["read from the answer", "So 7"]
+
+
 def test_it_is_registered_with_its_version_and_its_explanation():
     con_tv = {"expected": json.dumps(5), "spec": "{}"}
     assert graders.task_inputs(con_tv, "value") == {"expected": 5}
     assert graders.KIND["value"] == "automatic" and graders.PASS_RULE["value"] == "full_score"
     assert graders.version.code(value.value)   # every helper and constant can be followed
-    details = value.value({"content": "6"}, None, {"kind": "number"}, 5)[2]
+    details = value.value(sample("6"), None, {"kind": "number"}, 5)[2]
     assert explain.explain("value", details)["facts"] == [["read from the answer", "6"], ["expected", 5]]

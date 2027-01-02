@@ -7,7 +7,11 @@
 number: units, currencies, thousands separators and a sentence around it do not matter; two different numbers are no answer.
 date: in numbers (2026-11-04, 04/11/2026) or with the month in words, English or Dutch.
 text: an accepted value must stand in the answer as whole words, in an answer of at most MAX_WORDS words more. Capitals,
-accents and punctuation do not matter. `not` lists the wrong values an answer may not name beside it."""
+accents and punctuation do not matter. `not` lists the wrong values an answer may not name beside it.
+
+A model that writes its answer in a message, and not in the harness's finish, explains it there too. When such a message is
+not right as a whole, its closing line is the answer, if the model ended the message itself."""
+import json
 import re
 import unicodedata
 
@@ -72,14 +76,21 @@ def _text(text, accepted, wrong):
     return False
 
 
+def closing_line(text: str) -> str:
+    """The last line that says something, without tags: of a tool call written as text, its answer."""
+    lines = [re.sub(r"<[^>]*>", " ", line).strip() for line in text.splitlines()]
+    return next((line for line in reversed(lines) if plain(line)), "")
+
+
 def value(sample, tv, gspec, expected):
     """expected: the accepted value, or a list of them."""
     text = (sample["content"] or "").strip()
     accepted = expected if isinstance(expected, list) else [expected]
-    if gspec["kind"] == "number":
-        ok = _number(text, accepted, [])
-    elif gspec["kind"] == "date":
-        ok = _date(text, accepted, [])
-    else:
-        ok = _text(text, accepted, gspec.get("not", []))
+    right = {"number": _number, "date": _date, "text": _text}[gspec["kind"]]
+    wrong = gspec.get("not", [])
+    ok = right(text, accepted, wrong)
+    stop = (json.loads(sample["extra"] or "{}").get("harness_record") or {}).get("stop")
+    if not ok and sample["ended_by"] == "model" and stop not in (None, "finish"):
+        text = closing_line(text)
+        ok = right(text, accepted, wrong)
     return float(ok), ok, {"answer": text[:300], "expected": expected}
